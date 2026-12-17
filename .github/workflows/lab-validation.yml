@@ -247,6 +247,13 @@ jobs:
           state=call("/api/state","PUT",{"revision":state["revision"],"config":cfg})
           assert call("/api/provisioning/101")["profile"]["transport"]=="TLS"
           call("/api/generate","POST",{"revision":state["revision"]})
+          enrollment=call("/api/enrollments","POST",{"revision":state["revision"],"extension":"101","format":"yealink-v73","mac":"001122334455"})
+          url="https://127.0.0.1:8445"+enrollment["path"]
+          with urllib.request.urlopen(url,context=ctx,timeout=10) as res:
+              assert b"account.1.srtp_encryption = 2" in res.read()
+          try: urllib.request.urlopen(url,context=ctx,timeout=10)
+          except urllib.error.HTTPError as e: assert e.code==404
+          else: raise RuntimeError("One-time enrollment reused")
           PY
       - name: Start TLS/SRTP engine and verify transport
         run: |

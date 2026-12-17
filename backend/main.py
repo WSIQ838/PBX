@@ -14,6 +14,7 @@ from store import Store, Conflict
 from history import recent_calls, filter_calls, csv_report
 from engine_status import engine_status
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
+from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
                       PasswordChange, MFAStart, MFAConfirm, PortalChange)
@@ -69,6 +70,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
     accounts = Accounts(store)
+    enrollments = Enrollments(store)
 
     def authenticated(authorization: str = Header(default="")):
         if hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
@@ -241,6 +243,26 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
                 "advertised_host":network.external_host,"port":network.sip_port,"transport":"TLS" if network.sip_security=="tls-srtp" else "UDP",
                 "media_security":"SRTP (SDES required)" if network.sip_security=="tls-srtp" else "Unencrypted RTP",
                 "codecs":["PCMU","PCMA"],"dtmf":"RFC4733","max_contacts":1}
+
+    @app.post("/api/enrollments")
+    def issue_enrollment(body: EnrollmentRequest, request: Request, actor: Principal=Depends(authorize)):
+        if request.url.scheme!="https":
+            raise HTTPException(403,"Enrollment is available only through HTTPS")
+        try:return enrollments.issue(body,network,actor.username)
+        except ValueError:raise HTTPException(422,"TLS-only deployment and valid extension required")
+
+    @app.post("/api/enrollments/revoke")
+    def revoke_enrollment(body: EnrollmentRevoke, actor: Principal=Depends(authorize)):
+        enrollments.revoke(body.extension,actor.username)
+        return {"status":"revoked"}
+
+    @app.get("/enroll/{raw}/{file}")
+    def claim_enrollment(raw:str,file:str,request:Request):
+        if request.url.scheme!="https":
+            raise HTTPException(404,"Enrollment unavailable")
+        try: body,mime=enrollments.claim(raw,file,network)
+        except (FileNotFoundError,ValueError):raise HTTPException(404,"Enrollment unavailable")
+        return Response(body,media_type=mime,headers={"Content-Disposition":'attachment; filename="phone-config'+(".cfg" if mime=="text/plain" else ".json")+'"'})
 
     @app.get("/api/provisioning/{number}")
     def phone_setup(number: str, actor: Principal = Depends(authorize)):

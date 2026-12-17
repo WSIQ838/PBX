@@ -42,7 +42,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 
 ## Milestone 3 — Endpoint administration
 - [x] Manual generic SIP setup profiles and administrator-only credential rotation with limited disclosure.
-- [ ] Automatic phone provisioning and verified vendor/model templates.
+- [x] One-time HTTPS-only generic JSON and initial Yealink V73 configuration enrollment (revision binding, token digest, expiry/revocation).
+- [ ] Device firmware compatibility, additional vendor/model templates, discovery and scheduled reprovisioning.
 - [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
 - [ ] Validate encrypted SIP and media with real phones, secure carrier TLS/SRTP and interoperability.
 - [ ] Remote endpoints/SBC with robust NAT traversal.

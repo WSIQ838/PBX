@@ -1,0 +1,127 @@
+"""Short-lived HTTPS-only credential enrollment. Store digests, not raw URLs."""
+from __future__ import annotations
+import hashlib
+import json
+import re
+import secrets
+import time
+from typing import Literal
+from pydantic import Field, field_validator, model_validator
+from config import StrictModel, extension_number
+from store import Conflict
+
+TTL=600
+MAX_PENDING=100
+TOKEN_RE=re.compile(r"[A-Za-z0-9_-]{43}")
+
+
+class EnrollmentRequest(StrictModel):
+    revision:int
+    extension:str
+    format:Literal["generic","yealink-v73"]="generic"
+    mac:str=Field(default="",max_length=17)
+
+    @field_validator("extension")
+    @classmethod
+    def valid_extension(cls,v):return extension_number(v)
+
+    @field_validator("mac")
+    @classmethod
+    def valid_mac(cls,v):
+        v=v.lower().replace(":","").replace("-","")
+        if v and not re.fullmatch(r"[0-9a-f]{12}",v):raise ValueError("invalid MAC address")
+        return v
+
+    @model_validator(mode="after")
+    def valid_format(self):
+        if (self.format=="yealink-v73") != bool(self.mac):
+            raise ValueError("MAC required for Yealink only")
+        return self
+
+
+class EnrollmentRevoke(StrictModel):
+    extension:str
+
+    @field_validator("extension")
+    @classmethod
+    def valid_extension(cls,v):return extension_number(v)
+
+
+def digest(token):
+    return hashlib.sha256(token.encode("ascii")).hexdigest()
+
+
+def filename(kind,mac):
+    return mac+".cfg" if kind=="yealink-v73" else "profile.json"
+
+
+def render_profile(phone,network,kind):
+    if network.sip_security!="tls-srtp" or not network.external_host:
+        raise ValueError("TLS-only deployment and advertised host required")
+    if kind=="generic":
+        return json.dumps({"extension":phone.number,"auth_username":phone.number,"password":phone.password,
+            "host":network.external_host,"port":network.sip_port,"transport":"TLS","media_encryption":"SDES-SRTP required",
+            "codecs":["PCMU","PCMA"],"dtmf":"RFC4733"}),"application/json"
+    # Yealink V73 account-1 template. Values already have strict renderer allowlists.
+    values={"enable":"1","label":phone.name,"display_name":phone.name,"auth_name":phone.number,
+            "user_name":phone.number,"password":phone.password,"transport":"2",
+            "sip_server.1.address":network.external_host,"sip_server.1.port":str(network.sip_port),"srtp_encryption":"2"}
+    return "#!version:1.0.0.1\n"+"".join(f"account.1.{k} = {v}\n" for k,v in values.items()),"text/plain"
+
+
+class Enrollments:
+    def __init__(self,store):
+        self.store=store
+        with store.connect() as c:
+            c.execute("""CREATE TABLE IF NOT EXISTS enrollments(
+              digest TEXT PRIMARY KEY, extension TEXT UNIQUE, revision INTEGER, kind TEXT,
+              mac TEXT, expires INTEGER, issuer TEXT)""")
+
+    def snapshot_matches(self,revision,network):
+        try:
+            metadata=json.loads((self.store.generated/"current"/"revision.json").read_text())
+            return metadata["revision"]==revision and metadata["network"]==network.model_dump()
+        except (OSError,ValueError,KeyError,TypeError):
+            return False
+
+    def issue(self,req,network,actor):
+        if network.sip_security!="tls-srtp" or not network.external_host:
+            raise ValueError("HTTPS and TLS/SRTP deployment required")
+        now=int(time.time())
+        raw=secrets.token_urlsafe(32)
+        with self.store.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            rev,config=self.store.current(c)
+            if rev!=req.revision or not self.snapshot_matches(rev,network):
+                raise Conflict("Generate the current TLS-only draft before issuing an enrollment")
+            if not any(e.number==req.extension for e in config.extensions):raise ValueError("Unknown extension")
+            c.execute("DELETE FROM enrollments WHERE expires<=? OR revision!=? OR extension=?",(now,rev,req.extension))
+            if c.execute("SELECT COUNT(*) FROM enrollments").fetchone()[0]>=MAX_PENDING:raise ValueError("Too many pending enrollments")
+            c.execute("INSERT INTO enrollments VALUES(?,?,?,?,?,?,?)",(digest(raw),req.extension,rev,req.format,req.mac,now+TTL,actor))
+            self.store.audit_event(c,"phone-enrollment-issued",rev,actor,req.extension)
+        return {"path":f"/enroll/{raw}/{filename(req.format,req.mac)}","base_path":f"/enroll/{raw}/","expires":now+TTL,"extension":req.extension}
+
+    def claim(self,raw,file,network):
+        if not TOKEN_RE.fullmatch(raw) or network.sip_security!="tls-srtp":raise FileNotFoundError()
+        now=int(time.time())
+        with self.store.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT extension,revision,kind,mac,expires,issuer FROM enrollments WHERE digest=?",(digest(raw),)).fetchone()
+            if not row:raise FileNotFoundError()
+            extension,revision,kind,mac,expires,issuer=row
+            rev,config=self.store.current(c)
+            if expires<=now or rev!=revision or not self.snapshot_matches(rev,network) or file!=filename(kind,mac):
+                raise FileNotFoundError()
+            phone=next((e for e in config.extensions if e.number==extension),None)
+            if phone is None:raise FileNotFoundError()
+            body,mime=render_profile(phone,network,kind)
+            c.execute("DELETE FROM enrollments WHERE digest=?",(digest(raw),))
+            self.store.audit_event(c,"phone-enrollment-claimed",rev,issuer,extension)
+        return body,mime
+
+    def revoke(self,extension,actor):
+        with self.store.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            rev,_=self.store.current(c)
+            c.execute("DELETE FROM enrollments WHERE extension=?",(extension,))
+            self.store.audit_event(c,"phone-enrollment-revoked",rev,actor,extension)

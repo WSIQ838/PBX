@@ -19,7 +19,7 @@ async function request(path, method="GET", data) {
 function showPage(page) {
   if(page!=="auto_attendants")disposeGreetingMedia();
   if(page!=="portal")clearVoicePreview();
-  if(page!=="provisioning")clearSipSecret();
+  if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
   $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity();
@@ -158,7 +158,35 @@ $("in-form").addEventListener("submit",event=>{event.preventDefault();const r=da
 $("out-form").addEventListener("submit",event=>{event.preventDefault();const r=data("out-form");save(d=>{d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial);d.outbound.push(r);});});
 $("generate").addEventListener("click",async()=>{if(busy)return;setBusy(true);try{state=await request("/api/generate","POST",{revision:state.revision});render();notice("Snapshot generated. Restart Asterisk manually when safe.");}catch(err){notice(err.message,true);}finally{setBusy(false);}});
 
-let setupRevision=null, setupTimer=null;
+let setupRevision=null, setupTimer=null, enrollmentTimer=null;
+function clearEnrollment(){
+  clearTimeout(enrollmentTimer);enrollmentTimer=null;
+  $("enrollment-url").value="";$("enrollment-url").type="password";
+  $("enrollment-url-label").hidden=true;$("show-enrollment").hidden=true;$("show-enrollment").textContent="Show URL";
+}
+$("show-enrollment").addEventListener("click",()=>{
+  const input=$("enrollment-url");input.type=input.type==="password"?"text":"password";$("show-enrollment").textContent=input.type==="password"?"Show URL":"Hide URL";
+});
+$("enrollment-form").addEventListener("submit",async e=>{
+  e.preventDefault();if(busy||setupRevision===null)return;
+  if(!confirm("Issue a one-time link containing the SIP credential for the selected extension? The previous link will be revoked."))return;
+  clearEnrollment();setBusy(true);
+  try{
+    const fields=data("enrollment-form");
+    const result=await request("/api/enrollments","POST",{...fields,extension:$("setup-extension").value,revision:setupRevision});
+    if($("provisioning").hidden)return;
+    $("enrollment-url").value=location.origin+result.path;
+    $("enrollment-url-label").hidden=false;$("show-enrollment").hidden=false;
+    $("enrollment-status").textContent="Expires in ten minutes. For Yealink servers that append the MAC filename, remove the last filename from the URL before entering it. Clear the phone's provisioning URL after enrollment.";
+    enrollmentTimer=setTimeout(clearEnrollment,600000);
+  }catch(err){notice(err.message,true);}finally{setBusy(false);}
+});
+$("revoke-enrollment").addEventListener("click",async()=>{
+  if(busy||!$("setup-extension").value)return;
+  try{await request("/api/enrollments/revoke","POST",{extension:$("setup-extension").value});clearEnrollment();$("enrollment-status").textContent="Pending link revoked.";}
+  catch(e){notice(e.message,true);}
+});
+
 function clearSipSecret(){
   clearTimeout(setupTimer);setupTimer=null;
   $("setup-secret").value="";$("setup-secret").type="password";
@@ -174,7 +202,8 @@ function renderSetupChoices(c){
   if(c.extensions.some(e=>e.number===previous))select.value=previous;
 }
 async function loadPhoneSetup(){
-  clearSipSecret();setupRevision=null;
+  clearSipSecret();clearEnrollment();setupRevision=null;
+  $("enrollment-panel").hidden=location.protocol!=="https:"||state.network.sip_security!=="tls-srtp";
   $("rotate-sip").disabled=true;
   const number=$("setup-extension").value;
   if(!number){$("setup-status").textContent="Create an extension first.";table("setup-table",["Setting","Value"],[]);return;}

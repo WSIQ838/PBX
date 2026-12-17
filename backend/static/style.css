@@ -8,3 +8,6 @@ aside { overflow-y: auto; }
 .feature-page select[multiple] { min-height: 100px; padding: 8px; }
 .feature-page select[multiple] option { padding: 5px 8px; }
 .feature-page .table-scroll { overflow-x: auto; }
+
+.toggle-field { display:flex; align-items:center; flex-direction:row; gap:10px; }
+.toggle-field input { width:auto; }

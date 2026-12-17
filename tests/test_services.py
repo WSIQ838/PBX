@@ -148,6 +148,23 @@ class ServiceTests(unittest.TestCase):
                 self.assertNotIn(PIN,str(events))
                 self.assertNotIn(PASSWORD,str(events))
 
+    def test_internal_transfer_context_and_echo(self):
+        data=deepcopy(DATA)
+        data["extensions"][0]["internal_transfer"]=True
+        data["extensions"][1]["internal_transfer"]=True
+        data["trunk"]={"mode":"ip","host":"sip.example.invalid","source_ips":["8.8.8.8/32"],"caller_id":"+12025550101"}
+        data["outbound"]=[{"extension":"100","dial":"2025550102","destination":"+12025550102"}]
+        cfg=Configuration.model_validate(data)
+        files=render(cfg,Network());dial=files["extensions.conf"]
+        self.assertIn("Set(__TRANSFER_CONTEXT=pbx-internal-transfer)",dial)
+        self.assertIn("Dial(PJSIP/101,25,tT)",dial)
+        self.assertIn("exten => *43,1,Answer()",dial)
+        self.assertIn("[pbx-internal-transfer]\ninclude => pbx-destinations",dial)
+        transfer=dial.split("[pbx-internal-transfer]",1)[1]
+        self.assertNotIn("2025550102", transfer)
+        self.assertIn("Dial(PJSIP/+12025550102@carrier,45)",dial)
+        self.assertNotIn("allow_transfer=yes",files["pjsip.conf"])
+
     def test_custom_prompt_validation_upload_and_snapshot(self):
         import base64, io, wave
         def wav(rate=8000):

@@ -44,6 +44,7 @@ class Extension(StrictModel):
     number: str
     name: str = Field(min_length=1, max_length=60)
     password: str = ""
+    internal_transfer: bool = False
 
     @field_validator("number")
     @classmethod
@@ -445,8 +446,13 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
     service_numbers = sorted(s.number for s in config.ring_groups + config.queues +
                              config.conferences + config.auto_attendants + config.business_hours)
 
-    def direct_dial(n):
-        lines = [f"Dial(PJSIP/{n},25)"]
+    transfer_enabled = {e.number: e.internal_transfer for e in config.extensions}
+
+    def direct_dial(n, caller=None):
+        # DTMF transfer only: no native SIP REFER and no external route contexts.
+        flags = ("t" if transfer_enabled[n] else "") + ("T" if caller and transfer_enabled[caller] else "")
+        lines = (["Set(__TRANSFER_CONTEXT=pbx-internal-transfer)",
+                  f"Dial(PJSIP/{n},25,{flags})"] if flags else [f"Dial(PJSIP/{n},25)"])
         if n in mailboxes:
             lines += ['GotoIf($["${DIALSTATUS}"="ANSWER"]?done)',
                       f"VoiceMail({n}@pbx,u)", "Hangup()", "(done)Hangup()"]
@@ -470,7 +476,8 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             vm.append(f"{e.number} => {mailboxes[e.number].pin},{e.name}")
         d.extend(["", f"[phone-{e.number}]"])
         for n in sorted(x.number for x in config.extensions):
-            append_route(n, direct_dial(n))
+            append_route(n, direct_dial(n, e.number))
+        append_route("*43", ["Answer()", "Echo()", "Hangup()"])
         for n in service_numbers:
             append_route(n, [f"Goto(pbx-destinations,{n},1)"])
         if e.number in mailboxes:
@@ -528,6 +535,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             f"GotoIfTime({hours.start}-{hours.end},{hours.weekdays},*,*,{hours.timezone}?pbx-destinations,{hours.open_destination},1)",
             fallback_action(hours.closed_destination)])
     d.append("exten => s,1,Hangup(21)")
+    d.extend(["", "[pbx-internal-transfer]", "include => pbx-destinations", "exten => s,1,Hangup(21)"])
     return {name: "\n".join(lines) + "\n" for name, lines in {
         "pjsip.conf": p, "extensions.conf": d, "voicemail.conf": vm,
         "queues.conf": q, "confbridge.conf": conf}.items()}

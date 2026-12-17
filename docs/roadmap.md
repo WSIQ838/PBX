@@ -22,7 +22,8 @@ v0.2.0 implementation (source checks; live calls and Docker runtime validation o
 - [ ] Carrier templates, failover interoperability and spend controls.
 - [ ] Production routing rules with per-user permissions, normalization, schedules and toll-fraud limits.
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
-- [ ] Remaining advanced service behavior: holidays, transfers, and call parking.
+- [x] Opt-in DTMF internal-only transfers for direct calls and echo test feature code.
+- [ ] Remaining advanced service behavior: holidays, native SIP transfer, group/queue transfer and call parking.
 - [x] Authenticated custom IVR WAV greeting upload and generated prompt assets.
 - [ ] Advanced CDR reporting, retention, recording policies and call recordings.
 - [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).

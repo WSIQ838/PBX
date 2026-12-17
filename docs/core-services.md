@@ -16,7 +16,8 @@ Sign in locally, save changes, open Deployment, generate, then restart in a main
 
 ## Acceptance checklist (manual hardware/carrier testing deferred)
 
-- [ ] Two extensions register and call each other with two-way media.
+- [ ] Two extensions register and call each other with two-way media. Dial *43 for an echo check.
+- [ ] Enable internal transfer for test extensions, verify #1 blind and *2 attended transfer on direct calls. Verify paid numbers are not reachable via transfer, carrier cannot initiate transfer, native SIP REFER remains disabled. Do not enable on production until validated.
 - [ ] Ring group: simultaneous and sequential calls, answered call does not proceed to fallback; no answer reaches fallback.
 - [ ] Queue: available agent rings, full/empty/unavailable queue exits as configured; answered call ends without dialing fallback. Queue timeout is subject to Asterisk's agent ring/retry behavior.
 - [ ] Voicemail: caller can leave a message, mailbox owner can retrieve with *97, incorrect PIN fails; verify MWI.

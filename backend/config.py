@@ -213,6 +213,7 @@ class CallQueue(Service):
 class Mailbox(StrictModel):
     extension: str
     pin: str = ""
+    web_access: bool = False
 
     @field_validator("extension")
     @classmethod

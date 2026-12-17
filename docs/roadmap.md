@@ -18,7 +18,7 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
-- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, custom daily intervals/recurring holiday calendars, voicemail email/web retrieval, dynamic membership login/logout, richer queue reporting and actual transfer/parking tests remain open.
+- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, custom daily intervals/recurring holiday calendars, voicemail email and web message management, dynamic membership login/logout, richer queue reporting and actual transfer/parking tests remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [ ] Carrier templates, failover interoperability and spend controls.
 - [ ] Production routing rules with per-user permissions, normalization, schedules and toll-fraud limits.
@@ -55,7 +55,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Personal extension portal for own draft DND, ring duration, forwarding and directory.
 - [ ] Browser softphone using validated WebRTC, WSS and TURN.
 - [ ] Desktop application and native mobile apps.
-- [ ] Presence, contacts, voicemail, messaging, SMS/MMS via provider API.
+- [x] Opt-in assigned-user read-only visual voicemail preview and playback through a bounded dedicated mirror.
+- [ ] Presence, contacts, voicemail email/web management, messaging, SMS/MMS via provider API.
 - [ ] Conferencing and call-control UX.
 
 ## Milestone 5 — Release engineering

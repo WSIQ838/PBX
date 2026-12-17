@@ -15,6 +15,7 @@ services:
       - generated:/generated
       - cdr:/cdr:ro
       - telemetry:/telemetry:ro
+      - voice-preview:/voice:ro
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -39,6 +40,7 @@ services:
       - asterisk-spool:/var/spool/asterisk
       - cdr:/var/log/asterisk/cdr-csv
       - telemetry:/telemetry
+      - voice-preview:/voice
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -60,3 +62,4 @@ volumes:
   asterisk-spool:
   cdr:
   telemetry:
+  voice-preview:

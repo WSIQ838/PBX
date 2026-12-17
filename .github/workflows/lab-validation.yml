@@ -46,7 +46,7 @@ jobs:
               "parking":{"members":["101","102"],"timeout":60,"fallback":"101"},
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
               "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}}],
-              "mailboxes":[{"extension":"101","pin":"836419"}],
+              "mailboxes":[{"extension":"101","pin":"836419","web_access":True}],
               "conferences":[{"number":"202","name":"Conference","pin":"294715"}],
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
               "business_hours":[{"number":"204","name":"Hours","start":"22:00","end":"06:00","closed_dates":["2027-12-25"],"open_destination":"203","closed_destination":"102"}]
@@ -82,10 +82,22 @@ jobs:
           req=urllib.request.Request("http://127.0.0.1:8085/api/calls/export",headers={"Authorization":"Bearer "+token})
           assert urllib.request.urlopen(req,timeout=10).read().startswith(b"start_utc,source,destination")
           PY
+      - name: Seed synthetic voicemail file for read-only mirror validation
+        run: |
+          docker compose exec -T asterisk python3 - <<'PYVOICE'
+          from pathlib import Path
+          import time,wave
+          p=Path("/var/spool/asterisk/voicemail/pbx/101/INBOX")
+          p.mkdir(parents=True,exist_ok=True)
+          (p/"msg0000.txt").write_text(f"[message]\norigtime={int(time.time())}\ncallerid=Lab fixture\nduration=1\n")
+          with wave.open(str(p/"msg0000.wav"),"wb") as w:
+              w.setparams((1,2,8000,0,"NONE","not compressed"))
+              w.writeframes(bytes(16000))
+          PYVOICE
       - name: Verify named account authorization
         run: |
           python3 - <<'PYAUTH'
-          import json,secrets,urllib.request,urllib.error
+          import json,secrets,time,urllib.request,urllib.error
           from pathlib import Path
           recovery=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
           password=secrets.token_urlsafe(24)
@@ -98,6 +110,16 @@ jobs:
           assert call("/api/portal",session)["extension"]["number"]=="101"
           assert call("/api/portal",session)["queue_controls"][0]["pause_code"]=="*45201"
           assert call("/api/portal",session)["phone_profile"]["auth_username"]=="101"
+          for attempt in range(20):
+              messages=call("/api/portal/voicemail",session)
+              if messages["status"]=="recent" and messages["messages"]:
+                  break
+              time.sleep(3)
+          else: raise RuntimeError("No synthetic voicemail mirrored")
+          assert messages["messages"][0]["caller"]=="Lab fixture"
+          identifier=messages["messages"][0]["id"]
+          req=urllib.request.Request("http://127.0.0.1:8085/api/portal/voicemail/"+identifier,headers={"Authorization":"Bearer "+session})
+          assert urllib.request.urlopen(req,timeout=10).read().startswith(b"RIFF")
           for path in ("/api/state","/api/accounts","/api/calls","/api/calls/export","/api/provisioning/101"):
               try: call(path,session)
               except urllib.error.HTTPError as e: assert e.code==403

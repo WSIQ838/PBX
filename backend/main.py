@@ -13,6 +13,7 @@ from config import Configuration, Network, StrictModel, matches, extension_numbe
 from store import Store, Conflict
 from history import recent_calls, filter_calls, csv_report
 from engine_status import engine_status
+from voicemail import mailbox as voice_mailbox, audio as voice_audio
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
                       PasswordChange, MFAStart, MFAConfirm, PortalChange)
@@ -63,7 +64,7 @@ class Rollback(StrictModel):
 
 
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
-               telemetry_path: Path = Path("/telemetry/status.txt")):
+               telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice")):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -263,7 +264,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         if not phone:
             raise HTTPException(404,"Assigned phone extension not found")
         return {"revision":rev,"generated_revision":store.generated_revision(),
-                "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone),
+                "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone), "web_voicemail":any(m.extension==phone.number and m.web_access for m in config.mailboxes),
                 "directory":[{"number":e.number,"name":e.name} for e in config.extensions],
                 "queue_controls":[{"number":q.number,"name":q.name,"pause_code":"*45"+q.number,"resume_code":"*46"+q.number}
                                   for q in config.queues if q.agent_controls and phone.number in q.members and not phone.do_not_disturb]}
@@ -271,6 +272,27 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/portal")
     def get_portal(actor: Principal = Depends(personal)):
         return portal_state(actor)
+
+    def own_web_mailbox(actor):
+        _,cfg=store.read()
+        if not any(m.extension==actor.extension and m.web_access for m in cfg.mailboxes):
+            raise HTTPException(403,"Web voicemail is not enabled for your extension")
+        return actor.extension
+
+    @app.get("/api/portal/voicemail")
+    def personal_voicemail(actor: Principal = Depends(personal)):
+        extension=own_web_mailbox(actor)
+        result=voice_mailbox(voice_path,extension)
+        return {"status":result["status"],"messages":[{k:v for k,v in m.items() if k not in ("audio_sha256","bytes")} for m in result["messages"]]}
+
+    @app.get("/api/portal/voicemail/{identifier}")
+    def personal_voicemail_audio(identifier: str, actor: Principal = Depends(personal)):
+        extension=own_web_mailbox(actor)
+        try:
+            data=voice_audio(voice_path,extension,identifier)
+        except FileNotFoundError:raise HTTPException(404,"Voicemail message not available")
+        except (ValueError,OSError):raise HTTPException(422,"Unreadable voicemail message")
+        return Response(data,media_type="audio/wav")
 
     @app.put("/api/portal")
     def save_portal(body: PortalChange, actor: Principal = Depends(personal)):

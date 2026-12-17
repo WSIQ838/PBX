@@ -18,6 +18,7 @@ async function request(path, method="GET", data) {
 }
 function showPage(page) {
   if(page!=="auto_attendants")disposeGreetingMedia();
+  if(page!=="portal")clearVoicePreview();
   if(page!=="provisioning")clearSipSecret();
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
@@ -240,7 +241,7 @@ const featureSpecs = {
   business_hours: {label:"schedule", detail:"Route calls on a weekly schedule in the specified IANA time zone. Overnight shifts belong to their starting day. Holiday dates override open hours.",
     fields:[["number","Schedule extension","code"],["name","Name","text"],["start","Opening time","time","09:00"],["end","Closing time","time","17:00"],["weekdays","Open days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["timezone","IANA time zone","text","America/Los_Angeles"],["closed_dates","Holiday / closure dates (YYYY-MM-DD, one per line)","dates"],["open_destination","When open","routable"],["closed_destination","When closed","routable"]]},
   mailboxes: {label:"mailbox", detail:"Enable voicemail after an unanswered call. From the mailbox's own phone dial *97 and enter the PIN to listen.",
-    fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"]]},
+    fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"],["web_access","Allow assigned extension user to preview latest voicemail messages","checkbox"]]},
   conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Participants dial its assigned extension.",
     fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50]]}
 };
@@ -603,6 +604,34 @@ $("account-form").addEventListener("submit",async ev=>{
     await loadAccounts();notice("Account saved.");
   }catch(e){notice(e.message,true);}finally{setBusy(false);}
 });
+let voicePreviewUrl=null, voiceRequest=0;
+function clearVoicePreview(){
+  voiceRequest++;
+  const player=$("visual-voicemail-audio");player.pause();player.removeAttribute("src");player.load();player.hidden=true;
+  if(voicePreviewUrl)URL.revokeObjectURL(voicePreviewUrl);voicePreviewUrl=null;
+}
+async function loadVisualVoicemail(enabled){
+  clearVoicePreview();const status=$("visual-voicemail-status");
+  table("visual-voicemail-list",["Received","Caller","Duration","Folder","Actions"],[]);
+  if(!enabled){status.textContent="Web voicemail is disabled for this extension.";return;}
+  const attempt=voiceRequest;
+  try{
+    const data=await request("/api/portal/voicemail");
+    if(attempt!==voiceRequest||$("portal").hidden)return;
+    status.textContent=data.status==="recent"?data.messages.length+" recent messages · read-only":data.status==="stale"?"Voicemail preview is stale. Refresh later.":"Waiting for voicemail preview sync.";
+    table("visual-voicemail-list",["Received","Caller","Duration","Folder","Actions"],data.messages.map(m=>[
+      new Date(m.received*1000).toLocaleString(),m.caller,m.duration+" s",m.folder,[button("Listen",async()=>{
+        clearVoicePreview();const at=voiceRequest;
+        try{
+          const r=await fetch("/api/portal/voicemail/"+encodeURIComponent(m.id),{headers:{Authorization:"Bearer "+token}});
+          if(!r.ok)throw Error("Voicemail preview no longer available.");
+          const blob=await r.blob();if(at!==voiceRequest||$("portal").hidden)return;
+          voicePreviewUrl=URL.createObjectURL(blob);const player=$("visual-voicemail-audio");player.src=voicePreviewUrl;player.hidden=false;status.textContent="Message from "+m.caller+" · press play";
+        }catch(e){notice(e.message,true);}
+      })]
+    ]));
+  }catch(e){status.textContent=e.message;}
+}
 async function loadPortal(){
   try{
     portal=await request("/api/portal");
@@ -614,6 +643,7 @@ async function loadPortal(){
     table("portal-directory",["Extension","Name"],portal.directory.map(x=>[x.number,x.name]));
     table("portal-queues",["Queue","Pause","Resume"],portal.queue_controls.map(x=>[x.number+" — "+x.name,x.pause_code,x.resume_code]));
     table("portal-profile",["Setting","Value"],profileRows(portal.phone_profile));
+    await loadVisualVoicemail(portal.web_voicemail);
   }catch(e){notice(e.message,true);}
 }
 $("portal-form").addEventListener("submit",async ev=>{

@@ -44,4 +44,5 @@ report() {
     done
 }
 report &
+python3 /usr/local/bin/voice_mirror.py &
 exec asterisk -f -C /etc/asterisk/asterisk.conf

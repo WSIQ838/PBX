@@ -35,6 +35,7 @@
       <button data-page="audit">Configuration audit</button>
       <button data-page="deploy">Deployment</button>
       <button data-page="accounts">User accounts</button>
+      <button data-page="backup" hidden>Encrypted backup</button>
       <button data-page="portal" hidden>My extension</button>
       <button data-page="security" hidden>My security</button>
     </nav>
@@ -151,6 +152,21 @@
         <div id="mfa-pending" hidden><p>In your authenticator app add a time-based account called PBX. Enter the setup key manually (6 digits, 30 seconds interval, SHA-1).</p><pre id="mfa-key"></pre>
         <form id="mfa-confirm"><label>Current authenticator code<input name="code" required maxlength="6" minlength="6" inputmode="numeric" autocomplete="one-time-code"></label><button type="submit">Enable MFA and sign out</button></form></div>
         <p class="small">Setup keys expire after ten minutes. Keep the local recovery token securely available; it is required to reset a lost authenticator.</p>
+      </div>
+    </section>
+    <section id="backup" class="page" hidden>
+      <div class="panel"><h2>Encrypted configuration backup</h2><p>Recover the saved configuration, phone and trunk credentials, greeting library, and named accounts. The archive uses a separate passphrase. Save it outside the repository in protected storage.</p>
+      <form id="backup-export" class="fieldgrid">
+        <label>Backup passphrase (18+ characters)<input name="passphrase" type="password" minlength="18" maxlength="256" autocomplete="new-password" required></label>
+        <div class="full"><button type="submit">Download encrypted backup</button></div>
+      </form></div>
+      <div class="panel"><h2>Restore encrypted backup</h2><p>Restoring replaces the saved configuration and named accounts, revokes all named sessions, and merges referenced greetings. This creates a new draft revision only; the running engine does not change. Export a current backup first.</p>
+        <form id="backup-restore" class="fieldgrid">
+          <label>Backup archive<input name="archive" type="file" accept=".pbxbackup,application/octet-stream" required></label>
+          <label>Archive passphrase<input name="passphrase" type="password" minlength="18" maxlength="256" required autocomplete="off"></label>
+          <label class="full toggle-field"><input name="confirm" type="checkbox" required> I have preserved a current backup and understand that restored credentials and accounts can replace newer ones.</label>
+          <div class="full"><button type="submit" class="danger">Restore to draft</button></div>
+        </form><p class="small">This backup excludes voicemail messages, recordings, CDR records, live engine state, audit history, and the host recovery token / .env file. Preserve those separately.</p>
       </div>
     </section>
     <section id="deploy" class="page" hidden>

@@ -31,7 +31,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).
 - [ ] AMI/ARI live event and scoped call-control integration.
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
-- [ ] Verified engine apply/reload workflow, full disaster recovery and tamper-resistant multi-user audit.
+- [x] Encrypted portable configuration/account/greeting backup and revision-checked draft restoration, with session revocation.
+- [ ] Verified engine apply/reload workflow, full-volume and scheduled disaster recovery and tamper-resistant multi-user audit.
 - [ ] PostgreSQL migration and schema migrations when appropriate.
 
 ## Milestone 3 — Endpoint administration

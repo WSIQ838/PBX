@@ -20,12 +20,13 @@ Development is tracked in [PR #1 — Core PBX services](https://github.com/WSIQ8
 | Call history | Authenticated recent CDR records (up to 200 rows) |
 | Engine monitoring | Periodic read-only Asterisk status, channels, endpoints, contacts and registrations with stale detection |
 | Recovery and audit | Previous-draft restoration, configuration activity history, credential redaction and revision checks |
+| Portable configuration backup | Recovery-token-only, encrypted export/import of saved configuration, named accounts and custom WAVs; explicit apply remains separate |
 | Identity and portal | Named administrators, operations monitors and extension users; department labels, expiring opaque sessions, scrypt password hashing, optional TOTP MFA, personal extension preferences |
 | Docker / deployment | Additional persistent CDR/telemetry volumes, generated service and audio files, expanded Docker smoke validation |
 
-**Build evidence:** 35 local automated source/API tests pass; JavaScript and shell syntax and YAML parsing checked. Intermediate 0.2.0 Docker checks passed through internal forwarding and DND ([CI](https://github.com/WSIQ838/PBX/actions/runs/49971996055)). The new accounts/MFA revision must complete its [branch CI](https://github.com/WSIQ838/PBX/actions) before Docker runtime success is claimed. None of this evidence confirms actual calls.
+**Build evidence:** 37 local automated source/API tests pass; JavaScript and shell syntax and YAML parsing checked. Intermediate 0.2.0 Docker checks passed through internal forwarding and DND ([CI](https://github.com/WSIQ838/PBX/actions/runs/49971996055)). The named-account revision also passed [Docker CI](https://github.com/WSIQ838/PBX/actions/runs/49972942634). The encrypted-backup revision requires its own [branch CI](https://github.com/WSIQ838/PBX/actions). None of this evidence confirms actual calls.
 
-**Still under development:** full phone provisioning, production outbound permissions and fraud controls, holiday/overnight schedules, call parking, richer queue controls, voicemail email and portal access, recordings, stronger centralized identity policies and tamper-resistant auditing, HTTPS, TLS/SRTP, browser/desktop/mobile clients, full backup/restore, emergency-calling integration, and production acceptance. See the linked roadmap rather than treating this development snapshot as completed software.
+**Still under development:** full phone provisioning, production outbound permissions and fraud controls, holiday/overnight schedules, call parking, richer queue controls, voicemail email and portal access, recordings, stronger centralized identity policies and tamper-resistant auditing, HTTPS, TLS/SRTP, browser/desktop/mobile clients, full-volume disaster recovery, emergency-calling integration, and production acceptance. See the linked roadmap rather than treating this development snapshot as completed software.
 
 ## Included in milestone 1
 
@@ -59,6 +60,10 @@ Sign in locally using the existing recovery token, then open **User accounts** t
 Named accounts sign in with a password (14+ characters, salted scrypt), receive a random session token stored only as a hash server-side, and can enable TOTP in **My security**. Sessions expire after 30 minutes idle or 8 hours absolute, and are revoked by logout or account/password/MFA changes. Sign-in and MFA attempts are throttled locally. The local recovery token remains an independent administrator credential and is the only way to reset lost MFA. Guard it separately. Account and configuration activity records name the actor and, where relevant, the subject; the audit log is not immutable.
 
 This local portal does not yet provide browser telephone calls, voicemail web playback, online presence, or remote administration. Personal preferences are draft revisions; an administrator must generate/apply them. See [account administration](docs/accounts.md).
+
+## Encrypted configuration backup
+
+The local recovery-token administrator can export a portable, password-protected configuration archive containing the saved draft, named account records (including MFA enrollment), SIP/PIN credentials and custom greetings. Archives use authenticated encryption; restore checks the revision and archive integrity, revokes named sessions and creates a new draft without generating or restarting Asterisk. Keep the passphrase separate and store the archive securely. Full-volume recovery (voicemail, CDR, applied engine state and host settings), scheduled backups and restore drills remain open. See [backup and recovery](docs/backup.md) for exact scope and recovery instructions.
 
 ## Windows quick start
 
@@ -111,7 +116,7 @@ The console now provides a periodic read-only Asterisk status report (uptime, ch
 docker compose down    # stops the lab, retains named volumes
 ```
 
-Never add `-v` unless you have intentionally backed up and intend to erase all local PBX state. Backups/restore automation are not implemented yet.
+Never add `-v` unless you have intentionally backed up and intend to erase all local PBX state. Encrypted configuration backup/restore is available; full-volume and scheduled backup automation are not implemented yet.
 
 ## Test status
 

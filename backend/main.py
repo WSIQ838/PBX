@@ -5,13 +5,14 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import FastAPI, Depends, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, Field, field_validator
 from config import Configuration, Network, StrictModel, matches
 from store import Store, Conflict
 from history import recent_calls
 from engine_status import engine_status
+from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
                       PasswordChange, MFAStart, MFAConfirm, PortalChange)
 
@@ -71,6 +72,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(403,"Assigned extension account required")
         return actor
 
+    def recovery_only(actor: Principal = Depends(authorize)):
+        if not actor.recovery:
+            raise HTTPException(403,"Use the local recovery token")
+        return actor
+
     def named(actor: Principal = Depends(authenticated)):
         if actor.recovery:
             raise HTTPException(403,"Sign in with a named account")
@@ -87,6 +93,15 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
+        if request.url.path == "/api/backup/restore":
+            if not hmac.compare_digest(request.headers.get("authorization","").encode(),("Bearer "+token).encode()):
+                return JSONResponse({"detail":"Use the local recovery token"},403)
+            try:
+                size=int(request.headers.get("content-length","-1"))
+            except ValueError:
+                size=-1
+            if not 0 < size <= MAX_ENCODED+4096:
+                return JSONResponse({"detail":"Invalid or oversized backup body"},413)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
@@ -102,6 +117,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         return JSONResponse({"detail": [
             {"field": ".".join(map(str, e["loc"])), "message": e["msg"]}
             for e in exc.errors()]}, 422)
+
+    @app.exception_handler(BackupBusy)
+    async def backup_busy(_request,exc):
+        return JSONResponse({"detail":str(exc)},409)
 
     @app.exception_handler(AuthError)
     async def authentication_error(_request, exc):
@@ -126,6 +145,23 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def health():
         store.read()
         return {"status": "ok", "component": "admin"}
+
+    @app.post("/api/backup/export")
+    def backup_export(body: BackupRequest, actor: Principal = Depends(recovery_only)):
+        try:
+            encrypted=create_backup(store,body.passphrase,actor.username)
+        except (ValueError,OSError):
+            raise HTTPException(422,"Backup could not be created; verify stored configuration and greeting files")
+        return Response(encrypted,media_type="application/octet-stream",
+                        headers={"Content-Disposition":'attachment; filename="pbx-configuration.pbxbackup"'})
+
+    @app.post("/api/backup/restore")
+    def backup_restore(body: RestoreRequest, actor: Principal = Depends(recovery_only)):
+        try:
+            revision=import_backup(store,body,actor.username)
+        except (ValueError,OSError):
+            raise HTTPException(422,"Invalid backup, passphrase or incompatible greeting library")
+        return {"revision":revision,"status":"draft-restored"}
 
     @app.post("/api/session/login")
     def login(body: Login):

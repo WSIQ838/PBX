@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16, 2026)
 
 ### Added
+- Recovery-token-only portable configuration backup with AES-256-GCM authenticated encryption, scrypt-derived key, validated greeting assets, account/MFA recovery, session revocation and revision-checked draft restore (never an engine apply).
 - Named admin, operations-monitor and extension-user accounts with department labels, explicit server-side permissions, salted scrypt password verification, hashed opaque sessions, time limits and revocation.
 - Optional authenticator-app TOTP MFA with setup expiration, replay protection, throttled attempts, and local recovery-token reset.
 - Scoped extension self-service portal and internal phone directory; user-attributed configuration/activity history and extension assignment safeguards.
@@ -28,11 +29,11 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 - Outbound routes still permit only individually configured exact North American test numbers; no wildcard paid routes, full E911, or production carrier claim.
 - Previous draft and generated recovery snapshots may contain old credentials. Protect all volumes and backups.
 - CDR/engine status are administrative diagnostics, not authoritative billing or live call control.
-- Full backup/restore, carrier templates, provisioning, voicemail email, queue login/logout, recording/retention, centralized identity/MFA policy, TLS/SRTP, remote clients and emergency-calling integration remain open.
+- Full-volume and scheduled backup/restore, carrier templates, provisioning, voicemail email, queue login/logout, recording/retention, centralized identity/MFA policy, TLS/SRTP, remote clients and emergency-calling integration remain open.
 
 ### Verification
-- 35 local source and API tests passed; JavaScript/shell syntax and YAML parsing checked.
-- [Linux Docker smoke check of the forwarding milestone](https://github.com/WSIQ838/PBX/actions/runs/49971996055) passed. Latest revisions require their own [CI run](https://github.com/WSIQ838/PBX/actions).
+- 37 local source and API tests passed; JavaScript/shell syntax and YAML parsing checked.
+- [Linux Docker smoke check of the forwarding milestone](https://github.com/WSIQ838/PBX/actions/runs/49971996055) passed. [Named-account Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49972942634) passed. Latest revisions require their own [CI run](https://github.com/WSIQ838/PBX/actions).
 - No physical phone, softphone call, Voxtelesys, two-way audio, or production acceptance testing performed for this branch.
 
 ## 0.1.0 — Foundation (December 2026)

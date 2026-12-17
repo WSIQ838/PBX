@@ -85,6 +85,30 @@ jobs:
           except urllib.error.HTTPError as e: assert e.code==401
           else: raise RuntimeError("Revoked session was accepted")
           PYAUTH
+      - name: Verify portable encrypted configuration backup
+        run: |
+          python3 - <<'PYBACKUP'
+          import base64,json,secrets,urllib.request
+          from pathlib import Path
+          recovery=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          passphrase=secrets.token_urlsafe(32)
+          def call(path,body=None,binary=False):
+              headers={"Authorization":"Bearer "+recovery,"Content-Type":"application/json"}
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,data=None if body is None else json.dumps(body).encode(),headers=headers)
+              with urllib.request.urlopen(req,timeout=30) as res:
+                  return res.read() if binary else json.load(res)
+          before=call("/api/state")
+          blob=call("/api/backup/export",{"passphrase":passphrase},True)
+          assert blob.startswith(b"PBXBACKUP")
+          restored=call("/api/backup/restore",{"passphrase":passphrase,"revision":before["revision"],"archive":base64.b64encode(blob).decode()})
+          assert restored["revision"]==before["revision"]+1
+          after=call("/api/state")
+          assert after["config"]==before["config"]
+          assert after["generated_revision"]==before["generated_revision"]
+          assert call("/api/accounts")["accounts"][0]["username"]=="lab-user"
+          state=call("/api/generate",{"revision":after["revision"]})
+          assert state["generated_revision"]==state["revision"]
+          PYBACKUP
       - name: Verify generated settings load in Asterisk
         run: |
           docker compose restart asterisk

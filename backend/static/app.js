@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", security:"My security"};
+const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -90,7 +90,7 @@ async function save(change){
   catch(err){notice(err.message,true);}finally{setBusy(false);}
 }
 function openConsole(){
-  const allowed=identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&(p!=="security"||!identity.recovery)):
+  const allowed=identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
     identity.role==="operator"?["engine","calls","security"]:["portal","security"];
   document.querySelectorAll("nav button").forEach(b=>b.hidden=!allowed.includes(b.dataset.page));
   $("identity-label").textContent=identity.username+" · "+identity.role;
@@ -447,3 +447,28 @@ $("mfa-start").addEventListener("submit",async e=>{
   catch(err){notice(err.message,true);}finally{setBusy(false);}
 });
 $("mfa-confirm").addEventListener("submit",e=>{e.preventDefault();securityAction("/api/session/mfa/confirm",data("mfa-confirm"),"MFA enabled. Sign in again with your next authenticator code.");});
+
+$("backup-export").addEventListener("submit",async ev=>{
+  ev.preventDefault();if(busy)return;setBusy(true);
+  try{
+    const response=await fetch("/api/backup/export",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(data("backup-export"))});
+    if(!response.ok){const error=await response.json();throw Error(typeof error.detail==="string"?error.detail:"Backup failed");}
+    const url=URL.createObjectURL(await response.blob());
+    const anchor=document.createElement("a");anchor.href=url;anchor.download="pbx-configuration-"+new Date().toISOString().slice(0,10)+".pbxbackup";document.body.append(anchor);anchor.click();anchor.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    $("backup-export").reset();notice("Encrypted backup downloaded. Keep its passphrase separate.");
+  }catch(e){notice(e.message,true);}finally{setBusy(false);}
+});
+$("backup-restore").addEventListener("submit",async ev=>{
+  ev.preventDefault();if(busy)return;
+  if(!confirm("Restore the saved PBX configuration and named accounts from this backup? This does not apply the engine configuration."))return;
+  const f=$("backup-restore").elements, file=f.archive.files[0];
+  if(!file||file.size>82*1024*1024){notice("Backup is too large or missing.",true);return;}
+  setBusy(true);
+  try{
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    let binary="";for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    await request("/api/backup/restore","POST",{revision:state.revision,passphrase:f.passphrase.value,archive:btoa(binary)});
+    state=await request("/api/state");render();$("backup-restore").reset();notice("Saved draft and named accounts recovered. Review credentials, generate and apply only when ready.");
+  }catch(e){notice(e.message,true);}finally{setBusy(false);}
+});

@@ -52,6 +52,34 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn("exten => _", dial)
         self.assertNotIn("exten => 911", dial)
 
+    def test_us_observed_holiday_policy_and_year_boundary(self):
+        from config import US_OBSERVED_WINDOWS,DAYS,MONTHS
+        from datetime import date,timedelta
+        def hits(year):
+            result=[]
+            day=date(year,1,1)
+            while day.year==year:
+                for weekday,monthdays,month in US_OBSERVED_WINDOWS:
+                    lo,_,hi=monthdays.partition("-")
+                    if (MONTHS[day.month-1]==month and int(lo)<=day.day<=int(hi or lo)
+                        and ((weekday=="mon-fri" and day.weekday()<5) or DAYS[day.weekday()]==weekday)):
+                        result.append(day.isoformat());break
+                day+=timedelta(days=1)
+            return result
+        self.assertEqual(hits(2026),["2026-"+x for x in ("01-01","01-19","02-16","05-25","06-19","07-03","09-07","10-12","11-11","11-26","12-25")])
+        self.assertEqual(hits(2027),["2027-"+x for x in ("01-01","01-18","02-15","05-31","06-18","07-05","09-06","10-11","11-11","11-25","12-24","12-31")])
+        self.assertEqual(hits(2028),["2028-"+x for x in ("01-17","02-21","05-29","06-19","07-04","09-04","10-09","11-10","11-23","12-25")])
+        self.assertIn("2029-01-01",hits(2029))
+        data=deepcopy(DATA)
+        self.assertNotIn("GotoIfTime(*,fri,31,dec",render(Configuration.model_validate(data),Network())["extensions.conf"])
+        data["business_hours"][0]["holiday_calendar"]="us-federal-observed"
+        dial=render(Configuration.model_validate(data),Network())["extensions.conf"]
+        check="GotoIfTime(*,fri,31,dec,America/Los_Angeles?pbx-destinations,100,1)"
+        self.assertIn(check,dial)
+        self.assertLess(dial.index(check),dial.index("GotoIfTime(09:00-17:00,mon-fri"))
+        data["business_hours"][0]["holiday_calendar"]="anything-else"
+        with self.assertRaises(ValidationError):Configuration.model_validate(data)
+
     def test_conference_participant_controls_and_session_limit(self):
         data=deepcopy(DATA)
         room=data["conferences"][0]

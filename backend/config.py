@@ -22,6 +22,21 @@ DAYS = ("mon","tue","wed","thu","fri","sat","sun")
 MONTHS = ("jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec")
 
 
+# Optional standard US nationwide federal-office observed-date closure policy.
+# Weekdays are local to the schedule. The Dec 31 Friday rule covers a following
+# Saturday Jan 1, not a separate year-end holiday. No actual-weekend closure.
+US_OBSERVED_WINDOWS = (
+    ("mon-fri","1","jan"), ("fri","31","dec"), ("mon","2","jan"),
+    ("mon","15-21","jan"), ("mon","15-21","feb"), ("mon","25-31","may"),
+    ("mon-fri","19","jun"), ("fri","18","jun"), ("mon","20","jun"),
+    ("mon-fri","4","jul"), ("fri","3","jul"), ("mon","5","jul"),
+    ("mon","1-7","sep"), ("mon","8-14","oct"),
+    ("mon-fri","11","nov"), ("fri","10","nov"), ("mon","12","nov"),
+    ("thu","22-28","nov"),
+    ("mon-fri","25","dec"), ("fri","24","dec"), ("mon","26","dec"),
+)
+
+
 def matches(value: str, pattern: str, label: str) -> str:
     if not re.fullmatch(pattern, value):
         raise ValueError(f"invalid {label}")
@@ -369,6 +384,7 @@ class BusinessHours(Service):
     closed_dates: list[str] = Field(default_factory=list, max_length=100)
     annual_closures: list[str] = Field(default_factory=list,max_length=100)
     recurring_closures: list[str] = Field(default_factory=list,max_length=50)
+    holiday_calendar: Literal["none","us-federal-observed"] = "none"
     schedule_mode: Literal["standard","custom"] = "standard"
     shifts: list[WeeklyShift] = Field(default_factory=list,max_length=28)
     open_destination: str
@@ -976,6 +992,9 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                 # STRFTIME %w: Sunday=0, Monday=1, ..., Saturday=6.
                 weekday_number = (DAYS.index(weekday) + 1) % 7
                 actions.append(f'GotoIf($["${{PBX_LOCAL_DATE:5}}"="02-22" & "${{PBX_LOCAL_WEEKDAY}}"="{weekday_number}" & ${{PBX_NON_LEAP}}=1]?pbx-destinations,{hours.closed_destination},1)')
+        if hours.holiday_calendar=="us-federal-observed":
+            for weekday,monthday,month in US_OBSERVED_WINDOWS:
+                actions.append(f"GotoIfTime(*,{weekday},{monthday},{month},{hours.timezone}?pbx-destinations,{hours.closed_destination},1)")
         for start, end, days in hours.time_windows():
             actions.append(f"GotoIfTime({start}-{end},{days},*,*,{hours.timezone}?pbx-destinations,{hours.open_destination},1)")
         append_route(hours.number, actions + [fallback_action(hours.closed_destination)])

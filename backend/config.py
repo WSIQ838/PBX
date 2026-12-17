@@ -252,6 +252,7 @@ class CallQueue(Service):
     dynamic_membership: bool = False
     supervisor_controls: bool = False
     agent_statistics: bool = False
+    historical_statistics: bool = False
     fallback: str = ""
 
     @model_validator(mode="after")
@@ -541,6 +542,8 @@ class Configuration(StrictModel):
             raise ValueError("inbound route references an unknown destination")
         if any(r.extension not in numbers for r in self.outbound):
             raise ValueError("outbound route references an unknown extension")
+        if sum(len(q.members) for q in self.queues if q.historical_statistics and q.agent_statistics)>250:
+            raise ValueError("Historical agent reporting supports at most 250 queue/agent pairs")
         for item in self.ring_groups + self.queues:
             if len(set(item.members)) != len(item.members) or not set(item.members) <= numbers:
                 raise ValueError("group/queue members must be unique existing phone extensions")

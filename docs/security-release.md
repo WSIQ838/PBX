@@ -11,6 +11,10 @@ These scans consult public package vulnerability services, not the user's intern
 
 Useful references: [PyPA pip-audit](https://github.com/pypa/pip-audit), [npm audit](https://docs.npmjs.com/cli/audit.html/).
 
+## First scan — December 17, 2026
+
+[Run 50159924319](https://github.com/WSIQ838/PBX/actions/runs/50159924319) passed the Python and browser phone jobs; the desktop locked dependency audit failed with 12 moderate and 1 high affected package (including tar and several packaging-tool transitive dependencies). The [desktop JSON report](https://github.com/WSIQ838/PBX/actions/runs/50159924319/artifacts/17165077687) is available while its artifact is retained. The desktop installer remains a lab-only artifact; do not publish it as a production release. The audit did not establish that the running application's specific code path is vulnerable; it did identify packaging dependencies requiring remediation. Do not apply npm's suggested blanket major-version change without compatibility and package provenance review.
+
 ## Release checklist
 
 - [ ] Review all dependency findings at the exact release commit, create a build-specific SBOM and scan container/OS images, packaged Electron and Asterisk.

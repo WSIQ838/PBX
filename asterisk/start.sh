@@ -2,7 +2,7 @@
 # Publish bounded status and optionally execute only approved queue membership actions.
 set -eu
 umask 022
-rm -f /telemetry/status.txt /telemetry/queues.json /telemetry/supervisor.json /telemetry/voicemail-actions.json || true
+rm -f /telemetry/status.txt /telemetry/queues.json /telemetry/queue-history.json /telemetry/supervisor.json /telemetry/voicemail-actions.json || true
 startup_snapshot="$(python3 /usr/local/bin/stage_snapshot.py)"
 started_revision="$(cat /run/asterisk/pbx-active/revision.json 2>/dev/null || printf '{}')"
 snapshot_identity="${startup_snapshot##*/}"
@@ -50,6 +50,7 @@ report() {
             fi
         fi
         python3 /usr/local/bin/queue_summary.py || true
+        python3 /usr/local/bin/queue_history.py || true
         sleep 15
     done
 }

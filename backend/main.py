@@ -17,6 +17,7 @@ from call_archive import CallArchive
 from engine_status import engine_status, deployment_status
 from presence import coarse_presence
 from queue_report import queue_report
+from queue_history_report import report as queue_history_report
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
 from voicemail_control import VoiceAction, ready as voice_manage_ready, enqueue as voice_manage_enqueue, receipt as voice_manage_receipt
@@ -504,6 +505,16 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         allowed={(q.number,n) for q in configuration.queues if q.agent_statistics for n in q.members}
         report["agents"]=[row for row in report["agents"] if (row["queue"],row["agent"]) in allowed]
         return report
+
+    @app.get("/api/queue-history", dependencies=[Depends(monitor)])
+    def queue_history(queue: str=Query("",max_length=4), date_from:date|None=None, date_to:date|None=None):
+        if queue:
+            try:extension_number(queue)
+            except ValueError:raise HTTPException(422,"Invalid queue number")
+        if date_from and date_to and date_from>date_to:raise HTTPException(422,"Start date must not follow end date")
+        _,configuration=store.read()
+        policy={q.number:(q.members if q.agent_statistics else []) for q in configuration.queues if q.historical_statistics}
+        return queue_history_report(telemetry_path.with_name("queue-history.json"),policy,queue,date_from,date_to)
 
     @app.get("/api/engine", dependencies=[Depends(monitor)])
     def engine():

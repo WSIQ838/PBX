@@ -53,7 +53,7 @@ jobs:
           config.update({
               "parking":{"members":["101","102"],"timeout":60,"fallback":"101"},
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
-              "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"supervisor_controls":True,"agent_statistics":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}},{"number":"205","name":"Dynamic agents","members":["101"],"fallback":"102","dynamic_membership":True,"supervisor_controls":True,"member_penalties":{"101":3}}],
+              "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"supervisor_controls":True,"agent_statistics":True,"historical_statistics":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}},{"number":"205","name":"Dynamic agents","members":["101"],"fallback":"102","dynamic_membership":True,"supervisor_controls":True,"member_penalties":{"101":3}}],
               "mailboxes":[{"extension":"101","pin":"836419","web_access":True,"web_manage":True,"email":"lab@example.invalid","email_attachment":True}],
               "conferences":[{"number":"202","name":"Conference","pin":"294715","participant_controls":True,"join_muted":True,"session_limit_minutes":45}],
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
@@ -400,8 +400,15 @@ jobs:
       - name: Verify aggregate queue telemetry with synthetic fixture
         run: |
           docker compose exec -T asterisk python3 - <<'PYQUEUE'
-          import time
+          import json,time
           from pathlib import Path
+          for _ in range(20):
+              try:
+                  state=json.loads(Path("/var/lib/asterisk/pbx-queue-history.json").read_text())
+                  if state["policy"].get("201")==["101"]:break
+              except (FileNotFoundError,ValueError,KeyError):pass
+              time.sleep(3)
+          else:raise RuntimeError("Historical queue collector not initialized")
           now=int(time.time())
           with Path("/var/log/asterisk/queue_log").open("a") as f:
               f.write(f"{now}|ci-only|q-201|NONE|ENTERQUEUE||ci-synthetic|1\n")
@@ -421,6 +428,16 @@ jobs:
           agent=next(a for a in r["agents"] if a["queue"]=="201" and a["agent"]=="101")
           assert agent["connected"]==1 and agent["completed"]==1 and agent["completed_talk_average"]==30
           assert "ci-synthetic" not in str(r)
+          import time
+          for _ in range(20):
+              req=urllib.request.Request("http://127.0.0.1:8085/api/queue-history?queue=201",headers={"Authorization":"Bearer "+token})
+              archive=json.load(urllib.request.urlopen(req,timeout=10))
+              rows={a["agent"]:a for a in archive["rows"]}
+              if rows.get("",{}).get("completed")==1 and rows.get("101",{}).get("completed")==1:break
+              time.sleep(3)
+          else:raise RuntimeError("Daily queue history not published")
+          assert rows[""]["entered"]==1 and rows["101"]["completed_talk_average"]==30
+          assert "ci-synthetic" not in str(archive) and "ci-bridge" not in str(archive)
           PYREPORT
       - name: Verify optional historical CDR archive without live calls
         run: |

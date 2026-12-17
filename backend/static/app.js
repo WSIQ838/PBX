@@ -429,7 +429,7 @@ const featureSpecs = {
   ring_groups: {label:"ring group", detail:"Ring several phone extensions together or in order, then optionally fall back to another extension.",
     fields:[["number","Group extension","code"],["name","Name","text"],["members","Member extensions","members"],["strategy","Ring strategy","select",["parallel","sequential"]],["timeout","Ring time per attempt (seconds)","number",25,5,60],["fallback","Fallback extension","optional-extension"]]},
   queues: {label:"call queue", detail:"Route callers to assigned agents. Optional dynamic membership starts logged out; agents use *47 + queue number to log in or *48 to log out. Pause/resume is separate.",
-    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["dynamic_membership","Require agents to log in after engine restart","checkbox"],["supervisor_controls","Allow administrators to control assigned queue agents","checkbox"],["agent_statistics","Report aggregate agent activity to operations monitors and administrators","checkbox"],["fallback","Fallback extension","optional-extension"]]},
+    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["dynamic_membership","Require agents to log in after engine restart","checkbox"],["supervisor_controls","Allow administrators to control assigned queue agents","checkbox"],["agent_statistics","Report aggregate agent activity to operations monitors and administrators","checkbox"],["historical_statistics","Retain daily aggregate queue statistics for 30 UTC days (agents only if separately enabled)","checkbox"],["fallback","Fallback extension","optional-extension"]]},
   auto_attendants: {label:"auto attendant", detail:"Route a caller's DTMF key to an extension or service. Select a bundled prompt or upload your own 8 kHz, mono, 16-bit PCM WAV greeting (60 seconds max).",
     fields:[["number","Menu extension","code"],["name","Name","text"],["prompt","Greeting","prompt"],["timeout","Time to choose (seconds)","number",8,3,30],["choices","Key destinations (one per line, e.g. 1=100)","choices"],["fallback","Invalid key / no input destination","direct"]]},
   business_hours: {label:"schedule", detail:"Route calls using standard weekly hours or custom daily shifts. Overnight shifts belong to their starting day. Exact-date and annual closures override hours. Custom mode with no shifts is closed all week.",
@@ -1021,6 +1021,7 @@ $("messaging-form").addEventListener("submit",async e=>{
 
 async function loadQueueReport(){
   void loadSupervisor();
+  void loadQueueHistory();
   try{const r=await request("/api/queue-report");
     $("queue-report-status").textContent=r.status+(r.timestamp?" · "+new Date(r.timestamp*1000).toLocaleString():"")+(r.truncated?" · partial sample (size limit)":"");
     table("queue-report-table",["Queue","Entered","Connected","Completed","Abandoned","Timed out","Empty / key exit","Unanswered rings","Avg connected wait (s)","Avg completed talk (s)"],r.queues.map(q=>[
@@ -1031,6 +1032,20 @@ async function loadQueueReport(){
       a.queue,a.agent,a.connected,a.completed,a.ring_no_answer,a.connected_wait_average??"—",a.completed_talk_average??"—"]));
   }catch(err){$("queue-report-status").textContent=err.message;}
 }
+
+async function loadQueueHistory(){
+  const params=new URLSearchParams();
+  for(const [name,value] of new FormData($("queue-history-filter")))if(value)params.set(name,value);
+  try{
+    const r=await request("/api/queue-history?"+params.toString());
+    if($("queue_report").hidden)return;
+    $("queue-history-status").textContent=r.status+(r.timestamp?" · "+new Date(r.timestamp*1000).toLocaleString():"")+
+      (r.gaps?" · "+r.gaps+" detected stream/policy discontinuities":"")+(r.truncated?" · showing 500 newest rows; narrow the filters":"");
+    table("queue-history-table",["UTC day","Queue","Agent","Entered","Connected","Completed","Abandoned","Timed out","Unanswered rings","Avg wait (s)","Avg talk (s)"],r.rows.map(x=>[
+      x.day,x.queue,x.agent||"All agents",x.entered??"—",x.connected,x.completed,x.abandoned??"—",x.timed_out??"—",x.ring_no_answer,x.connected_wait_average??"—",x.completed_talk_average??"—"]));
+  }catch(err){$("queue-history-status").textContent=err.message;$("queue-history-table").replaceChildren();}
+}
+$("queue-history-filter").addEventListener("submit",event=>{event.preventDefault();loadQueueHistory();});
 
 let supervisorBusy=false;
 async function loadSupervisor(){

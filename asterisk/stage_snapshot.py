@@ -16,7 +16,7 @@ PROMPT = re.compile(r"custom-([a-f0-9]{64})\.wav")
 FILES = {
     "revision.json", "pjsip.conf", "extensions.conf", "voicemail.conf", "queues.conf",
     "confbridge.conf", "res_parking.conf", "http-pbx.conf", "rtp-ice.conf",
-    "supervisor-policy.json", "queue-agent-policy.json", "voicemail-web.json", "voicemail-management.json",
+    "supervisor-policy.json", "queue-agent-policy.json", "queue-history-policy.json", "voicemail-web.json", "voicemail-management.json",
     "recording-policy.json", "voicemail-email.json"
 }
 REQUIRED = {"revision.json", "pjsip.conf", "extensions.conf"}

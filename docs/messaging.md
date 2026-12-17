@@ -1,6 +1,6 @@
 # Voxtelesys SMS/MMS — outbound test integration
 
-The independent PBX now provides an administrator-only outbound message lab using the documented Voxtelesys Messaging API v2. Default deployment is disabled. The explicitly selected preview overlay validates recipient, message and media without any provider request. No inbound webhook or public listener is exposed.
+The independent PBX now provides an administrator-only outbound message lab using the documented Voxtelesys Messaging API v2. Default deployment is disabled. The explicitly selected preview overlay validates recipient, message and media without any provider request. This overlay does not expose an inbound webhook or public listener. An independent optional [inbound test receiver](inbound-messaging.md) is available; it is not enabled by the outbound overlay.
 
 ## Preview
 
@@ -26,6 +26,6 @@ Only when approved, add `compose.messaging-live.yaml` and set `PBX_MESSAGING_TOK
 
 Attempt IDs, dates, recipient, actor, kind, mode, provider ID and reported status are recorded, not the text/attachment or credential. History is limited to the most recent 100 records in the interface; preview retention is capped and older records are pruned on subsequent attempts. A request ID is recorded before the provider request; timeout or restart may leave `unknown` or `submitting`. **Do not retry until the provider verifies the result**, even if the local UI times out. An accepted or queued result is not delivery. Check status manually for an existing provider ID; the retrieved record must match the original sender and recipient. The local database is not authoritative billing history. The portable config archive excludes this metadata; the offline state-volume backup includes it.
 
-Live outbound delivery, actual MMS media retrieval, inbound/webhook authentication, contact and consent management, messaging registration/compliance, multi-number assignment, durable messaging/attachment history and automated OAuth remain unverified/open. Do not enable live mode during development or CI. No real message is sent by automated tests.
+Live outbound delivery, actual MMS media retrieval, live inbound/webhook interoperability, contact and consent management, messaging registration/compliance, multi-number assignment, durable messaging/attachment history and automated OAuth remain unverified/open. Do not enable live mode during development or CI. No real message is sent by automated tests.
 
 Official references: [Messaging API](https://developer.voxtelesys.com/apis/message/), [send](https://developer.voxtelesys.com/apis/message/endpoints/send-a-message/), [retrieve](https://developer.voxtelesys.com/apis/message/endpoints/retrieve-a-message/), [authorization](https://developer.voxtelesys.com/apis/authorization/).

@@ -73,7 +73,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Separately opted-in own-mailbox native read/unread/delete for supported message IDs; verified engine response and scoped receipt.
 - [x] Optional mailbox email notifications with certificate-verified SMTP TLS and optional bounded WAV attachments.
 - [x] Voxtelesys outbound SMS/MMS preview and restricted API test adapter with persisted attempt controls and status lookup.
-- [ ] Live SMTP relay interoperability, presence, contacts, real voicemail-management acceptance, verified live SMS/MMS, inbound messaging, attachments and conversation history.
+- [x] Independent opt-in Voxtelesys inbound MO lab receiver with bounded authenticated notifications, test allowlists and audited administrator inbox.
+- [ ] Live SMTP relay interoperability, presence, contacts, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachments and conversation history.
 - [ ] Conferencing and call-control UX.
 
 ## Milestone 5 — Release engineering

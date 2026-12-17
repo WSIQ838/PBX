@@ -23,6 +23,7 @@ function showPage(page) {
   if(page!=="portal")clearVoicePreview();
   if(page!=="webphone")window.PBXWebphone?.close();
   if(page!=="recordings")clearRecordingPlayback();
+  if(page!=="messaging")clearInbox();
   if(page!=="extensions"){clearImportSecrets();clearImportPreview();}
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
@@ -124,7 +125,7 @@ $("account-login").addEventListener("submit",async event=>{
   catch(err){token="";identity=null;$("login-error").textContent=err.message;}
   finally{setBusy(false);}
 });
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -919,8 +920,31 @@ async function loadBackupSchedule(){
   }catch(err){$("backup-schedule-status").textContent=err.message;}
 }
 
+let inboxSequence=0,inboxBefore=null;
+function clearInbox(){
+  inboxSequence++;inboxBefore=null;$("inbox-table").replaceChildren();$("inbox-next").hidden=true;
+  $("inbox-filter").reset();$("inbox-filter").hidden=true;$("inbox-status").textContent="Checking inbox…";
+}
+async function loadInbox(before=null){
+  const seq=++inboxSequence,query=new URLSearchParams();
+  for(const [key,value] of Object.entries(data("inbox-filter")))if(value.trim())query.set(key,value.trim());
+  if(before!==null)query.set("before",String(before));
+  try{
+    const result=await request("/api/messaging/inbox?"+query);
+    if(seq!==inboxSequence||$("messaging").hidden||!identity)return;
+    $("inbox-status").textContent=!result.enabled?"Inbound receiver is disabled.":result.ready?"Approved test messages · last 30 days, up to 5,000 retained.":"Inbox receiver is not ready.";
+    $("inbox-filter").hidden=!result.enabled;
+    table("inbox-table",["Received","From","To","Message","Attachments"],result.messages.map(x=>[
+      new Date(x.received).toLocaleString(),x.sender,x.recipient,x.body,String(x.media_count)]));
+    inboxBefore=result.next_before;$("inbox-next").hidden=!inboxBefore;
+  }catch(err){if(seq===inboxSequence){$("inbox-status").textContent=err.message;$("inbox-table").replaceChildren();$("inbox-next").hidden=true;}}
+}
+$("inbox-filter").addEventListener("submit",e=>{e.preventDefault();loadInbox();});
+$("inbox-next").addEventListener("click",()=>{if(inboxBefore)loadInbox(inboxBefore);});
+
 let messagingBusy=false,messagingMode="";
 async function loadMessaging(){
+  void loadInbox();
   try{
     const m=await request("/api/messaging");messagingMode=m.mode||"";
     $("messaging-status").textContent=m.enabled?(m.mode==="preview"?"Preview mode: no provider requests.":"Live test mode: carrier charges may apply.")+" · Sender "+m.sender+" · "+m.daily_limit+" maximum live attempts/day":"Messaging is disabled. Configure the explicit host overlay.";

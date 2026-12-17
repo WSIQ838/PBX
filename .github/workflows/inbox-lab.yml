@@ -1,0 +1,72 @@
+name: PBX inbound messaging lab
+on:
+  push:
+    branches: [main]
+    paths: ['backend/**','compose.inbox.yaml','tests/test_inbox.py','.github/workflows/inbox-lab.yml']
+  pull_request:
+    branches: [main]
+    paths: ['backend/**','compose.inbox.yaml','tests/test_inbox.py','.github/workflows/inbox-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PBX_INBOX_RECIPIENTS: '+12025550102'
+      PBX_INBOX_SENDERS: '+12025550101'
+      PBX_INBOX_TOKEN_FILE: /tmp/pbx-inbox-ci-token
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Disposable credentials and startup
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os,secrets
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
+          Path(os.environ["PBX_INBOX_TOKEN_FILE"]).write_text(secrets.token_hex(32))
+          PY
+          chmod 644 "$PBX_INBOX_TOKEN_FILE"
+          docker compose -f compose.yaml -f compose.inbox.yaml config --quiet
+          docker compose -f compose.yaml -f compose.inbox.yaml up -d --build --wait --wait-timeout 180 admin inbox
+      - name: Exercise synthetic MO notifications without provider requests
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+          from datetime import datetime, timezone
+          from pathlib import Path
+          admin=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          gateway=Path(os.environ["PBX_INBOX_TOKEN_FILE"]).read_text()
+          message={"type":"mo","to":os.environ["PBX_INBOX_RECIPIENTS"],"from":os.environ["PBX_INBOX_SENDERS"],"body":"Disposable synthetic inbox message","media":["https://example.invalid/never-fetch"],"received_at":datetime.now(timezone.utc).isoformat()}
+          def call(port,path,token,data=None,status=200):
+              req=urllib.request.Request(f"http://127.0.0.1:{port}"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if data is None else json.dumps(data).encode())
+              try:
+                  with urllib.request.urlopen(req,timeout=10) as r:
+                      assert r.status==status
+                      raw=r.read()
+                      return json.loads(raw) if raw else None
+              except urllib.error.HTTPError as e:
+                  assert e.code==status,e.code
+          route="/webhooks/voxtelesys/mo"
+          call(8091,route,admin,message,401)
+          call(8091,route,gateway,message,204)
+          call(8091,route,gateway,message,204)
+          call(8091,route,gateway,{**message,"from":"+12025550103"},204)
+          call(8091,"/api/state",gateway,status=404)
+          call(8085,"/api/messaging/inbox",gateway,status=401)
+          result=call(8085,"/api/messaging/inbox",admin)
+          assert result["ready"] and len(result["messages"])==1,result
+          assert result["messages"][0]["body"]==message["body"] and result["messages"][0]["media_count"]==1
+          assert "never-fetch" not in str(result)
+          PY
+          docker compose -f compose.yaml -f compose.inbox.yaml exec -T admin sh -c 'test ! -w /inbox && test ! -e /run/pbx-inbox/token'
+          docker compose -f compose.yaml -f compose.inbox.yaml exec -T inbox sh -c 'test ! -e /state/pbx.sqlite3'
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.inbox.yaml logs --tail 50
+      - name: Remove disposable lab
+        if: always()
+        run: |
+          docker compose -f compose.yaml -f compose.inbox.yaml down -v
+          rm -f "$PBX_INBOX_TOKEN_FILE"

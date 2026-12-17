@@ -24,6 +24,7 @@ from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
 from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
+from inbox import inbox_listing
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
                       PasswordChange, MFAStart, MFAConfirm, PortalChange)
 
@@ -79,7 +80,7 @@ class Rollback(StrictModel):
 
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
-               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None):
+               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -222,6 +223,17 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/messaging")
     def list_messages(actor: Principal = Depends(authorize)):
         return messaging.settings() if messaging else {"enabled":False,"messages":[]}
+
+    @app.get("/api/messaging/inbox")
+    def inbound_messages(recipient: str = Query("",max_length=12), sender: str = Query("",max_length=12),
+                         before: int | None = Query(None,ge=1), actor: Principal = Depends(authorize)):
+        if not inbox_path:return {"enabled":False,"ready":False,"messages":[],"next_before":None}
+        try: result=inbox_listing(inbox_path,recipient,sender,before)
+        except ValueError: raise HTTPException(422,"Invalid inbox number filter")
+        with store.connect() as c:
+            revision,_=store.current(c)
+            store.audit_event(c,"messaging-inbox-read",revision,actor.username)
+        return result
 
     @app.post("/api/messaging/send")
     def send_message(body: SendMessage, actor: Principal = Depends(authorize)):
@@ -617,4 +629,5 @@ def from_env():
     if os.environ.get("PBX_CDR_ARCHIVE","")=="1":
         archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
                             int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
-    return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive)
+    return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
+                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None)

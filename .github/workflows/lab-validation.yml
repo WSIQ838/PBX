@@ -49,7 +49,7 @@ jobs:
           config.update({
               "parking":{"members":["101","102"],"timeout":60,"fallback":"101"},
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
-              "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}}],
+              "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}},{"number":"205","name":"Dynamic agents","members":["101"],"fallback":"102","dynamic_membership":True,"member_penalties":{"101":3}}],
               "mailboxes":[{"extension":"101","pin":"836419","web_access":True,"email":"lab@example.invalid","email_attachment":True}],
               "conferences":[{"number":"202","name":"Conference","pin":"294715"}],
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
@@ -123,7 +123,9 @@ jobs:
           call("/api/accounts",recovery,{"create":True,"account":{"username":"lab-user","display_name":"Lab User","role":"user","extension":"101","password":password}})
           session=call("/api/session/login",body={"username":"lab-user","password":password})["token"]
           assert call("/api/portal",session)["extension"]["number"]=="101"
-          assert call("/api/portal",session)["queue_controls"][0]["pause_code"]=="*45201"
+          controls=call("/api/portal",session)["queue_controls"]
+          assert controls[0]["pause_code"]=="*45201"
+          assert controls[1]["login_code"]=="*47205" and controls[1]["logout_code"]=="*48205"
           assert call("/api/portal",session)["phone_profile"]["auth_username"]=="101"
           for attempt in range(20):
               messages=call("/api/portal/voicemail",session)
@@ -181,6 +183,8 @@ jobs:
           grep -F 'Pickup(' /tmp/pbx-dialplan.txt
           grep -F 'PauseQueueMember(q-201,PJSIP/101)' /tmp/pbx-dialplan.txt
           grep -F 'UnpauseQueueMember(q-201,PJSIP/101)' /tmp/pbx-dialplan.txt
+          grep -F 'AddQueueMember(q-205,PJSIP/101,3)' /tmp/pbx-dialplan.txt
+          grep -F 'RemoveQueueMember(q-205,PJSIP/101)' /tmp/pbx-dialplan.txt
           grep -F 'pbx-parked,701,1' /tmp/pbx-dialplan.txt
           docker compose exec -T asterisk asterisk -rx "dialplan show 701@pbx-parked" | grep -F 'ParkedCall'
           docker compose exec -T asterisk asterisk -rx "dialplan show pbx-destinations" | tee /tmp/pbx-services.txt
@@ -193,6 +197,9 @@ jobs:
           done
           docker compose exec -T asterisk sh -c 'test -r /var/lib/pbx-config/current/prompts/*.wav'
           docker compose exec -T asterisk asterisk -rx "queue show q-201" | grep -F 'PJSIP/101'
+          docker compose exec -T asterisk asterisk -rx "queue show q-205" | tee /tmp/pbx-dynamic-queue.txt
+          grep -E '^q-205[[:space:]]+has' /tmp/pbx-dynamic-queue.txt
+          if grep -F 'PJSIP/101' /tmp/pbx-dynamic-queue.txt; then echo 'Dynamic agent was pre-logged in'; exit 1; fi
           docker compose exec -T asterisk asterisk -rx "voicemail show users for pbx" | grep -F '101' 
       - name: Verify authenticated engine telemetry
         run: |

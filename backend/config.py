@@ -244,6 +244,7 @@ class CallQueue(Service):
     wrapup_seconds: int = Field(default=0, ge=0, le=120)
     member_penalties: dict[str, Annotated[int, Field(ge=0, le=20)]] = Field(default_factory=dict, max_length=30)
     agent_controls: bool = False
+    dynamic_membership: bool = False
     fallback: str = ""
 
     @model_validator(mode="after")
@@ -641,16 +642,26 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                 append_route(slot, [f"Goto(pbx-parked,{slot},1)"])
         for n in service_numbers:
             append_route(n, [f"Goto(pbx-destinations,{n},1)"])
-        # Exact codes scoped to the logged-in SIP endpoint; never use caller ID to authorize agent actions.
+        # Exact codes scoped to the authenticated SIP endpoint, not caller ID.
         for queue in config.queues:
-            if not queue.agent_controls or e.number not in queue.members or e.do_not_disturb:
+            if e.number not in queue.members or e.do_not_disturb:
                 continue
-            for code, app, status, success in (
-                ("*45", "PauseQueueMember", "PQMSTATUS", "PAUSED"),
-                ("*46", "UnpauseQueueMember", "UPQMSTATUS", "UNPAUSED"),
-            ):
-                append_route(code + queue.number, ["Answer()", f"{app}(q-{queue.number},PJSIP/{e.number})",
-                    f'GotoIf($["${{{status}}}"="{success}"]?ok)', "Playback(beeperr)", "Hangup()",
+            commands = []
+            if queue.agent_controls:
+                commands += [
+                    ("*45", f"PauseQueueMember(q-{queue.number},PJSIP/{e.number})", "PQMSTATUS", ("PAUSED",)),
+                    ("*46", f"UnpauseQueueMember(q-{queue.number},PJSIP/{e.number})", "UPQMSTATUS", ("UNPAUSED",)),
+                ]
+            if queue.dynamic_membership:
+                commands += [
+                    ("*47", f"AddQueueMember(q-{queue.number},PJSIP/{e.number},{queue.member_penalties.get(e.number,0)})",
+                     "AQMSTATUS", ("ADDED","MEMBERALREADY")),
+                    ("*48", f"RemoveQueueMember(q-{queue.number},PJSIP/{e.number})",
+                     "RQMSTATUS", ("REMOVED","NOTINQUEUE")),
+                ]
+            for code, app, status, successes in commands:
+                checks = [f'GotoIf($["${{{status}}}"="{success}"]?ok)' for success in successes]
+                append_route(code + queue.number, ["Answer()", app, *checks, "Playback(beeperr)", "Hangup()",
                     "(ok)Playback(beep)", "Hangup()"])
         if e.number in mailboxes:
             append_route("*97", [f"VoiceMailMain({e.number}@pbx)", "Hangup()"])
@@ -706,7 +717,8 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                   "leavewhenempty=penalty,paused,invalid,unavailable", f"maxlen={queue.max_callers}",
                   f"wrapuptime={queue.wrapup_seconds}"])
         active = [n for n in queue.members if not phones[n].do_not_disturb]
-        q.extend(f"member => PJSIP/{n},{queue.member_penalties.get(n,0)}" for n in active)
+        if not queue.dynamic_membership:
+            q.extend(f"member => PJSIP/{n},{queue.member_penalties.get(n,0)}" for n in active)
         append_route(queue.number, ["Answer()", f"Queue({ident},r,,,{queue.max_wait})",
                                    fallback_action(queue.fallback)] if active else [fallback_action(queue.fallback)])
     for room in config.conferences:

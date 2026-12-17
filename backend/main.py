@@ -288,8 +288,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         return {"revision":rev,"generated_revision":store.generated_revision(),
                 "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone), "web_voicemail":any(m.extension==phone.number and m.web_access for m in config.mailboxes),
                 "directory":[{"number":e.number,"name":e.name} for e in config.extensions],
-                "queue_controls":[{"number":q.number,"name":q.name,"pause_code":"*45"+q.number,"resume_code":"*46"+q.number}
-                                  for q in config.queues if q.agent_controls and phone.number in q.members and not phone.do_not_disturb]}
+                "queue_controls":[{"number":q.number,"name":q.name,
+                                   **({"pause_code":"*45"+q.number,"resume_code":"*46"+q.number} if q.agent_controls else {}),
+                                   **({"login_code":"*47"+q.number,"logout_code":"*48"+q.number} if q.dynamic_membership else {})}
+                                  for q in config.queues if (q.agent_controls or q.dynamic_membership) and phone.number in q.members and not phone.do_not_disturb]}
 
     @app.get("/api/portal")
     def get_portal(actor: Principal = Depends(personal)):

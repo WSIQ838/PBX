@@ -143,6 +143,33 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn("PauseQueueMember",f["extensions.conf"])
         self.assertNotIn("member => PJSIP/101",f["queues.conf"])
 
+    def test_dynamic_queue_membership_is_opt_in_and_scoped(self):
+        data=deepcopy(DATA)
+        data["queues"][0].update(dynamic_membership=True,member_penalties={"101":3})
+        f=render(Configuration.model_validate(data),Network())
+        self.assertIn("persistentmembers=no",f["queues.conf"])
+        self.assertIn("[q-201]",f["queues.conf"])
+        self.assertNotIn("member => PJSIP/",f["queues.conf"])
+        dial=f["extensions.conf"]
+        owner=dial.split("[phone-101]")[1].split("[from-carrier]")[0]
+        self.assertIn("exten => *47201,1,Answer()",owner)
+        self.assertIn("AddQueueMember(q-201,PJSIP/101,3)",owner)
+        self.assertIn("exten => *48201,1,Answer()",owner)
+        self.assertIn("RemoveQueueMember(q-201,PJSIP/101)",owner)
+        self.assertIn('GotoIf($["${AQMSTATUS}"="MEMBERALREADY"]?ok)',owner)
+        self.assertNotIn("AddQueueMember",dial.split("[phone-100]")[1].split("[phone-101]")[0])
+        self.assertNotIn("AddQueueMember",dial.split("[from-carrier]")[1])
+        self.assertIn("Queue(q-201,r,,,90)",dial)
+        data["extensions"][1]["do_not_disturb"]=True
+        dial=render(Configuration.model_validate(data),Network())["extensions.conf"]
+        self.assertNotIn("AddQueueMember",dial)
+        self.assertNotIn("Queue(q-201",dial)
+        data["extensions"][1]["do_not_disturb"]=False
+        data["queues"][0]["dynamic_membership"]=False
+        f=render(Configuration.model_validate(data),Network())
+        self.assertIn("member => PJSIP/101,3",f["queues.conf"])
+        self.assertNotIn("AddQueueMember",f["extensions.conf"])
+
     def test_invalid_queue_settings(self):
         for field,value in [("member_penalties",{"100":1}),("member_penalties",{"101":-1}),
                             ("member_penalties",{"101":21}),("max_callers",0),("wrapup_seconds",121)]:

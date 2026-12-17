@@ -39,8 +39,9 @@ jobs:
               headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
               return json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8085"+path, data=json.dumps(data).encode() if data is not None else None, method=method, headers=headers),timeout=10))
           state=call("/api/state","GET")
-          config={"extensions":[{"number":"101","name":"Lab One","password":secrets.token_hex(24)},{"number":"102","name":"Lab Two","password":secrets.token_hex(24)}],"trunk":None,"inbound":[],"outbound":[]}
+          config={"extensions":[{"number":"101","name":"Lab One","password":secrets.token_hex(24),"pickup_group":3},{"number":"102","name":"Lab Two","password":secrets.token_hex(24),"pickup_group":3}],"trunk":None,"inbound":[],"outbound":[]}
           config.update({
+              "parking":{"members":["101","102"],"timeout":60,"fallback":"101"},
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
               "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102"}],
               "mailboxes":[{"extension":"101","pin":"836419"}],
@@ -121,11 +122,15 @@ jobs:
           grep -Eq 'Endpoint:[[:space:]]+101' /tmp/pbx-endpoint.txt
           docker compose exec -T asterisk asterisk -rx "dialplan show phone-101" | tee /tmp/pbx-dialplan.txt
           grep -F 'PJSIP/102' /tmp/pbx-dialplan.txt
+          grep -F 'kK' /tmp/pbx-dialplan.txt
+          grep -F 'Pickup(' /tmp/pbx-dialplan.txt
+          grep -F 'pbx-parked,701,1' /tmp/pbx-dialplan.txt
+          docker compose exec -T asterisk asterisk -rx "dialplan show 701@pbx-parked" | grep -F 'ParkedCall'
           docker compose exec -T asterisk asterisk -rx "dialplan show pbx-destinations" | tee /tmp/pbx-services.txt
           for phrase in 'PJSIP/101&PJSIP/102' 'Queue(q-201' 'ConfBridge(202' 'Read(PBX_CHOICE' 'GotoIfTime(22:00-23:59,mon-fri' 'GotoIfTime(00:00-06:00,tue-sat' 'STRFTIME(' '2027-12-25' 'VoiceMail(101@pbx'; do
             grep -F "$phrase" /tmp/pbx-services.txt
           done
-          for module in app_queue.so app_voicemail.so app_confbridge.so cdr_csv.so; do
+          for module in app_queue.so app_voicemail.so app_confbridge.so cdr_csv.so res_parking.so app_directed_pickup.so; do
             docker compose exec -T asterisk asterisk -rx "module show like $module" | tee /tmp/pbx-module.txt
             grep -F "$module" /tmp/pbx-module.txt | grep -F "Running"
           done

@@ -24,6 +24,7 @@
       <button data-page="trunk">SIP trunks</button>
       <button data-page="ring_groups">Ring groups</button>
       <button data-page="queues">Call queues</button>
+      <button data-page="parking">Call parking</button>
       <button data-page="auto_attendants">Auto attendants</button>
       <button data-page="business_hours">Business hours</button>
       <button data-page="mailboxes">Voicemail</button>
@@ -63,6 +64,7 @@
           <label>Display name<input name="name" required maxlength="60" placeholder="Reception"></label>
           <label>New SIP password<input name="password" type="password" autocomplete="new-password" minlength="16" placeholder="16+ characters"></label>
           <div class="form-actions"><button type="button" id="make-password" class="secondary">Generate password</button><button type="button" id="show-password" class="secondary">Show password</button></div>
+          <label>Pickup group (0 = disabled)<input name="pickup_group" type="number" min="0" max="63" value="0" required></label>
           <label>Ring duration (seconds)<input name="ring_timeout" type="number" min="5" max="90" value="25" required></label>
           <label>Forward direct calls<select name="forward_mode"><option value="off">Off</option><option value="always">Always</option><option value="unanswered">When unanswered / unavailable</option></select></label>
           <label>Forward to phone extension<select name="forward_to"></select></label>
@@ -106,6 +108,19 @@
     <section id="business_hours" class="page feature-page" hidden></section>
     <section id="mailboxes" class="page feature-page" hidden></section>
     <section id="conferences" class="page feature-page" hidden></section>
+    <section id="parking" class="page" hidden>
+      <div class="panel"><h2>Shared parking lot</h2><p>Enable parking for trusted phone extensions. During a direct internal call between members, press #72 to park the other party. An authorized phone dials the announced space (701–710). Transfers must be disabled for the call to support parking.</p>
+        <p id="parking-status" role="status"></p>
+        <form id="parking-form" class="fieldgrid">
+          <label class="full">Authorized phone extensions<select name="members" multiple size="6" required></select></label>
+          <label>Parking timeout (seconds)<input name="timeout" type="number" min="30" max="300" value="90" required></label>
+          <label>Timeout destination (member phone)<select name="fallback" required></select></label>
+          <p class="full small">Any member can retrieve a parked call in this lot. A timeout rings the selected phone directly for 25 seconds and then disconnects. Pickup groups cannot mix members and nonmembers. Slots 700–710 must not be in use by phones/services.</p>
+          <div class="form-actions full"><button type="submit">Save parking lot</button><button type="button" id="disable-parking" class="danger">Disable parking</button></div>
+        </form>
+      </div>
+      <div class="panel"><h2>Call pickup</h2><p>Assign the same nonzero pickup group in Extensions to phones that may answer each other's ringing calls. Dial *8 from an assigned phone. Group 0 disables pickup. No arbitrary directed pickup is enabled.</p></div>
+    </section>
     <section id="engine" class="page" hidden>
       <div class="panel"><div class="panel-head"><h2>Asterisk status</h2><button id="refresh-engine" class="secondary">Refresh status</button></div><p id="engine-status" role="status"></p><pre id="engine-report"></pre><p class="small">Periodic read-only engine report. A recent report is not proof that every endpoint or route works. Snapshot startup metadata is not an apply acknowledgment.</p></div>
     </section>

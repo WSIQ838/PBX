@@ -18,7 +18,7 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
-- [ ] Runtime tests for every service; in-browser greeting recording, prompt removal, custom daily intervals/recurring holiday calendars, voicemail email/web retrieval, agent controls, richer queue reporting and transfer/parking remain open.
+- [ ] Runtime tests for every service; in-browser greeting recording, prompt removal, custom daily intervals/recurring holiday calendars, voicemail email/web retrieval, agent controls, richer queue reporting and actual transfer/parking tests remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [ ] Carrier templates, failover interoperability and spend controls.
 - [ ] Production routing rules with per-user permissions, normalization, schedules and toll-fraud limits.
@@ -26,7 +26,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Extension DND, configurable ring duration, cycle-checked internal forwarding and exclusion of DND group/queue members.
 - [x] Opt-in DTMF internal-only transfers for direct calls and echo test feature code.
 - [x] Overnight weekly schedule windows and explicit calendar-date holiday closure overrides.
-- [ ] Remaining advanced service behavior: recurring calendars, native SIP transfer, group/queue transfer and call parking.
+- [x] Internal single-lot call parking, member-only spaces and bounded timeout; group-scoped ringing call pickup.
+- [ ] Remaining advanced service behavior: recurring calendars, native SIP transfer, group/queue transfer, multi-lot and external-call parking.
 - [x] Authenticated custom IVR WAV greeting upload and generated prompt assets.
 - [x] Recent CDR source/destination/date/disposition filtering, record counts and audited CSV export for administrators/operators.
 - [ ] Full historical CDR reporting, retention, recording policies and call recordings.

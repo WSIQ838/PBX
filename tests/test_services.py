@@ -70,6 +70,58 @@ class ServiceTests(unittest.TestCase):
             hours["weekdays"]=days
             self.assertEqual(Configuration.model_validate(data).business_hours[0].time_windows()[1][2],shift)
 
+    def test_parking_and_pickup_are_scoped(self):
+        data=deepcopy(DATA)
+        data["extensions"].append({"number":"102","name":"Other","password":PASSWORD})
+        data["extensions"][0]["pickup_group"]=3
+        data["extensions"][1]["pickup_group"]=3
+        data["parking"]={"members":["100","101"],"timeout":60,"fallback":"100"}
+        files=render(Configuration.model_validate(data),Network())
+        d=files["extensions.conf"]
+        phone100=d.split("[phone-100]")[1].split("[phone-101]")[0]
+        phone102=d.split("[phone-102]")[1].split("[from-carrier]")[0]
+        trunk=d.split("[from-carrier]")[1].split("[pbx-destinations]")[0]
+        shared=d.split("[pbx-destinations]")[1]
+        self.assertIn("Dial(PJSIP/101,25,kK)",phone100)
+        self.assertIn("Dial(PJSIP/102,25)",phone100)
+        self.assertIn("exten => 701,1,Goto(pbx-parked,701,1)",phone100)
+        self.assertIn("exten => *8,1,Pickup()",phone100)
+        for segment in (phone102,trunk,shared):
+            self.assertNotIn("Goto(pbx-parked,",segment)
+            self.assertNotIn(",kK)",segment)
+            self.assertNotIn("Pickup()",segment)
+        self.assertIn("call_group=3",files["pjsip.conf"])
+        self.assertIn("pickup_group=3",files["pjsip.conf"])
+        self.assertIn("context=pbx-parked",files["res_parking.conf"])
+        self.assertIn("parkpos=701-710",files["res_parking.conf"])
+        self.assertIn("parkingtime=60",files["res_parking.conf"])
+        self.assertIn("comebacktoorigin=no",files["res_parking.conf"])
+        self.assertIn("[pbx-parking-timeout]\nexten => s,1,Dial(PJSIP/100,25)",d)
+        data["extensions"][1]["internal_transfer"]=True
+        self.assertNotIn("Dial(PJSIP/101,25,kK)",render(Configuration.model_validate(data),Network())["extensions.conf"])
+
+    def test_parking_rejects_bad_members_collision_and_mixed_pickup(self):
+        data=deepcopy(DATA)
+        data["parking"]={"members":["100","101"],"timeout":60,"fallback":"100"}
+        valid=Configuration.model_validate(data)
+        self.assertEqual(valid.parking.timeout,60)
+        for field,value in [("members",["100","100"]),("members",["100","999"]),("fallback","999"),("timeout",301)]:
+            invalid=deepcopy(data)
+            invalid["parking"][field]=value
+            with self.assertRaises(ValidationError):
+                Configuration.model_validate(invalid)
+        for number in ("701","700"):
+            invalid=deepcopy(data)
+            invalid["extensions"].append({"number":number,"name":"Reserved","password":PASSWORD})
+            with self.assertRaises(ValidationError):
+                Configuration.model_validate(invalid)
+        data["extensions"][0]["pickup_group"]=4
+        data["extensions"].append({"number":"102","name":"Other","password":PASSWORD,"pickup_group":4})
+        with self.assertRaises(ValidationError):
+            Configuration.model_validate(data)
+        data["parking"]=None
+        self.assertNotIn("Goto(pbx-parked,",render(Configuration.model_validate(data),Network())["extensions.conf"])
+
     def test_inbound_service_destination(self):
         data = deepcopy(DATA)
         data["trunk"] = {"mode":"ip","host":"sip.example.invalid","source_ips":["8.8.8.8/32"],"caller_id":"+12025550101"}

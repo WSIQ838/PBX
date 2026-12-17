@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", security:"My security", backup:"Encrypted backup"};
+const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -47,7 +47,7 @@ function resetExtension() {
   $("ext-title").textContent="Add extension";$("ext-help").textContent="Save the password to your own password manager before saving. It will not be shown again.";
 }
 function editExtension(e) {
-  set("extension-form",{number:e.number,name:e.name,password:"",ring_timeout:e.ring_timeout,forward_mode:e.forward_mode,forward_to:e.forward_to});$("extension-form").elements.number.readOnly=true;
+  set("extension-form",{number:e.number,name:e.name,password:"",ring_timeout:e.ring_timeout,pickup_group:e.pickup_group,forward_mode:e.forward_mode,forward_to:e.forward_to});$("extension-form").elements.number.readOnly=true;
   $("extension-form").elements.internal_transfer.checked=e.internal_transfer;
   $("extension-form").elements.do_not_disturb.checked=e.do_not_disturb;
   $("ext-title").textContent="Edit extension "+e.number;$("ext-help").textContent="Leave password blank to keep the current SIP password.";
@@ -64,7 +64,7 @@ function render() {
   $("rollback-status").textContent=state.previous_revision===null?"No recovery point yet.":"Previous saved revision: "+state.previous_revision;
   $("rollback").disabled=state.previous_revision===null || busy;
   $("network-status").textContent="Advertised SIP host: "+(state.network.external_host||"not configured")+" · port "+state.network.sip_port+". Internal lab only until network validation.";
-  table("ext-table",["Extension","Name","DND","Forward","Internal transfer","Actions"],c.extensions.map(e=>[e.number,e.name,e.do_not_disturb?"On":"Off",e.forward_to||"Off",e.internal_transfer?"Enabled":"Disabled",[button("Edit",()=>editExtension(e)),button("Remove",()=>{if(confirm("Remove extension "+e.number+"?")) save(d=>d.extensions=d.extensions.filter(x=>x.number!==e.number));},"danger")]]));
+  table("ext-table",["Extension","Name","DND","Forward","Internal transfer","Pickup group","Actions"],c.extensions.map(e=>[e.number,e.name,e.do_not_disturb?"On":"Off",e.forward_to||"Off",e.internal_transfer?"Enabled":"Disabled",e.pickup_group||"Off",[button("Edit",()=>editExtension(e)),button("Remove",()=>{if(confirm("Remove extension "+e.number+"?")) save(d=>d.extensions=d.extensions.filter(x=>x.number!==e.number));},"danger")]]));
   table("in-table",["Trunk","DID","Destination","Actions"],c.inbound.map(r=>[r.trunk,r.did,r.extension,[button("Remove",()=>save(d=>d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk)),"danger")]]));
   table("out-table",["Extension","Dialed number","Provider destination","Trunk","Failover","Actions"],c.outbound.map(r=>[r.extension,r.dial,r.destination,r.trunk,r.failover||"None",[button("Remove",()=>save(d=>d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial)),"danger")]]));
   for(const id of ["in-form","out-form"]){
@@ -78,7 +78,7 @@ function render() {
   const fwd=$("extension-form").elements.forward_to;fwd.replaceChildren();
   const none=document.createElement("option");none.value="";none.textContent="No forwarding";fwd.append(none);
   for(const e of c.extensions){const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name;fwd.append(opt);}
-  resetExtension();renderFeatures(c);
+  resetExtension();renderFeatures(c);renderParking(c);
 }
 function setBusy(value){
   busy=value; document.querySelectorAll("form button[type=submit], #refresh, #generate").forEach(b=>b.disabled=value);
@@ -126,7 +126,7 @@ $("refresh").addEventListener("click",async()=>{if(busy)return;const page=docume
   if(page==="security"||identity.role!=="admin")return;
   setBusy(true);try{state=await request("/api/state");render();notice("Refreshed.");}catch(err){notice(err.message,true);}finally{setBusy(false);}
 });
-$("extension-form").addEventListener("submit",event=>{event.preventDefault();const fields=data("extension-form");fields.internal_transfer=$("extension-form").elements.internal_transfer.checked;fields.do_not_disturb=$("extension-form").elements.do_not_disturb.checked;fields.ring_timeout=Number(fields.ring_timeout);if(fields.forward_mode==="off")fields.forward_to="";save(d=>{const i=d.extensions.findIndex(x=>x.number===fields.number);if(i<0)d.extensions.push(fields);else d.extensions[i]=fields;});});
+$("extension-form").addEventListener("submit",event=>{event.preventDefault();const fields=data("extension-form");fields.internal_transfer=$("extension-form").elements.internal_transfer.checked;fields.do_not_disturb=$("extension-form").elements.do_not_disturb.checked;fields.ring_timeout=Number(fields.ring_timeout);fields.pickup_group=Number(fields.pickup_group);if(fields.forward_mode==="off")fields.forward_to="";save(d=>{const i=d.extensions.findIndex(x=>x.number===fields.number);if(i<0)d.extensions.push(fields);else d.extensions[i]=fields;});});
 $("ext-reset").addEventListener("click",resetExtension);
 $("make-password").addEventListener("click",()=>{
   const bytes=crypto.getRandomValues(new Uint8Array(24));
@@ -153,6 +153,28 @@ $("new-trunk").addEventListener("click",()=>{editingTrunk="";editTrunk(state.con
 $("in-form").addEventListener("submit",event=>{event.preventDefault();const r=data("in-form");save(d=>{d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk);d.inbound.push(r);});});
 $("out-form").addEventListener("submit",event=>{event.preventDefault();const r=data("out-form");save(d=>{d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial);d.outbound.push(r);});});
 $("generate").addEventListener("click",async()=>{if(busy)return;setBusy(true);try{state=await request("/api/generate","POST",{revision:state.revision});render();notice("Snapshot generated. Restart Asterisk manually when safe.");}catch(err){notice(err.message,true);}finally{setBusy(false);}});
+
+function renderParking(c){
+  const form=$("parking-form"), park=c.parking;
+  for(const name of ["members","fallback"]){
+    const select=form.elements.namedItem(name);select.replaceChildren();
+    for(const ext of c.extensions){
+      const opt=document.createElement("option");opt.value=ext.number;opt.textContent=ext.number+" — "+ext.name;
+      if(name==="members")opt.selected=!!park?.members.includes(ext.number);
+      select.append(opt);
+    }
+  }
+  form.elements.timeout.value=park?.timeout??90;
+  form.elements.fallback.value=park?.fallback??"";
+  $("parking-status").textContent=park?"Saved parking lot: "+park.members.length+" authorized phones · "+park.timeout+" s":"Parking is disabled in the saved configuration.";
+  $("disable-parking").disabled=!park;
+}
+$("parking-form").addEventListener("submit",e=>{
+  e.preventDefault();const form=$("parking-form"),members=[...form.elements.members.selectedOptions].map(x=>x.value);
+  if(members.length<2||!members.includes(form.elements.fallback.value)){notice("Select two or more members and a timeout destination in that group.",true);return;}
+  save(c=>c.parking={members,timeout:Number(form.elements.timeout.value),fallback:form.elements.fallback.value});
+});
+$("disable-parking").addEventListener("click",()=>{if(confirm("Disable the saved parking lot? Apply this change only when no calls are parked."))save(c=>c.parking=null);});
 
 const featureSpecs = {
   ring_groups: {label:"ring group", detail:"Ring several phone extensions together or in order, then optionally fall back to another extension.",

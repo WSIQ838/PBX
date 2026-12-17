@@ -5,7 +5,7 @@ RUN apk add --no-cache asterisk asterisk-sounds-en tzdata \
     && chown 10001:10001 /var/lib/pbx-config \
     && mkdir -p /var/log/asterisk/cdr-csv && chmod 1777 /var/log/asterisk/cdr-csv \
     && mkdir -p /telemetry && chmod 1777 /telemetry
-COPY asterisk.conf pjsip.conf extensions.conf rtp.conf modules.conf logger.conf manager.conf http.conf ari.conf voicemail.conf queues.conf confbridge.conf cdr.conf features.conf /etc/asterisk/
+COPY asterisk.conf pjsip.conf extensions.conf rtp.conf modules.conf logger.conf manager.conf http.conf ari.conf voicemail.conf queues.conf confbridge.conf cdr.conf features.conf res_parking.conf /etc/asterisk/
 COPY start.sh /usr/local/bin/pbx-start
 RUN chmod 755 /usr/local/bin/pbx-start
 USER asterisk

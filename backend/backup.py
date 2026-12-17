@@ -106,9 +106,8 @@ class Archive(StrictModel):
             raise ValueError("duplicate backup account, assignment or greeting")
         if set(enabled_extensions)-{e.number for e in self.config.extensions}:
             raise ValueError("missing account extension")
-        for attendant in self.config.auto_attendants:
-            if attendant.prompt.startswith("custom-") and attendant.prompt not in prompt_ids:
-                raise ValueError("missing backup greeting")
+        if self.config.custom_prompts()-set(prompt_ids):
+            raise ValueError("missing backup greeting or recording notice")
         return self
 
 

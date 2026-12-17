@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", security:"My security", backup:"Encrypted backup"};
+const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -19,10 +19,11 @@ async function request(path, method="GET", data) {
 function showPage(page) {
   if(page!=="auto_attendants")disposeGreetingMedia();
   if(page!=="portal")clearVoicePreview();
+  if(page!=="recordings")clearRecordingPlayback();
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity();
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity();
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -81,7 +82,7 @@ function render() {
   const fwd=$("extension-form").elements.forward_to;fwd.replaceChildren();
   const none=document.createElement("option");none.value="";none.textContent="No forwarding";fwd.append(none);
   for(const e of c.extensions){const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name;fwd.append(opt);}
-  resetExtension();renderFeatures(c);renderParking(c);renderSetupChoices(c);
+  resetExtension();renderFeatures(c);renderParking(c);renderSetupChoices(c);renderRecordingPolicy(c);
 }
 function setBusy(value){
   busy=value; document.querySelectorAll("form button[type=submit], #refresh, #generate").forEach(b=>b.disabled=value);
@@ -125,6 +126,7 @@ $("refresh").addEventListener("click",async()=>{if(busy)return;const page=docume
   if(page==="engine"){await loadEngine();return;}
   if(page==="provisioning"){clearSipSecret();await loadPhoneSetup();return;}
   if(page==="calls"){await loadCalls();return;}
+  if(page==="recordings"){await loadRecordings();return;}
   if(page==="portal"){await loadPortal();return;}
   if(page==="accounts"){await loadAccounts();return;}
   if(page==="security"||identity.role!=="admin")return;
@@ -274,6 +276,65 @@ $("parking-form").addEventListener("submit",e=>{
   save(c=>c.parking={members,timeout:Number(form.elements.timeout.value),fallback:form.elements.fallback.value});
 });
 $("disable-parking").addEventListener("click",()=>{if(confirm("Disable the saved parking lot? Apply this change only when no calls are parked."))save(c=>c.parking=null);});
+
+function renderRecordingPolicy(c){
+  const form=$("recording-form"),policy=c.recording;
+  form.elements.enabled.checked=policy.enabled;
+  const members=form.elements.members;members.replaceChildren();
+  for(const e of c.extensions){
+    const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name+(e.pickup_group?" (pickup group enabled)":"");
+    opt.selected=policy.members.includes(e.number);members.append(opt);
+  }
+  const prompts=form.elements.prompt;prompts.replaceChildren();
+  const empty=document.createElement("option");empty.value="";empty.textContent="Select an uploaded notice";prompts.append(empty);
+  for(const p of state.prompts){
+    const opt=document.createElement("option");opt.value=p.id;opt.textContent=p.label;prompts.append(opt);
+  }
+  prompts.value=policy.prompt;
+  form.elements.retention_days.value=policy.retention_days;
+  form.elements.max_connected_seconds.value=policy.max_connected_seconds;
+}
+$("recording-form").addEventListener("submit",ev=>{
+  ev.preventDefault();const f=$("recording-form"), value={
+    enabled:f.elements.enabled.checked,members:[...f.elements.members.selectedOptions].map(x=>x.value),
+    prompt:f.elements.prompt.value,retention_days:Number(f.elements.retention_days.value),
+    max_connected_seconds:Number(f.elements.max_connected_seconds.value)
+  };
+  if(value.enabled && (value.members.length<2||!value.prompt)){notice("Select at least two approved phones and an uploaded spoken recording notice.",true);return;}
+  if(value.enabled && !confirm("Enable recorded call codes for these approved phones? Verify the notice and participant agreement before making recorded calls."))return;
+  save(c=>c.recording=value);
+});
+let recordingUrl=null,recordingSequence=0;
+function clearRecordingPlayback(){
+  recordingSequence++;
+  const player=$("recording-player");player.pause();player.removeAttribute("src");player.load();
+  if(recordingUrl)URL.revokeObjectURL(recordingUrl);recordingUrl=null;$("recording-preview").hidden=true;
+}
+async function playRecording(row){
+  clearRecordingPlayback();const generation=recordingSequence,session=token;
+  try{
+    const response=await fetch("/api/recordings/"+encodeURIComponent(row.id),{headers:{Authorization:"Bearer "+session}});
+    if(!response.ok)throw Error("Recording no longer available. Refresh the list.");
+    const blob=await response.blob();
+    if(generation!==recordingSequence||token!==session||$("recordings").hidden)return;
+    recordingUrl=URL.createObjectURL(blob);$("recording-player").src=recordingUrl;
+    $("recording-preview-label").textContent=row.source+" → "+row.destination+" · "+new Date(row.completed*1000).toLocaleString();
+    $("recording-preview").hidden=false;
+  }catch(err){if(generation===recordingSequence)notice(err.message,true);}
+}
+async function loadRecordings(){
+  clearRecordingPlayback();$("recording-status").textContent="Loading recordings…";
+  try{
+    const result=await request("/api/recordings");
+    if($("recordings").hidden)return;
+    $("recording-status").textContent=result.status==="recent"?result.recordings.length+" retained recordings · "+result.retention_days+" day retention":"Recording mirror "+result.status+". Refresh after the engine has synchronized.";
+    table("recording-table",["Completed","From","To","Duration","Size","Actions"],result.recordings.map(r=>[
+      new Date(r.completed*1000).toLocaleString(),r.source,r.destination,r.duration+" s",(r.bytes/1048576).toFixed(2)+" MiB",[button("Playback",()=>playRecording(r))]
+    ]));
+  }catch(err){$("recording-status").textContent=err.message;$("recording-table").replaceChildren();}
+}
+$("refresh-recordings").addEventListener("click",loadRecordings);
+$("close-recording").addEventListener("click",clearRecordingPlayback);
 
 const featureSpecs = {
   ring_groups: {label:"ring group", detail:"Ring several phone extensions together or in order, then optionally fall back to another extension.",
@@ -692,6 +753,8 @@ async function loadPortal(){
     set("portal-form",e);$("portal-form").elements.do_not_disturb.checked=e.do_not_disturb;
     table("portal-directory",["Extension","Name"],portal.directory.map(x=>[x.number,x.name]));
     table("portal-queues",["Queue","Log in","Log out","Pause","Resume"],portal.queue_controls.map(x=>[x.number+" — "+x.name,x.login_code||"—",x.logout_code||"—",x.pause_code||"—",x.resume_code||"—"]));
+    $("portal-recording-panel").hidden=!portal.recording_targets.length;
+    table("portal-recording-codes",["Destination","Recording code"],portal.recording_targets.map(x=>[x.number+" — "+x.name,x.code]));
     table("portal-profile",["Setting","Value"],profileRows(portal.phone_profile));
     await loadVisualVoicemail(portal.web_voicemail);
   }catch(e){notice(e.message,true);}

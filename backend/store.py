@@ -168,7 +168,7 @@ class Store:
             versions=[config]
             if row:
                 versions.append(Configuration.model_validate_json(row[0]))
-            if any(a.prompt==identifier for version in versions for a in version.auto_attendants):
+            if any(identifier in version.custom_prompts() for version in versions):
                 raise Conflict("Greeting is referenced by the current draft or its recovery point; remove those references first.")
             if not c.execute("DELETE FROM prompts WHERE id=?",(identifier,)).rowcount:
                 raise FileNotFoundError("Greeting not found")
@@ -187,10 +187,9 @@ class Store:
 
     def validate_prompts(self, conn, config):
         available = {row[0] for row in conn.execute("SELECT id FROM prompts")}
-        for attendant in config.auto_attendants:
-            if attendant.prompt.startswith("custom-"):
-                if attendant.prompt not in available or not (self.prompts / (attendant.prompt + ".wav")).is_file():
-                    raise ValueError("auto attendant greeting is not uploaded")
+        for identifier in config.custom_prompts():
+            if identifier not in available or not (self.prompts / (identifier + ".wav")).is_file():
+                raise ValueError("referenced greeting or recording notice is not uploaded")
 
     def validate_account_extensions(self, c, config):
         if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'").fetchone():
@@ -239,11 +238,11 @@ class Store:
                 directory.chmod(0o755)
                 # The engine container mounts this Linux named volume read-only.
                 # Asterisk is a different UID. Only containers with this volume can read it.
-                for name, data in {**files, "revision.json": json.dumps({"revision": current, "sip_security":network.sip_security,"network":network.model_dump()}), "voicemail-web.json":json.dumps({"mailboxes":[m.extension for m in config.mailboxes if m.web_access]}),"voicemail-email.json":json.dumps({"recipients":{m.email:all(x.email_attachment for x in config.mailboxes if x.email==m.email) for m in config.mailboxes if m.email}})}.items():
+                for name, data in {**files, "revision.json": json.dumps({"revision": current, "sip_security":network.sip_security,"network":network.model_dump()}), "voicemail-web.json":json.dumps({"mailboxes":[m.extension for m in config.mailboxes if m.web_access]}),"recording-policy.json":json.dumps({"retention_days":config.recording.retention_days,"enabled":config.recording.enabled,"notice":config.recording.prompt if config.recording.enabled else ""}),"voicemail-email.json":json.dumps({"recipients":{m.email:all(x.email_attachment for x in config.mailboxes if x.email==m.email) for m in config.mailboxes if m.email}})}.items():
                     target = directory / name
                     target.write_text(data, encoding="utf-8")
                     target.chmod(0o644)
-                custom = {a.prompt for a in config.auto_attendants if a.prompt.startswith("custom-")}
+                custom = config.custom_prompts()
                 if custom:
                     prompt_dir = directory / "prompts"
                     prompt_dir.mkdir(mode=0o755)

@@ -9,7 +9,8 @@ COPY asterisk.conf pjsip.conf extensions.conf rtp.conf modules.conf logger.conf 
 COPY start.sh /usr/local/bin/pbx-start
 COPY voice_mirror.py /usr/local/bin/voice_mirror.py
 COPY voicemail_mail.py /usr/local/bin/pbx-voicemail-mail
-RUN chmod 755 /usr/local/bin/pbx-start /usr/local/bin/pbx-voicemail-mail
+COPY recording_worker.py /usr/local/bin/pbx-recordings
+RUN chmod 755 /usr/local/bin/pbx-start /usr/local/bin/pbx-voicemail-mail /usr/local/bin/pbx-recordings
 USER asterisk
 EXPOSE 5060/udp 5061/tcp 10000-10200/udp
 CMD ["/usr/local/bin/pbx-start"]

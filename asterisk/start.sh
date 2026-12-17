@@ -43,6 +43,8 @@ report() {
         sleep 15
     done
 }
+/usr/local/bin/pbx-recordings prepare
 report &
 python3 /usr/local/bin/voice_mirror.py &
+/usr/local/bin/pbx-recordings worker &
 exec asterisk -f -C /etc/asterisk/asterisk.conf

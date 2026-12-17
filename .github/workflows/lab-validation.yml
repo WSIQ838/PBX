@@ -45,7 +45,7 @@ jobs:
               headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
               return json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8085"+path, data=json.dumps(data).encode() if data is not None else None, method=method, headers=headers),timeout=10))
           state=call("/api/state","GET")
-          config={"extensions":[{"number":"101","name":"Lab One","password":secrets.token_hex(24),"pickup_group":3},{"number":"102","name":"Lab Two","password":secrets.token_hex(24),"pickup_group":3}],"trunk":None,"inbound":[],"outbound":[]}
+          config={"extensions":[{"number":"101","name":"Lab One","password":secrets.token_hex(24),"pickup_group":3},{"number":"102","name":"Lab Two","password":secrets.token_hex(24),"pickup_group":3},{"number":"103","name":"Recording One","password":secrets.token_hex(24)},{"number":"104","name":"Recording Two","password":secrets.token_hex(24)}],"trunk":None,"inbound":[],"outbound":[]}
           config.update({
               "parking":{"members":["101","102"],"timeout":60,"fallback":"101"},
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
@@ -61,6 +61,7 @@ jobs:
               wav.writeframes(bytes(800))
           upload=call("/api/prompts","POST",{"label":"Lab greeting","data":base64.b64encode(greeting.getvalue()).decode()})
           config["auto_attendants"][0]["prompt"]=upload["identifier"]
+          config["recording"]={"enabled":True,"members":["103","104"],"prompt":upload["identifier"],"retention_days":5,"max_connected_seconds":120}
           req=urllib.request.Request("http://127.0.0.1:8085/api/prompts/"+upload["identifier"],headers={"Authorization":"Bearer "+token})
           assert urllib.request.urlopen(req,timeout=10).read()==greeting.getvalue()
           state=call("/api/state","PUT",{"revision":state["revision"],"config":config})
@@ -191,7 +192,7 @@ jobs:
           for phrase in 'PJSIP/101&PJSIP/102' 'Queue(q-201' 'ConfBridge(202' 'Read(PBX_CHOICE' 'GotoIfTime(22:00-23:59,mon-fri' 'GotoIfTime(00:00-06:00,tue-sat' 'STRFTIME(' '2027-12-25' 'GotoIfTime(09:00-12:00,wed' 'GotoIfTime(00:00-06:00,mon' 'PBX_LOCAL_DATE:5' '12-25' 'VoiceMail(101@pbx'; do
             grep -F "$phrase" /tmp/pbx-services.txt
           done
-          for module in app_queue.so app_voicemail.so app_confbridge.so cdr_csv.so res_parking.so app_directed_pickup.so; do
+          for module in app_queue.so app_voicemail.so app_confbridge.so cdr_csv.so res_parking.so app_directed_pickup.so app_mixmonitor.so; do
             docker compose exec -T asterisk asterisk -rx "module show like $module" | tee /tmp/pbx-module.txt
             grep -F "$module" /tmp/pbx-module.txt | grep -F "Running"
           done
@@ -201,6 +202,47 @@ jobs:
           grep -E '^q-205[[:space:]]+has' /tmp/pbx-dynamic-queue.txt
           if grep -F 'PJSIP/101' /tmp/pbx-dynamic-queue.txt; then echo 'Dynamic agent was pre-logged in'; exit 1; fi
           docker compose exec -T asterisk asterisk -rx "voicemail show users for pbx" | grep -F '101' 
+          docker compose exec -T asterisk asterisk -rx "dialplan show phone-103" | tee /tmp/pbx-recording-dialplan.txt
+          grep -F '*49104' /tmp/pbx-recording-dialplan.txt
+          grep -F 'MixMonitor(' /tmp/pbx-recording-dialplan.txt
+          grep -F 'StopMixMonitor(' /tmp/pbx-recording-dialplan.txt
+          grep -F 'iA(/var/spool/asterisk/pbx-recordings/notice/' /tmp/pbx-recording-dialplan.txt
+          if grep -F 'MixMonitor(' /tmp/pbx-dialplan.txt /tmp/pbx-services.txt; then echo "Unexpected recording in ordinary phone or service context"; exit 1; fi
+          docker compose exec -T asterisk sh -c 'test -r /var/spool/asterisk/pbx-recordings/notice/*.wav'
+      - name: Validate synthetic recording finalization and admin mirror
+        run: |
+          docker compose exec -T asterisk python3 - <<'PYREC'
+          import subprocess,wave
+          from pathlib import Path
+          identifier="103-104-1700000000.1"
+          p=Path("/var/spool/asterisk/pbx-recordings/in-progress")/(identifier+".wav")
+          with wave.open(str(p),"wb") as wav:
+              wav.setparams((1,2,8000,0,"NONE","not compressed"))
+              wav.writeframes(bytes(16000))
+          subprocess.run(["/usr/local/bin/pbx-recordings","finalize",identifier],check=True)
+          assert not p.exists()
+          assert (p.parent.parent/"finished"/p.name).is_file()
+          PYREC
+          python3 - <<'PYAPI'
+          import json,time,urllib.request,urllib.error
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          base="http://127.0.0.1:8085"
+          def req(path):
+              return urllib.request.urlopen(urllib.request.Request(base+path,headers={"Authorization":"Bearer "+token}),timeout=10)
+          for _ in range(15):
+              listing=json.load(req("/api/recordings"))
+              if listing["status"]=="recent" and listing["recordings"]:break
+              time.sleep(4)
+          else:raise RuntimeError("Synthetic recording not mirrored")
+          row=listing["recordings"][0]
+          assert row["id"]=="103-104-1700000000.1" and listing["retention_days"]==5
+          assert req("/api/recordings/"+row["id"]).read().startswith(b"RIFF")
+          assert any(a["action"]=="recording-access" for a in json.load(req("/api/audit"))["events"])
+          try:urllib.request.urlopen(base+"/api/recordings",timeout=5)
+          except urllib.error.HTTPError as exc:assert exc.code==401
+          else:raise RuntimeError("Unauthenticated recording access")
+          PYAPI
       - name: Verify authenticated engine telemetry
         run: |
           python3 - <<'PYTEST'
@@ -221,7 +263,7 @@ jobs:
           docker compose stop
           export PBX_RECOVERY_DIR="$(mktemp -d)"
           docker compose -p pbx -f compose.recovery.yaml run --rm -T --no-deps --build --entrypoint python recovery -c 'from pathlib import Path; from volume_backup import backup; backup(Path("/volumes"),Path("/archives/ci.pbxvolume"),"Disposable-ci-volume-archive-passphrase")'
-          docker compose -p pbx-restore-check -f compose.recovery.yaml -f compose.recovery-restore.yaml run --rm -T --no-deps --build --entrypoint python recovery -c 'from pathlib import Path; from volume_backup import restore; import sqlite3; root=Path("/volumes"); restore(root,Path("/archives/ci.pbxvolume"),"Disposable-ci-volume-archive-passphrase"); c=sqlite3.connect(root/"state"/"pbx.sqlite3"); assert c.execute("SELECT COUNT(*) FROM account_sessions").fetchone()[0]==0; assert (root/"generated"/"current"/"pjsip.conf").is_file(); assert (root/"asterisk-spool"/"voicemail"/"pbx"/"101"/"INBOX"/"msg0000.wav").is_file()'
+          docker compose -p pbx-restore-check -f compose.recovery.yaml -f compose.recovery-restore.yaml run --rm -T --no-deps --build --entrypoint python recovery -c 'from pathlib import Path; from volume_backup import restore; import sqlite3; root=Path("/volumes"); restore(root,Path("/archives/ci.pbxvolume"),"Disposable-ci-volume-archive-passphrase"); c=sqlite3.connect(root/"state"/"pbx.sqlite3"); assert c.execute("SELECT COUNT(*) FROM account_sessions").fetchone()[0]==0; assert (root/"generated"/"current"/"pjsip.conf").is_file(); assert (root/"asterisk-spool"/"voicemail"/"pbx"/"101"/"INBOX"/"msg0000.wav").is_file(); assert (root/"asterisk-spool"/"pbx-recordings"/"finished"/"103-104-1700000000.1.wav").is_file(); assert not (root/"voice-preview"/"recordings"/"manifest.json").exists()'
           docker compose -p pbx-restore-check -f compose.recovery.yaml -f compose.recovery-restore.yaml down -v
           rm -rf "$PBX_RECOVERY_DIR"
       - name: Logs on failure

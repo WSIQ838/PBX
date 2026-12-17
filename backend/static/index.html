@@ -34,6 +34,7 @@
       <button data-page="outbound">Outbound routes</button>
       <button data-page="engine">Engine status</button>
       <button data-page="calls">Call history</button>
+      <button data-page="recordings">Call recordings</button>
       <button data-page="audit">Configuration audit</button>
       <button data-page="deploy">Deployment</button>
       <button data-page="accounts">User accounts</button>
@@ -144,6 +145,21 @@
     <section id="engine" class="page" hidden>
       <div class="panel"><div class="panel-head"><h2>Asterisk status</h2><button id="refresh-engine" class="secondary">Refresh status</button></div><p id="engine-status" role="status"></p><pre id="engine-report"></pre><p class="small">Periodic read-only engine report. A recent report is not proof that every endpoint or route works. Snapshot startup metadata is not an apply acknowledgment.</p></div>
     </section>
+    <section id="recordings" class="page" hidden>
+      <div class="panel"><h2>Internal recording policy</h2>
+        <p>Recording is disabled unless explicitly configured. Approved participants must agree before recording. The special dial code *49 + destination requests recording; normal calls are not recorded. A custom spoken notice plays to both phones, and periodic beeps are requested during recording.</p>
+        <form id="recording-form" class="fieldgrid">
+          <label class="toggle-field full"><input type="checkbox" name="enabled"> Enable recorded internal call codes</label>
+          <label class="full">Approved phone extensions (select at least two; no pickup groups)<select name="members" multiple size="6"></select></label>
+          <label class="full">Spoken recording notice (upload in Auto attendants)<select name="prompt"></select></label>
+          <label>Retention (days)<input name="retention_days" type="number" min="1" max="30" required></label>
+          <label>Maximum connected seconds<input name="max_connected_seconds" type="number" min="60" max="1800" required></label>
+          <p class="small full">The archive retains up to 100 recordings or 256 MiB, whichever limit is reached first. Oldest completed recordings expire automatically; recordings can contain confidential communications. Policy is applied at engine restart, not when saved.</p>
+          <div class="full"><button type="submit">Save recording policy</button></div>
+        </form>
+      </div>
+      <div class="panel"><div class="form-actions"><h2>Completed recordings</h2><button id="refresh-recordings" type="button" class="secondary">Refresh recordings</button></div><p id="recording-status" role="status"></p><div id="recording-table"></div><div id="recording-preview" hidden><p id="recording-preview-label"></p><audio id="recording-player" controls preload="none"></audio><button id="close-recording" type="button" class="secondary">Close playback</button></div></div>
+    </section>
     <section id="calls" class="page" hidden>
       <div class="panel"><div class="panel-head"><h2>Recent completed calls</h2><button id="refresh-calls" class="secondary">Refresh calls</button></div><form id="calls-filter" class="fieldgrid"><label>Source contains<input name="source" maxlength="100"></label><label>Destination contains<input name="destination" maxlength="100"></label><label>Disposition<select name="disposition"><option value="">All</option><option>ANSWERED</option><option>NO ANSWER</option><option>BUSY</option><option>FAILED</option><option>CONGESTION</option></select></label><label>From date (UTC)<input name="date_from" type="date"></label><label>Through date (UTC)<input name="date_to" type="date"></label><div class="form-actions full"><button type="submit">Filter records</button><button type="button" class="secondary" id="clear-calls">Clear filters</button><button type="button" class="secondary" id="export-calls">Export filtered CSV</button></div></form><p id="calls-status" role="status"></p><p id="calls-summary"></p><div id="calls-table"></div><p class="small">Filters and export cover only the latest 200 readable Asterisk CDR entries; UTC timestamps. Protect call metadata and exported CSV files. Multiple records may represent one call. This is not a live call monitor or billing report.</p></div>
     </section>
@@ -177,6 +193,7 @@
       <div class="panel"><h2>Phone connection settings</h2><div id="portal-profile"></div><p class="small">Ask your administrator for your SIP password and reachable server address. Saved credentials are not displayed here.</p></div>
       <div class="panel"><h2>Visual voicemail</h2><p id="visual-voicemail-status">Waiting for mailbox status.</p><div id="visual-voicemail-list"></div><audio controls id="visual-voicemail-audio" hidden></audio><p class="small">Read-only preview of the latest ten supported Inbox/Old messages. Use *97 from your own phone to manage original messages.</p></div>
       <div class="panel"><h2>My queue feature codes</h2><p class="small">From your own phone dial an available code to log in, log out, pause or resume queue calls. These codes reflect saved permissions, not runtime status.</p><div id="portal-queues"></div></div>
+      <div class="panel" id="portal-recording-panel" hidden><h2>Approved recorded call codes</h2><p class="small">Use only after both participants have agreed to recording. These are saved permissions; the administrator must apply them.</p><div id="portal-recording-codes"></div></div>
     </section>
     <section id="security" class="page" hidden>
       <div class="panel"><h2>Change account password</h2><form id="password-form" class="fieldgrid">

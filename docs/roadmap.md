@@ -35,7 +35,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
 - [ ] Browser microphone compatibility/live playback verification and text-to-speech.
 - [x] Recent CDR source/destination/date/disposition filtering, record counts and audited CSV export for administrators/operators.
-- [ ] Full historical CDR reporting, retention, recording policies and call recordings.
+- [x] Opt-in explicitly dialed internal recordings with notice, scoped approved endpoints, fixed archive quota, age retention and audited admin playback.
+- [ ] Full historical CDR reporting/retention, production recording policy/consent review, external and queue recording, export/deletion workflows, and real recorded-call verification.
 - [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).
 - [ ] AMI/ARI live event and scoped call-control integration.
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.

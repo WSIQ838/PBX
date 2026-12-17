@@ -404,6 +404,27 @@ class ParkingLot(StrictModel):
     fallback: str
 
 
+class RecordingPolicy(StrictModel):
+    enabled: bool = False
+    members: list[str] = Field(default_factory=list,max_length=100)
+    prompt: str = ""
+    retention_days: int = Field(default=7,ge=1,le=30)
+    max_connected_seconds: int = Field(default=900,ge=60,le=1800)
+
+    @field_validator("prompt")
+    @classmethod
+    def valid_prompt(cls,v):
+        return matches(v,r"custom-[a-f0-9]{64}","uploaded recording notice") if v else ""
+
+    @model_validator(mode="after")
+    def valid_recording(self):
+        if len(self.members)!=len(set(self.members)):
+            raise ValueError("duplicate recording member")
+        if self.enabled and (len(self.members)<2 or not self.prompt):
+            raise ValueError("recording requires two approved phone extensions and an uploaded notice")
+        return self
+
+
 class Configuration(StrictModel):
     extensions: list[Extension] = Field(default_factory=list, max_length=100)
     trunk: Trunk | None = None
@@ -417,12 +438,17 @@ class Configuration(StrictModel):
     auto_attendants: list[AutoAttendant] = Field(default_factory=list, max_length=50)
     business_hours: list[BusinessHours] = Field(default_factory=list, max_length=50)
     parking: ParkingLot | None = None
+    recording: RecordingPolicy = Field(default_factory=RecordingPolicy)
 
     @model_validator(mode="after")
     def references(self):
         numbers = {e.number for e in self.extensions}
         if len(numbers) != len(self.extensions):
             raise ValueError("duplicate extension number")
+        if not set(self.recording.members)<=numbers:
+            raise ValueError("recording members must be existing phone extensions")
+        if self.recording.enabled and any(e.pickup_group for e in self.extensions if e.number in self.recording.members):
+            raise ValueError("recording members must not belong to a pickup group")
         forwarding = {e.number: e.forward_to for e in self.extensions if e.forward_mode != "off"}
         if not set(forwarding.values()) <= numbers:
             raise ValueError("forwarding requires an existing phone extension")
@@ -493,6 +519,18 @@ class Configuration(StrictModel):
         if len({(r.extension, r.dial) for r in self.outbound}) != len(self.outbound):
             raise ValueError("duplicate outbound route")
         return self
+
+    def custom_prompts(self):
+        custom={a.prompt for a in self.auto_attendants if a.prompt.startswith("custom-")}
+        if self.recording.prompt:
+            custom.add(self.recording.prompt)
+        return custom
+
+    def recording_members(self):
+        if not self.recording.enabled:
+            return set()
+        return {e.number for e in self.extensions if e.number in self.recording.members
+                and not e.do_not_disturb and not e.pickup_group}
 
     def trunk_map(self) -> dict[str, Trunk]:
         return {**({"carrier": self.trunk} if self.trunk else {}),
@@ -678,6 +716,19 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         for n in sorted(x.number for x in config.extensions):
             append_route(n, direct_dial(n, e.number))
         append_route("*43", ["Answer()", "Echo()", "Hangup()"])
+        if e.number in config.recording_members():
+            recording=config.recording
+            notice=f"/var/spool/asterisk/pbx-recordings/notice/{recording.prompt}"
+            for target in sorted(config.recording_members()-{e.number}):
+                # Never interpolate caller ID or a dialed string into the MixMonitor command.
+                # The two extensions are validated constants; FILTER restricts the engine's ID.
+                identifier=f"{e.number}-{target}-${{FILTER(0-9.,${{UNIQUEID}})}}"
+                append_route("*49"+target,[f"GotoIf($[${{STAT(e,{notice}.wav)}}=1]?ready)", "Hangup(21)",
+                    f"(ready)Set(PBX_REC_ID={identifier})",
+                    "MixMonitor(/var/spool/asterisk/pbx-recordings/in-progress/${PBX_REC_ID}.wav,bB(15),/usr/local/bin/pbx-recordings finalize ${PBX_REC_ID})",
+                    f"Dial(PJSIP/{target},{phones[target].ring_timeout},iA({notice}:{notice})S({recording.max_connected_seconds}))",
+                    "StopMixMonitor()","Hangup()"])
+
         if e.pickup_group:
             append_route("*8", ["Pickup()", "Hangup()"])
         if e.number in park_members:

@@ -1,0 +1,30 @@
+# Internal call recordings (opt-in lab feature)
+
+Recording is off by default. This deliberately narrow feature is not automatic recording, a compliance system, or proof of participant consent. Before enabling it, have the responsible administrator review the recording policy, applicable requirements, notice language, access and retention, and ensure both participants agree. Use only authorized internal lab calls. No live call has been recorded during development.
+
+## Setup
+
+1. Create at least two internal phone extensions with pickup group 0. Use trusted phones and confirm their identity. DND phones cannot use or receive the special recorded-call routes when that draft is applied.
+2. In **Auto attendants → Greeting library**, upload or capture a clear spoken recording notice (8 kHz mono 16-bit PCM WAV, at most 60 seconds). Verify its content by previewing it. The system verifies audio format and identity, not whether it accurately conveys consent or the recording policy.
+3. In **Call recordings**, select the approved phones and the notice. Enable the recording codes and configure the retention period (1–30 days, default seven) and maximum connected duration (60–1800 seconds, default 900). Save and generate the draft, then restart Asterisk in an approved maintenance window.
+4. From one approved phone, dial *49 followed by another approved extension (e.g. *49101). The generated route checks for the private startup copy of the selected notice; Asterisk is configured to play it to both participants before connecting and to request a periodic recording beep every 15 seconds. These audible indicators must be verified with real devices before use. Recording is requested only for bridged audio, and the call is limited to the configured connected duration.
+5. An ordinary call to the same extension is not recorded by this feature. Recorded routes ring the selected phone directly, without forwarding, pickup, voicemail fallback, parking or DTMF transfer privileges. Carrier, group, queue, conference and redirected calls are not covered. Normal extension service is unchanged.
+
+## Records and retention
+
+The engine creates private in-progress files in the existing Asterisk spool. The MixMonitor completion command validates a filename derived from fixed validated extension numbers and Asterisk's filtered internal unique ID; it never accepts caller-supplied caller ID or shell input. Only completed, supported mono PCM WAV audio is finalized. Records with no bridged audio, unsupported audio or incomplete files are not published. An independently synchronized, read-only copy and bounded manifest reside in the existing voice-preview volume; the admin container has no direct spool access.
+
+In **Call recordings**, administrators (including the local recovery administrator) can list and preview retained completed audio and metadata. Operations monitors and extension users cannot read recordings or list the archive. Each successful audio access is attributed to the actor in the bounded audit log. Browser playback copies and any independently saved audio remain sensitive; no end-to-end encryption or tamper-resistant audit is implied. Protect the host, volume access and backups.
+
+The applied engine policy removes completed source records older than the selected retention period and removes oldest recognized valid completed files when the cap of 100 records or 256 MiB is reached. The mirror removes corresponding copies. Abandoned partial recording files are removed after a 24-hour grace period; they are never offered in the portal. Disk usage can temporarily exceed the archive cap (for example, in-progress recordings, copy overhead, or failed cleanup). This is not a hard filesystem quota, legal hold, certified retention or guaranteed recording service. Watch disk usage; disable recorded-call codes and investigate any error. Retention changes take effect when the engine restarts; disabling new calls does not exempt existing recordings from expiry. Backups can contain recordings beyond their current retention period; manage separate backup retention accordingly.
+
+The configuration archive contains policy and notice assets, not recorded calls. Offline full-volume recovery includes the original recording archive; restored preview manifests are invalidated until the engine rebuilds them.
+
+## Deferred approval and acceptance
+
+- Confirm the notice is audible to both endpoints, periodic beep behavior, permission/consent, recordings only for explicitly dialed approved calls, correct participant audio, and no media capture prior to bridge, afterward, or on rejected/no-answer calls.
+- Verify that a nonmember or a DND/pickup-group phone cannot use the recorded dial route; confirm no carrier/queue/transfer recording.
+- Check duration limit, completion following either party hangup, disk use, age/quota cleanup and authenticated playback/audit. Check behavior on reboot or abrupt interruption. No actual MixMonitor call or hardware media was tested for this milestone.
+- Synthetic source/API tests and Docker CI validate configuration, audio format, finalizer/mirror, access control and isolated archive recovery. They do not establish real-call or legal compliance.
+
+References: [Asterisk MixMonitor](https://docs.asterisk.org/Latest_API/API_Documentation/Dialplan_Applications/MixMonitor/), [Dial](https://docs.asterisk.org/Asterisk_21_Documentation/API_Documentation/Dialplan_Applications/Dial/).

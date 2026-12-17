@@ -14,6 +14,7 @@ from store import Store, Conflict
 from history import recent_calls, filter_calls, csv_report
 from engine_status import engine_status
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
+from recordings import recordings as recording_list, audio as recording_audio
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
@@ -288,6 +289,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         return {"revision":rev,"generated_revision":store.generated_revision(),
                 "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone), "web_voicemail":any(m.extension==phone.number and m.web_access for m in config.mailboxes),
                 "directory":[{"number":e.number,"name":e.name} for e in config.extensions],
+                "recording_targets":[{"number":e.number,"name":e.name,"code":"*49"+e.number}
+                    for e in config.extensions if phone.number in config.recording_members() and e.number in config.recording_members()-{phone.number}],
                 "queue_controls":[{"number":q.number,"name":q.name,
                                    **({"pause_code":"*45"+q.number,"resume_code":"*46"+q.number} if q.agent_controls else {}),
                                    **({"login_code":"*47"+q.number,"logout_code":"*48"+q.number} if q.dynamic_membership else {})}
@@ -379,6 +382,25 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         if date_from and date_to and date_from>date_to:
             raise HTTPException(422,"Start date must not follow end date")
         return filter_calls(recent_calls(cdr_path),source,destination,disposition,date_from,date_to)
+
+    @app.get("/api/recordings",dependencies=[Depends(authorize)])
+    def list_recordings():
+        result=recording_list(voice_path/"recordings")
+        return {**result,"recordings":[{k:v for k,v in r.items() if k!="sha256"} for r in result["recordings"]]}
+
+    @app.get("/api/recordings/{identifier}")
+    def get_recording(identifier: str, actor: Principal=Depends(authorize)):
+        try:
+            data=recording_audio(voice_path/"recordings",identifier)
+        except FileNotFoundError:
+            raise HTTPException(404,"Recording not available")
+        except (OSError,ValueError):
+            raise HTTPException(422,"Unreadable recording")
+        # Never expose the spool path or audio in the activity history.
+        with store.connect() as conn:
+            rev,_=store.current(conn)
+            store.audit_event(conn,"recording-access",rev,actor.username,identifier)
+        return Response(data,media_type="audio/wav")
 
     @app.get("/api/calls", dependencies=[Depends(monitor)])
     def calls(result: dict = Depends(call_query)):

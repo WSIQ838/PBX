@@ -376,12 +376,15 @@ jobs:
       - name: Verify private directory presence and favorites without placing calls
         run: |
           python3 - <<'PYDIR'
-          import json,urllib.request,time
+          import json,urllib.request,time,secrets
           from pathlib import Path
           def call(path,token="",body=None,method=None):
               req=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode(),method=method)
               return json.load(urllib.request.urlopen(req,timeout=10))
-          token=call("/api/session/login",body={"username":"lab-user","password":Path("/tmp/pbx-ci-user-password").read_text()})["token"]
+          recovery=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          password=secrets.token_urlsafe(24)
+          call("/api/accounts",recovery,{"create":True,"account":{"username":"directory-ci","display_name":"Directory fixture","role":"user","extension":"103","password":password}})
+          token=call("/api/session/login",body={"username":"directory-ci","password":password})["token"]
           for _ in range(20):
               directory={row["number"]:row for row in call("/api/portal",token)["directory"]}
               if directory["102"]["presence"]=="unavailable":break

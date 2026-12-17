@@ -444,12 +444,26 @@ class RecordingPolicy(StrictModel):
         return self
 
 
+class OutboundAdmission(StrictModel):
+    global_concurrent: int = Field(default=3,ge=1,le=10)
+    extension_concurrent: int = Field(default=1,ge=1,le=3)
+    extension_daily_attempts: int = Field(default=10,ge=1,le=100)
+    minimum_attempt_gap: int = Field(default=30,ge=5,le=300)
+
+    @model_validator(mode="after")
+    def consistent_limits(self):
+        if self.extension_concurrent>self.global_concurrent:
+            raise ValueError("extension concurrency must not exceed global concurrency")
+        return self
+
+
 class Configuration(StrictModel):
     extensions: list[Extension] = Field(default_factory=list, max_length=100)
     trunk: Trunk | None = None
     additional_trunks: list[NamedTrunk] = Field(default_factory=list, max_length=15)
     inbound: list[Inbound] = Field(default_factory=list, max_length=100)
     outbound: list[Outbound] = Field(default_factory=list, max_length=100)
+    outbound_admission: OutboundAdmission = Field(default_factory=OutboundAdmission)
     ring_groups: list[RingGroup] = Field(default_factory=list, max_length=50)
     queues: list[CallQueue] = Field(default_factory=list, max_length=50)
     mailboxes: list[Mailbox] = Field(default_factory=list, max_length=100)
@@ -818,7 +832,9 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                 actions.append("Hangup(21)")
                 allowed = "(allowed)"
             options = f"iS({r.max_connected_seconds})"
-            actions += [f"{allowed}Set(CALLERID(num)={t.caller_id})",
+            actions += [f"{allowed}Gosub(pbx-paid-admission,s,1({e.number}))",
+                        'GotoIf($["${GOSUB_RETVAL}"="OK"]?permitted)',"Hangup(21)",
+                        f"(permitted)Set(CALLERID(num)={t.caller_id})",
                         f"Dial(PJSIP/{r.destination}@{endpoint(r.trunk)},45,{options})"]
             if r.failover:
                 backup = trunks[r.failover]
@@ -827,6 +843,48 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                             f"Dial(PJSIP/{r.destination}@{endpoint(r.failover)},45,{options})"]
             append_route(r.dial, actions + ["Hangup()"])
         d.append("exten => s,1,Hangup(21)")
+    admission=config.outbound_admission
+    d.extend(["", "[pbx-paid-admission]"])
+    append_route("s",[
+        # Only fixed authenticated extension arguments are generated; fail closed if
+        # a required dialplan function returns an unexpected result.
+        'GotoIf($["${REGEX("^[1-9][0-9]{2,3}$" ${ARG1})}"!="1"]?denied)',
+        'Set(PBX_ADMIT_LOCK=${TRYLOCK(pbx-paid-admission)})',
+        'GotoIf($["${PBX_ADMIT_LOCK}"!="1"]?denied)',
+        'Set(PBX_GLOBAL_COUNT=${GROUP_COUNT(all@pbx-paid-global)})',
+        'Set(PBX_EXT_COUNT=${GROUP_COUNT(${ARG1}@pbx-paid-ext)})',
+        'GotoIf($["${REGEX("^[0-9]{1,5}$" ${PBX_GLOBAL_COUNT})}"!="1"]?denied_locked)',
+        'GotoIf($["${REGEX("^[0-9]{1,5}$" ${PBX_EXT_COUNT})}"!="1"]?denied_locked)',
+        f'GotoIf($[${{PBX_GLOBAL_COUNT}}>={admission.global_concurrent} | ${{PBX_EXT_COUNT}}>={admission.extension_concurrent}]?denied_locked)',
+        'Set(PBX_NOW=${EPOCH})','Set(PBX_DAY=${STRFTIME(${PBX_NOW},UTC,%Y%m%d)})',
+        'GotoIf($["${REGEX("^[0-9]{1,12}$" ${PBX_NOW})}"!="1"]?denied_locked)',
+        'GotoIf($["${REGEX("^[0-9]{8}$" ${PBX_DAY})}"!="1"]?denied_locked)',
+        'Set(PBX_EXISTS=${DB_EXISTS(pbx-paid-admission/${ARG1})})',
+        'GotoIf($["${PBX_EXISTS}"="0"]?first_attempt)',
+        'GotoIf($["${PBX_EXISTS}"!="1"]?denied_locked)',
+        'Set(PBX_PREVIOUS=${DB(pbx-paid-admission/${ARG1})})',
+        'GotoIf($["${REGEX("^[0-9]{8}:[0-9]{1,3}:[0-9]{1,12}$" ${PBX_PREVIOUS})}"!="1"]?denied_locked)',
+        'Set(PBX_PREV_DAY=${CUT(PBX_PREVIOUS,:,1)})',
+        'Set(PBX_COUNT=${CUT(PBX_PREVIOUS,:,2)})',
+        'Set(PBX_LAST=${CUT(PBX_PREVIOUS,:,3)})',
+        'GotoIf($["${PBX_PREV_DAY}">"${PBX_DAY}" | ${PBX_LAST}>${PBX_NOW}]?denied_locked)',
+        f'GotoIf($[${{PBX_NOW}}-${{PBX_LAST}}<{admission.minimum_attempt_gap}]?denied_locked)',
+        'GotoIf($["${PBX_PREV_DAY}"="${PBX_DAY}"]?check_daily)',
+        '(first_attempt)Set(PBX_COUNT=0)',
+        f'(check_daily)GotoIf($[${{PBX_COUNT}}>={admission.extension_daily_attempts}]?denied_locked)',
+        'Set(PBX_COUNT=$[${PBX_COUNT}+1])',
+        'Set(PBX_ADMISSION_RECORD=${PBX_DAY}:${PBX_COUNT}:${PBX_NOW})',
+        'Set(DB(pbx-paid-admission/${ARG1})=${PBX_ADMISSION_RECORD})',
+        'GotoIf($["${DB(pbx-paid-admission/${ARG1})}"!="${PBX_ADMISSION_RECORD}"]?denied_locked)',
+        'Set(GROUP(pbx-paid-global)=all)',
+        'Set(GROUP(pbx-paid-ext)=${ARG1})',
+        'GotoIf($["${GROUP(pbx-paid-global)}"!="all" | "${GROUP(pbx-paid-ext)}"!="${ARG1}"]?denied_locked)',
+        'Set(PBX_ADMIT_UNLOCK=${UNLOCK(pbx-paid-admission)})',
+        'GotoIf($["${PBX_ADMIT_UNLOCK}"!="1"]?denied)',
+        'Return(OK)',
+        '(denied_locked)Set(PBX_ADMIT_UNLOCK=${UNLOCK(pbx-paid-admission)})',
+        '(denied)Return(DENIED)'
+    ])
     for identifier in ["carrier"] + sorted(t.identifier for t in config.additional_trunks):
         d.extend(["", f"[{trunk_context(identifier)}]"])
         for r in sorted((r for r in config.inbound if r.trunk == identifier), key=lambda r: r.did):

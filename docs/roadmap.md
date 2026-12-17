@@ -22,7 +22,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [ ] Carrier templates, failover interoperability and spend controls.
 - [x] Exact per-extension outbound permission status, weekly timezone-aware schedules and bounded call duration; no wildcard dialing.
-- [ ] Production number normalization, broader permission policies, provider-side emergency routing, rate/concurrency/spend limits and toll-fraud controls.
+- [x] Mandatory local exact-route admission guardrails: configurable global/per-extension concurrent channels, per-extension persisted daily admission and minimum gap, single engine.
+- [ ] Production number normalization, broader permission policies, provider-side emergency routing, carrier spend controls and multi-engine toll-fraud monitoring.
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
 - [x] Extension DND, configurable ring duration, cycle-checked internal forwarding and exclusion of DND group/queue members.
 - [x] Opt-in DTMF internal-only transfers for direct calls and echo test feature code.

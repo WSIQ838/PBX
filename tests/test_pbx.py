@@ -111,13 +111,30 @@ class ConfigTests(unittest.TestCase):
         phone=dial.split("[phone-101]")[1].split("[phone-102]")[0]
         self.assertIn("2025550102,1,GotoIfTime(22:00-23:59,mon-fri,*,*,America/Los_Angeles?allowed)",phone)
         self.assertIn("GotoIfTime(00:00-06:00,tue-sat,*,*,America/Los_Angeles?allowed)",phone)
-        self.assertIn("same => n,Hangup(21)\n same => n(allowed),Set(CALLERID",phone)
+        self.assertIn("same => n,Hangup(21)\n same => n(allowed),Gosub(pbx-paid-admission,s,1(101))",phone)
         self.assertIn("Dial(PJSIP/+12025550102@carrier,45,iS(90))",phone)
         self.assertNotIn("2025550102",dial.split("[phone-102]")[1])
         route["mode"]="disabled"
         dial=render(Configuration.model_validate(sample),Network())["extensions.conf"]
         self.assertIn("2025550102,1,Hangup(21)",dial)
         self.assertNotIn("Dial(PJSIP/+12025550102@",dial)
+
+    def test_outbound_admission_defaults_and_limits(self):
+        from copy import deepcopy
+        cfg=Configuration.model_validate(SAMPLE)
+        self.assertEqual(cfg.outbound_admission.global_concurrent,3)
+        dial=render(cfg,Network())["extensions.conf"]
+        for phrase in ('Gosub(pbx-paid-admission,s,1(101))','TRYLOCK(pbx-paid-admission)',
+                       'GROUP_COUNT(all@pbx-paid-global)','GROUP_COUNT(${ARG1}@pbx-paid-ext)',
+                       'DB_EXISTS(pbx-paid-admission/${ARG1})','Set(DB(pbx-paid-admission/${ARG1})=${PBX_ADMISSION_RECORD})',
+                       'Set(GROUP(pbx-paid-global)=all)','Set(GROUP(pbx-paid-ext)=${ARG1})','Return(OK)','Return(DENIED)'):
+            self.assertIn(phrase,dial)
+        phone=dial.split("[phone-101]")[1].split("[phone-102]")[0]
+        self.assertLess(phone.index("Gosub(pbx-paid-admission"),phone.index("Dial(PJSIP/+12025550102@carrier"))
+        for policy in ({"global_concurrent":0},{"global_concurrent":1,"extension_concurrent":2},{"minimum_attempt_gap":0},{"extension_daily_attempts":101}):
+            with self.assertRaises(ValidationError):
+                Configuration.model_validate({**SAMPLE,"outbound_admission":policy})
+        self.assertNotIn("pbx-paid-admission",dial.split("[pbx-internal-transfer]")[1])
 
     def test_invalid_outbound_guardrails(self):
         from copy import deepcopy

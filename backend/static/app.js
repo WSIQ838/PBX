@@ -68,6 +68,7 @@ function syncTrunkMode(){
 }
 function render() {
   const c=state.config;
+  set("outbound-admission-form",c.outbound_admission);
   $("ext-count").textContent=c.extensions.length;$("trunk-count").textContent=trunkEntries(c).length;$("in-count").textContent=c.inbound.length;$("out-count").textContent=c.outbound.length;
   const msg=state.generated_revision===state.revision?"Current revision "+state.revision+" generated. Engine application not verified.":"Revision "+state.revision+" has not been generated.";
   $("config-status").textContent=msg;$("deploy-status").textContent=msg;
@@ -179,6 +180,11 @@ function editOutbound(route){
   $("out-title").textContent="Edit permission for "+route.extension+" → "+route.dial;
 }
 $("out-reset").addEventListener("click",resetOutbound);
+$("outbound-admission-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  const values=Object.fromEntries(Object.entries(data("outbound-admission-form")).map(([key,value])=>[key,Number(value)]));
+  save(d=>d.outbound_admission=values);
+});
 $("out-form").addEventListener("submit",event=>{
   event.preventDefault();const form=$("out-form"),r=data("out-form");r.extension=form.elements.extension.value;r.max_connected_seconds=Number(r.max_connected_seconds);
   if(!form.elements.extension.disabled && state.config.outbound.some(x=>x.extension===r.extension&&x.dial===r.dial)){

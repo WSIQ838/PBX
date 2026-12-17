@@ -179,8 +179,8 @@ $("disable-parking").addEventListener("click",()=>{if(confirm("Disable the saved
 const featureSpecs = {
   ring_groups: {label:"ring group", detail:"Ring several phone extensions together or in order, then optionally fall back to another extension.",
     fields:[["number","Group extension","code"],["name","Name","text"],["members","Member extensions","members"],["strategy","Ring strategy","select",["parallel","sequential"]],["timeout","Ring time per attempt (seconds)","number",25,5,60],["fallback","Fallback extension","optional-extension"]]},
-  queues: {label:"call queue", detail:"Send callers to a pool of static agents. Callers hear ringing while queued.",
-    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["fallback","Fallback extension","optional-extension"]]},
+  queues: {label:"call queue", detail:"Send callers to a pool of static agents. Assign optional priorities (lower penalty first), wrap-up time, capacity and phone pause/resume codes (*45 + queue number, *46 + queue number).",
+    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["fallback","Fallback extension","optional-extension"]]},
   auto_attendants: {label:"auto attendant", detail:"Route a caller's DTMF key to an extension or service. Select a bundled prompt or upload your own 8 kHz, mono, 16-bit PCM WAV greeting (60 seconds max).",
     fields:[["number","Menu extension","code"],["name","Name","text"],["prompt","Greeting","prompt"],["timeout","Time to choose (seconds)","number",8,3,30],["choices","Key destinations (one per line, e.g. 1=100)","choices"],["fallback","Invalid key / no input destination","direct"]]},
   business_hours: {label:"schedule", detail:"Route calls on a weekly schedule in the specified IANA time zone. Overnight shifts belong to their starting day. Holiday dates override open hours.",
@@ -224,17 +224,18 @@ function renderFeatures(c) {
         if(type==="select") input.value=init[0];
         if(type==="prompt") input.value="beep";
         if(type==="members")holder.classList.add("full");
-      } else if(type==="choices" || type==="dates") {
-        input=document.createElement("textarea");input.rows=4;input.placeholder=type==="choices"?"1=100\n2=200":"2027-01-01\n2027-12-25";holder.classList.add("full");
+      } else if(type==="choices" || type==="dates" || type==="penalties") {
+        input=document.createElement("textarea");input.rows=4;input.placeholder=type==="choices"?"1=100\n2=200":type==="penalties"?"100=0\n101=2":"2027-01-01\n2027-12-25";holder.classList.add("full");
       } else {
         input=document.createElement("input");input.type=type==="code"?"text":type==="pin"?"password":type;
+        if(type==="checkbox")holder.classList.add("full","toggle-field");
         if(type==="code"){input.pattern="[1-9][0-9]{2,3}";input.inputMode="numeric";}
         if(type==="pin"){input.pattern="[0-9]{6,12}";input.inputMode="numeric";input.autocomplete="new-password";}
         if(type==="number"){input.min=min;input.max=max;}
         if(type==="text")input.maxLength=64;
         if(init!==undefined)input.value=init;
       }
-      input.name=name;input.required=type!=="optional-extension"&&type!=="dates";holder.append(input);form.append(holder);
+      input.name=name;input.required=!["optional-extension","dates","penalties","checkbox"].includes(type);holder.append(input);form.append(holder);
     }
     const help=document.createElement("p");help.className="small full";help.textContent="PINs are not displayed after saving. Referenced services cannot be removed until their routes are updated.";
     const actions=document.createElement("div");actions.className="form-actions full";
@@ -247,6 +248,8 @@ function renderFeatures(c) {
         const input=form.elements.namedItem(name), value=item[name];
         if(type==="members") for(const opt of input.options)opt.selected=value.includes(opt.value);
         else if(type==="dates") input.value=value.join("\n");
+        else if(type==="penalties") input.value=Object.entries(value).map(([ext,penalty])=>ext+"="+penalty).join("\n");
+        else if(type==="checkbox")input.checked=value;
         else if(type==="choices") input.value=value.map(x=>x.digit+"="+x.destination).join("\n");
         else input.value=value;
         if(type==="pin"){input.value="";input.required=false;input.placeholder="Leave blank to retain PIN";}
@@ -255,7 +258,7 @@ function renderFeatures(c) {
       editor.scrollIntoView({block:"nearest"});
     }
     const displayFields=spec.fields.filter(x=>x[0]!=="pin");
-    const summary=(item,name,type)=>(type==="members"||type==="dates")?item[name].join(", "):type==="choices"?item[name].map(x=>x.digit+" → "+x.destination).join(", "):type==="prompt"?(state.prompts.find(x=>x.id===item[name])?.label||item[name]):String(item[name]??"");
+    const summary=(item,name,type)=>(type==="members"||type==="dates")?item[name].join(", "):type==="penalties"?Object.entries(item[name]).map(([ext,p])=>ext+"="+p).join(", "):type==="checkbox"?(item[name]?"Enabled":"Disabled"):type==="choices"?item[name].map(x=>x.digit+" → "+x.destination).join(", "):type==="prompt"?(state.prompts.find(x=>x.id===item[name])?.label||item[name]):String(item[name]??"");
     table(list.id,[...displayFields.map(x=>x[1]),"Actions"],c[key].map(item=>[
       ...displayFields.map(([name,label,type])=>summary(item,name,type)),
       [button("Edit",()=>edit(item)),button("Remove",()=>{if(confirm("Remove "+spec.label+" "+item[identity]+"?"))save(d=>d[key]=d[key].filter(x=>x[identity]!==item[identity]));},"danger")]
@@ -269,6 +272,16 @@ function renderFeatures(c) {
           let value=input.value;
           if(type==="members")value=[...input.selectedOptions].map(x=>x.value);
           if(type==="number")value=Number(value);
+          if(type==="checkbox")value=input.checked;
+          if(type==="penalties"){
+            const pairs=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(x=>{
+              const m=x.match(/^([1-9][0-9]{2,3})\s*=\s*([0-9]|1[0-9]|20)$/);
+              if(!m)throw Error("Each member priority must use extension=penalty (0–20).");
+              return [m[1],Number(m[2])];
+            });
+            if(new Set(pairs.map(x=>x[0])).size!==pairs.length)throw Error("Duplicate member priority.");
+            value=Object.fromEntries(pairs);
+          }
           if(type==="dates")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
           if(type==="choices")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(x=>{
             const match=x.match(/^([0-9])\s*=\s*([1-9][0-9]{2,3})$/);
@@ -460,6 +473,7 @@ async function loadPortal(){
     extensionSelect($("portal-form").elements.forward_to,portal.directory.filter(x=>x.number!==e.number),"No forwarding");
     set("portal-form",e);$("portal-form").elements.do_not_disturb.checked=e.do_not_disturb;
     table("portal-directory",["Extension","Name"],portal.directory.map(x=>[x.number,x.name]));
+    table("portal-queues",["Queue","Pause","Resume"],portal.queue_controls.map(x=>[x.number+" — "+x.name,x.pause_code,x.resume_code]));
   }catch(e){notice(e.message,true);}
 }
 $("portal-form").addEventListener("submit",async ev=>{

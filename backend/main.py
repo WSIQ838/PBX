@@ -222,7 +222,9 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(404,"Assigned phone extension not found")
         return {"revision":rev,"generated_revision":store.generated_revision(),
                 "extension":phone.model_dump(exclude={"password"}),
-                "directory":[{"number":e.number,"name":e.name} for e in config.extensions]}
+                "directory":[{"number":e.number,"name":e.name} for e in config.extensions],
+                "queue_controls":[{"number":q.number,"name":q.name,"pause_code":"*45"+q.number,"resume_code":"*46"+q.number}
+                                  for q in config.queues if q.agent_controls and phone.number in q.members and not phone.do_not_disturb]}
 
     @app.get("/api/portal")
     def get_portal(actor: Principal = Depends(personal)):

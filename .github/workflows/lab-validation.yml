@@ -43,7 +43,7 @@ jobs:
           config.update({
               "parking":{"members":["101","102"],"timeout":60,"fallback":"101"},
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
-              "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102"}],
+              "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}}],
               "mailboxes":[{"extension":"101","pin":"836419"}],
               "conferences":[{"number":"202","name":"Conference","pin":"294715"}],
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
@@ -80,6 +80,7 @@ jobs:
           call("/api/accounts",recovery,{"create":True,"account":{"username":"lab-user","display_name":"Lab User","role":"user","extension":"101","password":password}})
           session=call("/api/session/login",body={"username":"lab-user","password":password})["token"]
           assert call("/api/portal",session)["extension"]["number"]=="101"
+          assert call("/api/portal",session)["queue_controls"][0]["pause_code"]=="*45201"
           for path in ("/api/state","/api/accounts","/api/calls","/api/calls/export"):
               try: call(path,session)
               except urllib.error.HTTPError as e: assert e.code==403
@@ -124,6 +125,8 @@ jobs:
           grep -F 'PJSIP/102' /tmp/pbx-dialplan.txt
           grep -F 'kK' /tmp/pbx-dialplan.txt
           grep -F 'Pickup(' /tmp/pbx-dialplan.txt
+          grep -F 'PauseQueueMember(q-201,PJSIP/101)' /tmp/pbx-dialplan.txt
+          grep -F 'UnpauseQueueMember(q-201,PJSIP/101)' /tmp/pbx-dialplan.txt
           grep -F 'pbx-parked,701,1' /tmp/pbx-dialplan.txt
           docker compose exec -T asterisk asterisk -rx "dialplan show 701@pbx-parked" | grep -F 'ParkedCall'
           docker compose exec -T asterisk asterisk -rx "dialplan show pbx-destinations" | tee /tmp/pbx-services.txt
@@ -146,7 +149,7 @@ jobs:
           for attempt in range(15):
               req=urllib.request.Request("http://127.0.0.1:8085/api/engine",headers={"Authorization":"Bearer "+token})
               state=json.load(urllib.request.urlopen(req,timeout=5))
-              if state["status"]=="recent" and "System uptime" in state["report"] and "101/101" in state["report"]:
+              if state["status"]=="recent" and "System uptime" in state["report"] and "101/101" in state["report"] and "q-201" in state["report"]:
                   break
               time.sleep(5)
           else:

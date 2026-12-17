@@ -68,6 +68,23 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.client.put("/api/state",headers=self.headers,json={"revision":rev,"config":data}).status_code,422)
         self.assertEqual(self.store.audit_log()[0]["actor"],"desk")
 
+    def test_personal_queue_codes_only_for_own_membership(self):
+        rev,cfg=self.store.read()
+        data=cfg.model_dump()
+        data["queues"]=[{"number":"200","name":"Support","members":["100"],"agent_controls":True},
+                        {"number":"201","name":"Other","members":["101"],"agent_controls":True},
+                        {"number":"202","name":"Disabled","members":["100"]}]
+        self.assertEqual(self.client.put("/api/state",headers=self.headers,json={"revision":rev,"config":data}).status_code,200)
+        self.create("desk")
+        h=self.login("desk")
+        portal=self.client.get("/api/portal",headers=h).json()
+        self.assertEqual(portal["queue_controls"],[{"number":"200","name":"Support","pause_code":"*45200","resume_code":"*46200"}])
+        opts={"revision":portal["revision"],"do_not_disturb":True,"forward_mode":"off","forward_to":"","ring_timeout":25}
+        self.assertEqual(self.client.put("/api/portal",headers=h,json={**opts,"queue_controls":[]}).status_code,422)
+        updated=self.client.put("/api/portal",headers=h,json=opts)
+        self.assertEqual(updated.status_code,200,updated.text)
+        self.assertEqual(updated.json()["queue_controls"],[])
+
     def test_operator_and_account_update_revoke_session(self):
         self.create("monitor","operator")
         h=self.login("monitor")

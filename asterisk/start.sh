@@ -18,6 +18,8 @@ report() {
                     timeout 5 asterisk -rx "pjsip show endpoints" || true
                     printf '\n=== SIP contacts ===\n'
                     timeout 5 asterisk -rx "pjsip show contacts" || true
+                    printf '\n=== Queues (bounded) ===\n'
+                    timeout 5 asterisk -rx "queue show" | head -c 32768 || true
                     printf '\n=== Outbound registrations ===\n'
                     timeout 5 asterisk -rx "pjsip show registrations" || true
                 } > "$tmp" 2>&1

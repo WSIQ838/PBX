@@ -122,6 +122,34 @@ class ServiceTests(unittest.TestCase):
         data["parking"]=None
         self.assertNotIn("Goto(pbx-parked,",render(Configuration.model_validate(data),Network())["extensions.conf"])
 
+    def test_queue_controls_scoped_to_active_members(self):
+        data=deepcopy(DATA)
+        data["queues"][0].update(agent_controls=True,max_callers=12,wrapup_seconds=15,member_penalties={"101":3})
+        f=render(Configuration.model_validate(data),Network())
+        q=f["queues.conf"]
+        d=f["extensions.conf"]
+        self.assertIn("maxlen=12",q)
+        self.assertIn("wrapuptime=15",q)
+        self.assertIn("member => PJSIP/101,3",q)
+        self.assertIn("leavewhenempty=penalty,paused,invalid,unavailable",q)
+        self.assertIn("exten => *45201,1,Answer()",d)
+        self.assertIn("PauseQueueMember(q-201,PJSIP/101)",d)
+        self.assertIn("UnpauseQueueMember(q-201,PJSIP/101)",d)
+        self.assertIn('GotoIf($["${PQMSTATUS}"="PAUSED"]?ok)',d)
+        self.assertNotIn("PauseQueueMember(q-201,PJSIP/100)",d)
+        self.assertNotIn("PauseQueueMember",d.split("[from-carrier]")[1])
+        data["extensions"][1]["do_not_disturb"]=True
+        f=render(Configuration.model_validate(data),Network())
+        self.assertNotIn("PauseQueueMember",f["extensions.conf"])
+        self.assertNotIn("member => PJSIP/101",f["queues.conf"])
+
+    def test_invalid_queue_settings(self):
+        for field,value in [("member_penalties",{"100":1}),("member_penalties",{"101":-1}),
+                            ("member_penalties",{"101":21}),("max_callers",0),("wrapup_seconds",121)]:
+            data=deepcopy(DATA);data["queues"][0][field]=value
+            with self.assertRaises(ValidationError):
+                Configuration.model_validate(data)
+
     def test_inbound_service_destination(self):
         data = deepcopy(DATA)
         data["trunk"] = {"mode":"ip","host":"sip.example.invalid","source_ips":["8.8.8.8/32"],"caller_id":"+12025550101"}

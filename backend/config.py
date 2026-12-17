@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import date
 import ipaddress
 import re
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 
 EXT = r"[1-9][0-9]{2,3}"
@@ -197,7 +197,17 @@ class CallQueue(Service):
     strategy: Literal["ringall", "rrmemory", "leastrecent", "fewestcalls"] = "rrmemory"
     ring_timeout: int = Field(default=15, ge=5, le=45)
     max_wait: int = Field(default=90, ge=10, le=600)
+    max_callers: int = Field(default=30, ge=1, le=100)
+    wrapup_seconds: int = Field(default=0, ge=0, le=120)
+    member_penalties: dict[str, Annotated[int, Field(ge=0, le=20)]] = Field(default_factory=dict, max_length=30)
+    agent_controls: bool = False
     fallback: str = ""
+
+    @model_validator(mode="after")
+    def valid_member_penalties(self):
+        if not set(self.member_penalties) <= set(self.members):
+            raise ValueError("queue penalties must refer to assigned agent extensions")
+        return self
 
 
 class Mailbox(StrictModel):
@@ -576,6 +586,17 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                 append_route(slot, [f"Goto(pbx-parked,{slot},1)"])
         for n in service_numbers:
             append_route(n, [f"Goto(pbx-destinations,{n},1)"])
+        # Exact codes scoped to the logged-in SIP endpoint; never use caller ID to authorize agent actions.
+        for queue in config.queues:
+            if not queue.agent_controls or e.number not in queue.members or e.do_not_disturb:
+                continue
+            for code, app, status, success in (
+                ("*45", "PauseQueueMember", "PQMSTATUS", "PAUSED"),
+                ("*46", "UnpauseQueueMember", "UPQMSTATUS", "UNPAUSED"),
+            ):
+                append_route(code + queue.number, ["Answer()", f"{app}(q-{queue.number},PJSIP/{e.number})",
+                    f'GotoIf($["${{{status}}}"="{success}"]?ok)', "Playback(beeperr)", "Hangup()",
+                    "(ok)Playback(beep)", "Hangup()"])
         if e.number in mailboxes:
             append_route("*97", [f"VoiceMailMain({e.number}@pbx)", "Hangup()"])
         for r in sorted((r for r in config.outbound if r.extension == e.number), key=lambda r: r.dial):
@@ -615,9 +636,11 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
     for queue in config.queues:
         ident = f"q-{queue.number}"
         q.extend(["", f"[{ident}]", f"strategy={queue.strategy}", f"timeout={queue.ring_timeout}",
-                  "retry=5", "ringinuse=no", "joinempty=no", "leavewhenempty=yes", "maxlen=30"])
+                  "retry=5", "ringinuse=no", "joinempty=penalty,paused,invalid,unavailable",
+                  "leavewhenempty=penalty,paused,invalid,unavailable", f"maxlen={queue.max_callers}",
+                  f"wrapuptime={queue.wrapup_seconds}"])
         active = [n for n in queue.members if not phones[n].do_not_disturb]
-        q.extend(f"member => PJSIP/{n}" for n in active)
+        q.extend(f"member => PJSIP/{n},{queue.member_penalties.get(n,0)}" for n in active)
         append_route(queue.number, ["Answer()", f"Queue({ident},r,,,{queue.max_wait})",
                                    fallback_action(queue.fallback)] if active else [fallback_action(queue.fallback)])
     for room in config.conferences:

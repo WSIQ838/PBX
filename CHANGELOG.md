@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Dedicated disposable internal SIP protocol and RTP echo CI, using one synthetic extension, digest challenges and non-speech PCMU payloads within the Compose bridge, no trunks or external routes; guarded fixture refuses non-CI execution.
 - Optional standard US federal observed business-hours calendar, evaluated in local schedule time and overriding open shifts; fixed weekend holidays map to weekday observations including preceding-year December 31, recurring weekday holidays, conservative default off.
 - Read-only Windows host monitoring probe with bounded sanitized Compose service readiness, startup snapshot revision status, active call/channel counts and machine-readable exit codes; additional expected overlay services and optional pending-draft tolerance. No automatic remediation or service/route changes.
 - Account-private persistent address book for assigned extension users, up to 100 international-format external numbers, search/edit/delete, version-conflict checks and unique numbers; purge on account deactivation or reassignment, no dial, SMS or route authorization and no contact contents in audit/configuration exports.

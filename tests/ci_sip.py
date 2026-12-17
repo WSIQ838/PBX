@@ -1,0 +1,197 @@
+"""Disposable single-endpoint SIP digest registration and synthetic RTP echo check.
+
+Run only inside the dedicated GitHub Actions admin container with a unique
+project name. Never accepts arbitrary hosts, numbers, trunks or credentials.
+"""
+import hashlib
+import ipaddress
+import os
+import re
+import secrets
+import socket
+import struct
+import time
+
+LAB_NET=ipaddress.ip_network("172.29.88.0/24")
+
+
+def check_fixture():
+    if (os.environ.get("GITHUB_ACTIONS")!="true" or os.environ.get("PBX_DISPOSABLE_SIP")!="1"
+        or not re.fullmatch(r"pbx-ci-sip-[0-9]+-[0-9]+",os.environ.get("COMPOSE_PROJECT_NAME",""))):
+        raise SystemExit("Refusing to run outside the dedicated SIP CI lab")
+    password=os.environ.get("PBX_CI_SIP_PASSWORD","")
+    if not re.fullmatch(r"[a-f0-9]{48}",password):
+        raise SystemExit("Expected an ephemeral CI extension secret")
+    host=socket.gethostbyname("asterisk")
+    if ipaddress.ip_address(host) not in LAB_NET:
+        raise SystemExit("Engine is not in the isolated test subnet")
+    return host,password
+
+
+def parse(message):
+    head,_,body=message.decode("utf-8",errors="strict").partition("\r\n\r\n")
+    lines=head.split("\r\n")
+    status=re.fullmatch(r"SIP/2.0 ([0-9]{3}) .+",lines[0])
+    if not status:return None
+    headers={}
+    for line in lines[1:]:
+        key,sep,value=line.partition(":")
+        if sep:headers.setdefault(key.lower(),value.strip())
+    return int(status[1]),headers,body
+
+
+def auth(challenge,username,password,method,uri):
+    if not challenge.lower().startswith("digest "):raise ValueError("Expected SIP digest authentication")
+    items={}
+    for key,quoted,plain in re.findall(r'(\w+)\s*=\s*(?:"([^"]*)"|([^,\s]+))',challenge[7:]):
+        items[key.lower()]=quoted or plain
+    realm,nonce=items["realm"],items["nonce"]
+    algorithm=items.get("algorithm","MD5").upper()
+    hashfn={"MD5":hashlib.md5,"SHA-256":hashlib.sha256}.get(algorithm)
+    if not hashfn:raise ValueError("Unsupported SIP challenge algorithm")
+    def h(value):return hashfn(value.encode("utf-8")).hexdigest()
+    ha1=h(f"{username}:{realm}:{password}");ha2=h(f"{method}:{uri}")
+    params=[f'username="{username}"',f'realm="{realm}"',f'nonce="{nonce}"',f'uri="{uri}"',f'algorithm={algorithm}']
+    if "qop" in items:
+        if "auth" not in items["qop"].split(","):raise ValueError("Expected digest auth qop")
+        cnonce=secrets.token_hex(16);nc="00000001"
+        response=h(f"{ha1}:{nonce}:{nc}:{cnonce}:auth:{ha2}")
+        params.extend(["qop=auth",f"nc={nc}",f'cnonce="{cnonce}"'])
+    else:response=h(f"{ha1}:{nonce}:{ha2}")
+    if "opaque" in items:params.append(f'opaque="{items["opaque"]}"')
+    params.append(f'response="{response}"')
+    return "Digest "+", ".join(params)
+
+
+class TestUA:
+    def __init__(self,host,password):
+        self.host,self.password=host,password
+        self.peer=(host,5060)
+        self.signal=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+        self.signal.connect(self.peer)
+        self.local,self.port=self.signal.getsockname()
+        if ipaddress.ip_address(self.local) not in LAB_NET:raise ValueError("UA is not on the CI bridge")
+        self.rtp=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+        self.rtp.bind((self.local,0))
+        self.user="101"
+        self.address=f"sip:{self.user}@{self.host}"
+        self.contact=f"<sip:{self.user}@{self.local}:{self.port}>"
+        self.tag=secrets.token_hex(8)
+        self.callid=secrets.token_hex(12)+"@pbx-ci"
+        self.signal.settimeout(0.5)
+
+    @staticmethod
+    def branch():return "z9hG4bK"+secrets.token_hex(12)
+
+    def send(self,method,uri,cseq,branch,to=None,authorization=None,body="",extra=()):
+        headers=[f"{method} {uri} SIP/2.0",f"Via: SIP/2.0/UDP {self.local}:{self.port};branch={branch};rport",
+                 "Max-Forwards: 70",f"From: <{self.address}>;tag={self.tag}",
+                 f"To: {to or '<'+self.address+'>'}",f"Call-ID: {self.callid}",
+                 f"CSeq: {cseq} {method}",f"Contact: {self.contact}","User-Agent: PBX-CI-Synthetic"]
+        if authorization:headers.append("Authorization: "+authorization)
+        if body:headers.append("Content-Type: application/sdp")
+        headers.extend(extra)
+        data=body.encode("ascii")
+        headers.append(f"Content-Length: {len(data)}")
+        packet=("\r\n".join(headers)+"\r\n\r\n").encode("ascii")+data
+        self.signal.send(packet)
+        return packet
+
+    def final(self,cseq,method,packet=None):
+        deadline=time.monotonic()+8
+        retransmit=time.monotonic()+0.75
+        while time.monotonic()<deadline:
+            try:message=self.signal.recv(32768)
+            except socket.timeout:
+                if packet is not None and time.monotonic()>=retransmit:
+                    self.signal.send(packet);retransmit=time.monotonic()+1.0
+                continue
+            response=parse(message)
+            if not response:continue
+            code,headers,body=response
+            if headers.get("call-id")!=self.callid or headers.get("cseq","").upper()!=f"{cseq} {method}":continue
+            if code<200:
+                packet=None
+                continue
+            return code,headers,body
+        raise RuntimeError(f"Timed out waiting for final {method} response")
+
+    def register(self,expires=60):
+        self.callid=secrets.token_hex(12)+"@pbx-ci"
+        uri="sip:"+self.host
+        p=self.send("REGISTER",uri,1,self.branch(),extra=(f"Expires: {expires}",))
+        code,h,_=self.final(1,"REGISTER",p)
+        if code!=401:raise RuntimeError(f"Expected REGISTER challenge, got {code}")
+        digest=auth(h["www-authenticate"],self.user,self.password,"REGISTER",uri)
+        p=self.send("REGISTER",uri,2,self.branch(),authorization=digest,extra=(f"Expires: {expires}",))
+        code,_,_=self.final(2,"REGISTER",p)
+        if code!=200:raise RuntimeError(f"Authenticated REGISTER failed: {code}")
+
+    def echo(self):
+        self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8)
+        uri=f"sip:*43@{self.host}"
+        destination=f"<{uri}>"
+        sdp="\r\n".join(["v=0",f"o=pbxci 1 1 IN IP4 {self.local}","s=PBX synthetic",
+                         f"c=IN IP4 {self.local}","t=0 0",f"m=audio {self.rtp.getsockname()[1]} RTP/AVP 0",
+                         "a=rtpmap:0 PCMU/8000","a=ptime:20","a=sendrecv",""])
+        branch=self.branch()
+        p=self.send("INVITE",uri,1,branch,to=destination,body=sdp)
+        code,h,_=self.final(1,"INVITE",p)
+        if code!=401:raise RuntimeError(f"Expected INVITE challenge, got {code}")
+        self.send("ACK",uri,1,branch,to=h["to"])
+        digest=auth(h["www-authenticate"],self.user,self.password,"INVITE",uri)
+        p=self.send("INVITE",uri,2,self.branch(),to=destination,authorization=digest,body=sdp)
+        code,h,body=self.final(2,"INVITE",p)
+        if code!=200:raise RuntimeError(f"Authenticated internal INVITE failed: {code}")
+        contact=h["contact"]
+        match=re.search(r"<([^>]+)>",contact)
+        remote=match[1] if match else contact
+        if not remote.startswith("sip:") or any(c in remote for c in "\r\n"):
+            raise ValueError("Invalid remote SIP contact")
+        self.send("ACK",remote,2,self.branch(),to=h["to"])
+        try:
+            media=re.search(r"(?m)^m=audio ([0-9]+) RTP/AVP ([0-9 ]+)\r?$",body)
+            addr=re.search(r"(?m)^c=IN IP4 ([0-9.]+)\r?$",body)
+            if not media or not addr or addr[1]!=self.host or "0" not in media[2].split():
+                raise RuntimeError("Unexpected negotiated RTP address or codec")
+            port=int(media[1])
+            if not 10000<=port<=10200:raise RuntimeError("RTP port outside the isolated engine range")
+            self.rtp.connect((self.host,port));self.rtp.setblocking(False)
+            payload=bytes([0xff,0xef,0xdf,0xcf,0xbf,0xcf,0xdf,0xef])*20
+            ssrc=secrets.randbits(32);received=0
+            for seq in range(1,61):
+                header=struct.pack("!BBHII",0x80,0,seq,seq*160,ssrc)
+                self.rtp.send(header+payload)
+                time.sleep(.02)
+                while True:
+                    try:frame=self.rtp.recv(4096)
+                    except BlockingIOError:break
+                    if len(frame)>=12 and frame[0]>>6==2 and frame[1]&0x7f==0 and frame[12:]==payload:received+=1
+            if received<3:raise RuntimeError(f"Insufficient matching synthetic RTP echo frames: {received}")
+            print(f"Internal echo returned {received} matching PCMU payloads")
+        finally:
+            p=self.send("BYE",remote,3,self.branch(),to=h["to"])
+            code,headers,_=self.final(3,"BYE",p)
+            if code==401:
+                digest=auth(headers["www-authenticate"],self.user,self.password,"BYE",remote)
+                p=self.send("BYE",remote,4,self.branch(),to=h["to"],authorization=digest)
+                code,_,_=self.final(4,"BYE",p)
+            if code!=200:raise RuntimeError(f"Internal BYE failed: {code}")
+
+    def close(self):
+        self.signal.close();self.rtp.close()
+
+
+def main():
+    host,password=check_fixture()
+    ua=TestUA(host,password)
+    try:
+        ua.register()
+        print("Synthetic extension authenticated and registered")
+        ua.echo()
+        ua.register(expires=0)
+        print("Internal synthetic session ended and registration removed")
+    finally:ua.close()
+
+
+if __name__=="__main__":main()

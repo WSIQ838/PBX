@@ -11,7 +11,8 @@ Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; the
 - [x] Build and start both images, generate a snapshot, and verify the test endpoint and dialplan on a disposable Linux Docker CI runner.
 - [x] Original 0.1.0 Windows startup and endpoint loading reported by owner.
 - [ ] Install and validate the 0.2.0 upgrade on Windows.
-- [ ] Validate SIP clients, provider authentication, incoming/outgoing calls and two-way media.
+- [x] Isolated synthetic SIP digest-registration and PCMU echo protocol fixture with no carrier trunks.
+- [ ] Verify the isolated SIP/RTP fixture run, then validate physical SIP clients, provider authentication, external calls and real two-way media.
 
 ## Milestone 2 — Core PBX
 v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs passed; latest branch CI and live calls outstanding):

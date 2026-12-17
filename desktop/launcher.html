@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'; frame-src 'none'">
+  <title>PBX Desktop</title>
+  <link rel="stylesheet" href="launcher.css">
+  <script defer src="launcher.js"></script>
+</head>
+<body>
+<main>
+  <header><div class="mark" aria-hidden="true">PBX</div><div><h1>Connect to PBX</h1><p>Private desktop phone</p></div></header>
+  <form id="connection">
+    <label for="address">Your PBX HTTPS address</label>
+    <input id="address" type="url" placeholder="https://pbx.example.net:8445" required maxlength="512" autocomplete="off" spellcheck="false">
+    <p class="hint">Use your administrator-provided server on a trusted private network or VPN. A valid TLS certificate is required.</p>
+    <button type="submit">Connect</button>
+    <p id="status" role="status" aria-live="polite"></p>
+  </form>
+  <footer>Calls require the browser-phone service. This client keeps no persistent sign-in or server address.</footer>
+</main>
+</body>
+</html>

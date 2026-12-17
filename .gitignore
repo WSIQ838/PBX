@@ -25,3 +25,6 @@ backups/
 
 /backend/static/icon-192.png
 /backend/static/icon-512.png
+
+/desktop/node_modules/
+/desktop/dist/

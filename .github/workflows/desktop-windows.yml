@@ -1,0 +1,46 @@
+name: PBX Windows desktop package
+on:
+  push:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/desktop-windows.yml']
+  pull_request:
+    branches: [main]
+    paths: ['desktop/**', '.github/workflows/desktop-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pinned dependencies
+        run: npm ci
+      - name: Validate policy and scripts
+        run: npm test
+      - name: Build unsigned lab installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:win
+      - name: Verify installer output and checksums
+        shell: pwsh
+        run: |
+          $installer = @(Get-ChildItem dist -Filter '*.exe' -File)
+          if ($installer.Count -ne 1 -or $installer[0].Length -lt 1MB) { throw 'Expected one Windows installer.' }
+          $hash = Get-FileHash $installer[0].FullName -Algorithm SHA256
+          "$($hash.Hash)  $($installer[0].Name)" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pbx-desktop-windows-x64-unsigned-lab
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14

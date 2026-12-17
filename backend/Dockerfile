@@ -2,6 +2,7 @@ FROM python:3.12-slim
 WORKDIR /app
 RUN groupadd -g 10001 pbx && useradd -m -u 10001 -g 10001 pbx \
     && mkdir -p /state /generated && chown pbx:pbx /state /generated
+RUN mkdir -p /cdr && chmod 1777 /cdr
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .

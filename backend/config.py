@@ -140,11 +140,117 @@ class Outbound(StrictModel):
         return matches(v, NANP, "explicit North American test number")
 
 
+class Service(StrictModel):
+    number: str
+    name: str
+
+    @field_validator("number")
+    @classmethod
+    def valid_number(cls, v): return extension_number(v)
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, v): return matches(v, r"[A-Za-z0-9 ._\-']{1,60}", "service name")
+
+
+class RingGroup(Service):
+    members: list[str] = Field(min_length=1, max_length=30)
+    strategy: Literal["parallel", "sequential"] = "parallel"
+    timeout: int = Field(default=25, ge=5, le=60)
+    fallback: str = ""
+
+
+class CallQueue(Service):
+    members: list[str] = Field(min_length=1, max_length=30)
+    strategy: Literal["ringall", "rrmemory", "leastrecent", "fewestcalls"] = "rrmemory"
+    ring_timeout: int = Field(default=15, ge=5, le=45)
+    max_wait: int = Field(default=90, ge=10, le=600)
+    fallback: str = ""
+
+
+class Mailbox(StrictModel):
+    extension: str
+    pin: str = ""
+
+    @field_validator("extension")
+    @classmethod
+    def valid_extension(cls, v): return extension_number(v)
+
+    @field_validator("pin")
+    @classmethod
+    def valid_pin(cls, v): return matches(v, r"[0-9]{6,12}", "numeric voicemail PIN (6-12 digits)") if v else v
+
+
+class Conference(Service):
+    pin: str = ""
+    max_members: int = Field(default=10, ge=2, le=50)
+
+    @field_validator("pin")
+    @classmethod
+    def valid_pin(cls, v): return matches(v, r"[0-9]{6,12}", "numeric conference PIN (6-12 digits)") if v else v
+
+
+class MenuChoice(StrictModel):
+    digit: str
+    destination: str
+
+    @field_validator("digit")
+    @classmethod
+    def valid_digit(cls, v): return matches(v, r"[0-9]", "IVR digit")
+
+    @field_validator("destination")
+    @classmethod
+    def valid_destination(cls, v): return extension_number(v)
+
+
+class AutoAttendant(Service):
+    prompt: Literal["beep", "vm-enter-num-to-call", "vm-extension"] = "beep"
+    timeout: int = Field(default=8, ge=3, le=30)
+    choices: list[MenuChoice] = Field(min_length=1, max_length=10)
+    fallback: str
+
+
+class BusinessHours(Service):
+    start: str = "09:00"
+    end: str = "17:00"
+    weekdays: Literal["mon-fri", "mon-sat", "sat-sun", "sun-sat"] = "mon-fri"
+    timezone: str = "America/Los_Angeles"
+    open_destination: str
+    closed_destination: str
+
+    @field_validator("start", "end")
+    @classmethod
+    def valid_time(cls, v): return matches(v, r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", "24-hour time")
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_timezone(cls, v):
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        matches(v, r"[A-Za-z][A-Za-z0-9_+\-/]{0,63}", "time zone")
+        try:
+            ZoneInfo(v)
+        except (ZoneInfoNotFoundError, ValueError) as exc:
+            raise ValueError("unknown IANA time zone") from exc
+        return v
+
+    @model_validator(mode="after")
+    def valid_interval(self):
+        if self.start >= self.end:
+            raise ValueError("opening time must precede closing time; overnight schedules not supported")
+        return self
+
+
 class Configuration(StrictModel):
     extensions: list[Extension] = Field(default_factory=list, max_length=100)
     trunk: Trunk | None = None
     inbound: list[Inbound] = Field(default_factory=list, max_length=100)
     outbound: list[Outbound] = Field(default_factory=list, max_length=100)
+    ring_groups: list[RingGroup] = Field(default_factory=list, max_length=50)
+    queues: list[CallQueue] = Field(default_factory=list, max_length=50)
+    mailboxes: list[Mailbox] = Field(default_factory=list, max_length=100)
+    conferences: list[Conference] = Field(default_factory=list, max_length=50)
+    auto_attendants: list[AutoAttendant] = Field(default_factory=list, max_length=50)
+    business_hours: list[BusinessHours] = Field(default_factory=list, max_length=50)
 
     @model_validator(mode="after")
     def references(self):
@@ -153,8 +259,31 @@ class Configuration(StrictModel):
             raise ValueError("duplicate extension number")
         if (self.inbound or self.outbound) and self.trunk is None:
             raise ValueError("external routes require a trunk")
-        if any(r.extension not in numbers for r in self.inbound + self.outbound):
-            raise ValueError("route references an unknown extension")
+        services = self.ring_groups + self.queues + self.conferences + self.auto_attendants + self.business_hours
+        service_numbers = {item.number for item in services}
+        if len(service_numbers) != len(services) or numbers & service_numbers:
+            raise ValueError("extension and service numbers must be unique")
+        direct = numbers | {s.number for s in self.ring_groups + self.queues + self.conferences}
+        menu_targets = direct | {s.number for s in self.auto_attendants}
+        if any(r.extension not in numbers | service_numbers for r in self.inbound):
+            raise ValueError("inbound route references an unknown destination")
+        if any(r.extension not in numbers for r in self.outbound):
+            raise ValueError("outbound route references an unknown extension")
+        for item in self.ring_groups + self.queues:
+            if len(set(item.members)) != len(item.members) or not set(item.members) <= numbers:
+                raise ValueError("group/queue members must be unique existing phone extensions")
+            if item.fallback and item.fallback not in numbers:
+                raise ValueError("group/queue fallback must be an existing phone extension")
+        if len({m.extension for m in self.mailboxes}) != len(self.mailboxes) or any(m.extension not in numbers for m in self.mailboxes):
+            raise ValueError("mailboxes must belong to unique existing extensions")
+        for menu in self.auto_attendants:
+            if len({c.digit for c in menu.choices}) != len(menu.choices):
+                raise ValueError("duplicate auto attendant digit")
+            if menu.fallback not in direct or any(c.destination not in direct for c in menu.choices):
+                raise ValueError("auto attendant destinations must be extensions, groups, queues or conferences")
+        for hours in self.business_hours:
+            if hours.open_destination not in menu_targets or hours.closed_destination not in menu_targets:
+                raise ValueError("business hours destinations cannot be other schedules")
         if len({r.did for r in self.inbound}) != len(self.inbound):
             raise ValueError("duplicate inbound DID")
         if len({(r.extension, r.dial) for r in self.outbound}) != len(self.outbound):
@@ -168,6 +297,12 @@ class Configuration(StrictModel):
             e["password"] = e["password"] or old.get(e["number"], "")
             if not e["password"]:
                 raise ValueError("new extensions require a password")
+        for key, identity in (("mailboxes", "extension"), ("conferences", "number")):
+            old_pins = {getattr(item, identity): item.pin for item in getattr(previous, key)}
+            for item in data[key]:
+                item["pin"] = item["pin"] or old_pins.get(item[identity], "")
+                if not item["pin"]:
+                    raise ValueError("new mailboxes and conferences require a PIN")
         t = data["trunk"]
         if t and t["mode"] == "registration":
             p = previous.trunk
@@ -183,6 +318,9 @@ class Configuration(StrictModel):
             e["password"] = ""
         if data["trunk"]:
             data["trunk"]["password"] = ""
+        for key in ("mailboxes", "conferences"):
+            for item in data[key]:
+                item["pin"] = ""
         return data
 
 
@@ -223,6 +361,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                   f"auth=auth-{n}", f"aors={n}", f'callerid="{e.name}" <{n}>',
                   "direct_media=no", "rtp_symmetric=yes", "force_rport=yes",
                   "rewrite_contact=yes", "allow_transfer=no", "identify_by=username",
+                  *([f"mailboxes={n}@pbx"] if any(m.extension == n for m in config.mailboxes) else []),
                   "", f"[auth-{n}]", "type=auth", "auth_type=userpass",
                   f"username={n}", f"password={e.password}",
                   "", f"[{n}]", "type=aor", "max_contacts=1", "remove_existing=yes",
@@ -248,17 +387,88 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                       f"contact_user={t.contact_user or t.username}", "retry_interval=60",
                       "expiration=300"])
     d = ["; Generated by PBX. Do not edit.", "[default]", "exten => s,1,Hangup(21)"]
+    vm = ["; Generated by PBX.", "[general]", "format=wav", "maxmsg=50", "maxsecs=180",
+          "minsecs=2", "maxlogins=3", "", "[pbx]"]
+    q = ["; Generated by PBX.", "[general]", "persistentmembers=no"]
+    conf = ["; Generated by PBX.", "[general]"]
+    mailboxes = {m.extension: m for m in config.mailboxes}
+    service_numbers = sorted(s.number for s in config.ring_groups + config.queues +
+                             config.conferences + config.auto_attendants + config.business_hours)
+
+    def direct_dial(n):
+        lines = [f"Dial(PJSIP/{n},25)"]
+        if n in mailboxes:
+            lines += ['GotoIf($["${DIALSTATUS}"="ANSWER"]?done)',
+                      f"VoiceMail({n}@pbx,u)", "Hangup()", "(done)Hangup()"]
+        else:
+            lines += ["Hangup()"]
+        return lines
+
+    def append_route(dest, actions):
+        for i, action in enumerate(actions):
+            # Labels are generated exclusively by this renderer, never supplied by a caller.
+            if action.startswith("("):
+                d.append(" same => n" + action.replace(")", "),", 1))
+            else:
+                d.append(f"exten => {dest},1,{action}" if i == 0 else f" same => n,{action}")
+
+    def fallback_action(target):
+        return f"Goto(pbx-destinations,{target},1)" if target else "Hangup()"
+
     for e in sorted(config.extensions, key=lambda e: e.number):
+        if e.number in mailboxes:
+            vm.append(f"{e.number} => {mailboxes[e.number].pin},{e.name}")
         d.extend(["", f"[phone-{e.number}]"])
         for n in sorted(x.number for x in config.extensions):
-            d.extend([f"exten => {n},1,Dial(PJSIP/{n},25)", " same => n,Hangup()"])
+            append_route(n, direct_dial(n))
+        for n in service_numbers:
+            append_route(n, [f"Goto(pbx-destinations,{n},1)"])
+        if e.number in mailboxes:
+            append_route("*97", [f"VoiceMailMain({e.number}@pbx)", "Hangup()"])
         for r in sorted((r for r in config.outbound if r.extension == e.number), key=lambda r: r.dial):
-            # Explicit authorized destination only; not a wildcard or arbitrary SIP URI.
-            d.extend([f"exten => {r.dial},1,Set(CALLERID(num)={t.caller_id})",
-                      f" same => n,Dial(PJSIP/{r.destination}@carrier,45)", " same => n,Hangup()"])
+            # Explicit authorized destination only; never widen external permissions.
+            append_route(r.dial, [f"Set(CALLERID(num)={t.caller_id})",
+                                  f"Dial(PJSIP/{r.destination}@carrier,45)", "Hangup()"])
         d.append("exten => s,1,Hangup(21)")
     d.extend(["", "[from-carrier]"])
     for r in sorted(config.inbound, key=lambda r: r.did):
-        d.extend([f"exten => {r.did},1,Dial(PJSIP/{r.extension},25)", " same => n,Hangup()"])
+        if r.extension in {x.number for x in config.extensions}:
+            append_route(r.did, direct_dial(r.extension))
+        else:
+            append_route(r.did, [f"Goto(pbx-destinations,{r.extension},1)"])
     d.append("exten => s,1,Hangup(21)")
-    return {"pjsip.conf": "\n".join(p) + "\n", "extensions.conf": "\n".join(d) + "\n"}
+    d.extend(["", "[pbx-destinations]"])
+    for e in config.extensions:
+        append_route(e.number, direct_dial(e.number))
+    for group in config.ring_groups:
+        targets = [f"PJSIP/{n}" for n in group.members]
+        if group.strategy == "parallel":
+            targets = ["&".join(targets)]
+        actions = []
+        for target in targets:
+            actions += [f"Dial({target},{group.timeout})", 'GotoIf($["${DIALSTATUS}"="ANSWER"]?done)']
+        append_route(group.number, actions + [fallback_action(group.fallback), "(done)Hangup()"])
+    for queue in config.queues:
+        ident = f"q-{queue.number}"
+        q.extend(["", f"[{ident}]", f"strategy={queue.strategy}", f"timeout={queue.ring_timeout}",
+                  "retry=5", "ringinuse=no", "joinempty=no", "leavewhenempty=yes", "maxlen=30"])
+        q.extend(f"member => PJSIP/{n}" for n in queue.members)
+        append_route(queue.number, ["Answer()", f"Queue({ident},r,,,{queue.max_wait})",
+                                   fallback_action(queue.fallback)])
+    for room in config.conferences:
+        conf.extend(["", f"[bridge-{room.number}]", "type=bridge", f"max_members={room.max_members}",
+                     "", f"[user-{room.number}]", "type=user", f"pin={room.pin}", "quiet=yes"])
+        append_route(room.number, ["Answer()", f"ConfBridge({room.number},bridge-{room.number},user-{room.number})", "Hangup()"])
+    for menu in config.auto_attendants:
+        actions = ["Answer()", f"Read(PBX_CHOICE,{menu.prompt},1,,1,{menu.timeout})"]
+        for choice in menu.choices:
+            actions.append(f'GotoIf($["${{PBX_CHOICE}}"="{choice.digit}"]?pbx-destinations,{choice.destination},1)')
+        append_route(menu.number, actions + [fallback_action(menu.fallback)])
+    for hours in config.business_hours:
+        append_route(hours.number, [
+            f"GotoIfTime({hours.start}-{hours.end},{hours.weekdays},*,*,{hours.timezone}?pbx-destinations,{hours.open_destination},1)",
+            fallback_action(hours.closed_destination)])
+    d.append("exten => s,1,Hangup(21)")
+    return {name: "\n".join(lines) + "\n" for name, lines in {
+        "pjsip.conf": p, "extensions.conf": d, "voicemail.conf": vm,
+        "queues.conf": q, "confbridge.conf": conf}.items()}

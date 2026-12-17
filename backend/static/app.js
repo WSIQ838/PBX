@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", state = null, busy = false;
 
-const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunk", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment"};
+const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunk", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -19,7 +19,7 @@ async function request(path, method="GET", data) {
 function showPage(page) {
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true;
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls();
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -66,11 +66,13 @@ function render() {
   for(const id of ["in-form","out-form"]){
     const s=$(id).elements.extension;s.replaceChildren();
     if(!c.extensions.length){const opt=document.createElement("option");opt.value="";opt.textContent="Create an extension first";s.append(opt);}
-    c.extensions.forEach(e=>{const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name;s.append(opt);});
+    const destinations = id==="in-form" ? allDestinations(c) : c.extensions;
+    if(destinations.length && !c.extensions.length) s.replaceChildren();
+    destinations.forEach(e=>{const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name;s.append(opt);});
   }
   $("trunk-form").reset();
   if(c.trunk)set("trunk-form",{...c.trunk,source_ips:c.trunk.source_ips.join(", "),password:""});
-  $("trunk-status").textContent=c.trunk?"Configured":"Not configured";syncTrunkMode();resetExtension();
+  $("trunk-status").textContent=c.trunk?"Configured":"Not configured";syncTrunkMode();resetExtension();renderFeatures(c);
 }
 function setBusy(value){
   busy=value; document.querySelectorAll("form button[type=submit], #refresh, #generate").forEach(b=>b.disabled=value);
@@ -103,3 +105,117 @@ $("remove-trunk").addEventListener("click",()=>{if(confirm("Remove trunk? Remove
 $("in-form").addEventListener("submit",event=>{event.preventDefault();const r=data("in-form");save(d=>{d.inbound=d.inbound.filter(x=>x.did!==r.did);d.inbound.push(r);});});
 $("out-form").addEventListener("submit",event=>{event.preventDefault();const r=data("out-form");save(d=>{d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial);d.outbound.push(r);});});
 $("generate").addEventListener("click",async()=>{if(busy)return;setBusy(true);try{state=await request("/api/generate","POST",{revision:state.revision});render();notice("Snapshot generated. Restart Asterisk manually when safe.");}catch(err){notice(err.message,true);}finally{setBusy(false);}});
+
+const featureSpecs = {
+  ring_groups: {label:"ring group", detail:"Ring several phone extensions together or in order, then optionally fall back to another extension.",
+    fields:[["number","Group extension","code"],["name","Name","text"],["members","Member extensions","members"],["strategy","Ring strategy","select",["parallel","sequential"]],["timeout","Ring time per attempt (seconds)","number",25,5,60],["fallback","Fallback extension","optional-extension"]]},
+  queues: {label:"call queue", detail:"Send callers to a pool of static agents. Callers hear ringing while queued.",
+    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["fallback","Fallback extension","optional-extension"]]},
+  auto_attendants: {label:"auto attendant", detail:"Route a caller's DTMF key to an extension or service. This build offers bundled lab prompts; custom greeting upload is not available yet.",
+    fields:[["number","Menu extension","code"],["name","Name","text"],["prompt","Bundled prompt","select",["beep","vm-enter-num-to-call","vm-extension"]],["timeout","Time to choose (seconds)","number",8,3,30],["choices","Key destinations (one per line, e.g. 1=100)","choices"],["fallback","Invalid key / no input destination","direct"]]},
+  business_hours: {label:"schedule", detail:"Route calls according to a weekly same-day schedule in the specified IANA time zone.",
+    fields:[["number","Schedule extension","code"],["name","Name","text"],["start","Opening time","time","09:00"],["end","Closing time","time","17:00"],["weekdays","Open days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["timezone","IANA time zone","text","America/Los_Angeles"],["open_destination","When open","routable"],["closed_destination","When closed","routable"]]},
+  mailboxes: {label:"mailbox", detail:"Enable voicemail after an unanswered call. From the mailbox's own phone dial *97 and enter the PIN to listen.",
+    fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"]]},
+  conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Participants dial its assigned extension.",
+    fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50]]}
+};
+function allDestinations(c) {
+  return [...c.extensions,...c.ring_groups,...c.queues,...c.conferences,...c.auto_attendants,...c.business_hours];
+}
+function renderFeatures(c) {
+  for(const [key,spec] of Object.entries(featureSpecs)) {
+    const root=$(key); root.replaceChildren();
+    const panel=document.createElement("div"); panel.className="panel";
+    const heading=document.createElement("h2");heading.textContent=titles[key];
+    const detail=document.createElement("p");detail.textContent=spec.detail;
+    const list=document.createElement("div");list.id=key+"-table";
+    panel.append(heading,detail,list);root.append(panel);
+    const editor=document.createElement("div");editor.className="panel";
+    const editorTitle=document.createElement("h2");editorTitle.textContent="Add "+spec.label;
+    const form=document.createElement("form");form.className="fieldgrid";
+    const identity=key==="mailboxes"?"extension":"number";
+    const direct=[...c.extensions,...c.ring_groups,...c.queues,...c.conferences];
+    const opts={extension:c.extensions,"optional-extension":c.extensions,members:c.extensions,direct,routable:[...direct,...c.auto_attendants]};
+    let editing=null;
+    for(const [name,label,type,init,min,max] of spec.fields) {
+      const holder=document.createElement("label");holder.textContent=label;
+      let input;
+      if(type==="select" || opts[type]) {
+        input=document.createElement("select");
+        if(type==="members"){input.multiple=true;input.size=Math.min(6,Math.max(2,c.extensions.length));}
+        if(type!=="members"){
+          const opt=document.createElement("option");opt.value="";opt.textContent=type==="optional-extension"?"No fallback":"Select an option";input.append(opt);
+        }
+        const values=type==="select"?init.map(x=>[x,x]):opts[type].map(x=>[x.number,x.number+" — "+x.name]);
+        for(const [v,l] of values){const opt=document.createElement("option");opt.value=v;opt.textContent=l;input.append(opt);}
+        if(type==="select") input.value=init[0];
+        if(type==="members")holder.classList.add("full");
+      } else if(type==="choices") {
+        input=document.createElement("textarea");input.rows=4;input.placeholder="1=100\n2=200";holder.classList.add("full");
+      } else {
+        input=document.createElement("input");input.type=type==="code"?"text":type==="pin"?"password":type;
+        if(type==="code"){input.pattern="[1-9][0-9]{2,3}";input.inputMode="numeric";}
+        if(type==="pin"){input.pattern="[0-9]{6,12}";input.inputMode="numeric";input.autocomplete="new-password";}
+        if(type==="number"){input.min=min;input.max=max;}
+        if(type==="text")input.maxLength=64;
+        if(init!==undefined)input.value=init;
+      }
+      input.name=name;input.required=type!=="optional-extension";holder.append(input);form.append(holder);
+    }
+    const help=document.createElement("p");help.className="small full";help.textContent="PINs are not displayed after saving. Referenced services cannot be removed until their routes are updated.";
+    const actions=document.createElement("div");actions.className="form-actions full";
+    const commit=document.createElement("button");commit.type="submit";commit.textContent="Save "+spec.label;
+    const reset=button("Clear",()=>renderFeatures(c));actions.append(commit,reset);
+    form.append(help,actions);editor.append(editorTitle,form);root.append(editor);
+    function edit(item) {
+      editing=item[identity];editorTitle.textContent="Edit "+spec.label+" "+editing;
+      for(const [name,label,type] of spec.fields) {
+        const input=form.elements.namedItem(name), value=item[name];
+        if(type==="members") for(const opt of input.options)opt.selected=value.includes(opt.value);
+        else if(type==="choices") input.value=value.map(x=>x.digit+"="+x.destination).join("\n");
+        else input.value=value;
+        if(type==="pin"){input.value="";input.required=false;input.placeholder="Leave blank to retain PIN";}
+        if(name===identity){if(input.tagName==="SELECT")input.disabled=true;else input.readOnly=true;}
+      }
+      editor.scrollIntoView({block:"nearest"});
+    }
+    const displayFields=spec.fields.filter(x=>x[0]!=="pin");
+    const summary=(item,name,type)=>type==="members"?item[name].join(", "):type==="choices"?item[name].map(x=>x.digit+" → "+x.destination).join(", "):String(item[name]??"");
+    table(list.id,[...displayFields.map(x=>x[1]),"Actions"],c[key].map(item=>[
+      ...displayFields.map(([name,label,type])=>summary(item,name,type)),
+      [button("Edit",()=>edit(item)),button("Remove",()=>{if(confirm("Remove "+spec.label+" "+item[identity]+"?"))save(d=>d[key]=d[key].filter(x=>x[identity]!==item[identity]));},"danger")]
+    ]));
+    form.addEventListener("submit",event=>{
+      event.preventDefault();
+      try {
+        const item={};
+        for(const [name,label,type] of spec.fields) {
+          const input=form.elements.namedItem(name);
+          let value=input.value;
+          if(type==="members")value=[...input.selectedOptions].map(x=>x.value);
+          if(type==="number")value=Number(value);
+          if(type==="choices")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(x=>{
+            const match=x.match(/^([0-9])\s*=\s*([1-9][0-9]{2,3})$/);
+            if(!match)throw Error("Each IVR key must use digit=destination (example: 1=100).");
+            return {digit:match[1],destination:match[2]};
+          });
+          item[name]=value;
+        }
+        save(d=>{d[key]=d[key].filter(x=>x[identity]!==item[identity]);d[key].push(item);});
+      } catch(err){notice(err.message,true);}
+    });
+  }
+}
+
+async function loadCalls(){
+  $("calls-status").textContent="Loading call records…";
+  $("refresh-calls").disabled=true;
+  try {
+    const result=await request("/api/calls");
+    $("calls-status").textContent=result.status==="unavailable"?"Call history could not be read. Check engine log access.":result.status==="no_data"?"No call history file yet; place a test call after deployment.":result.records.length+" records";
+    table("calls-table",["Started (UTC)","Source","Destination","Context","Duration (s)","Answered (s)","Disposition"],result.records.map(x=>[x.start_utc,x.source,x.destination,x.context,x.duration_seconds,x.answered_seconds,x.disposition]));
+  }catch(err){$("calls-status").textContent=err.message;}
+  finally{$("refresh-calls").disabled=false;}
+}
+$("refresh-calls").addEventListener("click",loadCalls);

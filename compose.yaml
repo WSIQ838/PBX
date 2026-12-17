@@ -13,6 +13,7 @@ services:
     volumes:
       - state:/state
       - generated:/generated
+      - cdr:/cdr:ro
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -35,6 +36,7 @@ services:
       - generated:/var/lib/pbx-config:ro
       - asterisk-data:/var/lib/asterisk
       - asterisk-spool:/var/spool/asterisk
+      - cdr:/var/log/asterisk/cdr-csv
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -54,3 +56,4 @@ volumes:
   generated:
   asterisk-data:
   asterisk-spool:
+  cdr:

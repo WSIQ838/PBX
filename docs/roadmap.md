@@ -13,11 +13,16 @@ Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; Win
 - [ ] Validate SIP clients, provider authentication, incoming/outgoing calls and two-way media.
 
 ## Milestone 2 — Core PBX
+v0.2.0 implementation (source checks; live calls and Docker runtime validation outstanding):
+- [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
+- [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
+- [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
+- [ ] Runtime tests for every service; custom IVR greetings, holiday and overnight calendars, voicemail email/web retrieval, agent controls, richer queue reporting and transfer/parking remain open.
 - [ ] Multiple trunks, failover and provider templates.
 - [ ] Production routing rules with per-user permissions, normalization, schedules and toll-fraud limits.
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
-- [ ] IVR, business hours/holidays, ring groups, voicemail, queues, call parking, transfers and conference bridges.
-- [ ] Call detail records, reporting, recording policies, call logs.
+- [ ] Remaining advanced service behavior: holidays, transfers, call parking and custom prompts.
+- [ ] Advanced CDR reporting, retention, recording policies and call recordings.
 - [ ] Asterisk management integration (AMI/ARI) with least privilege and real-time status.
 - [ ] Validated apply/reload workflow and configuration rollback.
 - [ ] PostgreSQL migration and schema migrations when appropriate.

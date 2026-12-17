@@ -10,6 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 from config import Configuration, Network, StrictModel
 from store import Store, Conflict
+from history import recent_calls
 
 STATIC = Path(__file__).parent / "static"
 
@@ -23,7 +24,7 @@ class Generate(StrictModel):
     revision: int
 
 
-def create_app(store: Store, token: str, network: Network):
+def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv")):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -32,7 +33,7 @@ def create_app(store: Store, token: str, network: Network):
             raise HTTPException(401, "Invalid administration token",
                                 headers={"WWW-Authenticate": "Bearer"})
 
-    app = FastAPI(title="PBX administration", version="0.1.0",
+    app = FastAPI(title="PBX administration", version="0.2.0",
                   docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -78,6 +79,10 @@ def create_app(store: Store, token: str, network: Network):
 
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()
+
+    @app.get("/api/calls", dependencies=[Depends(authorize)])
+    def calls():
+        return recent_calls(cdr_path)
 
     @app.put("/api/state", dependencies=[Depends(authorize)])
     def save(body: Change):

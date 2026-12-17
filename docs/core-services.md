@@ -1,0 +1,49 @@
+# Core services development build 0.2.0
+
+## Upgrade and security
+
+Do not replace an operational phone system or forward public ports. Keep the admin port bound to 127.0.0.1 (plain HTTP and a bearer token). Keep the existing .env and named volumes. Back these up securely before changing a deployed lab. Do not copy secrets to Git.
+
+Before pulling, inspect `git status --short` and `git diff -- compose.yaml`. If the Compose file was locally edited, preserve the local file privately and resolve the merge manually; the new CDR volume and original loopback-only admin binding must remain intact. Use .env for SIP LAN binding and advertised host, not hardcoded port changes. On the intended release branch:
+
+```powershell
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+```
+
+Sign in locally, save changes, open Deployment, generate, then restart in a maintenance window. A saved/generated revision is not a confirmation of Asterisk application. Verify actual runtime and logs. Old configurations still load, with the new service lists empty.
+
+## Acceptance checklist (manual hardware/carrier testing deferred)
+
+- [ ] Two extensions register and call each other with two-way media.
+- [ ] Ring group: simultaneous and sequential calls, answered call does not proceed to fallback; no answer reaches fallback.
+- [ ] Queue: available agent rings, full/empty/unavailable queue exits as configured; answered call ends without dialing fallback. Queue timeout is subject to Asterisk's agent ring/retry behavior.
+- [ ] Voicemail: caller can leave a message, mailbox owner can retrieve with *97, incorrect PIN fails; verify MWI.
+- [ ] IVR: each configured digit reaches the intended destination; invalid and timeout reach fallback. Default lab sound is a beep; custom greeting upload is pending.
+- [ ] Business hours: test open/closed time and timezone against a schedule intentionally configured for current local time. Overnight and holidays are not supported.
+- [ ] Conference: wrong PIN denied, correct PIN joins, participant limit applied, both directions of audio.
+- [ ] History: verify Asterisk writes CDR CSV and admin reads recent entries. Check privacy, retention and disk growth; automatic rotation/retention policy is not implemented.
+- [ ] Recreate/restart services and verify existing setup and voicemail persist.
+- [ ] With a separate approved Voxtelesys test account/number, route inbound to a service and exercise authorized outbound only; no general dialing or emergency service.
+- [ ] Ensure local admin only, secure credentials, no unauthenticated or excessive external access.
+
+## Engine inspection
+
+```powershell
+docker compose exec asterisk asterisk -rx "dialplan show pbx-destinations"
+docker compose exec asterisk asterisk -rx "queue show"
+docker compose exec asterisk asterisk -rx "voicemail show users for pbx"
+docker compose exec asterisk asterisk -rx "confbridge list"
+docker compose exec asterisk asterisk -rx "cdr show status"
+docker compose exec asterisk asterisk -rx "pjsip show contacts"
+```
+
+Never share logs containing secrets, caller identifiers or PINs. Source and config-generation checks are not evidence of live calling, billing accuracy, or production readiness.
+
+Asterisk references:
+- [Queue application](https://docs.asterisk.org/Latest_API/API_Documentation/Dialplan_Applications/Queue/)
+- [ConfBridge configuration](https://docs.asterisk.org/Configuration/Applications/Conferencing-Applications/ConfBridge/ConfBridge-Configuration/)
+- [Voicemail application](https://docs.asterisk.org/Configuration/Applications/Voicemail/)
+- [Time-based routing](https://docs.asterisk.org/Asterisk_22_Documentation/API_Documentation/Dialplan_Applications/GotoIfTime/)
+- [Call detail records](https://docs.asterisk.org/Configuration/Reporting/Call-Detail-Records-CDR/CDR-Specification/)

@@ -2,7 +2,7 @@
 
 An independently developed, self-hosted phone system using Asterisk/PJSIP, with an original administration interface and first-class Docker Desktop for Windows installation instructions. Voxtelesys is the initial provider target; a generic compatible SIP trunk may use the same lab settings.
 
-**Version 0.1.0 — development/lab build. Not a replacement for an operational PBX yet.** No verified live Voxtelesys call, Windows host deployment, emergency calling, TLS/SRTP or public administration access is claimed. Do not migrate production telephone numbers or routes to this build until tested and approved.
+**Version 0.2.0 — development/lab build. Not a replacement for an operational PBX yet.** No verified live Voxtelesys call, Windows host deployment, emergency calling, TLS/SRTP or public administration access is claimed. Do not migrate production telephone numbers or routes to this build until tested and approved.
 
 ## Included in milestone 1
 
@@ -13,6 +13,19 @@ An independently developed, self-hosted phone system using Asterisk/PJSIP, with 
 - Voxtelesys-compatible registration/IP-authentication configuration model with operator-supplied settings. Provider interoperability is pending.
 - Validation, local persistent database, revision checks and redacted credential responses.
 - Named Docker volumes for database, generated config, Asterisk state and spool.
+
+## Core PBX services (milestone 2 implementation)
+
+The administration console now supports ring groups, static call queues, numeric voicemail PINs, PIN-protected conferences, DTMF auto attendants, same-day weekly business-hours schedules, and recent completed-call history. All use the same transactional configuration and explicit generate/restart workflow.
+
+- Assign each service a unique 3–4 digit extension. Members are existing phone extensions; routing references are validated. Group/queue fallbacks are phone extensions, menus can target extensions/groups/queues/conferences, and schedules may also target a menu. Cyclic service chains are rejected.
+- Enable mailbox service on an existing phone, then dial *97 from that phone with its PIN. PIN changes are managed in the admin console. Voicemail is stored in the existing Asterisk spool volume.
+- Select a bundled lab prompt for an auto attendant and specify digit-to-destination routes; a missing/invalid digit goes to its fallback. Custom greeting recording/upload is not included.
+- Inbound exact DIDs may target a service number; outbound exact-destination permissions still belong only to individual phone extensions. No general dialing, paid-call failover, or emergency calling enabled.
+- Call history uses a dedicated Docker volume, mounted read-only on the admin service. It displays up to 200 recent CDR rows, not a live channel monitor, billing ledger, or recordings. Treat call data and PINs as sensitive and restrict admin to localhost.
+- Old saved configurations can load unchanged; new collections default to empty. Rebuild both services, regenerate a complete snapshot, and restart Asterisk only in a maintenance window. Do not delete named volumes.
+
+This is an implementation milestone; verify the Docker CI result and complete the controlled call-service tests in [Core services test plan](docs/core-services.md) before using it. See the remaining [roadmap](docs/roadmap.md).
 
 ## Windows quick start
 
@@ -69,7 +82,7 @@ Never add `-v` unless you have intentionally backed up and intend to erase all l
 
 ## Test status
 
-Local source tests: 16 automated tests exercised auth boundaries, secret redaction, input validation, provider source scoping, route constraints, persistence, optimistic concurrency, and snapshot generation. JavaScript syntax and Compose YAML were checked. The [GitHub Actions Linux Docker smoke test](https://github.com/WSIQ838/PBX/actions/runs/49966403601) passed on commit 69ce5fc: both images built, both containers started, the API saved and generated a test snapshot, and Asterisk loaded test endpoint 101 and its route to endpoint 102. Windows Docker Desktop, actual SIP registration, Voxtelesys and bidirectional audio remain **unverified**.
+Previous 0.1.0 local source tests: 16 automated tests exercised auth boundaries, secret redaction, input validation, provider source scoping, route constraints, persistence, optimistic concurrency, and snapshot generation. JavaScript syntax and Compose YAML were checked. The [GitHub Actions Linux Docker smoke test](https://github.com/WSIQ838/PBX/actions/runs/49966403601) passed on commit 69ce5fc: both images built, both containers started, the API saved and generated a test snapshot, and Asterisk loaded test endpoint 101 and its route to endpoint 102. Windows Docker Desktop, actual SIP registration, Voxtelesys and bidirectional audio remain **unverified**.
 
 To run source tests from a Python 3.12 environment:
 

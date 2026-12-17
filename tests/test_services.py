@@ -1,0 +1,120 @@
+"""Core services, access, migration defaults and CDR regression tests."""
+import csv
+from copy import deepcopy
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from config import Configuration, Network, render
+from history import recent_calls
+from main import create_app
+from store import Store
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+PASSWORD = "test-secret-123456789"
+PIN = "815042"
+DATA = {
+    "extensions": [{"number": "100", "name": "Reception", "password": PASSWORD},
+                   {"number": "101", "name": "Office", "password": PASSWORD}],
+    "ring_groups": [{"number": "200", "name": "Reception Group", "members": ["100", "101"], "fallback": "100"}],
+    "queues": [{"number": "201", "name": "Support", "members": ["101"], "fallback": "100"}],
+    "mailboxes": [{"extension": "100", "pin": PIN}],
+    "conferences": [{"number": "202", "name": "Meeting", "pin": PIN}],
+    "auto_attendants": [{"number": "203", "name": "Main Menu", "choices": [{"digit": "1", "destination": "200"}, {"digit": "2", "destination": "201"}], "fallback": "100"}],
+    "business_hours": [{"number": "204", "name": "Hours", "open_destination": "203", "closed_destination": "100"}],
+}
+
+class ServiceTests(unittest.TestCase):
+    def test_existing_data_loads(self):
+        cfg = Configuration.model_validate({"extensions": DATA["extensions"]})
+        self.assertEqual(cfg.ring_groups, [])
+        self.assertEqual(cfg.business_hours, [])
+
+    def test_generated_services(self):
+        files = render(Configuration.model_validate(DATA), Network())
+        dial = files["extensions.conf"]
+        for phrase in ("Dial(PJSIP/100&PJSIP/101,25)", "Queue(q-201,r,,,90)",
+                       "VoiceMail(100@pbx,u)", "VoiceMailMain(100@pbx)",
+                       "ConfBridge(202,bridge-202,user-202)", "Read(PBX_CHOICE,beep,1,,1,8)",
+                       "GotoIfTime(09:00-17:00,mon-fri,*,*,America/Los_Angeles?pbx-destinations,203,1)",
+                       "GotoIf($[\"${PBX_CHOICE}\"=\"1\"]?pbx-destinations,200,1)",
+                       "exten => 204,1,Goto(pbx-destinations,204,1)"):
+            self.assertIn(phrase, dial)
+        self.assertIn("100 => "+PIN+",Reception", files["voicemail.conf"])
+        self.assertIn("member => PJSIP/101", files["queues.conf"])
+        self.assertIn("pin="+PIN, files["confbridge.conf"])
+        self.assertIn("mailboxes=100@pbx", files["pjsip.conf"])
+        self.assertNotIn("exten => _", dial)
+        self.assertNotIn("exten => 911", dial)
+
+    def test_inbound_service_destination(self):
+        data = deepcopy(DATA)
+        data["trunk"] = {"mode":"ip","host":"sip.example.invalid","source_ips":["8.8.8.8/32"],"caller_id":"+12025550101"}
+        data["inbound"] = [{"did":"+12025550101","extension":"204"}]
+        self.assertIn("exten => +12025550101,1,Goto(pbx-destinations,204,1)", render(Configuration.model_validate(data),Network())["extensions.conf"])
+        data["outbound"]=[{"extension":"204","dial":"2025550102","destination":"+12025550102"}]
+        with self.assertRaises(ValidationError):
+            Configuration.model_validate(data)
+
+    def test_dangling_reference_collisions_cycles_rejected(self):
+        mutations = [
+            ("ring_groups", "number", "100"),
+            ("ring_groups", "members", ["999"]),
+            ("ring_groups", "members", ["100","100"]),
+            ("queues", "fallback", "201"),
+            ("mailboxes", "extension", "200"),
+            ("auto_attendants", "fallback", "203"),
+            ("auto_attendants", "choices", [{"digit":"1","destination":"204"}]),
+            ("auto_attendants", "choices", [{"digit":"1","destination":"100"},{"digit":"1","destination":"101"}]),
+            ("business_hours", "open_destination", "204"),
+            ("business_hours", "timezone", "America/Los_Angeles\n[evil]"),
+            ("business_hours", "end", "08:00"),
+            ("conferences", "number", "911"),
+            ("conferences", "pin", "123456\n[evil]"),
+        ]
+        for key, field, value in mutations:
+            with self.subTest(key=key, field=field):
+                data=deepcopy(DATA);data[key][0][field]=value
+                with self.assertRaises(ValidationError):
+                    Configuration.model_validate(data)
+
+    def test_secret_redaction_and_retention(self):
+        original=Configuration.model_validate(DATA).with_secrets(Configuration())
+        data=original.redacted()
+        self.assertEqual(data["mailboxes"][0]["pin"],"")
+        self.assertEqual(data["conferences"][0]["pin"],"")
+        self.assertNotIn(PIN,str(data))
+        updated=Configuration.model_validate(data).with_secrets(original)
+        self.assertEqual(updated.mailboxes[0].pin,PIN)
+        self.assertEqual(updated.conferences[0].pin,PIN)
+        data["conferences"].append({"number":"205","name":"New room","pin":""})
+        with self.assertRaises(ValueError):
+            Configuration.model_validate(data).with_secrets(original)
+
+    def test_cdr_access_and_shape(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)
+            cdr=path/"Master.csv"
+            self.assertEqual(recent_calls(cdr)["status"],"no_data")
+            with cdr.open("w",newline="") as f:
+                csv.writer(f).writerow(["","100","101","phone-100","Caller <100>","PJSIP/100-a","PJSIP/101-b","Dial","PJSIP/101","2026-12-16 00:00:00","2026-12-16 00:00:01","2026-12-16 00:00:10","10","9","ANSWERED","DOCUMENTATION","abc"])
+                f.write("bad incomplete row")
+            store=Store(path/"state",path/"generated")
+            token="x"*40
+            with TestClient(create_app(store,token,Network(),cdr)) as client:
+                self.assertEqual(client.get("/api/calls").status_code,401)
+                response=client.get("/api/calls",headers={"Authorization":"Bearer "+token})
+                self.assertEqual(response.status_code,200)
+                records=response.json()["records"]
+                self.assertEqual(len(records),1)
+                self.assertEqual(records[0]["source"],"100")
+                self.assertEqual(records[0]["duration_seconds"],10)
+                self.assertEqual(records[0]["answered_seconds"],9)
+                self.assertEqual(records[0]["disposition"],"ANSWERED")
+                self.assertNotIn("Caller <100>",response.text)
+
+if __name__ == "__main__":
+    unittest.main()

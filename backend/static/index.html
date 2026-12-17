@@ -8,7 +8,7 @@
   <h1>Sign in</h1><p>Use the administration token from your local <code>.env</code> file.</p>
   <form id="login-form"><label>Administration token<input id="token" type="password" autocomplete="current-password" required></label>
   <button type="submit">Continue</button><p id="login-error" role="alert"></p></form>
-  <small>Local lab deployment · v0.1.0</small>
+  <small>Local lab deployment · v0.2.0</small>
 </main>
 <div id="shell" hidden>
   <aside>
@@ -17,11 +17,18 @@
       <button data-page="overview" class="active">Overview</button>
       <button data-page="extensions">Extensions</button>
       <button data-page="trunk">SIP trunk</button>
+      <button data-page="ring_groups">Ring groups</button>
+      <button data-page="queues">Call queues</button>
+      <button data-page="auto_attendants">Auto attendants</button>
+      <button data-page="business_hours">Business hours</button>
+      <button data-page="mailboxes">Voicemail</button>
+      <button data-page="conferences">Conferences</button>
       <button data-page="inbound">Inbound routes</button>
       <button data-page="outbound">Outbound routes</button>
+      <button data-page="calls">Call history</button>
       <button data-page="deploy">Deployment</button>
     </nav>
-    <div class="aside-footer">Version 0.1.0 <button id="logout" class="secondary">Sign out</button></div>
+    <div class="aside-footer">Version 0.2.0 <button id="logout" class="secondary">Sign out</button></div>
   </aside>
   <main class="main">
     <header><div><p class="eyebrow">Administration</p><h1 id="heading">Overview</h1></div><button id="refresh" class="secondary">Refresh</button></header>
@@ -68,12 +75,21 @@
       </div>
     </section>
     <section id="inbound" class="page" hidden>
-      <div class="panel"><h2>Inbound routes</h2><p>Route an exact provider-supplied DID to an extension.</p><div id="in-table"></div></div>
-      <div class="panel"><h2>Add inbound route</h2><form id="in-form" class="fieldgrid"><label>DID<input name="did" placeholder="+1..." required></label><label>Destination extension<select name="extension" required></select></label><div class="full"><button type="submit">Save route</button></div></form></div>
+      <div class="panel"><h2>Inbound routes</h2><p>Route an exact provider-supplied DID to a phone extension or call service.</p><div id="in-table"></div></div>
+      <div class="panel"><h2>Add inbound route</h2><form id="in-form" class="fieldgrid"><label>DID<input name="did" placeholder="+1..." required></label><label>Destination<select name="extension" required></select></label><div class="full"><button type="submit">Save route</button></div></form></div>
     </section>
     <section id="outbound" class="page" hidden>
       <div class="panel"><h2>Outbound permissions</h2><p>Only exact, explicitly approved North American test destinations are allowed, per extension. Emergency and international dialing are not supported.</p><div id="out-table"></div></div>
       <div class="panel"><h2>Allow a test call</h2><form id="out-form" class="fieldgrid"><label>Authorized extension<select name="extension" required></select></label><label>Number dialed<input name="dial" inputmode="tel" required placeholder="10 or 11 digits"></label><label>Number sent to provider<input name="destination" inputmode="tel" required placeholder="+1..."></label><div class="full"><button type="submit">Save permission</button></div></form></div>
+    </section>
+    <section id="ring_groups" class="page feature-page" hidden></section>
+    <section id="queues" class="page feature-page" hidden></section>
+    <section id="auto_attendants" class="page feature-page" hidden></section>
+    <section id="business_hours" class="page feature-page" hidden></section>
+    <section id="mailboxes" class="page feature-page" hidden></section>
+    <section id="conferences" class="page feature-page" hidden></section>
+    <section id="calls" class="page" hidden>
+      <div class="panel"><div class="panel-head"><h2>Recent completed calls</h2><button id="refresh-calls" class="secondary">Refresh calls</button></div><p id="calls-status" role="status"></p><div id="calls-table"></div><p class="small">Latest 200 readable Asterisk CDR entries; UTC timestamps. Multiple records may represent one call. This is not a live call monitor or billing report.</p></div>
     </section>
     <section id="deploy" class="page" hidden>
       <div class="panel"><h2>Generate Asterisk configuration</h2><p id="deploy-status"></p><p>Generate a complete config snapshot in the shared Docker volume. This does not reload Asterisk.</p>

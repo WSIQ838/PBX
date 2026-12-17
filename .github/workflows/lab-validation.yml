@@ -40,10 +40,21 @@ jobs:
               return json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8085"+path, data=json.dumps(data).encode() if data is not None else None, method=method, headers=headers),timeout=10))
           state=call("/api/state","GET")
           config={"extensions":[{"number":"101","name":"Lab One","password":secrets.token_hex(24)},{"number":"102","name":"Lab Two","password":secrets.token_hex(24)}],"trunk":None,"inbound":[],"outbound":[]}
+          config.update({
+              "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
+              "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102"}],
+              "mailboxes":[{"extension":"101","pin":"836419"}],
+              "conferences":[{"number":"202","name":"Conference","pin":"294715"}],
+              "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
+              "business_hours":[{"number":"204","name":"Hours","open_destination":"203","closed_destination":"102"}]
+          })
           state=call("/api/state","PUT",{"revision":state["revision"],"config":config})
           state=call("/api/generate","POST",{"revision":state["revision"]})
           assert state["generated_revision"]==state["revision"]
           assert all(not e["password"] for e in state["config"]["extensions"])
+          assert not state["config"]["mailboxes"][0]["pin"]
+          assert not state["config"]["conferences"][0]["pin"]
+          assert call("/api/calls","GET")["status"] in ("ok","no_data")
           PY
       - name: Verify generated settings load in Asterisk
         run: |
@@ -54,6 +65,16 @@ jobs:
           grep -Eq 'Endpoint:[[:space:]]+101' /tmp/pbx-endpoint.txt
           docker compose exec -T asterisk asterisk -rx "dialplan show phone-101" | tee /tmp/pbx-dialplan.txt
           grep -F 'PJSIP/102' /tmp/pbx-dialplan.txt
+          docker compose exec -T asterisk asterisk -rx "dialplan show pbx-destinations" | tee /tmp/pbx-services.txt
+          for phrase in 'PJSIP/101&PJSIP/102' 'Queue(q-201' 'ConfBridge(202' 'Read(PBX_CHOICE' 'GotoIfTime(' 'VoiceMail(101@pbx'; do
+            grep -F "$phrase" /tmp/pbx-services.txt
+          done
+          for module in app_queue.so app_voicemail.so app_confbridge.so cdr_csv.so; do
+            docker compose exec -T asterisk asterisk -rx "module show like $module" | tee /tmp/pbx-module.txt
+            grep -F "$module" /tmp/pbx-module.txt | grep -F "Running"
+          done
+          docker compose exec -T asterisk asterisk -rx "queue show q-201" | grep -F 'PJSIP/101'
+          docker compose exec -T asterisk asterisk -rx "voicemail show users for pbx" | grep -F '101' 
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail 100

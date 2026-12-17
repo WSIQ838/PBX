@@ -1,6 +1,6 @@
 # Development roadmap
 
-Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; Windows deployment and live calls not verified**. [CI evidence](https://github.com/WSIQ838/PBX/actions/runs/49966403601).
+Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; the owner reported both Windows containers healthy and two extensions loaded; live calls not verified**. [CI evidence](https://github.com/WSIQ838/PBX/actions/runs/49966403601).
 
 ## Milestone 1 — Foundation
 - [x] Docker/Windows-oriented repository layout, Compose and PowerShell bootstrap.
@@ -9,11 +9,12 @@ Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; Win
 - [x] Asterisk configuration rendering, explicit snapshot generation and manual apply.
 - [x] Local source tests and safety-oriented lab procedure.
 - [x] Build and start both images, generate a snapshot, and verify the test endpoint and dialplan on a disposable Linux Docker CI runner.
-- [ ] Run and validate the actual Docker images on Windows.
+- [x] Original 0.1.0 Windows startup and endpoint loading reported by owner.
+- [ ] Install and validate the 0.2.0 upgrade on Windows.
 - [ ] Validate SIP clients, provider authentication, incoming/outgoing calls and two-way media.
 
 ## Milestone 2 — Core PBX
-v0.2.0 implementation (source checks; live calls and Docker runtime validation outstanding):
+v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs passed; latest branch CI and live calls outstanding):
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
@@ -22,6 +23,7 @@ v0.2.0 implementation (source checks; live calls and Docker runtime validation o
 - [ ] Carrier templates, failover interoperability and spend controls.
 - [ ] Production routing rules with per-user permissions, normalization, schedules and toll-fraud limits.
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
+- [x] Extension DND, configurable ring duration, cycle-checked internal forwarding and exclusion of DND group/queue members.
 - [x] Opt-in DTMF internal-only transfers for direct calls and echo test feature code.
 - [ ] Remaining advanced service behavior: holidays, native SIP transfer, group/queue transfer and call parking.
 - [x] Authenticated custom IVR WAV greeting upload and generated prompt assets.

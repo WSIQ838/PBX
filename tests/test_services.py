@@ -148,6 +148,24 @@ class ServiceTests(unittest.TestCase):
                 self.assertNotIn(PIN,str(events))
                 self.assertNotIn(PASSWORD,str(events))
 
+    def test_internal_forwarding_and_dnd(self):
+        data=deepcopy(DATA)
+        data["extensions"][0].update({"forward_mode":"unanswered","forward_to":"101","ring_timeout":20})
+        data["extensions"][1]["do_not_disturb"]=True
+        cfg=Configuration.model_validate(data)
+        files=render(cfg,Network());dial=files["extensions.conf"]
+        self.assertIn("Dial(PJSIP/100,20)",dial)
+        self.assertIn("Goto(pbx-destinations,101,1)",dial)
+        self.assertIn("exten => 101,1,Hangup(17)",dial)
+        self.assertNotIn("PJSIP/100&PJSIP/101",dial)
+        self.assertNotIn("member => PJSIP/101",files["queues.conf"])
+        data["extensions"][1].update({"forward_mode":"always","forward_to":"100"})
+        with self.assertRaises(ValidationError):
+            Configuration.model_validate(data)
+        data["extensions"][1]["forward_to"]="2025550102"
+        with self.assertRaises(ValidationError):
+            Configuration.model_validate(data)
+
     def test_internal_transfer_context_and_echo(self):
         data=deepcopy(DATA)
         data["extensions"][0]["internal_transfer"]=True

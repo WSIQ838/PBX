@@ -45,6 +45,18 @@ class Extension(StrictModel):
     name: str = Field(min_length=1, max_length=60)
     password: str = ""
     internal_transfer: bool = False
+    do_not_disturb: bool = False
+    forward_mode: Literal["off", "always", "unanswered"] = "off"
+    forward_to: str = ""
+    ring_timeout: int = Field(default=25, ge=5, le=90)
+
+    @model_validator(mode="after")
+    def valid_forward(self):
+        if self.forward_mode == "off" and self.forward_to:
+            raise ValueError("disabled forwarding cannot have a destination")
+        if self.forward_mode != "off" and not self.forward_to:
+            raise ValueError("enabled forwarding needs an internal destination")
+        return self
 
     @field_validator("number")
     @classmethod
@@ -282,6 +294,17 @@ class Configuration(StrictModel):
         numbers = {e.number for e in self.extensions}
         if len(numbers) != len(self.extensions):
             raise ValueError("duplicate extension number")
+        forwarding = {e.number: e.forward_to for e in self.extensions if e.forward_mode != "off"}
+        if not set(forwarding.values()) <= numbers:
+            raise ValueError("forwarding requires an existing phone extension")
+        for source in forwarding:
+            visited = {source}
+            target = forwarding[source]
+            while target in forwarding:
+                if target in visited:
+                    raise ValueError("call forwarding cannot contain a cycle")
+                visited.add(target)
+                target = forwarding[target]
         trunks = self.trunk_map()
         if len({t.identifier for t in self.additional_trunks}) != len(self.additional_trunks):
             raise ValueError("duplicate trunk identifier")
@@ -446,14 +469,24 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
     service_numbers = sorted(s.number for s in config.ring_groups + config.queues +
                              config.conferences + config.auto_attendants + config.business_hours)
 
-    transfer_enabled = {e.number: e.internal_transfer for e in config.extensions}
+    phones = {e.number: e for e in config.extensions}
 
     def direct_dial(n, caller=None):
+        phone = phones[n]
+        if phone.forward_mode == "always":
+            return [f"Goto(pbx-destinations,{phone.forward_to},1)"]
+        if phone.do_not_disturb:
+            if phone.forward_mode == "unanswered":
+                return [f"Goto(pbx-destinations,{phone.forward_to},1)"]
+            return ([f"VoiceMail({n}@pbx,u)", "Hangup()"] if n in mailboxes else ["Hangup(17)"])
         # DTMF transfer only: no native SIP REFER and no external route contexts.
-        flags = ("t" if transfer_enabled[n] else "") + ("T" if caller and transfer_enabled[caller] else "")
+        flags = ("t" if phone.internal_transfer else "") + ("T" if caller and phones[caller].internal_transfer else "")
         lines = (["Set(__TRANSFER_CONTEXT=pbx-internal-transfer)",
-                  f"Dial(PJSIP/{n},25,{flags})"] if flags else [f"Dial(PJSIP/{n},25)"])
-        if n in mailboxes:
+                  f"Dial(PJSIP/{n},{phone.ring_timeout},{flags})"] if flags else [f"Dial(PJSIP/{n},{phone.ring_timeout})"])
+        if phone.forward_mode == "unanswered":
+            lines += ['GotoIf($["${DIALSTATUS}"="ANSWER"]?done)',
+                      f"Goto(pbx-destinations,{phone.forward_to},1)", "(done)Hangup()"]
+        elif n in mailboxes:
             lines += ['GotoIf($["${DIALSTATUS}"="ANSWER"]?done)',
                       f"VoiceMail({n}@pbx,u)", "Hangup()", "(done)Hangup()"]
         else:
@@ -506,9 +539,12 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
     for e in config.extensions:
         append_route(e.number, direct_dial(e.number))
     for group in config.ring_groups:
-        targets = [f"PJSIP/{n}" for n in group.members]
-        if group.strategy == "parallel":
+        targets = [f"PJSIP/{n}" for n in group.members if not phones[n].do_not_disturb]
+        if group.strategy == "parallel" and targets:
             targets = ["&".join(targets)]
+        if not targets:
+            append_route(group.number, [fallback_action(group.fallback)])
+            continue
         actions = []
         for target in targets:
             actions += [f"Dial({target},{group.timeout})", 'GotoIf($["${DIALSTATUS}"="ANSWER"]?done)']
@@ -517,9 +553,10 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         ident = f"q-{queue.number}"
         q.extend(["", f"[{ident}]", f"strategy={queue.strategy}", f"timeout={queue.ring_timeout}",
                   "retry=5", "ringinuse=no", "joinempty=no", "leavewhenempty=yes", "maxlen=30"])
-        q.extend(f"member => PJSIP/{n}" for n in queue.members)
+        active = [n for n in queue.members if not phones[n].do_not_disturb]
+        q.extend(f"member => PJSIP/{n}" for n in active)
         append_route(queue.number, ["Answer()", f"Queue({ident},r,,,{queue.max_wait})",
-                                   fallback_action(queue.fallback)])
+                                   fallback_action(queue.fallback)] if active else [fallback_action(queue.fallback)])
     for room in config.conferences:
         conf.extend(["", f"[bridge-{room.number}]", "type=bridge", f"max_members={room.max_members}",
                      "", f"[user-{room.number}]", "type=user", f"pin={room.pin}", "quiet=yes"])

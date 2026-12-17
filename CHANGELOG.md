@@ -1,0 +1,47 @@
+# Changelog
+
+Development updates are listed here and summarized in [README.md](README.md). See [roadmap](docs/roadmap.md) for remaining scope. An entry marked Added describes implemented code, not live hardware verification or production readiness.
+
+## 0.2.0 — Unreleased development branch (December 16, 2026)
+
+### Added
+- Per-extension ring duration, do-not-disturb, always/unanswered call forwarding to existing internal extensions, forwarding cycle validation.
+- Optional internal DTMF transfer feature codes (#1 blind, *2 attended) for direct calls; *43 echo test.
+- Parallel/sequential ring groups, static call queues, configured distribution and timeout/fallback behavior.
+- DTMF auto attendants (IVR), timeouts and invalid-digit fallback, prompt selection and an authenticated custom WAV greeting library (canonical 8 kHz mono PCM, 60 seconds max).
+- PIN-protected extension mailboxes and conferences; voicemail retrieval with *97; bounded conference capacity.
+- Weekly same-day business-hours routing with timezone and open/closed destinations.
+- Multiple SIP trunks with isolated inbound contexts, non-overlapping provider source networks, selected exact outbound routes and opt-in failover only on unavailable channels.
+- Recent completed-call CDR history, isolated call-history volume mounted read-only in admin.
+- Periodic engine status for Asterisk uptime, channels, endpoints, contacts and outbound registrations, with stale reports clearly marked.
+- One-step previous configuration draft restoration; bounded activity history for save, generate and restore.
+- Additional admin console screens for all features above.
+- Backward-compatible configuration collections and retained SQLite state; no volume reset required.
+- Expanded test suite and Linux Docker workflow that validates generated service configuration, greeting asset accessibility and engine telemetry.
+
+### Security / limitations
+- No public admin exposure; localhost plaintext HTTP with token authentication remains the development default.
+- SIP/RTP is still unencrypted. Native SIP REFER and external transfers remain disabled; transfer behavior must be verified on actual calls.
+- Outbound routes still permit only individually configured exact North American test numbers; no wildcard paid routes, full E911, or production carrier claim.
+- Previous draft and generated recovery snapshots may contain old credentials. Protect all volumes and backups.
+- CDR/engine status are administrative diagnostics, not authoritative billing or live call control.
+- Full backup/restore, carrier templates, provisioning, voicemail email, queue login/logout, recording/retention, role-based access, TLS/SRTP, remote clients and emergency-calling integration remain open.
+
+### Verification
+- 28 local source and API tests passed; JavaScript/shell syntax and YAML parsing checked.
+- [Linux Docker smoke check of the greeting milestone](https://github.com/WSIQ838/PBX/actions/runs/49971441379) passed. Latest revisions require their own [CI run](https://github.com/WSIQ838/PBX/actions).
+- No physical phone, softphone call, Voxtelesys, two-way audio, or production acceptance testing performed for this branch.
+
+## 0.1.0 — Foundation (December 2026)
+
+### Added
+- Windows Docker Compose install and random administration token.
+- FastAPI administration, original local console, SQLite persistence, manual Asterisk configuration generation.
+- Phone extensions, a single SIP trunk, exact inbound DID and outbound test routes.
+- Validation, redaction, source IP scoping, revision handling and generated snapshots.
+- Initial Linux Docker smoke workflow and Windows lab documentation.
+
+### Verification
+- [Initial Linux Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49966403601) passed.
+- Owner reported both Windows Docker containers healthy and two configured extensions loaded in Asterisk.
+- Phone registration, external carrier operation, emergency dialing and bidirectional media not verified.

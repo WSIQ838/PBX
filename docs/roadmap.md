@@ -40,7 +40,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [ ] PostgreSQL migration and schema migrations when appropriate.
 
 ## Milestone 3 — Endpoint administration
-- [ ] Phone provisioning and verified vendor/model templates.
+- [x] Manual generic SIP setup profiles and administrator-only credential rotation with limited disclosure.
+- [ ] Automatic phone provisioning and verified vendor/model templates.
 - [ ] SIP TLS and SRTP.
 - [ ] Remote endpoints/SBC with robust NAT traversal.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.

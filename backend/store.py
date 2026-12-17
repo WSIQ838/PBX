@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import secrets
 import sqlite3
 import tempfile
 from datetime import datetime, timezone
@@ -64,6 +65,25 @@ class Store:
             c.execute("UPDATE settings SET revision=?, data=? WHERE id=1", (current + 1, config.model_dump_json()))
             self.audit_event(c, "save", current + 1, actor)
         return current + 1, config
+
+    def rotate_sip_password(self, expected: int, number: str, actor: str):
+        """Create a new draft secret and return it only to the initiating admin."""
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            current, previous = self.current(c)
+            if expected != current:
+                raise Conflict("Configuration changed; refresh and try again.")
+            data = previous.model_dump()
+            phone = next((e for e in data["extensions"] if e["number"] == number), None)
+            if phone is None:
+                raise ValueError("Unknown phone extension")
+            password=secrets.token_hex(24)
+            phone["password"]=password
+            config=Configuration.model_validate(data).with_secrets(Configuration())
+            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1,?,?)",(current,previous.model_dump_json()))
+            c.execute("UPDATE settings SET revision=?,data=? WHERE id=1",(current+1,config.model_dump_json()))
+            self.audit_event(c,"sip-credential-rotate",current+1,actor,number)
+        return current+1,password
 
     def audit_event(self, conn, action, revision, actor="local-recovery", subject=""):
         conn.execute("INSERT INTO audit(at,action,revision,actor,subject) VALUES (?,?,?,?,?)",

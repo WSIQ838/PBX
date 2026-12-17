@@ -482,7 +482,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
     for e in sorted(config.extensions, key=lambda e: e.number):
         n = e.number
         p.extend(["", f"[{n}]", "type=endpoint", "transport=transport-udp",
-                  f"context=phone-{n}", "disallow=all", "allow=ulaw,alaw",
+                  f"context=phone-{n}", "disallow=all", "allow=ulaw,alaw", "dtmf_mode=rfc4733",
                   f"auth=auth-{n}", f"aors={n}", f'callerid="{e.name}" <{n}>',
                   "direct_media=no", "rtp_symmetric=yes", "force_rport=yes",
                   "rewrite_contact=yes", "allow_transfer=no", "identify_by=username",

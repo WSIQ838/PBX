@@ -68,6 +68,42 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.client.put("/api/state",headers=self.headers,json={"revision":rev,"config":data}).status_code,422)
         self.assertEqual(self.store.audit_log()[0]["actor"],"desk")
 
+    def test_phone_setup_scope_and_revision_checked_rotation(self):
+        self.create("desk")
+        h=self.login("desk")
+        rev=self.store.read()[0]
+        self.assertEqual(self.client.get("/api/provisioning/100",headers=h).status_code,403)
+        self.assertEqual(self.client.post("/api/provisioning/rotate",headers=h,json={"revision":rev,"extension":"100"}).status_code,403)
+        self.assertEqual(self.client.get("/api/portal",headers=h).json()["phone_profile"]["extension"],"100")
+        self.create("monitor","operator")
+        self.assertEqual(self.client.get("/api/provisioning/100",headers=self.login("monitor")).status_code,403)
+        self.create("admin-user","admin")
+        admin=self.login("admin-user")
+        setup=self.client.get("/api/provisioning/100",headers=admin)
+        self.assertEqual(setup.status_code,200)
+        self.assertNotIn(SIP,setup.text)
+        self.assertEqual(setup.json()["profile"]["transport"],"UDP")
+        self.assertEqual(self.client.get("/api/provisioning/999",headers=admin).status_code,404)
+        self.assertEqual(self.client.post("/api/provisioning/rotate",headers=admin,json={"revision":rev-1,"extension":"100"}).status_code,409)
+        result=self.client.post("/api/provisioning/rotate",headers=admin,json={"revision":rev,"extension":"100"})
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertEqual(result.headers["cache-control"],"no-store")
+        password=result.json()["password"]
+        self.assertEqual(len(password),48)
+        self.assertNotEqual(password,SIP)
+        actual,cfg=self.store.read()
+        self.assertEqual(actual,rev+1)
+        self.assertEqual(cfg.extensions[0].password,password)
+        self.assertEqual(cfg.extensions[1].password,SIP)
+        self.assertNotIn(password,self.client.get("/api/state",headers=admin).text)
+        self.assertNotIn(password,self.client.get("/api/provisioning/100",headers=admin).text)
+        self.assertNotIn(password,self.client.get("/api/portal",headers=h).text)
+        self.assertNotIn(password,str(self.store.audit_log()))
+        audit=self.store.audit_log()[0]
+        self.assertEqual((audit["action"],audit["actor"],audit["subject"]),("sip-credential-rotate","admin-user","100"))
+        self.assertIsNone(self.store.generated_revision())
+        self.assertEqual(self.client.post("/api/provisioning/rotate",headers=admin,json={"revision":rev,"extension":"100"}).status_code,409)
+
     def test_personal_queue_codes_only_for_own_membership(self):
         rev,cfg=self.store.read()
         data=cfg.model_dump()

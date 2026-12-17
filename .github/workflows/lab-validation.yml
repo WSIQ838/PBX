@@ -61,6 +61,15 @@ jobs:
           assert all(not e["password"] for e in state["config"]["extensions"])
           assert not state["config"]["mailboxes"][0]["pin"]
           assert not state["config"]["conferences"][0]["pin"]
+          profile=call("/api/provisioning/101","GET")
+          assert profile["profile"]["auth_username"]=="101"
+          assert "password" not in profile["profile"]
+          rotated=call("/api/provisioning/rotate","POST",{"revision":state["revision"],"extension":"101"})
+          assert len(rotated["password"])==48
+          state=call("/api/state","GET")
+          assert state["revision"]==rotated["revision"]
+          assert not state["config"]["extensions"][0]["password"]
+          state=call("/api/generate","POST",{"revision":state["revision"]})
           assert call("/api/calls","GET")["status"] in ("ok","no_data")
           assert call("/api/calls?date_from=2027-01-01","GET")["summary"]["records"]==0
           req=urllib.request.Request("http://127.0.0.1:8085/api/calls/export",headers={"Authorization":"Bearer "+token})
@@ -81,7 +90,8 @@ jobs:
           session=call("/api/session/login",body={"username":"lab-user","password":password})["token"]
           assert call("/api/portal",session)["extension"]["number"]=="101"
           assert call("/api/portal",session)["queue_controls"][0]["pause_code"]=="*45201"
-          for path in ("/api/state","/api/accounts","/api/calls","/api/calls/export"):
+          assert call("/api/portal",session)["phone_profile"]["auth_username"]=="101"
+          for path in ("/api/state","/api/accounts","/api/calls","/api/calls/export","/api/provisioning/101"):
               try: call(path,session)
               except urllib.error.HTTPError as e: assert e.code==403
               else: raise RuntimeError("User accessed a protected admin endpoint")

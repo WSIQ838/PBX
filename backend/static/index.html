@@ -21,6 +21,7 @@
     <nav aria-label="Administration">
       <button data-page="overview" class="active">Overview</button>
       <button data-page="extensions">Extensions</button>
+      <button data-page="provisioning">Phone setup</button>
       <button data-page="trunk">SIP trunks</button>
       <button data-page="ring_groups">Ring groups</button>
       <button data-page="queues">Call queues</button>
@@ -73,6 +74,15 @@
           <p id="ext-help" class="small full">Save the password to your own password manager before saving. It will not be shown again.</p>
           <div class="form-actions full"><button type="submit">Save extension</button><button type="button" id="ext-reset" class="secondary">Clear</button></div>
         </form>
+      </div>
+    </section>
+    <section id="provisioning" class="page" hidden>
+      <div class="panel"><h2>Manual phone setup</h2><p>Select a configured phone. Use these settings on a compatible SIP phone or softphone. The advertised host may not be the address reachable by your phone; verify your network. Automatic vendor provisioning is not enabled.</p>
+        <label>Phone extension<select id="setup-extension"></select></label>
+        <p id="setup-status"></p><div id="setup-table"></div>
+        <div class="form-actions"><button id="rotate-sip" type="button">Generate new SIP password</button></div>
+        <p class="small">Rotation creates a new saved draft revision and replaces the old password on the next engine apply. Save the new value privately. The current saved password cannot be retrieved.</p>
+        <div id="setup-secret-panel" hidden><label>New SIP password (shown once)<input id="setup-secret" type="password" readonly autocomplete="off"></label><div class="form-actions"><button id="reveal-sip" type="button" class="secondary">Show password</button><button id="clear-sip" type="button" class="secondary">Clear password</button></div><p class="small">Cleared after 90 seconds or when leaving this page. Keep it in a password manager, not on a screenshot or shared clipboard.</p></div>
       </div>
     </section>
     <section id="trunk" class="page" hidden>
@@ -154,6 +164,7 @@
           <div class="full"><button type="submit">Save draft preferences</button></div>
         </form><p class="small">An administrator must generate and apply the new revision. Audio, credentials and call routing permissions are not editable here.</p>
       </div><div class="panel"><h2>Internal phone directory</h2><div id="portal-directory"></div></div>
+      <div class="panel"><h2>Phone connection settings</h2><div id="portal-profile"></div><p class="small">Ask your administrator for your SIP password and reachable server address. Saved credentials are not displayed here.</p></div>
       <div class="panel"><h2>My queue feature codes</h2><p class="small">From your own phone dial the code to pause or resume queue calls. These codes reflect saved permissions, not runtime status.</p><div id="portal-queues"></div></div>
     </section>
     <section id="security" class="page" hidden>

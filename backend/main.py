@@ -9,7 +9,7 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, Field, field_validator
-from config import Configuration, Network, StrictModel, matches
+from config import Configuration, Network, StrictModel, matches, extension_number
 from store import Store, Conflict
 from history import recent_calls, filter_calls, csv_report
 from engine_status import engine_status
@@ -37,6 +37,15 @@ class GreetingUpload(StrictModel):
     @classmethod
     def valid_label(cls, value):
         return matches(value, r"[A-Za-z0-9 ._'-]{1,60}", "greeting label")
+
+
+class CredentialRotation(StrictModel):
+    revision: int
+    extension: str
+
+    @field_validator("extension")
+    @classmethod
+    def valid_extension(cls,value): return extension_number(value)
 
 
 class Rollback(StrictModel):
@@ -215,13 +224,34 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         accounts.confirm_mfa(actor,body)
         return {"status":"sign_in_again"}
 
+    def phone_profile(phone):
+        return {"extension":phone.number,"display_name":phone.name,"auth_username":phone.number,
+                "advertised_host":network.external_host,"port":network.sip_port,"transport":"UDP",
+                "codecs":["PCMU","PCMA"],"dtmf":"RFC4733","max_contacts":1}
+
+    @app.get("/api/provisioning/{number}")
+    def phone_setup(number: str, actor: Principal = Depends(authorize)):
+        rev,config=store.read()
+        phone=next((e for e in config.extensions if e.number==number),None)
+        if phone is None:
+            raise HTTPException(404,"Phone extension not found")
+        return {"revision":rev,"generated_revision":store.generated_revision(),"profile":phone_profile(phone)}
+
+    @app.post("/api/provisioning/rotate")
+    def rotate_credentials(body: CredentialRotation, actor: Principal = Depends(authorize)):
+        try:
+            rev,password=store.rotate_sip_password(body.revision,body.extension,actor.username)
+        except ValueError:
+            raise HTTPException(404,"Phone extension not found")
+        return {"revision":rev,"extension":body.extension,"password":password,"status":"draft-rotated"}
+
     def portal_state(actor):
         rev, config = store.read()
         phone = next((e for e in config.extensions if e.number==actor.extension),None)
         if not phone:
             raise HTTPException(404,"Assigned phone extension not found")
         return {"revision":rev,"generated_revision":store.generated_revision(),
-                "extension":phone.model_dump(exclude={"password"}),
+                "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone),
                 "directory":[{"number":e.number,"name":e.name} for e in config.extensions],
                 "queue_controls":[{"number":q.number,"name":q.name,"pause_code":"*45"+q.number,"resume_code":"*46"+q.number}
                                   for q in config.queues if q.agent_controls and phone.number in q.members and not phone.do_not_disturb]}

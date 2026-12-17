@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", security:"My security", backup:"Encrypted backup"};
+const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -17,9 +17,10 @@ async function request(path, method="GET", data) {
   return body;
 }
 function showPage(page) {
+  if(page!=="provisioning")clearSipSecret();
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="security")renderSecurity();
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity();
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -78,7 +79,7 @@ function render() {
   const fwd=$("extension-form").elements.forward_to;fwd.replaceChildren();
   const none=document.createElement("option");none.value="";none.textContent="No forwarding";fwd.append(none);
   for(const e of c.extensions){const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name;fwd.append(opt);}
-  resetExtension();renderFeatures(c);renderParking(c);
+  resetExtension();renderFeatures(c);renderParking(c);renderSetupChoices(c);
 }
 function setBusy(value){
   busy=value; document.querySelectorAll("form button[type=submit], #refresh, #generate").forEach(b=>b.disabled=value);
@@ -120,6 +121,7 @@ document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",(
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
   if(page==="engine"){await loadEngine();return;}
+  if(page==="provisioning"){clearSipSecret();await loadPhoneSetup();return;}
   if(page==="calls"){await loadCalls();return;}
   if(page==="portal"){await loadPortal();return;}
   if(page==="accounts"){await loadAccounts();return;}
@@ -153,6 +155,57 @@ $("new-trunk").addEventListener("click",()=>{editingTrunk="";editTrunk(state.con
 $("in-form").addEventListener("submit",event=>{event.preventDefault();const r=data("in-form");save(d=>{d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk);d.inbound.push(r);});});
 $("out-form").addEventListener("submit",event=>{event.preventDefault();const r=data("out-form");save(d=>{d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial);d.outbound.push(r);});});
 $("generate").addEventListener("click",async()=>{if(busy)return;setBusy(true);try{state=await request("/api/generate","POST",{revision:state.revision});render();notice("Snapshot generated. Restart Asterisk manually when safe.");}catch(err){notice(err.message,true);}finally{setBusy(false);}});
+
+let setupRevision=null, setupTimer=null;
+function clearSipSecret(){
+  clearTimeout(setupTimer);setupTimer=null;
+  $("setup-secret").value="";$("setup-secret").type="password";
+  $("setup-secret-panel").hidden=true;$("reveal-sip").textContent="Show password";
+}
+function profileRows(p){return [["Extension",p.extension],["Display name",p.display_name],["Authentication username",p.auth_username],["Advertised host (verify reachability)",p.advertised_host||"Not configured"],["SIP port",String(p.port)],["Transport",p.transport],["Codecs",p.codecs.join(", ")],["DTMF",p.dtmf],["Maximum registered contacts",String(p.max_contacts)]];}
+function renderSetupChoices(c){
+  const select=$("setup-extension"), previous=select.value;
+  select.replaceChildren();
+  for(const e of c.extensions){
+    const o=document.createElement("option");o.value=e.number;o.textContent=e.number+" — "+e.name;select.append(o);
+  }
+  if(c.extensions.some(e=>e.number===previous))select.value=previous;
+}
+async function loadPhoneSetup(){
+  clearSipSecret();setupRevision=null;
+  $("rotate-sip").disabled=true;
+  const number=$("setup-extension").value;
+  if(!number){$("setup-status").textContent="Create an extension first.";table("setup-table",["Setting","Value"],[]);return;}
+  try{
+    const result=await request("/api/provisioning/"+encodeURIComponent(number));
+    if($("setup-extension").value!==number||$("provisioning").hidden)return;
+    setupRevision=result.revision;
+    $("setup-status").textContent=result.revision===result.generated_revision?"Draft snapshot generated; engine application not verified.":"Saved draft pending deployment.";
+    table("setup-table",["Setting","Value"],profileRows(result.profile));
+    $("rotate-sip").disabled=false;
+  }catch(e){$("setup-status").textContent=e.message;table("setup-table",["Setting","Value"],[]);}
+}
+$("setup-extension").addEventListener("change",loadPhoneSetup);
+$("clear-sip").addEventListener("click",clearSipSecret);
+$("reveal-sip").addEventListener("click",()=>{
+  const f=$("setup-secret");f.type=f.type==="password"?"text":"password";$("reveal-sip").textContent=f.type==="password"?"Show password":"Hide password";
+});
+$("rotate-sip").addEventListener("click",async()=>{
+  if(busy||setupRevision===null)return;
+  const number=$("setup-extension").value;
+  if(!confirm("Replace the SIP password for extension "+number+" in the saved draft? The existing phone will need the new password after deployment."))return;
+  clearSipSecret();setBusy(true);$("rotate-sip").disabled=true;$("setup-extension").disabled=true;
+  try{
+    const result=await request("/api/provisioning/rotate","POST",{revision:setupRevision,extension:number});
+    state=await request("/api/state");render();
+    if($("provisioning").hidden){notice("A new password was saved but is no longer visible. Rotate again from Phone setup if needed.",true);return;}
+    setupRevision=result.revision;$("setup-status").textContent="New SIP password saved in draft revision "+result.revision+". Apply only when ready.";
+    $("setup-secret").value=result.password;$("setup-secret-panel").hidden=false;
+    setupTimer=setTimeout(clearSipSecret,90000);
+    notice("New SIP password generated. Save it privately before leaving this page.");
+  }catch(e){notice(e.message,true);setupRevision=null;}
+  finally{setBusy(false);$("rotate-sip").disabled=setupRevision===null;$("setup-extension").disabled=false;}
+});
 
 function renderParking(c){
   const form=$("parking-form"), park=c.parking;
@@ -474,6 +527,7 @@ async function loadPortal(){
     set("portal-form",e);$("portal-form").elements.do_not_disturb.checked=e.do_not_disturb;
     table("portal-directory",["Extension","Name"],portal.directory.map(x=>[x.number,x.name]));
     table("portal-queues",["Queue","Pause","Resume"],portal.queue_controls.map(x=>[x.number+" — "+x.name,x.pause_code,x.resume_code]));
+    table("portal-profile",["Setting","Value"],profileRows(portal.phone_profile));
   }catch(e){notice(e.message,true);}
 }
 $("portal-form").addEventListener("submit",async ev=>{

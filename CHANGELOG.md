@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16, 2026)
 
 ### Added
+- Optional separate HTTPS/TLS-only internal lab with read-only operator certificate mounts, mandatory SDES-SRTP, SIP UDP port removal, snapshot mode checks and dedicated TLS handshake CI. Carrier trunks are deliberately rejected in this mode.
 - Browser greeting capture and local resampling to telephony WAV, authenticated library preview, audited upload/removal with current and prior draft reference protection and JavaScript PCM encoding checks.
 - Manual SIP endpoint setup wizard and personal connection profile; administrator-only revision-checked server-generated password rotation with one-response disclosure, UI clearing and actor/extension audit.
 - Queue member priority, capacity and wrap-up settings; exact phone-specific pause/resume feature codes, scoped personal portal code listing, bounded queue runtime telemetry and empty/unavailable fallback.
@@ -29,15 +30,15 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 
 ### Security / limitations
 - No public admin exposure; localhost plaintext HTTP with named accounts and recovery-token authentication remains the development default.
-- SIP/RTP is still unencrypted. Native SIP REFER and external transfers remain disabled; transfer behavior must be verified on actual calls.
+- Default SIP/RTP is still unencrypted; an independent TLS/SRTP internal-only mode is available but real encrypted calls remain unverified. Native SIP REFER and external transfers remain disabled; transfer behavior must be verified on actual calls.
 - Outbound routes still permit only individually configured exact North American test numbers; no wildcard paid routes, full E911, or production carrier claim.
 - Previous draft and generated recovery snapshots may contain old credentials. Protect all volumes and backups.
 - CDR/engine status are administrative diagnostics, not authoritative billing or live call control.
-- Full-volume and scheduled backup/restore, carrier templates, provisioning, voicemail email, queue login/logout, recording/retention, centralized identity/MFA policy, TLS/SRTP, remote clients and emergency-calling integration remain open.
+- Full-volume and scheduled backup/restore, carrier templates, provisioning, voicemail email, queue login/logout, recording/retention, centralized identity/MFA policy, secure carrier/SBC, remote clients and emergency-calling integration remain open.
 
 ### Verification
-- 46 local source and API tests passed plus JavaScript PCM encoding checks; JavaScript/shell syntax and YAML parsing checked.
-- [Linux Docker smoke check of the forwarding milestone](https://github.com/WSIQ838/PBX/actions/runs/49971996055) passed. [Named-account Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49972942634) passed. [Encrypted-backup Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49973707775) passed. [Overnight schedule Docker check](https://github.com/WSIQ838/PBX/actions/runs/49973892185) and [filtered CDR Docker check](https://github.com/WSIQ838/PBX/actions/runs/49974124115) passed. [Parking/pickup Docker check](https://github.com/WSIQ838/PBX/actions/runs/49974867511) passed. [Queue administration Docker check](https://github.com/WSIQ838/PBX/actions/runs/49975195343) passed. [Phone setup Docker check](https://github.com/WSIQ838/PBX/actions/runs/49975566883) passed. Latest revisions require their own [CI run](https://github.com/WSIQ838/PBX/actions).
+- 48 local source and API tests passed plus JavaScript PCM encoding checks; JavaScript/shell syntax and YAML parsing checked.
+- [Linux Docker smoke check of the forwarding milestone](https://github.com/WSIQ838/PBX/actions/runs/49971996055) passed. [Named-account Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49972942634) passed. [Encrypted-backup Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49973707775) passed. [Overnight schedule Docker check](https://github.com/WSIQ838/PBX/actions/runs/49973892185) and [filtered CDR Docker check](https://github.com/WSIQ838/PBX/actions/runs/49974124115) passed. [Parking/pickup Docker check](https://github.com/WSIQ838/PBX/actions/runs/49974867511) passed. [Queue administration Docker check](https://github.com/WSIQ838/PBX/actions/runs/49975195343) passed. [Phone setup Docker check](https://github.com/WSIQ838/PBX/actions/runs/49975566883) passed. [Greeting management Docker check](https://github.com/WSIQ838/PBX/actions/runs/49975988979) passed. Latest revisions require their own [CI run](https://github.com/WSIQ838/PBX/actions).
 - No physical phone, softphone call, Voxtelesys, two-way audio, or production acceptance testing performed for this branch.
 
 ## 0.1.0 — Foundation (December 2026)

@@ -13,3 +13,6 @@ backups/
 *.key
 
 *.pbxbackup
+
+/tls/
+*.crt

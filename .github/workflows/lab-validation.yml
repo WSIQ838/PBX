@@ -178,3 +178,72 @@ jobs:
       - name: Remove disposable test stack
         if: always()
         run: docker compose down -v
+
+  secure-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Create disposable local certificates
+        run: |
+          mkdir tls
+          for name in admin sip; do
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' -keyout "tls/$name.key" -out "tls/$name.crt"
+          done
+          # Only these disposable CI credentials need file access by the two non-root container UIDs.
+          chmod 644 tls/*.key tls/*.crt
+          python3 - <<'PY'
+          import secrets
+          from pathlib import Path
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret", secrets.token_hex(32)))
+          PY
+          docker compose -f compose.yaml -f compose.secure.yaml config --format json > /tmp/pbx-secure-compose.json
+          python3 - <<'PY'
+          import json
+          services=json.load(open("/tmp/pbx-secure-compose.json"))["services"]
+          ports=services["asterisk"]["ports"]
+          assert any(p["target"]==5061 and p["protocol"]=="tcp" for p in ports)
+          assert not any(p["target"]==5060 for p in ports)
+          assert len(services["admin"]["ports"])==1
+          PY
+      - name: Start HTTPS administrator and generate TLS-only snapshot
+        run: |
+          docker compose -f compose.yaml -f compose.secure.yaml up -d --build --wait --wait-timeout 120 admin
+          python3 - <<'PY'
+          import json, secrets, ssl, urllib.request, urllib.error
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          ctx=ssl.create_default_context(cafile="tls/admin.crt")
+          def call(path,method="GET",body=None):
+              req=urllib.request.Request("https://127.0.0.1:8445"+path,method=method,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,context=ctx,timeout=10) as res:
+                  assert res.headers["Strict-Transport-Security"]
+                  return json.load(res)
+          state=call("/api/state")
+          assert state["network"]["sip_security"]=="tls-srtp"
+          cfg={"extensions":[{"number":"101","name":"Secure One","password":secrets.token_hex(24)},{"number":"102","name":"Secure Two","password":secrets.token_hex(24)}]}
+          state=call("/api/state","PUT",{"revision":state["revision"],"config":cfg})
+          assert call("/api/provisioning/101")["profile"]["transport"]=="TLS"
+          call("/api/generate","POST",{"revision":state["revision"]})
+          PY
+      - name: Start TLS/SRTP engine and verify transport
+        run: |
+          docker compose -f compose.yaml -f compose.secure.yaml up -d --build --wait --wait-timeout 120
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip show transports" | tee /tmp/pbx-secure-transports.txt
+          grep -F 'transport-tls' /tmp/pbx-secure-transports.txt
+          ! grep -F 'transport-udp' /tmp/pbx-secure-transports.txt
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip show endpoint 101" | grep -E 'media_encryption[[:space:]]*:.*sdes'
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "module show like res_srtp.so" | grep -F 'Running'
+          python3 - <<'PY'
+          import socket,ssl
+          ctx=ssl.create_default_context(cafile="tls/sip.crt")
+          with socket.create_connection(("127.0.0.1",5061),timeout=10) as sock:
+              with ctx.wrap_socket(sock,server_hostname="127.0.0.1") as tls:
+                  assert tls.version() in ("TLSv1.2","TLSv1.3")
+          PY
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.secure.yaml logs --tail 100
+      - name: Remove disposable secure lab
+        if: always()
+        run: docker compose -f compose.yaml -f compose.secure.yaml down -v

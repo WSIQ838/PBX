@@ -65,7 +65,7 @@ function render() {
   $("config-status").textContent=msg;$("deploy-status").textContent=msg;
   $("rollback-status").textContent=state.previous_revision===null?"No recovery point yet.":"Previous saved revision: "+state.previous_revision;
   $("rollback").disabled=state.previous_revision===null || busy;
-  $("network-status").textContent="Advertised SIP host: "+(state.network.external_host||"not configured")+" · port "+state.network.sip_port+". Internal lab only until network validation.";
+  $("network-status").textContent="Advertised SIP host: "+(state.network.external_host||"not configured")+" · port "+state.network.sip_port+" · "+state.network.sip_security+". Lab only until network validation.";
   table("ext-table",["Extension","Name","DND","Forward","Internal transfer","Pickup group","Actions"],c.extensions.map(e=>[e.number,e.name,e.do_not_disturb?"On":"Off",e.forward_to||"Off",e.internal_transfer?"Enabled":"Disabled",e.pickup_group||"Off",[button("Edit",()=>editExtension(e)),button("Remove",()=>{if(confirm("Remove extension "+e.number+"?")) save(d=>d.extensions=d.extensions.filter(x=>x.number!==e.number));},"danger")]]));
   table("in-table",["Trunk","DID","Destination","Actions"],c.inbound.map(r=>[r.trunk,r.did,r.extension,[button("Remove",()=>save(d=>d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk)),"danger")]]));
   table("out-table",["Extension","Dialed number","Provider destination","Trunk","Failover","Actions"],c.outbound.map(r=>[r.extension,r.dial,r.destination,r.trunk,r.failover||"None",[button("Remove",()=>save(d=>d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial)),"danger")]]));
@@ -163,7 +163,7 @@ function clearSipSecret(){
   $("setup-secret").value="";$("setup-secret").type="password";
   $("setup-secret-panel").hidden=true;$("reveal-sip").textContent="Show password";
 }
-function profileRows(p){return [["Extension",p.extension],["Display name",p.display_name],["Authentication username",p.auth_username],["Advertised host (verify reachability)",p.advertised_host||"Not configured"],["SIP port",String(p.port)],["Transport",p.transport],["Codecs",p.codecs.join(", ")],["DTMF",p.dtmf],["Maximum registered contacts",String(p.max_contacts)]];}
+function profileRows(p){return [["Extension",p.extension],["Display name",p.display_name],["Authentication username",p.auth_username],["Advertised host (verify reachability)",p.advertised_host||"Not configured"],["SIP port",String(p.port)],["Transport",p.transport],["Media encryption",p.media_security],["Codecs",p.codecs.join(", ")],["DTMF",p.dtmf],["Maximum registered contacts",String(p.max_contacts)]];}
 function renderSetupChoices(c){
   const select=$("setup-extension"), previous=select.value;
   select.replaceChildren();

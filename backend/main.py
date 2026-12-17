@@ -123,6 +123,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
                 return JSONResponse({"detail":"Invalid or oversized backup body"},413)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
+        if request.url.scheme=="https":
+            response.headers["Strict-Transport-Security"] = "max-age=86400"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
@@ -235,7 +237,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     def phone_profile(phone):
         return {"extension":phone.number,"display_name":phone.name,"auth_username":phone.number,
-                "advertised_host":network.external_host,"port":network.sip_port,"transport":"UDP",
+                "advertised_host":network.external_host,"port":network.sip_port,"transport":"TLS" if network.sip_security=="tls-srtp" else "UDP",
+                "media_security":"SRTP (SDES required)" if network.sip_security=="tls-srtp" else "Unencrypted RTP",
                 "codecs":["PCMU","PCMA"],"dtmf":"RFC4733","max_contacts":1}
 
     @app.get("/api/provisioning/{number}")
@@ -347,6 +350,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.put("/api/state")
     def save(body: Change, actor: Principal = Depends(authorize)):
+        if network.sip_security=="tls-srtp" and body.config.trunk_map():
+            raise HTTPException(422,"TLS/SRTP mode is internal-only until secure carrier interoperability is validated")
         try:
             store.save(body.revision, body.config,actor.username)
         except (ValueError, ValidationError):
@@ -355,6 +360,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.post("/api/generate")
     def generate(body: Generate, actor: Principal = Depends(authorize)):
+        if network.sip_security=="tls-srtp" and store.read()[1].trunk_map():
+            raise HTTPException(422,"Remove carrier trunks before generating the internal TLS/SRTP snapshot")
         try:
             store.generate(body.revision, network,actor.username)
         except ValueError:
@@ -371,5 +378,6 @@ def from_env():
                   Path(os.environ.get("PBX_GENERATED_DIR", "/generated")))
     net = Network(external_host=os.environ.get("PBX_EXTERNAL_HOST", ""),
                   sip_port=int(os.environ.get("PBX_SIP_PORT", "5060")),
+                  sip_security=os.environ.get("PBX_SIP_SECURITY","udp"),
                   docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net)

@@ -43,11 +43,13 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 ## Milestone 3 — Endpoint administration
 - [x] Manual generic SIP setup profiles and administrator-only credential rotation with limited disclosure.
 - [ ] Automatic phone provisioning and verified vendor/model templates.
-- [ ] SIP TLS and SRTP.
+- [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
+- [ ] Validate encrypted SIP and media with real phones, secure carrier TLS/SRTP and interoperability.
 - [ ] Remote endpoints/SBC with robust NAT traversal.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
 - [ ] Centralized identity providers, mandatory MFA policies, tenant boundaries, tamper-resistant audit and formal security review.
-- [ ] Secure HTTPS remote administration.
+- [x] Optional HTTPS administration with operator-supplied certificate/key and default loopback binding.
+- [ ] Production remote administration hardening/certificate renewal and VPN/firewall acceptance.
 
 ## Milestone 4 — User communications
 - [x] Personal extension portal for own draft DND, ring duration, forwarding and directory.

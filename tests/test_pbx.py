@@ -27,6 +27,41 @@ SAMPLE = {
 
 
 class ConfigTests(unittest.TestCase):
+    def test_tls_only_renderer_and_refusal_of_plaintext_carrier(self):
+        secure=Network(external_host="pbx.example.test",sip_port=5061,sip_security="tls-srtp")
+        cfg=Configuration.model_validate({"extensions":[{"number":"100","name":"Secure","password":"random-test-password-12345"}]})
+        files=render(cfg,secure)
+        p=files["pjsip.conf"]
+        self.assertIn("[transport-tls]",p)
+        self.assertIn("protocol=tls",p)
+        self.assertIn("bind=0.0.0.0:5061",p)
+        self.assertIn("method=tlsv1_2",p)
+        self.assertIn("media_encryption=sdes",p)
+        self.assertIn("media_encryption_optimistic=no",p)
+        self.assertIn("transport=transport-tls",p)
+        self.assertNotIn("transport-udp",p)
+        self.assertNotIn("protocol=udp",p)
+        with self.assertRaises(ValueError):
+            render(Configuration.model_validate(SAMPLE),secure)
+
+    def test_secure_api_requires_internal_config_and_marks_snapshot(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);store=Store(p/"state",p/"generated")
+            net=Network(sip_port=5061,sip_security="tls-srtp")
+            headers={"Authorization":"Bearer "+TOKEN}
+            with TestClient(create_app(store,TOKEN,net),base_url="https://testserver") as client:
+                self.assertEqual(client.put("/api/state",headers=headers,json={"revision":0,"config":SAMPLE}).status_code,422)
+                cfg={"extensions":SAMPLE["extensions"]}
+                result=client.put("/api/state",headers=headers,json={"revision":0,"config":cfg})
+                self.assertEqual(result.status_code,200,result.text)
+                self.assertIn("Strict-Transport-Security",result.headers)
+                profile=client.get("/api/provisioning/101",headers=headers).json()["profile"]
+                self.assertEqual(profile["transport"],"TLS")
+                self.assertIn("SRTP",profile["media_security"])
+                self.assertEqual(client.post("/api/generate",headers=headers,json={"revision":1}).status_code,200)
+                self.assertEqual(json.loads((store.generated/"current"/"revision.json").read_text())["sip_security"],"tls-srtp")
+
     def test_empty_is_valid(self):
         f = render(Configuration(), Network())
         self.assertIn("type=transport", f["pjsip.conf"])

@@ -1,5 +1,5 @@
 FROM alpine:3.24
-RUN apk add --no-cache asterisk asterisk-sounds-en tzdata \
+RUN apk add --no-cache asterisk asterisk-srtp asterisk-sounds-en asterisk-sounds-moh tzdata \
     && mkdir -p /run/asterisk /var/spool/asterisk /var/log/asterisk /var/lib/asterisk /var/lib/pbx-config \
     && chown -R asterisk:asterisk /run/asterisk /var/spool/asterisk /var/log/asterisk /var/lib/asterisk \
     && chown 10001:10001 /var/lib/pbx-config \
@@ -9,5 +9,5 @@ COPY asterisk.conf pjsip.conf extensions.conf rtp.conf modules.conf logger.conf 
 COPY start.sh /usr/local/bin/pbx-start
 RUN chmod 755 /usr/local/bin/pbx-start
 USER asterisk
-EXPOSE 5060/udp 10000-10200/udp
+EXPOSE 5060/udp 5061/tcp 10000-10200/udp
 CMD ["/usr/local/bin/pbx-start"]

@@ -4,6 +4,20 @@ set -eu
 umask 022
 started_revision="$(cat /var/lib/pbx-config/current/revision.json 2>/dev/null || printf '{}')"
 rm -f /telemetry/status.txt || true
+# Do not start a plaintext snapshot in a TLS-only deployment or the reverse.
+mode="${PBX_SIP_SECURITY:-udp}"
+case "$mode" in
+  tls-srtp)
+    if ! printf '%s' "$started_revision" | grep -q '"sip_security"[[:space:]]*:[[:space:]]*"tls-srtp"' ||
+       [ ! -r /run/pbx-tls/sip.crt ] || [ ! -r /run/pbx-tls/sip.key ]; then
+      echo "TLS/SRTP requires a matching generated snapshot and readable SIP certificate/key." >&2; exit 1
+    fi ;;
+  udp)
+    if printf '%s' "$started_revision" | grep -q '"sip_security"[[:space:]]*:[[:space:]]*"tls-srtp"'; then
+      echo "Generate a UDP-mode snapshot before starting the UDP engine." >&2; exit 1
+    fi ;;
+  *) echo "Unknown SIP security mode." >&2; exit 1 ;;
+esac
 report() {
     while :; do
         if uptime="$(timeout 5 asterisk -rx "core show uptime" 2>/dev/null)"; then

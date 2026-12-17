@@ -92,7 +92,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Direct NSIS Windows lab installer source, replacing vulnerable legacy packaging dependency tree; explicit file ownership and disposable installation/uninstallation CI.
 - [x] Replacement npm packaging audit and Python/browser advisory checks passed.
 - [ ] Direct installer CI verification, then signing and actual runtime validation.
-- [ ] Windows preflight real host acceptance, upgrade testing, backups and restore, monitoring and alerts.
+- [x] Read-only Windows JSON health probe for core/optional container readiness, deployment revision and channel count monitoring.
+- [ ] Windows preflight and health-probe real host acceptance, upgrade testing, backups and restore, external alert delivery and escalation.
 - [x] Generic new-extension CSV import with read-only preview, atomic revision-checked draft, one-response random credentials and previous-draft rollback.
 - [x] Offline explicit-header CSV conversion of approved extension inventories (3CX/FreePBX/other exports), with validation and no discarded credential output.
 - [ ] Vendor-specific migration plan from 3CX/FreePBX, complete migration and live rollback procedures.

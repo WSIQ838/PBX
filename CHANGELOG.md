@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Read-only Windows host monitoring probe with bounded sanitized Compose service readiness, startup snapshot revision status, active call/channel counts and machine-readable exit codes; additional expected overlay services and optional pending-draft tolerance. No automatic remediation or service/route changes.
 - Account-private persistent address book for assigned extension users, up to 100 international-format external numbers, search/edit/delete, version-conflict checks and unique numbers; purge on account deactivation or reassignment, no dial, SMS or route authorization and no contact contents in audit/configuration exports.
 - Replace the desktop electron-builder packaging dependency tree after audit findings with direct Windows x64 Electron staging and explicit NSIS file manifests. Use distro-provided NSIS on isolated CI, preserve runtime license notices, refuse occupied per-user lab install paths and remove only owned files; add checksum and Windows disposable install/uninstall checks.
 - Opt-in incremental daily queue and agent event archive, atomic private checkpoint and aggregate-only buckets for 30 UTC calendar days, filtered operator/admin UI, current policy scoping, no call IDs, bounded 500 displayed rows; explicit discontinuity indication without historical backfill.

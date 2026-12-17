@@ -294,6 +294,15 @@ class Mailbox(StrictModel):
 class Conference(Service):
     pin: str = ""
     max_members: int = Field(default=10, ge=2, le=50)
+    participant_controls: bool = False
+    join_muted: bool = False
+    session_limit_minutes: int = Field(default=0, ge=0, le=240)
+
+    @model_validator(mode="after")
+    def valid_participant_controls(self):
+        if self.join_muted and not self.participant_controls:
+            raise ValueError("Joining muted requires participant controls to allow self-unmute")
+        return self
 
     @field_validator("pin")
     @classmethod
@@ -920,8 +929,16 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                                    fallback_action(queue.fallback)] if active else [fallback_action(queue.fallback)])
     for room in config.conferences:
         conf.extend(["", f"[bridge-{room.number}]", "type=bridge", f"max_members={room.max_members}",
-                     "", f"[user-{room.number}]", "type=user", f"pin={room.pin}", "quiet=yes"])
-        append_route(room.number, ["Answer()", f"ConfBridge({room.number},bridge-{room.number},user-{room.number})", "Hangup()"])
+                     "", f"[user-{room.number}]", "type=user", f"pin={room.pin}", "quiet=yes",
+                     "admin=no", "marked=no", "dtmf_passthrough=no", "text_messaging=no",
+                     f"startmuted={'yes' if room.join_muted else 'no'}",
+                     f"timeout={room.session_limit_minutes * 60}"])
+        menu = ""
+        if room.participant_controls:
+            menu = f",menu-{room.number}"
+            conf.extend(["", f"[menu-{room.number}]", "type=menu", "*1=toggle_mute",
+                         "*2=participant_count", "*0=leave_conference"])
+        append_route(room.number, ["Answer()", f"ConfBridge({room.number},bridge-{room.number},user-{room.number}{menu})", "Hangup()"])
     for menu in config.auto_attendants:
         prompt = f"/var/lib/pbx-config/current/prompts/{menu.prompt}" if menu.prompt.startswith("custom-") else menu.prompt
         actions = ["Answer()", f"Read(PBX_CHOICE,{prompt},1,,1,{menu.timeout})"]

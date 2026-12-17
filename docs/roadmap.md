@@ -78,7 +78,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Voxtelesys outbound SMS/MMS preview and restricted API test adapter with persisted attempt controls and status lookup.
 - [x] Independent opt-in Voxtelesys inbound MO lab receiver with bounded authenticated notifications, test allowlists and audited administrator inbox.
 - [ ] Live SMTP relay interoperability, richer presence and external contacts, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachments and conversation history.
-- [ ] Conferencing and call-control UX.
+- [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
+- [ ] Conference moderation dashboard, host privileges/participant ACL, scheduling, and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.

@@ -52,6 +52,30 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn("exten => _", dial)
         self.assertNotIn("exten => 911", dial)
 
+    def test_conference_participant_controls_and_session_limit(self):
+        data=deepcopy(DATA)
+        room=data["conferences"][0]
+        room.update(participant_controls=True,join_muted=True,session_limit_minutes=45)
+        files=render(Configuration.model_validate(data),Network())
+        self.assertIn("ConfBridge(202,bridge-202,user-202,menu-202)",files["extensions.conf"])
+        conf=files["confbridge.conf"]
+        for value in ("startmuted=yes","timeout=2700","admin=no","marked=no","dtmf_passthrough=no",
+                      "text_messaging=no","[menu-202]","*1=toggle_mute","*2=participant_count","*0=leave_conference"):
+            self.assertIn(value,conf)
+        self.assertNotIn("admin_toggle",conf)
+        self.assertNotIn("dialplan_exec",conf)
+        room["participant_controls"]=False
+        with self.assertRaises(ValidationError):
+            Configuration.model_validate(data)
+        room.update(join_muted=False,session_limit_minutes=241)
+        with self.assertRaises(ValidationError):
+            Configuration.model_validate(data)
+        room["session_limit_minutes"]=0
+        files=render(Configuration.model_validate(data),Network())
+        self.assertIn("ConfBridge(202,bridge-202,user-202)",files["extensions.conf"])
+        self.assertNotIn("[menu-202]",files["confbridge.conf"])
+        self.assertIn("timeout=0",files["confbridge.conf"])
+
     def test_overnight_and_date_closure_precedence(self):
         data=deepcopy(DATA)
         hours=data["business_hours"][0]

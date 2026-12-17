@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Conference participant-only keypad menu (own mute toggle, private participant count, leave), optional join-muted and bounded per-participant session timeout; explicitly disable DTMF passthrough, conference text messaging and admin privileges for participants.
 - Offline explicitly mapped CSV converter for preparing new-extension inventories from a local PBX export; accepts UTF-8 BOM and three delimiters, validates limits/duplicates and refuses overwrites, exports only approved number/name columns.
 - Mandatory bounded local outbound admission policy for exact approved routes: atomic channel-group admission with Asterisk mutex, global and per-extension concurrency, AstDB-persisted per-extension UTC daily cap and minimum attempt gap. Denies on failed required checks, one admission for primary/failover. Conservative defaults 3/1/10/30 seconds; not a carrier spend limit.
 - Opt-in per-agent aggregate queue analytics (connected/completed/unanswered ring counts and average sampled wait/talk) for assigned members, scoped from private startup policy and current draft; no call IDs or caller detail, bounded to 250 agent/queue pairs.

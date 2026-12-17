@@ -15,7 +15,7 @@ function render(s){
   $("webphone-status").textContent=s.status;
   const registered=s.registration==="registered", idle=s.call==="idle", active=s.call==="active";
   $("webphone-connect").disabled=!profile||s.registration!=="disconnected";
-  $("webphone-disconnect").disabled=s.registration==="disconnected";
+  $("webphone-disconnect").disabled=["disconnected","disconnecting"].includes(s.registration);
   $("webphone-password").disabled=s.registration!=="disconnected";
   $("webphone-call").disabled=!registered||!idle||s.busy;
   $("webphone-number").disabled=!registered||!idle;

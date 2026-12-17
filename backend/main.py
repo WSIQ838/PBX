@@ -19,6 +19,7 @@ from recordings import recordings as recording_list, audio as recording_audio
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
 from scheduled_backup import ScheduledBackup
+from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
                       PasswordChange, MFAStart, MFAConfirm, PortalChange)
 
@@ -74,7 +75,7 @@ class Rollback(StrictModel):
 
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
-               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None):
+               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -203,10 +204,32 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/")
     def index(): return FileResponse(STATIC / "index.html")
 
+    @app.get("/sw.js")
+    def service_worker():
+        return FileResponse(STATIC/"sw.js",media_type="application/javascript",headers={"Service-Worker-Allowed":"/"})
+
     @app.get("/healthz")
     def health():
         store.read()
         return {"status": "ok", "component": "admin"}
+
+    @app.get("/api/messaging")
+    def list_messages(actor: Principal = Depends(authorize)):
+        return messaging.settings() if messaging else {"enabled":False,"messages":[]}
+
+    @app.post("/api/messaging/send")
+    def send_message(body: SendMessage, actor: Principal = Depends(authorize)):
+        if not messaging: raise HTTPException(403,"Messaging is disabled")
+        try:return messaging.send(body,actor.username)
+        except MessageLimited:raise HTTPException(429,"Messaging attempt limit reached")
+        except MessageConflict:raise HTTPException(409,"Request already recorded; no retry was sent")
+        except ValueError:raise HTTPException(422,"Recipient or attachment is not approved")
+
+    @app.post("/api/messaging/{request_id}/refresh")
+    def refresh_message(request_id: str, actor: Principal = Depends(authorize)):
+        if not messaging: raise HTTPException(403,"Messaging is disabled")
+        try:return messaging.refresh(request_id)
+        except Exception:raise HTTPException(422,"Provider status could not be verified")
 
     @app.get("/api/backup/schedule")
     def backup_schedule(actor: Principal = Depends(recovery_only)):
@@ -525,4 +548,11 @@ def from_env():
         schedule=ScheduledBackup(Path("/scheduled-backups"),Path("/run/pbx-backup/passphrase"),
                                  int(os.environ.get("PBX_BACKUP_INTERVAL_HOURS","24")),
                                  int(os.environ.get("PBX_BACKUP_RETAIN","14")))
-    return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule)
+    messages=None
+    mode=os.environ.get("PBX_MESSAGING_MODE","disabled")
+    if mode!="disabled":
+        messages=Messaging(store,mode,os.environ.get("PBX_MESSAGING_SENDER",""),
+                           os.environ.get("PBX_MESSAGING_RECIPIENTS","").split(","),
+                           tuple(filter(None,os.environ.get("PBX_MESSAGING_MEDIA","").split("|"))),
+                           Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")))
+    return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages)

@@ -63,10 +63,12 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Personal extension portal for own draft DND, ring duration, forwarding and directory.
 - [x] Private browser softphone source with WSS, DTLS-SRTP, internal dial and incoming controls, DTMF and scoped profile.
 - [ ] Browser registration and real media acceptance, mobile/background behavior, TURN and remote connectivity.
-- [ ] Desktop application and native mobile apps.
+- [x] Installable standalone HTTPS web application shell for supported desktop/mobile browsers (foreground only, no private caching).
+- [ ] Verify installation on target platforms; native desktop/mobile clients and push/background ringing.
 - [x] Opt-in assigned-user read-only visual voicemail preview and playback through a bounded dedicated mirror.
 - [x] Optional mailbox email notifications with certificate-verified SMTP TLS and optional bounded WAV attachments.
-- [ ] Live SMTP relay interoperability, presence, contacts, web voicemail management, messaging, SMS/MMS via provider API.
+- [x] Voxtelesys outbound SMS/MMS preview and restricted API test adapter with persisted attempt controls and status lookup.
+- [ ] Live SMTP relay interoperability, presence, contacts, web voicemail management, verified live SMS/MMS, inbound messaging, attachments and conversation history.
 - [ ] Conferencing and call-control UX.
 
 ## Milestone 5 — Release engineering

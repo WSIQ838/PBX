@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
+const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -27,7 +27,7 @@ function showPage(page) {
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -131,6 +131,7 @@ $("refresh").addEventListener("click",async()=>{if(busy)return;const page=docume
   if(page==="engine"){await loadEngine();return;}
   if(page==="provisioning"){clearSipSecret();await loadPhoneSetup();return;}
   if(page==="calls"){await loadCalls();return;}
+  if(page==="messaging"){await loadMessaging();return;}
   if(page==="recordings"){await loadRecordings();return;}
   if(page==="portal"){await loadPortal();return;}
   if(page==="webphone")return;
@@ -895,3 +896,35 @@ async function loadBackupSchedule(){
     $("backup-schedule-status").textContent=s.enabled?"Status: "+s.status+" · every "+s.interval_hours+" hours · retain "+s.retain+" archives"+(s.last_success?" · last successful archive: "+s.last_success:" · no successful archive yet"):"Disabled";
   }catch(err){$("backup-schedule-status").textContent=err.message;}
 }
+
+let messagingBusy=false,messagingMode="";
+async function loadMessaging(){
+  try{
+    const m=await request("/api/messaging");messagingMode=m.mode||"";
+    $("messaging-status").textContent=m.enabled?(m.mode==="preview"?"Preview mode: no provider requests.":"Live test mode: carrier charges may apply.")+" · Sender "+m.sender+" · "+m.daily_limit+" maximum live attempts/day":"Messaging is disabled. Configure the explicit host overlay.";
+    $("messaging-form").hidden=!m.enabled;
+    if(m.enabled){const form=$("messaging-form");const to=form.elements.to, media=form.elements.media;
+      const oldTo=to.value,oldMedia=media.value;
+      to.replaceChildren(...m.recipients.map(n=>new Option(n,n)));if(m.recipients.includes(oldTo))to.value=oldTo;
+      media.replaceChildren(new Option("No attachment",""),...m.media.map((url,i)=>new Option("Approved attachment "+(i+1),url)));if(m.media.includes(oldMedia))media.value=oldMedia;
+      $("messaging-submit").textContent=m.mode==="preview"?"Preview message":"Send authorized test";
+    }
+    table("messaging-table",["Time","Recipient","Type","Mode","Status","Actions"],m.messages.map(x=>[
+      new Date(x.timestamp*1000).toLocaleString(),x.recipient,x.kind,x.mode,x.status,
+      m.mode==="live"&&x.provider_id?[button("Check status",async()=>{try{await request("/api/messaging/"+x.request_id+"/refresh","POST",{});await loadMessaging();}catch(err){notice(err.message,true);}})]:[]]));
+  }catch(err){$("messaging-status").textContent=err.message;}
+}
+$("messaging-form").addEventListener("submit",async e=>{
+  e.preventDefault();if(messagingBusy||!messagingMode)return;
+  if(messagingMode==="live"&&!confirm("Send one authorized test message? Carrier charges may apply. Do not resend after an ambiguous result."))return;
+  messagingBusy=true;$("messaging-submit").disabled=true;
+  const f=$("messaging-form"),values=data("messaging-form");
+  const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+  try{
+    const result=await request("/api/messaging/send","POST",{request_id:requestId,to:values.to,body:values.body,media:values.media,confirmed:f.elements.confirmed.checked});
+    f.elements.body.value="";f.elements.confirmed.checked=false;
+    notice("Message attempt: "+result.status+". Check provider status before considering another attempt.");
+    await loadMessaging();
+  }catch(err){notice(err.message+" If the result is ambiguous, verify with your provider before trying again.",true);}
+  finally{messagingBusy=false;$("messaging-submit").disabled=false;}
+});

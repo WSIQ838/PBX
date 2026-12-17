@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PBX — Administration</title><link rel="stylesheet" href="/static/style.css"><script defer src="/static/greeting-audio.js"></script><script defer src="/static/webphone.js"></script><script defer src="/static/app.js"></script></head>
+<title>PBX — Administration</title><meta name="theme-color" content="#101b2c"><link rel="manifest" href="/static/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icon-192.png"><script defer src="/static/install-app.js"></script><link rel="stylesheet" href="/static/style.css"><script defer src="/static/greeting-audio.js"></script><script defer src="/static/webphone.js"></script><script defer src="/static/app.js"></script></head>
 <body>
 <main id="login" class="login">
   <div class="brand"><span class="brandmark">P</span><span>PBX Console</span></div>
@@ -34,6 +34,7 @@
       <button data-page="outbound">Outbound routes</button>
       <button data-page="engine">Engine status</button>
       <button data-page="calls">Call history</button>
+      <button data-page="messaging" hidden>Messaging</button>
       <button data-page="recordings">Call recordings</button>
       <button data-page="audit">Configuration audit</button>
       <button data-page="deploy">Deployment</button>
@@ -234,6 +235,18 @@
           <div class="full"><button type="submit" class="danger">Restore to draft</button></div>
         </form><p class="small">This backup excludes voicemail messages, recordings, CDR records, live engine state, audit history, and the host recovery token / .env file. Preserve those separately.</p>
       </div>
+    </section>
+    <section id="messaging" class="page" hidden>
+      <div class="panel"><h2>Voxtelesys messaging lab</h2><p id="messaging-status" role="status">Checking configuration…</p>
+        <form id="messaging-form" class="fieldgrid" hidden>
+          <label>Authorized recipient<select name="to" required></select></label>
+          <label>Approved media (optional)<select name="media"><option value="">No attachment</option></select></label>
+          <label class="full">Message<textarea name="body" required maxlength="480" rows="4"></textarea></label>
+          <label class="full toggle-field"><input type="checkbox" name="confirmed" required> I confirm the recipient is authorized for this test and understand live delivery may incur charges.</label>
+          <button type="submit" id="messaging-submit">Submit</button>
+        </form>
+      </div>
+      <div class="panel"><h2>Recent attempts</h2><p class="small">Message text is not retained here. Unknown or submitting status does not authorize a retry; verify delivery with the provider.</p><div id="messaging-table"></div></div>
     </section>
     <section id="webphone" class="page" hidden>
       <div class="panel"><h2>Web phone</h2><p id="webphone-extension">Assigned extension</p>

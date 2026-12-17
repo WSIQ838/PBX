@@ -13,6 +13,7 @@ RUN mkdir -p /cdr /telemetry /voice && chmod 1777 /cdr /telemetry /voice
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
+RUN python make_icons.py
 COPY --from=webphone /build/dist/phone.js /app/static/webphone.js
 COPY --from=webphone /build/node_modules/sip.js/LICENSE.md /app/static/sipjs-license.txt
 USER 10001:10001

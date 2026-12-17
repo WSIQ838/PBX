@@ -12,7 +12,7 @@ export class Phone {
   }
   patch(values){Object.assign(this.state,values);this.update({...this.state});}
   async connect(profile,password) {
-    if(this.ua || this.state.busy) return;
+    if(this.ua || this.closing || this.state.busy) return;
     const epoch=++this.epoch;
     this.profile=profile;
     this.patch({registration:"connecting",status:"Connecting securely…",busy:false});
@@ -38,14 +38,17 @@ export class Phone {
     }catch(_){if(epoch===this.epoch)await this.close("Could not connect or register. Check certificate trust, password and network.");}
   }
   async close(message="Disconnected") {
+    if(this.closing)return this.closing;
     const ua=this.ua;this.ua=null;++this.epoch;
     clearTimeout(this.timer);
     if(ua){
+      this.patch({registration:"disconnecting",call:"idle",held:false,muted:false,busy:false,status:"Disconnecting…"});
       for(const track of ua.localMediaStream?.getTracks()||[])track.stop();
       for(const track of ua.remoteMediaStream?.getTracks()||[])track.stop();
-      try{await ua.disconnect();}catch(_){}
+      this.closing=Promise.resolve().then(()=>ua.disconnect()).catch(()=>{});
+      await this.closing;this.closing=null;
     }
-    if(!this.ua)this.patch({registration:"disconnected",call:"idle",held:false,muted:false,busy:false,status:message});
+    this.patch({registration:"disconnected",call:"idle",held:false,muted:false,busy:false,status:message});
   }
   async action(kind, value=""){
     const ua=this.ua,epoch=this.epoch,s=this.state;

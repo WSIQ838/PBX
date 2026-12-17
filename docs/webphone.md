@@ -38,3 +38,9 @@ Check trusted HTTPS and WSS certificate validation, register two browsers using 
 CI covers source/API tests, bundling, disposable HTTPS/WSS handshake and endpoint option checks. A handshake is not evidence of successful SIP or media calls.
 
 References: [Asterisk WebRTC configuration](https://docs.asterisk.org/Configuration/WebRTC/Configuring-Asterisk-for-WebRTC-Clients/), [SIP.js SimpleUser](https://sipjs.com/guides/simple-user/).
+
+## Installable desktop and mobile web app
+
+The HTTPS console includes a web app manifest, locally generated icons and a minimal service worker. Supported browsers can install it using their **Install app** or **Add to Home Screen** menu. This is the same responsive web interface in a standalone window on Windows/macOS/Linux or a supported Android/iOS browser. All sessions, user data and media remain network-only; the service worker never writes them to a cache and an offline navigation only displays a reconnect message.
+
+The installed app still requires a private HTTPS connection and foreground browser calling. It is not a native executable, Android/iOS package, remote SBC or push/background phone. Each operating system and browser installation path and live calls require acceptance testing.

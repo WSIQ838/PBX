@@ -1,0 +1,12 @@
+# Explicit additional overlay for authorized live test sending only.
+services:
+  admin:
+    environment:
+      PBX_MESSAGING_MODE: live
+    volumes:
+      - type: bind
+        source: ${PBX_MESSAGING_TOKEN_FILE:?Provide protected provider token file outside the repository}
+        target: /run/pbx-messaging/token
+        read_only: true
+        bind:
+          create_host_path: false

@@ -20,6 +20,9 @@ jobs:
           .test-venv/bin/python -m unittest discover -s tests -v
           node --check backend/static/app.js
           node --check backend/static/greeting-audio.js
+          node --check backend/static/sw.js
+          node --check backend/static/install-app.js
+          python3 backend/make_icons.py
           node tests/test_greeting_audio.js
           (cd backend/webphone && npm ci --ignore-scripts && npm test && npm run build)
       - name: Initialize disposable lab credentials
@@ -269,6 +272,27 @@ jobs:
           else:
               raise RuntimeError("No fresh telemetry containing lab endpoint")
           PYTEST
+      - name: Preview-only Voxtelesys messaging and installable shell
+        run: |
+          export PBX_MESSAGING_SENDER=+12025550101 PBX_MESSAGING_RECIPIENTS=+12025550102
+          docker compose -f compose.yaml -f compose.messaging.yaml up -d --wait --wait-timeout 120 admin
+          python3 - <<'PYMSG'
+          import json,secrets,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          def call(path,body=None):
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,timeout=10) as r:return json.load(r)
+          config=call("/api/messaging")
+          assert config["mode"]=="preview"
+          result=call("/api/messaging/send",{"request_id":secrets.token_hex(16),"to":"+12025550102","body":"CI preview only","confirmed":True})
+          assert result["status"]=="preview" and not result["provider_id"]
+          assert "CI preview only" not in str(call("/api/messaging"))
+          assert call("/static/manifest.webmanifest")["display"]=="standalone"
+          with urllib.request.urlopen("http://127.0.0.1:8085/static/icon-192.png") as r:assert r.read(8)==b"\x89PNG\r\n\x1a\n"
+          with urllib.request.urlopen("http://127.0.0.1:8085/sw.js") as r:assert r.headers["Cache-Control"]=="no-store"
+          PYMSG
+          docker compose up -d --wait --wait-timeout 120 admin
       - name: Verify opt-in scheduled encrypted configuration archive
         run: |
           mkdir -p /tmp/pbx-scheduled-ci

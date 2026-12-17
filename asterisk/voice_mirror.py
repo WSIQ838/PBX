@@ -18,6 +18,7 @@ MAX_MANIFEST=65536
 MAX_MAILBOXES=100
 EXT=re.compile(r"[1-9][0-9]{2,3}")
 ID=re.compile(r"[a-f0-9]{64}")
+MESSAGE_ID=re.compile(r"[0-9]{1,20}-[a-fA-F0-9]{8}")
 
 
 def read_file(path,limit):
@@ -66,7 +67,7 @@ def message(source,folder,old):
     meta_stat, wav_stat=txt.stat(),wav.stat()
     fingerprint=[meta_stat.st_mtime_ns, meta_stat.st_size, wav_stat.st_mtime_ns,wav_stat.st_size]
     cached=old.get(key,{})
-    if (cached.get("fingerprint")==fingerprint and ID.fullmatch(str(cached.get("id","")))
+    if (cached.get("fingerprint")==fingerprint and type(cached.get("manageable"))==bool and ID.fullmatch(str(cached.get("id","")))
         and (folder/(cached["id"]+".wav")).is_file()):
         return cached
     raw=read_file(txt,16384)
@@ -89,7 +90,7 @@ def message(source,folder,old):
     atomic_write(folder/(identifier+".wav"),audio)
     return {"id":identifier,"audio_sha256":digest,"bytes":len(audio),"received":received,
             "duration":round(frames/8000,1),"caller":caller or "Unknown","folder":box,
-            "source":key,"fingerprint":fingerprint}
+            "source":key,"fingerprint":fingerprint,"manageable":bool(MESSAGE_ID.fullmatch(values.get("msg_id","")))}
 
 
 def sync_mailbox(source,target,number,enabled):

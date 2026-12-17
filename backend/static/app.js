@@ -425,7 +425,7 @@ const featureSpecs = {
   business_hours: {label:"schedule", detail:"Route calls using standard weekly hours or custom daily shifts. Overnight shifts belong to their starting day. Exact-date and annual closures override hours. Custom mode with no shifts is closed all week.",
     fields:[["number","Schedule extension","code"],["name","Name","text"],["schedule_mode","Schedule mode","select",["standard","custom"]],["start","Standard opening time","time","09:00"],["end","Standard closing time","time","17:00"],["weekdays","Standard open days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["shifts","Custom shifts (days HH:MM-HH:MM, one per line; days use mon,tue,wed,thu,fri,sat,sun)","shifts"],["timezone","IANA time zone","text","America/Los_Angeles"],["closed_dates","Exact closure dates (YYYY-MM-DD, one per line)","dates"],["annual_closures","Annual closure dates (MM-DD, one per line)","dates","01-01\n12-25"],["open_destination","When open","routable"],["closed_destination","When closed","routable"]]},
   mailboxes: {label:"mailbox", detail:"Enable voicemail after an unanswered call. From the mailbox's own phone dial *97 and enter the PIN to listen.",
-    fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"],["web_access","Allow assigned extension user to preview latest voicemail messages","checkbox"],["email","Approved voicemail email address (optional)","optional-email"],["email_attachment","Attach the voice message to email","checkbox"]]},
+    fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"],["web_access","Allow assigned extension user to preview latest voicemail messages","checkbox"],["web_manage","Allow assigned user to mark messages read/unread and delete","checkbox"],["email","Approved voicemail email address (optional)","optional-email"],["email_attachment","Attach the voice message to email","checkbox"]]},
   conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Participants dial its assigned extension.",
     fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50]]}
 };
@@ -808,7 +808,7 @@ async function loadVisualVoicemail(enabled){
   try{
     const data=await request("/api/portal/voicemail");
     if(attempt!==voiceRequest||$("portal").hidden)return;
-    status.textContent=data.status==="recent"?data.messages.length+" recent messages · read-only":data.status==="stale"?"Voicemail preview is stale. Refresh later.":"Waiting for voicemail preview sync.";
+    status.textContent=data.status==="recent"?data.messages.length+" recent messages · "+(data.can_manage?"message management enabled":"read-only"):data.status==="stale"?"Voicemail preview is stale. Refresh later.":"Waiting for voicemail preview sync.";
     table("visual-voicemail-list",["Received","Caller","Duration","Folder","Actions"],data.messages.map(m=>[
       new Date(m.received*1000).toLocaleString(),m.caller,m.duration+" s",m.folder,[button("Listen",async()=>{
         clearVoicePreview();const at=voiceRequest;
@@ -818,9 +818,29 @@ async function loadVisualVoicemail(enabled){
           const blob=await r.blob();if(at!==voiceRequest||$("portal").hidden)return;
           voicePreviewUrl=URL.createObjectURL(blob);const player=$("visual-voicemail-audio");player.src=voicePreviewUrl;player.hidden=false;status.textContent="Message from "+m.caller+" · press play";
         }catch(e){notice(e.message,true);}
-      })]
+      }),...(data.can_manage&&m.manageable&&!voiceActionBusy?[
+        button(m.folder==="INBOX"?"Mark read":"Mark unread",()=>changeVoicemail(m,m.folder==="INBOX"?"read":"unread")),
+        button("Delete",()=>changeVoicemail(m,"delete"),"danger")]:[])]
     ]));
   }catch(e){status.textContent=e.message;}
+}
+let voiceActionBusy=false;
+async function changeVoicemail(message,action){
+  if(voiceActionBusy)return;
+  if(action==="delete"&&!confirm("Permanently delete this voicemail from the original mailbox?"))return;
+  voiceActionBusy=true;clearVoicePreview();
+  try{
+    await loadVisualVoicemail(true);
+    const change=await request("/api/portal/voicemail/actions","POST",{identifier:message.id,action});
+    let result="submitted";
+    for(let i=0;i<12;i++){
+      await new Promise(r=>setTimeout(r,2500));
+      result=(await request("/api/portal/voicemail/actions/"+change.id)).status;
+      if(!["submitted","processing"].includes(result))break;
+    }
+    notice("Mailbox operation: "+result+". The preview may take up to 20 seconds to refresh. Verify before retrying.",result!=="verified");
+  }catch(err){notice(err.message,true);}
+  finally{voiceActionBusy=false;if(!$("portal").hidden)await loadVisualVoicemail(true);}
 }
 async function loadPortal(){
   try{

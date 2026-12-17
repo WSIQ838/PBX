@@ -54,7 +54,7 @@ jobs:
               "parking":{"members":["101","102"],"timeout":60,"fallback":"101"},
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
               "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"supervisor_controls":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}},{"number":"205","name":"Dynamic agents","members":["101"],"fallback":"102","dynamic_membership":True,"supervisor_controls":True,"member_penalties":{"101":3}}],
-              "mailboxes":[{"extension":"101","pin":"836419","web_access":True,"email":"lab@example.invalid","email_attachment":True}],
+              "mailboxes":[{"extension":"101","pin":"836419","web_access":True,"web_manage":True,"email":"lab@example.invalid","email_attachment":True}],
               "conferences":[{"number":"202","name":"Conference","pin":"294715"}],
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
               "business_hours":[{"number":"204","name":"Hours","start":"22:00","end":"06:00","closed_dates":["2027-12-25"],"open_destination":"203","closed_destination":"102"},{"number":"206","name":"Custom hours","schedule_mode":"custom","shifts":[{"days":["mon","wed"],"start":"09:00","end":"12:00"},{"days":["sun"],"start":"22:00","end":"06:00"}],"annual_closures":["12-25"],"open_destination":"203","closed_destination":"102"}]
@@ -130,6 +130,7 @@ jobs:
           from pathlib import Path
           recovery=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
           password=secrets.token_urlsafe(24)
+          secret=Path("/tmp/pbx-ci-user-password");secret.write_text(password);secret.chmod(0o600)
           def call(path,token="",body=None):
               headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
               req=urllib.request.Request("http://127.0.0.1:8085"+path,data=None if body is None else json.dumps(body).encode(),headers=headers)
@@ -249,6 +250,47 @@ jobs:
               row=next(a for a in state["agents"] if a["queue"]==queue and a["extension"]=="101")
               assert row["membership"]==expected,row
           PYSUP
+      - name: Verify assigned user voicemail management with synthetic message
+        run: |
+          docker compose exec -T asterisk python3 - <<'PYVFIX'
+          import time,wave
+          from pathlib import Path
+          p=Path("/var/spool/asterisk/voicemail/pbx/101/INBOX")
+          p.mkdir(parents=True,exist_ok=True)
+          (p/"msg0001.txt").write_text(f"[message]\norigmailbox=101\ncontext=pbx\nexten=101\npriority=1\norigtime={int(time.time())}\ncallerid=Manage fixture\nduration=1\nmsg_id=1700000000-000000ab\n")
+          with wave.open(str(p/"msg0001.wav"),"wb") as w:
+              w.setparams((1,2,8000,0,"NONE","not compressed"));w.writeframes(bytes(16000))
+          PYVFIX
+          python3 - <<'PYVM'
+          import json,time,urllib.request
+          from pathlib import Path
+          def call(path,token="",body=None):
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              return json.load(urllib.request.urlopen(req,timeout=10))
+          secret=Path("/tmp/pbx-ci-user-password")
+          token=call("/api/session/login",body={"username":"lab-user","password":secret.read_text()})["token"]
+          secret.unlink()
+          def message(folder):
+              for _ in range(25):
+                  data=call("/api/portal/voicemail",token)
+                  rows=[m for m in data["messages"] if m["caller"]=="Manage fixture"]
+                  if data["can_manage"] and ((folder is None and not rows) or (rows and rows[0]["folder"]==folder and rows[0]["manageable"])):
+                      return rows[0] if rows else None
+                  time.sleep(3)
+              raise RuntimeError("Expected voicemail mirror state not available")
+          row=message("INBOX")
+          for action,folder in [("read","Old"),("unread","INBOX"),("delete",None)]:
+              result=call("/api/portal/voicemail/actions",token,{"identifier":row["id"],"action":action})
+              for _ in range(12):
+                  receipt=call("/api/portal/voicemail/actions/"+result["id"],token)
+                  if receipt["status"]=="verified":break
+                  assert receipt["status"] in ("submitted","processing"),receipt
+                  time.sleep(3)
+              else:raise RuntimeError("Voicemail operation not confirmed")
+              row=message(folder)
+          assert any(m["caller"]=="Lab fixture" for m in call("/api/portal/voicemail",token)["messages"])
+          call("/api/session/logout",token,{})
+          PYVM
       - name: Validate synthetic recording finalization and admin mirror
         run: |
           docker compose exec -T asterisk python3 - <<'PYREC'

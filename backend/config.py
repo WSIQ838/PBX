@@ -261,6 +261,7 @@ class Mailbox(StrictModel):
     extension: str
     pin: str = ""
     web_access: bool = False
+    web_manage: bool = False
     email: str = ""
     email_attachment: bool = False
 
@@ -271,6 +272,8 @@ class Mailbox(StrictModel):
 
     @model_validator(mode="after")
     def valid_email_attachment(self):
+        if self.web_manage and not self.web_access:
+            raise ValueError("Web management requires web voicemail access")
         if self.email_attachment and not self.email:
             raise ValueError("Email attachment requires an approved mailbox email address")
         return self

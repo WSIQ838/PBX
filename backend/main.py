@@ -17,6 +17,7 @@ from engine_status import engine_status
 from queue_report import queue_report
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
+from voicemail_control import VoiceAction, ready as voice_manage_ready, enqueue as voice_manage_enqueue, receipt as voice_manage_receipt
 from recordings import recordings as recording_list, audio as recording_audio
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
@@ -393,7 +394,21 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def personal_voicemail(actor: Principal = Depends(personal)):
         extension=own_web_mailbox(actor)
         result=voice_mailbox(voice_path,extension)
-        return {"status":result["status"],"messages":[{k:v for k,v in m.items() if k not in ("audio_sha256","bytes")} for m in result["messages"]]}
+        rev,cfg=store.read()
+        return {"status":result["status"],"can_manage":voice_manage_ready(store,telemetry_path.with_name("voicemail-actions.json"),extension,rev,cfg) is not None,"messages":[{k:v for k,v in m.items() if k not in ("audio_sha256","bytes")} for m in result["messages"]]}
+
+    @app.post("/api/portal/voicemail/actions")
+    def voicemail_action(body:VoiceAction,actor:Principal=Depends(personal)):
+        own_web_mailbox(actor)
+        try:return voice_manage_enqueue(store,telemetry_path.with_name("voicemail-actions.json"),voice_path,actor,body)
+        except FileNotFoundError:raise HTTPException(404,"Message not available")
+        except (ValueError,OSError):raise HTTPException(422,"Mailbox operation not permitted")
+
+    @app.get("/api/portal/voicemail/actions/{identifier}")
+    def voicemail_action_status(identifier:str,actor:Principal=Depends(personal)):
+        own_web_mailbox(actor)
+        try:return voice_manage_receipt(store,telemetry_path.with_name("voicemail-actions.json"),actor,identifier)
+        except FileNotFoundError:raise HTTPException(404,"Mailbox operation not available")
 
     @app.get("/api/portal/voicemail/{identifier}")
     def personal_voicemail_audio(identifier: str, actor: Principal = Depends(personal)):

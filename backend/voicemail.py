@@ -28,7 +28,7 @@ def mailbox(root:Path,extension:str,now=None):
             if not (0<msg["bytes"]<=MAX_AUDIO and 0<msg["duration"]<=180 and msg["folder"] in ("INBOX","Old")):raise ValueError()
             if not isinstance(msg["caller"],str) or len(msg["caller"])>100:raise ValueError()
             if not isinstance(msg["received"],int) or not 0<=msg["received"]<=now+86400:raise ValueError()
-            result.append({k:msg[k] for k in ("id","received","caller","duration","folder","audio_sha256","bytes")})
+            result.append({**{k:msg[k] for k in ("id","received","caller","duration","folder","audio_sha256","bytes")},"manageable":msg.get("manageable") is True})
         return {"status":"recent","messages":result}
     except FileNotFoundError:
         return {"status":"waiting","messages":[]}

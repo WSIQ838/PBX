@@ -18,7 +18,7 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
-- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, automatic/movable holiday calendars, live SMTP relay validation and web message management, richer queue reporting and supervision and actual transfer/parking tests remain open.
+- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, automatic/movable holiday calendars, live SMTP relay and native web voicemail acceptance, richer queue reporting and supervision and actual transfer/parking tests remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [ ] Carrier templates, failover interoperability and spend controls.
 - [x] Exact per-extension outbound permission status, weekly timezone-aware schedules and bounded call duration; no wildcard dialing.
@@ -67,10 +67,11 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [ ] Browser registration and real media acceptance, mobile/background behavior, TURN and remote connectivity.
 - [x] Installable standalone HTTPS web application shell for supported desktop/mobile browsers (foreground only, no private caching).
 - [ ] Verify installation on target platforms; native desktop/mobile clients and push/background ringing.
-- [x] Opt-in assigned-user read-only visual voicemail preview and playback through a bounded dedicated mirror.
+- [x] Opt-in assigned-user visual voicemail preview and playback through a bounded read-only dedicated mirror.
+- [x] Separately opted-in own-mailbox native read/unread/delete for supported message IDs; verified engine response and scoped receipt.
 - [x] Optional mailbox email notifications with certificate-verified SMTP TLS and optional bounded WAV attachments.
 - [x] Voxtelesys outbound SMS/MMS preview and restricted API test adapter with persisted attempt controls and status lookup.
-- [ ] Live SMTP relay interoperability, presence, contacts, web voicemail management, verified live SMS/MMS, inbound messaging, attachments and conversation history.
+- [ ] Live SMTP relay interoperability, presence, contacts, real voicemail-management acceptance, verified live SMS/MMS, inbound messaging, attachments and conversation history.
 - [ ] Conferencing and call-control UX.
 
 ## Milestone 5 — Release engineering

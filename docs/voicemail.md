@@ -10,3 +10,11 @@ The mirror is not a backup and does not represent all voicemail. It is a bounded
 - Leave a lab message, verify appearance and playback from its own named account, then check a different user cannot retrieve it.
 - Verify the disabled setting and generated allowlist, stale-report behavior, deletion/move from the actual handset and post-restart synchronization.
 - Verify that MIME/audio format and retention meet your organization's privacy requirements. Synthetic test WAVs, not live messages, are used in CI.
+
+## Optional own-mailbox read/unread/delete controls
+
+Enable **Allow assigned user to mark messages read/unread and delete** in addition to web access on a mailbox. Generate and apply the current configuration. The assigned named extension user can then move a supported INBOX message to Old (mark read), move Old back to INBOX (mark unread), or explicitly confirm permanent deletion. The controls only appear for a fresh engine, matching draft/generated/startup snapshot and a mirrored message with a valid native Asterisk message ID. Legacy or unsupported messages remain available via the phone's *97 PIN-protected menu.
+
+The admin API has no access to the original spool. Its boot/snapshot-bound request contains the user's assigned extension and opaque preview hash. The engine validates the fresh mirror, re-hashes original metadata and WAV, rejects duplicate/malformed native message IDs and invokes the native Asterisk `voicemail move` or `voicemail remove` CLI action. A recognized engine result confirms the operation; the normal mirror worker updates the web list within approximately 20 seconds. Never assume an unverified result means nothing changed; refresh before retrying. Deletion is not recoverable through the web interface. Protect backups and apply an appropriate retention policy.
+
+Operations are audited by actor and mailbox, limited to the assigned mailbox and expire within 30 seconds; no arbitrary CLI, cross-mailbox forwarding, spool-file edits by the API or management port is exposed. The Docker fixture exercises native move/removal on a synthetic message only; real voicemail acceptance remains deferred.

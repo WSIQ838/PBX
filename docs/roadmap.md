@@ -87,6 +87,7 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Windows preflight source/policy CI and desktop package build.
 - [ ] Windows preflight real host acceptance, upgrade testing, backups and restore, monitoring and alerts.
 - [x] Generic new-extension CSV import with read-only preview, atomic revision-checked draft, one-response random credentials and previous-draft rollback.
+- [x] Offline explicit-header CSV conversion of approved extension inventories (3CX/FreePBX/other exports), with validation and no discarded credential output.
 - [ ] Vendor-specific migration plan from 3CX/FreePBX, complete migration and live rollback procedures.
 - [ ] License and third-party obligations review.
 - [ ] Production validation, documentation, packaging and version 1.0 release.

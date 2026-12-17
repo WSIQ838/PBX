@@ -13,7 +13,19 @@ extension,name
 105,Conference Desk
 ```
 
-Use a unique valid three- or four-digit phone extension and a display name of 1–60 characters using the existing permitted characters. Do not include SIP passwords, user login passwords, trunk information, DIDs or other data. If you export a phone list from another system, extract only the approved extension and name columns into this format. No vendor-specific export format compatibility is claimed.
+Use a unique valid three- or four-digit phone extension and a display name of 1–60 characters using the existing permitted characters. Do not include SIP passwords, user login passwords, trunk information, DIDs or other data. If you export a phone list from another system, use the offline adapter below or extract only the approved extension and name columns yourself. No vendor-specific export format compatibility is claimed.
+
+## Offline preparation from another PBX
+
+For a UTF-8 extension inventory exported from 3CX, FreePBX or another system, use the standalone standard-library Python converter on a trusted local computer. You must inspect the actual export headers first; the example headers are illustrative, not a claim about any vendor release.
+
+```powershell
+py -3 tools\migrate_extensions.py C:\PBX\old-phone-list.csv C:\PBX\extensions-import.csv --number-column "Extension" --name-column "Display Name"
+```
+
+Use `--delimiter semicolon` or `--delimiter tab` for those formats. Ensure the two selected columns are the approved internal number and display name, never an authentication ID or password. Only those two columns are written. The converter reads up to 1 MiB, rejects ambiguous headers, malformed rows, unsafe names, duplicate or reserved numbers and more than 100 extensions, and will not overwrite an existing output. The converter has no network operations and does not print discarded values. Keep the original export protected; do not upload it to the admin portal. A name that starts with a hyphen or apostrophe is rejected for spreadsheet safety rather than silently modified. Excel and other spreadsheet editors may alter numbers or encodings; review the generated CSV in a plain-text editor.
+
+The converter cannot validate collisions with the destination PBX configuration offline. Use the built-in preview as the final validation. New credentials are issued by the PBX, and no existing credentials, routes, recordings, accounts or provider secrets are migrated by this tool.
 
 ## Import as a draft
 

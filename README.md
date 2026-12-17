@@ -2,7 +2,7 @@
 
 An independently developed, self-hosted phone system using Asterisk/PJSIP, with an original administration interface and first-class Docker Desktop for Windows installation instructions. Voxtelesys is the initial provider target; a generic compatible SIP trunk may use the same lab settings.
 
-**Version 0.1.0 — development/lab build. Not a replacement for an operational PBX yet.** No verified live Voxtelesys call, container build, emergency calling, TLS/SRTP or public administration access is claimed. Do not migrate production telephone numbers or routes to this build until tested and approved.
+**Version 0.1.0 — development/lab build. Not a replacement for an operational PBX yet.** No verified live Voxtelesys call, Windows host deployment, emergency calling, TLS/SRTP or public administration access is claimed. Do not migrate production telephone numbers or routes to this build until tested and approved.
 
 ## Included in milestone 1
 
@@ -69,7 +69,7 @@ Never add `-v` unless you have intentionally backed up and intend to erase all l
 
 ## Test status
 
-Local source tests: 16 automated tests exercised auth boundaries, secret redaction, input validation, provider source scoping, route constraints, persistence, optimistic concurrency, and snapshot generation. JavaScript syntax and Compose YAML were checked. Docker image build, Compose runtime, Asterisk module loading, SIP registration and RTP were **not** available in the development environment.
+Local source tests: 16 automated tests exercised auth boundaries, secret redaction, input validation, provider source scoping, route constraints, persistence, optimistic concurrency, and snapshot generation. JavaScript syntax and Compose YAML were checked. The [GitHub Actions Linux Docker smoke test](https://github.com/WSIQ838/PBX/actions/runs/49966403601) passed on commit 69ce5fc: both images built, both containers started, the API saved and generated a test snapshot, and Asterisk loaded test endpoint 101 and its route to endpoint 102. Windows Docker Desktop, actual SIP registration, Voxtelesys and bidirectional audio remain **unverified**.
 
 To run source tests from a Python 3.12 environment:
 

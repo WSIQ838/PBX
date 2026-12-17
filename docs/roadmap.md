@@ -1,6 +1,6 @@
 # Development roadmap
 
-Status of v0.1.0 is **local source tested; deployment not verified**.
+Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; Windows deployment and live calls not verified**. [CI evidence](https://github.com/WSIQ838/PBX/actions/runs/49966403601).
 
 ## Milestone 1 — Foundation
 - [x] Docker/Windows-oriented repository layout, Compose and PowerShell bootstrap.
@@ -8,6 +8,7 @@ Status of v0.1.0 is **local source tested; deployment not verified**.
 - [x] Validated extension, single-trunk and basic route data model.
 - [x] Asterisk configuration rendering, explicit snapshot generation and manual apply.
 - [x] Local source tests and safety-oriented lab procedure.
+- [x] Build and start both images, generate a snapshot, and verify the test endpoint and dialplan on a disposable Linux Docker CI runner.
 - [ ] Run and validate the actual Docker images on Windows.
 - [ ] Validate SIP clients, provider authentication, incoming/outgoing calls and two-way media.
 

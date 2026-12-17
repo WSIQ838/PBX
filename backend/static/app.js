@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", security:"My security", backup:"Encrypted backup"};
+const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -21,12 +21,13 @@ function showPage(page) {
   if(importCommitting&&page!=="extensions"){notice("Wait for the extension import to finish.",true);return;}
   if(page!=="auto_attendants")disposeGreetingMedia();
   if(page!=="portal")clearVoicePreview();
+  if(page!=="webphone")window.PBXWebphone?.close();
   if(page!=="recordings")clearRecordingPlayback();
   if(page!=="extensions"){clearImportSecrets();clearImportPreview();}
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity();
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -97,8 +98,8 @@ async function save(change){
   catch(err){notice(err.message,true);}finally{setBusy(false);}
 }
 function openConsole(){
-  const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
-    identity.role==="operator"?["engine","calls","security"]:["portal","security"];
+  const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&p!=="webphone"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
+    identity.role==="operator"?["engine","calls","security"]:["portal","webphone","security"];
   document.querySelectorAll("nav button").forEach(b=>b.hidden=!allowed.includes(b.dataset.page));
   $("identity-label").textContent=identity.username+" · "+identity.role;
   $("login").hidden=true;$("shell").hidden=false;
@@ -123,7 +124,7 @@ $("account-login").addEventListener("submit",async event=>{
   catch(err){token="";identity=null;$("login-error").textContent=err.message;}
   finally{setBusy(false);}
 });
-$("logout").addEventListener("click",async()=>{try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -132,6 +133,7 @@ $("refresh").addEventListener("click",async()=>{if(busy)return;const page=docume
   if(page==="calls"){await loadCalls();return;}
   if(page==="recordings"){await loadRecordings();return;}
   if(page==="portal"){await loadPortal();return;}
+  if(page==="webphone")return;
   if(page==="accounts"){await loadAccounts();return;}
   if(page==="security"||identity.role!=="admin")return;
   setBusy(true);try{state=await request("/api/state");render();notice("Refreshed.");}catch(err){notice(err.message,true);}finally{setBusy(false);}

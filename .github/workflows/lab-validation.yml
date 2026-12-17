@@ -21,6 +21,7 @@ jobs:
           node --check backend/static/app.js
           node --check backend/static/greeting-audio.js
           node tests/test_greeting_audio.js
+          (cd backend/webphone && npm ci --ignore-scripts && npm test && npm run build)
       - name: Initialize disposable lab credentials
         run: |
           python3 - <<'PY'
@@ -368,3 +369,74 @@ jobs:
       - name: Remove disposable secure lab
         if: always()
         run: docker compose -f compose.yaml -f compose.secure.yaml down -v
+
+  webphone-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PBX_WEBRTC_MEDIA_IP: 127.0.0.1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare disposable WebRTC lab
+        run: |
+          mkdir tls
+          for name in admin sip; do
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' -keyout "tls/$name.key" -out "tls/$name.crt"
+          done
+          chmod 644 tls/*.key tls/*.crt
+          python3 - <<'PYLAB'
+          import secrets
+          from pathlib import Path
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
+          PYLAB
+          docker compose -f compose.yaml -f compose.webrtc.yaml config --quiet
+          docker compose -f compose.yaml -f compose.webrtc.yaml up -d --build --wait --wait-timeout 180 admin
+      - name: Generate browser-only configuration
+        run: |
+          python3 - <<'PYWEB'
+          import json,secrets,ssl,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          ctx=ssl.create_default_context(cafile="tls/admin.crt")
+          def call(path,method="GET",body=None,auth=token):
+              req=urllib.request.Request("https://127.0.0.1:8445"+path,method=method,headers={"Authorization":"Bearer "+auth,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,context=ctx,timeout=10) as res: return json.load(res)
+          cfg={"extensions":[{"number":"101","name":"Web One","password":secrets.token_hex(24)},{"number":"102","name":"Web Two","password":secrets.token_hex(24)}]}
+          state=call("/api/state","PUT",{"revision":0,"config":cfg})
+          call("/api/generate","POST",{"revision":state["revision"]})
+          password=secrets.token_urlsafe(24)
+          call("/api/accounts","POST",{"create":True,"account":{"username":"web-user","display_name":"Web user","role":"user","extension":"101","password":password}})
+          login=call("/api/session/login","POST",{"username":"web-user","password":password})
+          profile=call("/api/portal/webphone",auth=login["token"])
+          assert profile["wss_url"]=="wss://127.0.0.1:8089/ws"
+          with urllib.request.urlopen("https://127.0.0.1:8445/static/webphone.js",context=ctx,timeout=10) as res: assert len(res.read())>10000
+          PYWEB
+      - name: Confirm secure WebSocket handshake and DTLS endpoint
+        run: |
+          docker compose -f compose.yaml -f compose.webrtc.yaml up -d --build --wait --wait-timeout 180
+          docker compose -f compose.yaml -f compose.webrtc.yaml exec -T asterisk asterisk -rx "pjsip show transports" | tee /tmp/pbx-web-transports.txt
+          grep -F transport-wss /tmp/pbx-web-transports.txt
+          ! grep -E 'transport-udp|transport-tls' /tmp/pbx-web-transports.txt
+          docker compose -f compose.yaml -f compose.webrtc.yaml exec -T asterisk asterisk -rx "pjsip show endpoint 101" | grep -E 'media_encryption[[:space:]]*:.*dtls'
+          python3 - <<'PYWS'
+          import base64,os,socket,ssl
+          ctx=ssl.create_default_context(cafile="tls/sip.crt")
+          with socket.create_connection(("127.0.0.1",8089),timeout=10) as sock:
+              with ctx.wrap_socket(sock,server_hostname="127.0.0.1") as tls:
+                  key=base64.b64encode(os.urandom(16)).decode()
+                  msg="GET /ws HTTP/1.1\r\nHost: 127.0.0.1:8089\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: sip\r\nSec-WebSocket-Key: "+key+"\r\n\r\n"
+                  tls.sendall(msg.encode())
+                  response=b""
+                  while b"\r\n\r\n" not in response and len(response)<8192:
+                      chunk=tls.recv(4096)
+                      if not chunk: break
+                      response+=chunk
+                  assert b" 101 " in response.split(b"\r\n")[0],response[:100]
+                  assert b"sec-websocket-protocol: sip" in response.lower(),response[:100]
+          PYWS
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.webrtc.yaml logs --tail 100
+      - name: Remove disposable WebRTC lab
+        if: always()
+        run: docker compose -f compose.yaml -f compose.webrtc.yaml down -v

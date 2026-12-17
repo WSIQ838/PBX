@@ -12,5 +12,5 @@ COPY voicemail_mail.py /usr/local/bin/pbx-voicemail-mail
 COPY recording_worker.py /usr/local/bin/pbx-recordings
 RUN chmod 755 /usr/local/bin/pbx-start /usr/local/bin/pbx-voicemail-mail /usr/local/bin/pbx-recordings
 USER asterisk
-EXPOSE 5060/udp 5061/tcp 10000-10200/udp
+EXPOSE 5060/udp 5061/tcp 8089/tcp 10000-10200/udp
 CMD ["/usr/local/bin/pbx-start"]

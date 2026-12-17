@@ -11,3 +11,5 @@ aside { overflow-y: auto; }
 
 .toggle-field { display:flex; align-items:center; flex-direction:row; gap:10px; }
 .toggle-field input { width:auto; }
+
+.phone-keypad{display:grid;grid-template-columns:repeat(3,minmax(44px,85px));gap:8px;margin:12px 0}.phone-keypad button{min-height:44px}#webphone-audio{width:100%;max-width:320px;margin:10px 0}

@@ -1,0 +1,20 @@
+{
+  "name": "pbx-webphone",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "build": "esbuild src/client.js --bundle --minify --format=iife --outfile=dist/phone.js",
+    "test": "node --test"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "UNLICENSED",
+  "type": "module",
+  "dependencies": {
+    "sip.js": "0.21.2"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  },
+  "private": true
+}

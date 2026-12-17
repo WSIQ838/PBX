@@ -1,0 +1,35 @@
+import {test} from "node:test";
+import assert from "node:assert/strict";
+import {Phone,dialTarget} from "../src/phone-core.js";
+const profile={extension:"101",sip_domain:"pbx.test",aor:"sip:101@pbx.test",wss_url:"wss://pbx.test/ws"};
+test("internal targets only",()=>{
+  assert.equal(dialTarget(" 102 ","pbx.test"),"sip:102@pbx.test");
+  for(const n of ["911","933","112","999","988","19095551212","sip:102@another.test","*123","1"])assert.throws(()=>dialTarget(n,"pbx.test"));
+  for(const n of ["*43","*97","*8","*45200","*49102"])assert.equal(dialTarget(n,"pbx.test"),"sip:"+n+"@pbx.test");
+});
+test("registration and calls follow observed callbacks; cleanup stops tracks",async()=>{
+  let delegate,stopped=0,dialed="",muted=false,disconnected=0;
+  const fake={connect:async()=>{},register:async()=>{},disconnect:async()=>{disconnected++;},
+    localMediaStream:{getTracks:()=>[{stop:()=>stopped++}]},call:async n=>{dialed=n;},
+    answer:async()=>{},hangup:async()=>{},decline:async()=>{},hold:async()=>{},unhold:async()=>{},
+    mute:()=>muted=true,unmute:()=>muted=false,isMuted:()=>muted,sendDTMF:async()=>{}};
+  const p=new Phone((_,__,d)=>(delegate=d,fake),()=>{});
+  await p.connect(profile,"password");
+  assert.equal(p.state.registration,"connecting");
+  await p.action("call","102");assert.equal(dialed,"");
+  delegate.onRegistered();assert.equal(p.state.registration,"registered");
+  await p.action("call","102");assert.equal(dialed,"sip:102@pbx.test");assert.equal(p.state.call,"outgoing");
+  delegate.onCallAnswered();assert.equal(p.state.call,"active");
+  await p.action("mute");assert.equal(p.state.muted,true);
+  await p.action("hold");delegate.onCallHold(true);assert.equal(p.state.held,true);
+  delegate.onCallHangup();assert.equal(p.state.call,"idle");
+  delegate.onCallReceived();assert.equal(p.state.call,"incoming");
+  await p.action("decline");delegate.onCallHangup();
+  await p.close();assert.equal(p.state.registration,"disconnected");assert.equal(stopped,1);assert.equal(disconnected,1);
+  delegate.onRegistered();assert.equal(p.state.registration,"disconnected");
+});
+test("unacknowledged registration times out and releases connection",async()=>{
+  const p=new Phone(()=>({connect:async()=>{},register:async()=>{},disconnect:async()=>{}}),()=>{},5);
+  await p.connect(profile,"password");await new Promise(r=>setTimeout(r,25));
+  assert.equal(p.state.registration,"disconnected");assert.match(p.state.status,/timed out/);
+});

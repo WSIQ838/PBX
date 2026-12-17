@@ -18,3 +18,7 @@ backups/
 *.crt
 
 *.pbxvolume
+
+/backend/webphone/node_modules/
+/backend/webphone/dist/
+/backend/static/webphone.js

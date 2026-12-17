@@ -60,7 +60,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 
 ## Milestone 4 — User communications
 - [x] Personal extension portal for own draft DND, ring duration, forwarding and directory.
-- [ ] Browser softphone using validated WebRTC, WSS and TURN.
+- [x] Private browser softphone source with WSS, DTLS-SRTP, internal dial and incoming controls, DTMF and scoped profile.
+- [ ] Browser registration and real media acceptance, mobile/background behavior, TURN and remote connectivity.
 - [ ] Desktop application and native mobile apps.
 - [x] Opt-in assigned-user read-only visual voicemail preview and playback through a bounded dedicated mirror.
 - [x] Optional mailbox email notifications with certificate-verified SMTP TLS and optional bounded WAV attachments.

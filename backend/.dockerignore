@@ -1,2 +1,5 @@
 __pycache__
 *.pyc
+
+webphone/node_modules
+webphone/dist

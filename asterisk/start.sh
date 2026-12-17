@@ -12,8 +12,14 @@ case "$mode" in
        [ ! -r /run/pbx-tls/sip.crt ] || [ ! -r /run/pbx-tls/sip.key ]; then
       echo "TLS/SRTP requires a matching generated snapshot and readable SIP certificate/key." >&2; exit 1
     fi ;;
+  wss-dtls)
+    if ! printf '%s' "$started_revision" | grep -q '"sip_security"[[:space:]]*:[[:space:]]*"wss-dtls"' ||
+       [ ! -r /run/pbx-tls/sip.crt ] || [ ! -r /run/pbx-tls/sip.key ] ||
+       [ ! -r /var/lib/pbx-config/current/http-pbx.conf ] || [ ! -r /var/lib/pbx-config/current/rtp-ice.conf ]; then
+      echo "WebRTC requires a matching generated snapshot, ICE mapping and readable WSS certificate/key." >&2; exit 1
+    fi ;;
   udp)
-    if printf '%s' "$started_revision" | grep -q '"sip_security"[[:space:]]*:[[:space:]]*"tls-srtp"'; then
+    if printf '%s' "$started_revision" | grep -Eq '"sip_security"[[:space:]]*:[[:space:]]*"(tls-srtp|wss-dtls)"'; then
       echo "Generate a UDP-mode snapshot before starting the UDP engine." >&2; exit 1
     fi ;;
   *) echo "Unknown SIP security mode." >&2; exit 1 ;;

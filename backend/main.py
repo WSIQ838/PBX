@@ -1,5 +1,6 @@
 """Local administration API. No Docker socket and no unauthenticated config access."""
 import hmac
+import json
 import os
 from contextlib import asynccontextmanager
 from datetime import date
@@ -159,7 +160,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        websocket = f" wss://{network.external_host}:{network.sip_port}" if network.sip_security=="wss-dtls" else ""
+        response.headers["Content-Security-Policy"] = f"connect-src 'self'{websocket}; default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
         return response
 
     # Validation errors may include passwords; never echo raw user input.
@@ -268,8 +270,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     def phone_profile(phone):
         return {"extension":phone.number,"display_name":phone.name,"auth_username":phone.number,
-                "advertised_host":network.external_host,"port":network.sip_port,"transport":"TLS" if network.sip_security=="tls-srtp" else "UDP",
-                "media_security":"SRTP (SDES required)" if network.sip_security=="tls-srtp" else "Unencrypted RTP",
+                "advertised_host":network.external_host,"port":network.sip_port,"transport":{"tls-srtp":"TLS","wss-dtls":"WSS","udp":"UDP"}[network.sip_security],
+                "media_security":{"tls-srtp":"SRTP (SDES required)","wss-dtls":"DTLS-SRTP","udp":"Unencrypted RTP"}[network.sip_security],
                 "codecs":["PCMU","PCMA"],"dtmf":"RFC4733","max_contacts":1}
 
     @app.post("/api/enrollments")
@@ -326,6 +328,23 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/portal")
     def get_portal(actor: Principal = Depends(personal)):
         return portal_state(actor)
+
+    @app.get("/api/portal/webphone")
+    def webphone_profile(request: Request, actor: Principal = Depends(personal)):
+        if request.url.scheme!="https" or network.sip_security!="wss-dtls":
+            raise HTTPException(403,"Browser calling requires the private HTTPS WebRTC deployment")
+        rev, cfg=store.read()
+        if not any(e.number==actor.extension for e in cfg.extensions):
+            raise HTTPException(404,"Assigned extension not found")
+        try:
+            snapshot=json.loads((store.generated/"current"/"revision.json").read_text())
+        except (OSError,ValueError):
+            snapshot={}
+        if snapshot.get("revision")!=rev or snapshot.get("network")!=network.model_dump():
+            raise HTTPException(409,"Generate the current WebRTC configuration and restart the engine first")
+        return {"extension":actor.extension,"aor":f"sip:{actor.extension}@{network.external_host}",
+                "sip_domain":network.external_host,"wss_url":f"wss://{network.external_host}:{network.sip_port}/ws",
+                "media_security":"DTLS-SRTP","generated_revision":rev}
 
     def own_web_mailbox(actor):
         _,cfg=store.read()
@@ -445,8 +464,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.put("/api/state")
     def save(body: Change, actor: Principal = Depends(authorize)):
-        if network.sip_security=="tls-srtp" and body.config.trunk_map():
-            raise HTTPException(422,"TLS/SRTP mode is internal-only until secure carrier interoperability is validated")
+        if network.sip_security!="udp" and body.config.trunk_map():
+            raise HTTPException(422,"Encrypted modes are internal-only until secure carrier interoperability is validated")
         try:
             store.save(body.revision, body.config,actor.username)
         except (ValueError, ValidationError):
@@ -467,8 +486,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.post("/api/generate")
     def generate(body: Generate, actor: Principal = Depends(authorize)):
-        if network.sip_security=="tls-srtp" and store.read()[1].trunk_map():
-            raise HTTPException(422,"Remove carrier trunks before generating the internal TLS/SRTP snapshot")
+        if network.sip_security!="udp" and store.read()[1].trunk_map():
+            raise HTTPException(422,"Remove carrier trunks before generating the internal encrypted snapshot")
         try:
             store.generate(body.revision, network,actor.username)
         except ValueError:
@@ -486,5 +505,7 @@ def from_env():
     net = Network(external_host=os.environ.get("PBX_EXTERNAL_HOST", ""),
                   sip_port=int(os.environ.get("PBX_SIP_PORT", "5060")),
                   sip_security=os.environ.get("PBX_SIP_SECURITY","udp"),
-                  docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"))
+                  docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"),
+                  ice_container_ip=os.environ.get("PBX_ICE_CONTAINER_IP",""),
+                  ice_media_ip=os.environ.get("PBX_ICE_MEDIA_IP",""))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"))

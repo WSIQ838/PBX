@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PBX — Administration</title><link rel="stylesheet" href="/static/style.css"><script defer src="/static/greeting-audio.js"></script><script defer src="/static/app.js"></script></head>
+<title>PBX — Administration</title><link rel="stylesheet" href="/static/style.css"><script defer src="/static/greeting-audio.js"></script><script defer src="/static/webphone.js"></script><script defer src="/static/app.js"></script></head>
 <body>
 <main id="login" class="login">
   <div class="brand"><span class="brandmark">P</span><span>PBX Console</span></div>
@@ -40,6 +40,7 @@
       <button data-page="accounts">User accounts</button>
       <button data-page="backup" hidden>Encrypted backup</button>
       <button data-page="portal" hidden>My extension</button>
+      <button data-page="webphone" hidden>Web phone</button>
       <button data-page="security" hidden>My security</button>
     </nav>
     <div class="aside-footer"><span id="identity-label">Version 0.2.0</span> <button id="logout" class="secondary">Sign out</button></div>
@@ -56,7 +57,7 @@
         <article><span>Outbound permissions</span><strong id="out-count">0</strong></article>
       </div>
       <div class="panel"><h2>Configuration status</h2><p id="config-status"></p><p id="network-status"></p><button data-go="deploy">Review deployment</button></div>
-      <div class="panel warning"><h2>Lab build</h2><p>No emergency dialing, automatic route patterns, browser softphone, or public remote administration in this release. Do not replace an operational phone system with this build.</p></div>
+      <div class="panel warning"><h2>Lab build</h2><p>No emergency dialing, automatic route patterns or public remote administration in this release. Do not replace an operational phone system with this build.</p></div>
     </section>
     <section id="extensions" class="page" hidden>
       <div class="panel"><h2>Phone extensions</h2><div id="ext-table"></div></div>
@@ -231,6 +232,26 @@
           <label class="full toggle-field"><input name="confirm" type="checkbox" required> I have preserved a current backup and understand that restored credentials and accounts can replace newer ones.</label>
           <div class="full"><button type="submit" class="danger">Restore to draft</button></div>
         </form><p class="small">This backup excludes voicemail messages, recordings, CDR records, live engine state, audit history, and the host recovery token / .env file. Preserve those separately.</p>
+      </div>
+    </section>
+    <section id="webphone" class="page" hidden>
+      <div class="panel"><h2>Web phone</h2><p id="webphone-extension">Assigned extension</p>
+        <p id="webphone-status" role="status">Not connected</p>
+        <form id="webphone-signin" class="fieldgrid">
+          <label>Extension SIP password<input id="webphone-password" type="password" autocomplete="off" required></label>
+          <div class="form-actions"><button id="webphone-connect" type="submit" disabled>Connect</button><button id="webphone-disconnect" type="button" class="secondary" disabled>Disconnect</button></div>
+        </form>
+        <form id="webphone-dial" class="fieldgrid">
+          <label>Internal number<input id="webphone-number" type="tel" maxlength="12" autocomplete="off" required disabled></label>
+          <div class="form-actions"><button id="webphone-call" type="submit" disabled>Call</button></div>
+        </form>
+        <div class="form-actions">
+          <button id="webphone-answer" disabled>Answer</button><button id="webphone-decline" class="danger" disabled>Decline</button>
+          <button id="webphone-hangup" class="danger" disabled>Hang up</button><button id="webphone-hold" class="secondary" disabled>Hold</button><button id="webphone-mute" class="secondary" disabled>Mute</button>
+        </div>
+        <h3>In-call keypad</h3><div id="webphone-keypad" class="phone-keypad"></div>
+        <audio id="webphone-audio" autoplay controls></audio>
+        <p class="small">Internal lab only. Keep this page open and allow microphone access. Leaving the page disconnects the phone. No emergency or external calls.</p>
       </div>
     </section>
     <section id="deploy" class="page" hidden>

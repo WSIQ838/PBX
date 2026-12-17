@@ -1,0 +1,62 @@
+name: PBX lab validation
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Local source checks
+        run: |
+          python3 -m venv .test-venv
+          .test-venv/bin/pip install -r backend/requirements.txt httpx==0.28.1
+          .test-venv/bin/python -m unittest discover -s tests -v
+          node --check backend/static/app.js
+      - name: Initialize disposable lab credentials
+        run: |
+          python3 - <<'PY'
+          import secrets
+          from pathlib import Path
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret", secrets.token_hex(32)))
+          PY
+          docker compose config --quiet
+      - name: Build and start
+        run: docker compose up -d --build --wait --wait-timeout 120
+      - name: Save a lab configuration and generate snapshot
+        run: |
+          python3 - <<'PY'
+          import json, secrets, urllib.request
+          from pathlib import Path
+          token = next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          def call(path, method, data=None):
+              headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
+              return json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8085"+path, data=json.dumps(data).encode() if data is not None else None, method=method, headers=headers),timeout=10))
+          state=call("/api/state","GET")
+          config={"extensions":[{"number":"101","name":"Lab One","password":secrets.token_hex(24)},{"number":"102","name":"Lab Two","password":secrets.token_hex(24)}],"trunk":None,"inbound":[],"outbound":[]}
+          state=call("/api/state","PUT",{"revision":state["revision"],"config":config})
+          state=call("/api/generate","POST",{"revision":state["revision"]})
+          assert state["generated_revision"]==state["revision"]
+          assert all(not e["password"] for e in state["config"]["extensions"])
+          PY
+      - name: Verify generated settings load in Asterisk
+        run: |
+          docker compose restart asterisk
+          docker compose up -d --wait --wait-timeout 120
+          docker compose exec -T asterisk asterisk -rx "core show version"
+          docker compose exec -T asterisk asterisk -rx "pjsip show endpoint 101" | tee /tmp/pbx-endpoint.txt
+          grep -Eq 'Endpoint:[[:space:]]+101' /tmp/pbx-endpoint.txt
+          docker compose exec -T asterisk asterisk -rx "dialplan show phone-101" | tee /tmp/pbx-dialplan.txt
+          grep -F 'PJSIP/102' /tmp/pbx-dialplan.txt
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 100
+      - name: Remove disposable test stack
+        if: always()
+        run: docker compose down -v

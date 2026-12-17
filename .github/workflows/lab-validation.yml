@@ -194,6 +194,14 @@ jobs:
           else:
               raise RuntimeError("No fresh telemetry containing lab endpoint")
           PYTEST
+      - name: Verify offline full-volume recovery into new project
+        run: |
+          docker compose stop
+          export PBX_RECOVERY_DIR="$(mktemp -d)"
+          docker compose -p pbx -f compose.recovery.yaml run --rm -T --no-deps --build --entrypoint python recovery -c 'from pathlib import Path; from volume_backup import backup; backup(Path("/volumes"),Path("/archives/ci.pbxvolume"),"Disposable-ci-volume-archive-passphrase")'
+          docker compose -p pbx-restore-check -f compose.recovery.yaml -f compose.recovery-restore.yaml run --rm -T --no-deps --build --entrypoint python recovery -c 'from pathlib import Path; from volume_backup import restore; import sqlite3; root=Path("/volumes"); restore(root,Path("/archives/ci.pbxvolume"),"Disposable-ci-volume-archive-passphrase"); c=sqlite3.connect(root/"state"/"pbx.sqlite3"); assert c.execute("SELECT COUNT(*) FROM account_sessions").fetchone()[0]==0; assert (root/"generated"/"current"/"pjsip.conf").is_file(); assert (root/"asterisk-spool"/"voicemail"/"pbx"/"101"/"INBOX"/"msg0000.wav").is_file()'
+          docker compose -p pbx-restore-check -f compose.recovery.yaml -f compose.recovery-restore.yaml down -v
+          rm -rf "$PBX_RECOVERY_DIR"
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail 100

@@ -16,3 +16,5 @@ backups/
 
 /tls/
 *.crt
+
+*.pbxvolume

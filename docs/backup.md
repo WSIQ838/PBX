@@ -14,7 +14,7 @@ Choose a unique long random passphrase or a strong multiword passphrase (18–25
 
 Wrong passphrase, modified file, incompatible format, stale draft revision or invalid content are rejected. The application does not save the archive or passphrase in its database. Greeting files are content-addressed and a failed transaction may leave an unregistered orphan file; no such file is used by generated configuration.
 
-This is **configuration recovery**, not full disaster recovery. Preserve all named volumes, host configuration, recovery token and service data separately using protected, consistent offline backups. Full-volume backup, scheduled backup automation, retention and restore drills remain future work.
+This is **configuration recovery**, not full disaster recovery. Preserve all named volumes, host configuration, recovery token and service data separately using protected, consistent offline backups. For a separate encrypted offline archive of all PBX named volumes see [volume recovery](docs/volume-recovery.md). Scheduled backup automation, retention and real Windows restore drills remain future work.
 
 ## API
 

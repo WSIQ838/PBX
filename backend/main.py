@@ -15,6 +15,7 @@ from store import Store, Conflict
 from history import recent_calls, filter_calls, csv_report
 from engine_status import engine_status
 from queue_report import queue_report
+from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
 from recordings import recordings as recording_list, audio as recording_audio
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
@@ -440,6 +441,20 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except FileNotFoundError:
             raise HTTPException(404,"Greeting not found")
         return {"prompts":store.prompt_list(),"file_removed":deleted}
+
+    @app.get("/api/supervisor")
+    def supervisor_state(actor: Principal=Depends(monitor)):
+        return {**supervisor_available(store,telemetry_path.with_name("supervisor.json")),"can_control":actor.role=="admin"}
+
+    @app.post("/api/supervisor/actions")
+    def supervisor_action(body: QueueAction,actor: Principal=Depends(authorize)):
+        try:return supervisor_enqueue(store,telemetry_path.with_name("supervisor.json"),body,actor.username)
+        except (ValueError,OSError):raise HTTPException(422,"Queue operation unavailable or not permitted")
+
+    @app.get("/api/supervisor/actions/{identifier}")
+    def supervisor_action_status(identifier:str,actor: Principal=Depends(authorize)):
+        try:return supervisor_receipt(store,telemetry_path.with_name("supervisor.json"),identifier)
+        except FileNotFoundError:raise HTTPException(404,"Queue operation not available")
 
     @app.get("/api/queue-report", dependencies=[Depends(monitor)])
     def queue_statistics():

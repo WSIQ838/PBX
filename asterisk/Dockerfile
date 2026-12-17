@@ -9,6 +9,7 @@ COPY asterisk.conf pjsip.conf extensions.conf rtp.conf modules.conf logger.conf 
 COPY start.sh /usr/local/bin/pbx-start
 COPY voice_mirror.py /usr/local/bin/voice_mirror.py
 COPY queue_summary.py /usr/local/bin/queue_summary.py
+COPY supervisor_worker.py /usr/local/bin/supervisor_worker.py
 COPY voicemail_mail.py /usr/local/bin/pbx-voicemail-mail
 COPY recording_worker.py /usr/local/bin/pbx-recordings
 RUN chmod 755 /usr/local/bin/pbx-start /usr/local/bin/pbx-voicemail-mail /usr/local/bin/pbx-recordings

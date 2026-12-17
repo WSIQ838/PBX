@@ -1,9 +1,10 @@
 #!/bin/sh
-# Publish a bounded, read-only engine status report. It has no control interface.
+# Publish bounded status and optionally execute only approved queue membership actions.
 set -eu
 umask 022
+startup_snapshot="$(readlink -f /var/lib/pbx-config/current 2>/dev/null || true)"
 started_revision="$(cat /var/lib/pbx-config/current/revision.json 2>/dev/null || printf '{}')"
-rm -f /telemetry/status.txt /telemetry/queues.json || true
+rm -f /telemetry/status.txt /telemetry/queues.json /telemetry/supervisor.json || true
 # Do not start a plaintext snapshot in a TLS-only deployment or the reverse.
 mode="${PBX_SIP_SECURITY:-udp}"
 case "$mode" in
@@ -53,5 +54,8 @@ report() {
 /usr/local/bin/pbx-recordings prepare
 report &
 python3 /usr/local/bin/voice_mirror.py &
+if [ -n "$startup_snapshot" ] && [ -r "$startup_snapshot/supervisor-policy.json" ]; then
+    python3 /usr/local/bin/supervisor_worker.py "$startup_snapshot" &
+fi
 /usr/local/bin/pbx-recordings worker &
 exec asterisk -f -C /etc/asterisk/asterisk.conf

@@ -173,6 +173,7 @@
       <div class="panel"><div class="form-actions"><h2>Completed recordings</h2><button id="refresh-recordings" type="button" class="secondary">Refresh recordings</button></div><p id="recording-status" role="status"></p><div id="recording-table"></div><div id="recording-preview" hidden><p id="recording-preview-label"></p><audio id="recording-player" controls preload="none"></audio><button id="close-recording" type="button" class="secondary">Close playback</button></div></div>
     </section>
     <section id="queue_report" class="page" hidden>
+      <div class="panel"><h2>Queue supervision</h2><p id="supervisor-status" role="status">Checking engine…</p><button id="refresh-supervisor" type="button">Refresh agents</button><div id="supervisor-table"></div><p class="small">Queue membership is not SIP device availability. Administrators can act only on explicitly enabled queues. Operators can view status.</p></div>
       <div class="panel"><h2>Queue event analytics</h2><p id="queue-report-status" role="status">Checking status…</p>
         <div id="queue-report-table"></div><p class="small">Counts refer to events in the latest 24 hours of the current engine log, limited to its most recent 512 KiB. Re-entry and calls crossing the sample window can cause counts to differ. For current member/queue status, see Engine status.</p>
       </div>

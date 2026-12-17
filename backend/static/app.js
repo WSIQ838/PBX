@@ -419,7 +419,7 @@ const featureSpecs = {
   ring_groups: {label:"ring group", detail:"Ring several phone extensions together or in order, then optionally fall back to another extension.",
     fields:[["number","Group extension","code"],["name","Name","text"],["members","Member extensions","members"],["strategy","Ring strategy","select",["parallel","sequential"]],["timeout","Ring time per attempt (seconds)","number",25,5,60],["fallback","Fallback extension","optional-extension"]]},
   queues: {label:"call queue", detail:"Route callers to assigned agents. Optional dynamic membership starts logged out; agents use *47 + queue number to log in or *48 to log out. Pause/resume is separate.",
-    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["dynamic_membership","Require agents to log in after engine restart","checkbox"],["fallback","Fallback extension","optional-extension"]]},
+    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["dynamic_membership","Require agents to log in after engine restart","checkbox"],["supervisor_controls","Allow administrators to control assigned queue agents","checkbox"],["fallback","Fallback extension","optional-extension"]]},
   auto_attendants: {label:"auto attendant", detail:"Route a caller's DTMF key to an extension or service. Select a bundled prompt or upload your own 8 kHz, mono, 16-bit PCM WAV greeting (60 seconds max).",
     fields:[["number","Menu extension","code"],["name","Name","text"],["prompt","Greeting","prompt"],["timeout","Time to choose (seconds)","number",8,3,30],["choices","Key destinations (one per line, e.g. 1=100)","choices"],["fallback","Invalid key / no input destination","direct"]]},
   business_hours: {label:"schedule", detail:"Route calls using standard weekly hours or custom daily shifts. Overnight shifts belong to their starting day. Exact-date and annual closures override hours. Custom mode with no shifts is closed all week.",
@@ -931,6 +931,7 @@ $("messaging-form").addEventListener("submit",async e=>{
 });
 
 async function loadQueueReport(){
+  void loadSupervisor();
   try{const r=await request("/api/queue-report");
     $("queue-report-status").textContent=r.status+(r.timestamp?" · "+new Date(r.timestamp*1000).toLocaleString():"")+(r.truncated?" · partial sample (size limit)":"");
     table("queue-report-table",["Queue","Entered","Connected","Completed","Abandoned","Timed out","Empty / key exit","Unanswered rings","Avg connected wait (s)","Avg completed talk (s)"],r.queues.map(q=>[
@@ -938,3 +939,39 @@ async function loadQueueReport(){
       q.connected_wait_average??"—",q.completed_talk_average??"—"]));
   }catch(err){$("queue-report-status").textContent=err.message;}
 }
+
+let supervisorBusy=false;
+async function loadSupervisor(){
+  try{
+    const r=await request("/api/supervisor");
+    if($("queue_report").hidden)return;
+    $("supervisor-status").textContent=r.status==="ready"?"Current engine membership · Refresh to update":"Not ready. Enable administrator controls on a queue, generate the current configuration and apply it.";
+    table("supervisor-table",["Queue","Agent","Membership","Actions"],r.agents.map(a=>{
+      const actions=[];
+      if(r.can_control&&r.status==="ready"&&!supervisorBusy){
+        if(a.membership==="logged-in")actions.push(button("Pause",()=>supervisorAction(r.revision,a,"pause")));
+        if(a.membership==="paused")actions.push(button("Resume",()=>supervisorAction(r.revision,a,"resume")));
+        if(a.dynamic&&a.membership==="logged-out")actions.push(button("Log in",()=>supervisorAction(r.revision,a,"login")));
+        if(a.dynamic&&["logged-in","paused"].includes(a.membership))actions.push(button("Log out",()=>supervisorAction(r.revision,a,"logout")));
+      }
+      return [a.queue_name+" ("+a.queue+")",a.name+" ("+a.extension+")",a.membership,actions];
+    }));
+  }catch(err){$("supervisor-status").textContent=err.message;}
+}
+async function supervisorAction(revision,agent,action){
+  if(supervisorBusy||!confirm("Confirm "+action+" for agent "+agent.extension+" in queue "+agent.queue+"? This changes current queue membership."))return;
+  supervisorBusy=true;await loadSupervisor();
+  try{
+    const result=await request("/api/supervisor/actions","POST",{revision,queue:agent.queue,extension:agent.extension,action});
+    $("supervisor-status").textContent="Operation submitted. Waiting for engine verification…";
+    let status="submitted";
+    for(let i=0;i<12;i++){
+      await new Promise(r=>setTimeout(r,2500));
+      const receipt=await request("/api/supervisor/actions/"+result.id);
+      status=receipt.status;if(!["submitted","processing"].includes(status))break;
+    }
+    notice("Queue operation: "+status+". Refresh before retrying.",status!=="verified");
+  }catch(err){notice(err.message,true);}
+  finally{supervisorBusy=false;await loadSupervisor();}
+}
+$("refresh-supervisor").addEventListener("click",loadSupervisor);

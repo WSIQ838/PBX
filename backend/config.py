@@ -247,6 +247,7 @@ class CallQueue(Service):
     member_penalties: dict[str, Annotated[int, Field(ge=0, le=20)]] = Field(default_factory=dict, max_length=30)
     agent_controls: bool = False
     dynamic_membership: bool = False
+    supervisor_controls: bool = False
     fallback: str = ""
 
     @model_validator(mode="after")

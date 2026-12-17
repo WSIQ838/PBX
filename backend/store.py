@@ -264,13 +264,15 @@ class Store:
                 raise Conflict("Configuration changed; refresh and try again.")
             self.validate_prompts(c, config)
             files = render(config, network)
+            active = {e.number for e in config.extensions if not e.do_not_disturb}
+            supervisor = {"revision":current,"queues":{q.number:{"dynamic":q.dynamic_membership,"members":{n:q.member_penalties.get(n,0) for n in q.members if n in active}} for q in config.queues if q.supervisor_controls}}
             directory = Path(tempfile.mkdtemp(prefix="revision-", dir=self.generated))
             link = self.generated / (".next-" + directory.name)
             try:
                 directory.chmod(0o755)
                 # The engine container mounts this Linux named volume read-only.
                 # Asterisk is a different UID. Only containers with this volume can read it.
-                for name, data in {**files, "revision.json": json.dumps({"revision": current, "sip_security":network.sip_security,"network":network.model_dump()}), "voicemail-web.json":json.dumps({"mailboxes":[m.extension for m in config.mailboxes if m.web_access]}),"recording-policy.json":json.dumps({"retention_days":config.recording.retention_days,"enabled":config.recording.enabled,"notice":config.recording.prompt if config.recording.enabled else ""}),"voicemail-email.json":json.dumps({"recipients":{m.email:all(x.email_attachment for x in config.mailboxes if x.email==m.email) for m in config.mailboxes if m.email}})}.items():
+                for name, data in {**files, "revision.json": json.dumps({"revision": current, "sip_security":network.sip_security,"network":network.model_dump()}), "supervisor-policy.json":json.dumps(supervisor),"voicemail-web.json":json.dumps({"mailboxes":[m.extension for m in config.mailboxes if m.web_access]}),"recording-policy.json":json.dumps({"retention_days":config.recording.retention_days,"enabled":config.recording.enabled,"notice":config.recording.prompt if config.recording.enabled else ""}),"voicemail-email.json":json.dumps({"recipients":{m.email:all(x.email_attachment for x in config.mailboxes if x.email==m.email) for m in config.mailboxes if m.email}})}.items():
                     target = directory / name
                     target.write_text(data, encoding="utf-8")
                     target.chmod(0o644)

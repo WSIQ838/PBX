@@ -53,7 +53,7 @@ jobs:
           config.update({
               "parking":{"members":["101","102"],"timeout":60,"fallback":"101"},
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
-              "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}},{"number":"205","name":"Dynamic agents","members":["101"],"fallback":"102","dynamic_membership":True,"member_penalties":{"101":3}}],
+              "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"supervisor_controls":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}},{"number":"205","name":"Dynamic agents","members":["101"],"fallback":"102","dynamic_membership":True,"supervisor_controls":True,"member_penalties":{"101":3}}],
               "mailboxes":[{"extension":"101","pin":"836419","web_access":True,"email":"lab@example.invalid","email_attachment":True}],
               "conferences":[{"number":"202","name":"Conference","pin":"294715"}],
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
@@ -223,6 +223,32 @@ jobs:
           grep -F 'iA(/var/spool/asterisk/pbx-recordings/notice/' /tmp/pbx-recording-dialplan.txt
           if grep -F 'MixMonitor(' /tmp/pbx-dialplan.txt /tmp/pbx-services.txt; then echo "Unexpected recording in ordinary phone or service context"; exit 1; fi
           docker compose exec -T asterisk sh -c 'test -r /var/spool/asterisk/pbx-recordings/notice/*.wav'
+      - name: Verify opt-in queue supervisor controls without placing calls
+        run: |
+          python3 - <<'PYSUP'
+          import json,time,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          def call(path,body=None):
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              return json.load(urllib.request.urlopen(req,timeout=10))
+          for _ in range(20):
+              state=call("/api/supervisor")
+              if state["status"]=="ready":break
+              time.sleep(3)
+          else:raise RuntimeError("Supervisor status unavailable")
+          for queue,action,expected in [("201","pause","paused"),("201","resume","logged-in"),("205","login","logged-in"),("205","logout","logged-out")]:
+              result=call("/api/supervisor/actions",{"revision":state["revision"],"queue":queue,"extension":"101","action":action})
+              for _ in range(12):
+                  receipt=call("/api/supervisor/actions/"+result["id"])
+                  if receipt["status"]=="verified":break
+                  assert receipt["status"] in ("submitted","processing"),receipt
+                  time.sleep(3)
+              else:raise RuntimeError("Supervisor operation not verified")
+              state=call("/api/supervisor")
+              row=next(a for a in state["agents"] if a["queue"]==queue and a["extension"]=="101")
+              assert row["membership"]==expected,row
+          PYSUP
       - name: Validate synthetic recording finalization and admin mirror
         run: |
           docker compose exec -T asterisk python3 - <<'PYREC'

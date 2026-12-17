@@ -1,5 +1,6 @@
 """Core services, access, migration defaults and CDR regression tests."""
 import csv
+import io
 from copy import deepcopy
 from pathlib import Path
 import sys
@@ -8,7 +9,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from config import Configuration, Network, render
-from history import recent_calls
+from history import recent_calls, csv_report
 from engine_status import engine_status
 from main import create_app
 from store import Store
@@ -254,6 +255,33 @@ class ServiceTests(unittest.TestCase):
                 status=client.get("/api/engine",headers={"Authorization":"Bearer "+"x"*40}).json()
                 self.assertEqual(status["status"],"recent")
                 self.assertIn("System uptime",status["report"])
+
+    def test_filtered_cdr_summary_and_csv_export(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            cdr=root/"Master.csv"
+            with cdr.open("w",newline="") as f:
+                writer=csv.writer(f)
+                for src,dst,day,talk,status in [("100","101","2026-12-15","9","ANSWERED"),
+                                               ("+12025550100","101","2026-12-16","0","NO ANSWER"),
+                                               ("=1+1","100","2026-12-16","1","ANSWERED")]:
+                    writer.writerow(["",src,dst,"phone-100","","","","","",day+" 00:00:00","","","10",talk,status,"DOCUMENTATION","abc"])
+            store=Store(root/"state",root/"generated")
+            headers={"Authorization":"Bearer "+"x"*40}
+            with TestClient(create_app(store,"x"*40,Network(),cdr)) as client:
+                query="?date_from=2026-12-16&date_to=2026-12-16"
+                body=client.get("/api/calls"+query,headers=headers).json()
+                self.assertEqual(body["sample_size"],3)
+                self.assertEqual(body["summary"],{"records":2,"answered":1,"other":1,"answered_seconds":1})
+                self.assertEqual(client.get("/api/calls?destination=101&disposition=ANSWERED",headers=headers).json()["summary"]["records"],1)
+                self.assertEqual(client.get("/api/calls?date_from=2026-12-17&date_to=2026-12-16",headers=headers).status_code,422)
+                self.assertEqual(client.get("/api/calls/export"+query).status_code,401)
+                report=client.get("/api/calls/export"+query,headers=headers)
+                self.assertEqual(report.status_code,200)
+                self.assertEqual(report.headers["cache-control"],"no-store")
+                rows=list(csv.DictReader(io.StringIO(report.text)))
+                self.assertEqual([r["source"] for r in rows],["'=1+1","'+12025550100"])
+                self.assertEqual(store.audit_log()[0]["action"],"call-history-export")
 
     def test_cdr_access_and_shape(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -16,7 +16,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 - PIN-protected extension mailboxes and conferences; voicemail retrieval with *97; bounded conference capacity.
 - Weekly daytime and overnight business-hours routing with timezone, exact dated closure overrides and open/closed destinations.
 - Multiple SIP trunks with isolated inbound contexts, non-overlapping provider source networks, selected exact outbound routes and opt-in failover only on unavailable channels.
-- Recent completed-call CDR history, isolated call-history volume mounted read-only in admin.
+- Recent completed-call CDR history, isolated read-only call-history volume, bounded filters/record summaries and audited CSV export with spreadsheet formula protection.
 - Periodic engine status for Asterisk uptime, channels, endpoints, contacts and outbound registrations, with stale reports clearly marked.
 - One-step previous configuration draft restoration; bounded activity history for save, generate and restore.
 - Additional admin console screens for all features above.
@@ -32,8 +32,8 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 - Full-volume and scheduled backup/restore, carrier templates, provisioning, voicemail email, queue login/logout, recording/retention, centralized identity/MFA policy, TLS/SRTP, remote clients and emergency-calling integration remain open.
 
 ### Verification
-- 38 local source and API tests passed; JavaScript/shell syntax and YAML parsing checked.
-- [Linux Docker smoke check of the forwarding milestone](https://github.com/WSIQ838/PBX/actions/runs/49971996055) passed. [Named-account Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49972942634) passed. Latest revisions require their own [CI run](https://github.com/WSIQ838/PBX/actions).
+- 39 local source and API tests passed; JavaScript/shell syntax and YAML parsing checked.
+- [Linux Docker smoke check of the forwarding milestone](https://github.com/WSIQ838/PBX/actions/runs/49971996055) passed. [Named-account Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49972942634) passed. [Encrypted-backup Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49973707775) passed. Latest revisions require their own [CI run](https://github.com/WSIQ838/PBX/actions).
 - No physical phone, softphone call, Voxtelesys, two-way audio, or production acceptance testing performed for this branch.
 
 ## 0.1.0 — Foundation (December 2026)

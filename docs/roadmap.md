@@ -28,7 +28,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Overnight weekly schedule windows and explicit calendar-date holiday closure overrides.
 - [ ] Remaining advanced service behavior: recurring calendars, native SIP transfer, group/queue transfer and call parking.
 - [x] Authenticated custom IVR WAV greeting upload and generated prompt assets.
-- [ ] Advanced CDR reporting, retention, recording policies and call recordings.
+- [x] Recent CDR source/destination/date/disposition filtering, record counts and audited CSV export for administrators/operators.
+- [ ] Full historical CDR reporting, retention, recording policies and call recordings.
 - [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).
 - [ ] AMI/ARI live event and scoped call-control integration.
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.

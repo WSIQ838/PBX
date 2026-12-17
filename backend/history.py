@@ -41,3 +41,41 @@ def recent_calls(path: Path) -> dict:
         except (ValueError, csv.Error, StopIteration):
             continue
     return {"status": "ok", "records": rows[-MAX_ROWS:][::-1]}
+
+
+def filter_calls(result, source="", destination="", disposition="", date_from=None, date_to=None):
+    """Filter only the bounded, most recent CDR sample, not the full call ledger."""
+    records=[]
+    for row in result["records"]:
+        if source and source not in row["source"]:
+            continue
+        if destination and destination not in row["destination"]:
+            continue
+        if disposition and disposition!=row["disposition"]:
+            continue
+        day=row["start_utc"][:10]
+        if date_from and day < date_from.isoformat():
+            continue
+        if date_to and day > date_to.isoformat():
+            continue
+        records.append(row)
+    answered=sum(x["disposition"]=="ANSWERED" for x in records)
+    return {"status":result["status"],"sample_size":len(result["records"]), "records":records,
+            "summary":{"records":len(records),"answered":answered,"other":len(records)-answered,
+                       "answered_seconds":sum(x["answered_seconds"] for x in records)}}
+
+
+def csv_report(records):
+    """Prevent spreadsheet formula injection from untrusted SIP/CDR text."""
+    import io
+    fields=["start_utc","source","destination","context","duration_seconds","answered_seconds","disposition","unique_id"]
+    out=io.StringIO(newline="")
+    writer=csv.DictWriter(out,fieldnames=fields)
+    writer.writeheader()
+    def cell(value):
+        if isinstance(value,str) and (value.lstrip().startswith(("=", "+", "-", "@")) or any(c in value for c in "\t\r\n")):
+            return "'"+value
+        return value
+    for row in records:
+        writer.writerow({k:cell(row[k]) for k in fields})
+    return out.getvalue()

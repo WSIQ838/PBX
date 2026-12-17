@@ -53,3 +53,5 @@ Asterisk references:
 - [Call detail records](https://docs.asterisk.org/Configuration/Reporting/Call-Detail-Records-CDR/CDR-Specification/)
 
 Schedule rendering uses [GotoIfTime](https://docs.asterisk.org/Asterisk_21_Documentation/API_Documentation/Dialplan_Applications/GotoIfTime/) and [STRFTIME](https://docs.asterisk.org/Asterisk_21_Documentation/API_Documentation/Dialplan_Functions/STRFTIME/).
+
+- [ ] CDR report: after lab calls, verify substring filters, disposition and inclusive UTC date ranges; compare the filtered rows to downloaded CSV. Confirm named operators can export, extension users cannot, and export is recorded in audit history. Reports are limited to the recent 200 CDR rows, not unique calls or billing data.

@@ -2,15 +2,16 @@
 import hmac
 import os
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 
-from fastapi import FastAPI, Depends, Header, HTTPException, Request
+from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, Field, field_validator
 from config import Configuration, Network, StrictModel, matches
 from store import Store, Conflict
-from history import recent_calls
+from history import recent_calls, filter_calls, csv_report
 from engine_status import engine_status
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
@@ -262,9 +263,27 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(422,"Recovery point is incompatible with current account assignments or greetings")
         return state()
 
+    def call_query(source: str = Query("",max_length=100),
+                   destination: str = Query("",max_length=100),
+                   disposition: str = Query("",max_length=50),
+                   date_from: date | None = None, date_to: date | None = None):
+        if date_from and date_to and date_from>date_to:
+            raise HTTPException(422,"Start date must not follow end date")
+        return filter_calls(recent_calls(cdr_path),source,destination,disposition,date_from,date_to)
+
     @app.get("/api/calls", dependencies=[Depends(monitor)])
-    def calls():
-        return recent_calls(cdr_path)
+    def calls(result: dict = Depends(call_query)):
+        return result
+
+    @app.get("/api/calls/export")
+    def calls_export(actor: Principal = Depends(monitor), result: dict = Depends(call_query)):
+        if result["status"]=="unavailable":
+            raise HTTPException(503,"Call history unavailable")
+        with store.connect() as conn:
+            rev,_=store.current(conn)
+            store.audit_event(conn,"call-history-export",rev,actor.username)
+        return Response(csv_report(result["records"]),media_type="text/csv",
+                        headers={"Content-Disposition":'attachment; filename="pbx-recent-calls.csv"'})
 
     @app.put("/api/state")
     def save(body: Change, actor: Principal = Depends(authorize)):

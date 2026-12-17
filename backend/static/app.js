@@ -261,14 +261,32 @@ function renderFeatures(c) {
   }
 }
 
+function callFilters(){
+  const query=new URLSearchParams();
+  for(const [key,value] of Object.entries(data("calls-filter")))if(value)query.set(key,value);
+  return "?"+query.toString();
+}
+$("calls-filter").addEventListener("submit",e=>{e.preventDefault();loadCalls();});
+$("clear-calls").addEventListener("click",()=>{$("calls-filter").reset();loadCalls();});
+$("export-calls").addEventListener("click",async()=>{
+  const b=$("export-calls");b.disabled=true;
+  try{
+    const response=await fetch("/api/calls/export"+callFilters(),{headers:{Authorization:"Bearer "+token}});
+    if(!response.ok)throw Error("Call history export failed. Check access and date filters.");
+    const url=URL.createObjectURL(await response.blob());
+    const anchor=document.createElement("a");anchor.href=url;anchor.download="pbx-recent-calls.csv";document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    notice("Filtered call report downloaded. Store it securely.");
+  }catch(err){notice(err.message,true);}finally{b.disabled=false;}
+});
 async function loadCalls(){
   $("calls-status").textContent="Loading call records…";
   $("refresh-calls").disabled=true;
   try {
-    const result=await request("/api/calls");
-    $("calls-status").textContent=result.status==="unavailable"?"Call history could not be read. Check engine log access.":result.status==="no_data"?"No call history file yet; place a test call after deployment.":result.records.length+" records";
+    const result=await request("/api/calls"+callFilters());
+    $("calls-status").textContent=result.status==="unavailable"?"Call history could not be read. Check engine log access.":result.status==="no_data"?"No call history file yet; place a test call after deployment.":result.records.length+" matching records from "+result.sample_size+" recent CDR entries";
+    $("calls-summary").textContent=result.summary.answered+" answered · "+result.summary.other+" other · "+result.summary.answered_seconds+" answered seconds";
     table("calls-table",["Started (UTC)","Source","Destination","Context","Duration (s)","Answered (s)","Disposition"],result.records.map(x=>[x.start_utc,x.source,x.destination,x.context,x.duration_seconds,x.answered_seconds,x.disposition]));
-  }catch(err){$("calls-status").textContent=err.message;}
+  }catch(err){$("calls-status").textContent=err.message;$("calls-summary").textContent="";$("calls-table").replaceChildren();}
   finally{$("refresh-calls").disabled=false;}
 }
 $("refresh-calls").addEventListener("click",loadCalls);

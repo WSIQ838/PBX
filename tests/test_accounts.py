@@ -49,7 +49,7 @@ class AccountTests(unittest.TestCase):
         self.create("desk")
         headers=self.login("desk")
         self.assertEqual(self.client.get("/api/session",headers=headers).json()["extension"],"100")
-        for path in ("/api/state","/api/accounts","/api/audit","/api/calls","/api/engine"):
+        for path in ("/api/state","/api/accounts","/api/audit","/api/calls","/api/calls/export","/api/engine"):
             self.assertEqual(self.client.get(path,headers=headers).status_code,403)
         portal=self.client.get("/api/portal",headers=headers).json()
         self.assertEqual(portal["extension"]["number"],"100")
@@ -73,6 +73,7 @@ class AccountTests(unittest.TestCase):
         h=self.login("monitor")
         self.assertEqual(self.client.get("/api/engine",headers=h).status_code,200)
         self.assertEqual(self.client.get("/api/calls",headers=h).status_code,200)
+        self.assertEqual(self.client.get("/api/calls/export",headers=h).status_code,200)
         self.assertEqual(self.client.get("/api/state",headers=h).status_code,403)
         self.assertEqual(self.client.get("/api/portal",headers=h).status_code,403)
         self.assertEqual(self.client.post("/api/accounts",headers=h,json={"create":False,"account":{

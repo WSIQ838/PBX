@@ -20,6 +20,8 @@ class Store:
         self.directory, self.generated = directory, generated
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         generated.mkdir(parents=True, exist_ok=True)
+        if not os.access(directory, os.W_OK) or not os.access(generated, os.W_OK):
+            raise RuntimeError("PBX state/generated named volumes must be writable by admin UID 10001")
         self.path = directory / "pbx.sqlite3"
         with self.connect() as c:
             c.execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL)")

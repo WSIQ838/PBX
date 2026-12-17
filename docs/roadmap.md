@@ -1,0 +1,42 @@
+# Development roadmap
+
+Status of v0.1.0 is **local source tested; deployment not verified**.
+
+## Milestone 1 — Foundation
+- [x] Docker/Windows-oriented repository layout, Compose and PowerShell bootstrap.
+- [x] Local admin API and original console.
+- [x] Validated extension, single-trunk and basic route data model.
+- [x] Asterisk configuration rendering, explicit snapshot generation and manual apply.
+- [x] Local source tests and safety-oriented lab procedure.
+- [ ] Run and validate the actual Docker images on Windows.
+- [ ] Validate SIP clients, provider authentication, incoming/outgoing calls and two-way media.
+
+## Milestone 2 — Core PBX
+- [ ] Multiple trunks, failover and provider templates.
+- [ ] Production routing rules with per-user permissions, normalization, schedules and toll-fraud limits.
+- [ ] Emergency calling requirements and verified dispatchable location/provider integration.
+- [ ] IVR, business hours/holidays, ring groups, voicemail, queues, call parking, transfers and conference bridges.
+- [ ] Call detail records, reporting, recording policies, call logs.
+- [ ] Asterisk management integration (AMI/ARI) with least privilege and real-time status.
+- [ ] Validated apply/reload workflow and configuration rollback.
+- [ ] PostgreSQL migration and schema migrations when appropriate.
+
+## Milestone 3 — Endpoint administration
+- [ ] Phone provisioning and verified vendor/model templates.
+- [ ] SIP TLS and SRTP.
+- [ ] Remote endpoints/SBC with robust NAT traversal.
+- [ ] Multi-user accounts, roles, departments, audit records, MFA, session management.
+- [ ] Secure HTTPS remote administration.
+
+## Milestone 4 — User communications
+- [ ] User portal and web softphone using validated WebRTC, WSS and TURN.
+- [ ] Desktop application and native mobile apps.
+- [ ] Presence, contacts, voicemail, messaging, SMS/MMS via provider API.
+- [ ] Conferencing and call-control UX.
+
+## Milestone 5 — Release engineering
+- [ ] CI image builds, dependency audits and integration calls in isolated test network.
+- [ ] Windows reliability/upgrade testing, backups and restore, monitoring and alerts.
+- [ ] Migration plan from 3CX/FreePBX and rollback procedures.
+- [ ] License and third-party obligations review.
+- [ ] Production validation, documentation, packaging and version 1.0 release.

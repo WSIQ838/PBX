@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PBX — Administration</title><link rel="stylesheet" href="/static/style.css"><script defer src="/static/app.js"></script></head>
+<body>
+<main id="login" class="login">
+  <div class="brand"><span class="brandmark">P</span><span>PBX Console</span></div>
+  <h1>Sign in</h1><p>Use the administration token from your local <code>.env</code> file.</p>
+  <form id="login-form"><label>Administration token<input id="token" type="password" autocomplete="current-password" required></label>
+  <button type="submit">Continue</button><p id="login-error" role="alert"></p></form>
+  <small>Local lab deployment · v0.1.0</small>
+</main>
+<div id="shell" hidden>
+  <aside>
+    <div class="brand"><span class="brandmark">P</span><span>PBX Console</span></div>
+    <nav aria-label="Administration">
+      <button data-page="overview" class="active">Overview</button>
+      <button data-page="extensions">Extensions</button>
+      <button data-page="trunk">SIP trunk</button>
+      <button data-page="inbound">Inbound routes</button>
+      <button data-page="outbound">Outbound routes</button>
+      <button data-page="deploy">Deployment</button>
+    </nav>
+    <div class="aside-footer">Version 0.1.0 <button id="logout" class="secondary">Sign out</button></div>
+  </aside>
+  <main class="main">
+    <header><div><p class="eyebrow">Administration</p><h1 id="heading">Overview</h1></div><button id="refresh" class="secondary">Refresh</button></header>
+    <p id="notice" class="notice" role="status" hidden></p>
+    <section id="overview" class="page">
+      <p class="intro">Manage your local phone system configuration.</p>
+      <div class="metrics">
+        <article><span>Extensions</span><strong id="ext-count">0</strong></article>
+        <article><span>SIP trunks</span><strong id="trunk-count">0</strong></article>
+        <article><span>Inbound routes</span><strong id="in-count">0</strong></article>
+        <article><span>Outbound permissions</span><strong id="out-count">0</strong></article>
+      </div>
+      <div class="panel"><h2>Configuration status</h2><p id="config-status"></p><p id="network-status"></p><button data-go="deploy">Review deployment</button></div>
+      <div class="panel warning"><h2>Lab build</h2><p>No emergency dialing, automatic route patterns, browser softphone, or live registration status in this release. Do not replace an operational phone system with this build.</p></div>
+    </section>
+    <section id="extensions" class="page" hidden>
+      <div class="panel"><h2>Phone extensions</h2><div id="ext-table"></div></div>
+      <div class="panel"><h2 id="ext-title">Add extension</h2>
+        <form id="extension-form" class="fieldgrid">
+          <label>Extension<input name="number" inputmode="numeric" pattern="[1-9][0-9]{2,3}" required placeholder="101"></label>
+          <label>Display name<input name="name" required maxlength="60" placeholder="Reception"></label>
+          <label>New SIP password<input name="password" type="password" autocomplete="new-password" minlength="16" placeholder="16+ characters"></label>
+          <div class="form-actions"><button type="button" id="make-password" class="secondary">Generate password</button><button type="button" id="show-password" class="secondary">Show password</button></div>
+          <p id="ext-help" class="small full">Save the password to your own password manager before saving. It will not be shown again.</p>
+          <div class="form-actions full"><button type="submit">Save extension</button><button type="button" id="ext-reset" class="secondary">Clear</button></div>
+        </form>
+      </div>
+    </section>
+    <section id="trunk" class="page" hidden>
+      <div class="panel"><div class="panel-head"><h2>Voxtelesys / generic SIP trunk</h2><span id="trunk-status" class="pill"></span></div>
+        <p>Use your assigned SIP server and source IPs from your provider. A saved trunk is not proof of registration.</p>
+        <form id="trunk-form" class="fieldgrid">
+          <label>Authentication<select name="mode"><option value="registration">SIP registration</option><option value="ip">IP authentication</option></select></label>
+          <label>SIP server<input name="host" placeholder="Provider-assigned host" required></label>
+          <label>SIP port<input name="port" type="number" value="5060" min="1" max="65535" required></label>
+          <label>Outbound caller ID<input name="caller_id" placeholder="+1..." required></label>
+          <label class="reg-field">Username<input name="username" autocomplete="off"></label>
+          <label class="reg-field">SIP password<input name="password" type="password" autocomplete="new-password" placeholder="Enter or keep existing"></label>
+          <label class="reg-field">Registration contact user (optional)<input name="contact_user" autocomplete="off"></label>
+          <label class="full">Provider inbound IPv4 sources (comma-separated)<textarea name="source_ips" required rows="3" placeholder="Provider-supplied public IPs or narrow CIDRs"></textarea></label>
+          <p class="small full">Only UDP is supported in this lab. Confirm caller ID authorization and source IPs with Voxtelesys.</p>
+          <div class="form-actions full"><button type="submit">Save trunk</button><button type="button" id="remove-trunk" class="danger">Remove trunk</button></div>
+        </form>
+      </div>
+    </section>
+    <section id="inbound" class="page" hidden>
+      <div class="panel"><h2>Inbound routes</h2><p>Route an exact provider-supplied DID to an extension.</p><div id="in-table"></div></div>
+      <div class="panel"><h2>Add inbound route</h2><form id="in-form" class="fieldgrid"><label>DID<input name="did" placeholder="+1..." required></label><label>Destination extension<select name="extension" required></select></label><div class="full"><button type="submit">Save route</button></div></form></div>
+    </section>
+    <section id="outbound" class="page" hidden>
+      <div class="panel"><h2>Outbound permissions</h2><p>Only exact, explicitly approved North American test destinations are allowed, per extension. Emergency and international dialing are not supported.</p><div id="out-table"></div></div>
+      <div class="panel"><h2>Allow a test call</h2><form id="out-form" class="fieldgrid"><label>Authorized extension<select name="extension" required></select></label><label>Number dialed<input name="dial" inputmode="tel" required placeholder="10 or 11 digits"></label><label>Number sent to provider<input name="destination" inputmode="tel" required placeholder="+1..."></label><div class="full"><button type="submit">Save permission</button></div></form></div>
+    </section>
+    <section id="deploy" class="page" hidden>
+      <div class="panel"><h2>Generate Asterisk configuration</h2><p id="deploy-status"></p><p>Generate a complete config snapshot in the shared Docker volume. This does not reload Asterisk.</p>
+      <button id="generate">Generate configuration</button></div>
+      <div class="panel"><h2>Apply the configuration manually</h2><p>Run in PowerShell from the repository folder. Restarting the engine disconnects existing calls.</p><pre><code>docker compose restart asterisk
+docker compose exec asterisk asterisk -rx "pjsip show endpoints"
+docker compose exec asterisk asterisk -rx "pjsip show registrations"</code></pre><p>Confirm extensions register before configuring external routes. A successful config generation is not confirmation that Asterisk parsed or applied it.</p></div>
+      <div class="panel"><h2>Before connecting to Voxtelesys</h2><ul><li>Verify your Windows firewall and router configuration.</li><li>Confirm the provider's required authentication mode, inbound source addresses, DID formatting, and caller ID.</li><li>Test two-way audio on internal calls. Perform controlled external tests on authorized numbers only.</li></ul></div>
+    </section>
+  </main>
+</div>
+</body></html>

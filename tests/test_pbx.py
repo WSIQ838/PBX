@@ -1,0 +1,168 @@
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+from config import Configuration, Network, render
+from main import create_app
+from store import Store, Conflict
+
+TOKEN = "unit-test-token-only-" + "a" * 32
+SECRET = "unit-test-secret-" + "b" * 16
+TRUNK_SECRET = "unit-test-carrier-password"
+TEST_SOURCE = "8.8.8.8/32"  # Validation fixture only, not a real provider.
+SAMPLE = {
+    "extensions": [{"number": "101", "name": "Reception", "password": SECRET},
+                   {"number": "102", "name": "Office", "password": SECRET}],
+    "trunk": {"mode": "registration", "host": "sip.example.invalid", "port": 5060,
+              "username": "account123", "password": TRUNK_SECRET, "source_ips": [TEST_SOURCE],
+              "caller_id": "+12025550101", "contact_user": "12025550101"},
+    "inbound": [{"did": "+12025550101", "extension": "101"}],
+    "outbound": [{"extension": "101", "dial": "2025550102", "destination": "+12025550102"}]
+}
+
+
+class ConfigTests(unittest.TestCase):
+    def test_empty_is_valid(self):
+        f = render(Configuration(), Network())
+        self.assertIn("type=transport", f["pjsip.conf"])
+        self.assertNotIn("Dial(", f["extensions.conf"])
+
+    def test_internal_and_exact_external_dialplan(self):
+        files = render(Configuration.model_validate(SAMPLE), Network(external_host="192.168.1.5"))
+        p, d = files["pjsip.conf"], files["extensions.conf"]
+        self.assertIn("external_media_address=192.168.1.5", p)
+        self.assertIn("type=registration", p)
+        self.assertIn("match=" + TEST_SOURCE, p)
+        self.assertIn("endpoint=carrier", p)
+        self.assertIn("exten => 102,1,Dial(PJSIP/102,25)", d)
+        self.assertIn("exten => +12025550101,1,Dial(PJSIP/101,25)", d)
+        self.assertIn("Dial(PJSIP/+12025550102@carrier,45)", d)
+        self.assertNotIn("2025550102", d.split("[phone-102]")[1].split("[from-carrier]")[0])
+        self.assertNotIn("exten => _", d)
+        self.assertNotIn("exten => 911", d)
+
+    def test_ip_auth_does_not_register(self):
+        sample = {**SAMPLE, "trunk": {**SAMPLE["trunk"], "mode": "ip", "username": "", "password": "", "contact_user": ""}}
+        self.assertNotIn("type=registration", render(Configuration.model_validate(sample), Network())["pjsip.conf"])
+
+    def test_injection_rejected(self):
+        for bad in ["101\n[evil]", "911", "1", "10a", "933"]:
+            with self.subTest(bad=bad), self.assertRaises(ValidationError):
+                Configuration.model_validate({"extensions":[{"number":bad,"name":"Lab","password":SECRET}]})
+        for bad in ["sip.example.invalid\ncontext=evil", "sip.example.invalid;abc", "http://foo"]:
+            with self.subTest(bad=bad), self.assertRaises(ValidationError):
+                Configuration.model_validate({**SAMPLE,"trunk":{**SAMPLE["trunk"],"host":bad}})
+        with self.assertRaises(ValidationError):
+            Configuration.model_validate({"extensions":[{"number":"101","name":"Name;bad","password":SECRET}]})
+        with self.assertRaises(ValidationError):
+            Configuration.model_validate({"extensions":[{"number":"101","name":"Test","password":"a"*16+"\nsecret"}]})
+
+    def test_external_provider_scopes(self):
+        for ip in ["0.0.0.0/0", "10.0.0.0/24", "172.29.88.1", "8.8.0.0/16"]:
+            with self.subTest(ip=ip), self.assertRaises(ValidationError):
+                Configuration.model_validate({**SAMPLE,"trunk":{**SAMPLE["trunk"],"source_ips":[ip]}})
+
+    def test_no_outbound_wildcards_and_emergency(self):
+        for dial in ["_X.", "*98", "911", "933", "011442012345678", "123;abc"]:
+            with self.subTest(dial=dial), self.assertRaises(ValidationError):
+                Configuration.model_validate({**SAMPLE,"outbound":[{"extension":"101","dial":dial,"destination":"+12025550102"}]})
+
+    def test_routes_require_trunk_and_existing_extensions(self):
+        for data in [{**SAMPLE,"trunk":None},{**SAMPLE,"extensions":[]},{**SAMPLE,"extensions":[SAMPLE["extensions"][0]]*2}]:
+            with self.assertRaises(ValidationError):
+                Configuration.model_validate(data)
+
+    def test_new_extension_requires_secret(self):
+        c=Configuration.model_validate({"extensions":[{"number":"101","name":"Reception"}]})
+        with self.assertRaises(ValueError):
+            c.with_secrets(Configuration())
+
+
+class StoreApiTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.store = Store(root/"state",root/"generated")
+        self.client = TestClient(create_app(self.store,TOKEN,Network()))
+        self.headers={"Authorization":"Bearer "+TOKEN}
+
+    def tearDown(self):
+        self.client.close()
+        self.tmp.cleanup()
+
+    def save(self, value=SAMPLE, rev=0):
+        return self.client.put("/api/state",json={"revision":rev,"config":value},headers=self.headers)
+
+    def test_authentication_and_static(self):
+        self.assertEqual(self.client.get("/").status_code,200)
+        self.assertEqual(self.client.get("/healthz").status_code,200)
+        self.assertEqual(self.client.get("/api/state").status_code,401)
+        self.assertEqual(self.client.put("/api/state",json={"revision":0,"config":SAMPLE}).status_code,401)
+        self.assertEqual(self.client.post("/api/generate",json={"revision":0}).status_code,401)
+
+    def test_guard_cross_origin_and_json(self):
+        headers={**self.headers,"Sec-Fetch-Site":"cross-site"}
+        self.assertEqual(self.client.put("/api/state",json={"revision":0,"config":SAMPLE},headers=headers).status_code,403)
+        self.assertEqual(self.client.put("/api/state",content="bad",headers=self.headers).status_code,415)
+
+    def test_save_redacts_and_preserves_credentials(self):
+        response=self.save()
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertNotIn(SECRET,response.text)
+        self.assertNotIn(TRUNK_SECRET,response.text)
+        body=response.json()
+        self.assertEqual(body["revision"],1)
+        self.assertEqual(body["config"]["extensions"][0]["password"],"")
+        body["config"]["extensions"][0]["name"]="Helpdesk"
+        updated=self.save(body["config"],1)
+        self.assertEqual(updated.status_code,200)
+        self.assertEqual(self.store.read()[1].extensions[0].password,SECRET)
+        self.assertEqual(self.store.read()[1].extensions[0].name,"Helpdesk")
+
+    def test_revision_conflict(self):
+        self.assertEqual(self.save().status_code,200)
+        self.assertEqual(self.save().status_code,409)
+        self.assertEqual(self.client.post("/api/generate",json={"revision":0},headers=self.headers).status_code,409)
+
+    def test_generate_snapshot_persistent(self):
+        self.assertEqual(self.save().status_code,200)
+        response=self.client.post("/api/generate",json={"revision":1},headers=self.headers)
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(response.json()["generated_revision"],1)
+        p=self.store.generated/"current"
+        self.assertIn(SECRET,(p/"pjsip.conf").read_text())
+        self.assertIn("from-carrier",(p/"extensions.conf").read_text())
+        self.assertEqual(Store(self.store.directory,self.store.generated).read()[0],1)
+        self.assertEqual(self.store.path.stat().st_mode & 0o777,0o600)
+
+    def test_error_never_echoes_secret(self):
+        malicious="secret\nnot-valid"
+        invalid={"extensions":[{"number":"101","name":"Test","password":malicious}]}
+        response=self.save(invalid)
+        self.assertEqual(response.status_code,422)
+        self.assertNotIn("not-valid",response.text)
+        self.assertNotIn("input",response.json()["detail"][0])
+
+    def test_trunk_credential_not_reused_on_host_change(self):
+        body=self.save().json()
+        body["config"]["trunk"]["host"]="different.example.invalid"
+        self.assertEqual(self.save(body["config"],1).status_code,422)
+
+    def test_atomic_snapshot_updates_and_old_secret_rotation(self):
+        self.assertEqual(self.save().status_code,200)
+        self.store.generate(1,Network())
+        first=(self.store.generated/"current").resolve()
+        self.save(SAMPLE,1);self.store.generate(2,Network())
+        second=(self.store.generated/"current").resolve()
+        self.assertNotEqual(first,second)
+        self.save(SAMPLE,2);self.store.generate(3,Network())
+        self.assertFalse(first.exists())
+        self.assertTrue(second.exists())
+
+if __name__ == "__main__":
+    unittest.main()

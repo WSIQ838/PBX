@@ -1,0 +1,264 @@
+"""Validated configuration and pure Asterisk renderers. Never accept dialplan text."""
+from __future__ import annotations
+
+import ipaddress
+import re
+from typing import Literal
+from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
+
+EXT = r"[1-9][0-9]{2,3}"
+SECRET = r"[A-Za-z0-9_.!@%+\-]{16,128}"
+TRUNK_SECRET = r"[A-Za-z0-9_.!@%+\-]{1,128}"
+DID = r"\+?[0-9]{7,15}"
+NANP = r"(?:\+1|1)?[2-9][0-9]{2}[2-9][0-9]{6}"
+HOST = r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?"
+USER = r"[A-Za-z0-9_.+\-]{1,80}"
+RESERVED = {"911", "933", "112", "999", "988"}
+
+
+def matches(value: str, pattern: str, label: str) -> str:
+    if not re.fullmatch(pattern, value):
+        raise ValueError(f"invalid {label}")
+    return value
+
+
+def extension_number(v: str) -> str:
+    matches(v, EXT, "extension number")
+    if v in RESERVED:
+        raise ValueError("reserved service or emergency number")
+    return v
+
+
+def hostname(v: str) -> str:
+    matches(v, HOST, "SIP host")
+    if ".." in v or any(not part or len(part) > 63 or part.startswith("-") or part.endswith("-") for part in v.split(".")):
+        raise ValueError("invalid SIP host")
+    return v
+
+
+class StrictModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=False)
+
+
+class Extension(StrictModel):
+    number: str
+    name: str = Field(min_length=1, max_length=60)
+    password: str = ""
+
+    @field_validator("number")
+    @classmethod
+    def valid_number(cls, v): return extension_number(v)
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, v):
+        # Only a conservative allowlist enters caller-ID configuration.
+        return matches(v, r"[A-Za-z0-9 ._\-']{1,60}", "display name")
+
+    @field_validator("password")
+    @classmethod
+    def valid_password(cls, v):
+        return matches(v, SECRET, "extension password (16+ supported characters)") if v else v
+
+
+class Trunk(StrictModel):
+    mode: Literal["registration", "ip"] = "registration"
+    host: str
+    port: int = Field(default=5060, ge=1, le=65535)
+    username: str = ""
+    password: str = ""
+    source_ips: list[str] = Field(min_length=1, max_length=20)
+    caller_id: str
+    contact_user: str = ""
+
+    @field_validator("host")
+    @classmethod
+    def valid_host(cls, v): return hostname(v)
+
+    @field_validator("username", "contact_user")
+    @classmethod
+    def valid_user(cls, v):
+        return matches(v, USER, "SIP user") if v else v
+
+    @field_validator("password")
+    @classmethod
+    def valid_password(cls, v):
+        return matches(v, TRUNK_SECRET, "trunk password") if v else v
+
+    @field_validator("caller_id")
+    @classmethod
+    def valid_cid(cls, v): return matches(v, DID, "caller ID")
+
+    @field_validator("source_ips")
+    @classmethod
+    def valid_sources(cls, values):
+        # Never accept a catch-all or private Docker subnet as provider identity.
+        result = []
+        for v in values:
+            net = ipaddress.ip_network(v, strict=False)
+            if net.version != 4 or net.prefixlen < 24 or not net.is_global:
+                raise ValueError("provider source must be a public IPv4 address or /24-or-narrower CIDR")
+            result.append(str(net))
+        if len(set(result)) != len(result):
+            raise ValueError("duplicate provider network")
+        return result
+
+    @model_validator(mode="after")
+    def require_registration_user(self):
+        if self.mode == "registration" and not self.username:
+            raise ValueError("registration requires a username")
+        if self.mode == "ip" and (self.password or self.username or self.contact_user):
+            raise ValueError("IP authentication must not contain registration credentials")
+        return self
+
+
+class Inbound(StrictModel):
+    did: str
+    extension: str
+
+    @field_validator("did")
+    @classmethod
+    def valid_did(cls, v): return matches(v, DID, "inbound DID")
+
+    @field_validator("extension")
+    @classmethod
+    def valid_extension(cls, v): return extension_number(v)
+
+
+class Outbound(StrictModel):
+    extension: str
+    dial: str
+    destination: str
+
+    @field_validator("extension")
+    @classmethod
+    def valid_extension(cls, v): return extension_number(v)
+
+    @field_validator("dial", "destination")
+    @classmethod
+    def valid_dial(cls, v):
+        return matches(v, NANP, "explicit North American test number")
+
+
+class Configuration(StrictModel):
+    extensions: list[Extension] = Field(default_factory=list, max_length=100)
+    trunk: Trunk | None = None
+    inbound: list[Inbound] = Field(default_factory=list, max_length=100)
+    outbound: list[Outbound] = Field(default_factory=list, max_length=100)
+
+    @model_validator(mode="after")
+    def references(self):
+        numbers = {e.number for e in self.extensions}
+        if len(numbers) != len(self.extensions):
+            raise ValueError("duplicate extension number")
+        if (self.inbound or self.outbound) and self.trunk is None:
+            raise ValueError("external routes require a trunk")
+        if any(r.extension not in numbers for r in self.inbound + self.outbound):
+            raise ValueError("route references an unknown extension")
+        if len({r.did for r in self.inbound}) != len(self.inbound):
+            raise ValueError("duplicate inbound DID")
+        if len({(r.extension, r.dial) for r in self.outbound}) != len(self.outbound):
+            raise ValueError("duplicate outbound route")
+        return self
+
+    def with_secrets(self, previous: Configuration) -> Configuration:
+        old = {e.number: e.password for e in previous.extensions}
+        data = self.model_dump()
+        for e in data["extensions"]:
+            e["password"] = e["password"] or old.get(e["number"], "")
+            if not e["password"]:
+                raise ValueError("new extensions require a password")
+        t = data["trunk"]
+        if t and t["mode"] == "registration":
+            p = previous.trunk
+            if not t["password"] and p and p.mode == "registration" and p.host == t["host"] and p.port == t["port"] and p.username == t["username"]:
+                t["password"] = p.password
+            if not t["password"]:
+                raise ValueError("registration requires a password")
+        return Configuration.model_validate(data)
+
+    def redacted(self) -> dict:
+        data = self.model_dump()
+        for e in data["extensions"]:
+            e["password"] = ""
+        if data["trunk"]:
+            data["trunk"]["password"] = ""
+        return data
+
+
+class Network(StrictModel):
+    external_host: str = ""
+    sip_port: int = Field(default=5060, ge=1, le=65535)
+    docker_subnet: str = "172.29.88.0/24"
+
+    @field_validator("external_host")
+    @classmethod
+    def valid_external(cls, v): return hostname(v) if v else v
+
+    @field_validator("docker_subnet")
+    @classmethod
+    def valid_subnet(cls, v):
+        n = ipaddress.ip_network(v, strict=True)
+        if n.version != 4 or not n.is_private:
+            raise ValueError("private IPv4 Docker subnet required")
+        return str(n)
+
+
+def render(config: Configuration, network: Network) -> dict[str, str]:
+    config = config.with_secrets(Configuration())  # Require complete materialized secrets.
+    p = [
+        "; Generated by PBX. Do not edit.",
+        "[global]", "type=global", "endpoint_identifier_order=ip,username",
+        "[transport-udp]", "type=transport", "protocol=udp", "bind=0.0.0.0:5060",
+        f"local_net={network.docker_subnet}",
+    ]
+    if network.external_host:
+        p.extend([f"external_media_address={network.external_host}",
+                  f"external_signaling_address={network.external_host}",
+                  f"external_signaling_port={network.sip_port}"])
+    for e in sorted(config.extensions, key=lambda e: e.number):
+        n = e.number
+        p.extend(["", f"[{n}]", "type=endpoint", "transport=transport-udp",
+                  f"context=phone-{n}", "disallow=all", "allow=ulaw,alaw",
+                  f"auth=auth-{n}", f"aors={n}", f'callerid="{e.name}" <{n}>',
+                  "direct_media=no", "rtp_symmetric=yes", "force_rport=yes",
+                  "rewrite_contact=yes", "allow_transfer=no", "identify_by=username",
+                  "", f"[auth-{n}]", "type=auth", "auth_type=userpass",
+                  f"username={n}", f"password={e.password}",
+                  "", f"[{n}]", "type=aor", "max_contacts=1", "remove_existing=yes",
+                  "qualify_frequency=60"])
+    t = config.trunk
+    if t:
+        p.extend(["", "[carrier]", "type=endpoint", "transport=transport-udp",
+                  "context=from-carrier", "disallow=all", "allow=ulaw,alaw",
+                  "aors=carrier", "direct_media=no", "force_rport=yes", "rtp_symmetric=yes",
+                  "rewrite_contact=yes", "allow_transfer=no", "identify_by=ip"])
+        if t.mode == "registration":
+            p.append("outbound_auth=carrier-auth")
+        p.extend(["", "[carrier]", "type=aor", f"contact=sip:{t.host}:{t.port}",
+                  "qualify_frequency=60", "", "[carrier-identify]", "type=identify",
+                  "endpoint=carrier"])
+        p.extend(f"match={ip}" for ip in t.source_ips)
+        if t.mode == "registration":
+            p.extend(["", "[carrier-auth]", "type=auth", "auth_type=userpass",
+                      f"username={t.username}", f"password={t.password}",
+                      "", "[carrier-registration]", "type=registration", "transport=transport-udp",
+                      "outbound_auth=carrier-auth", f"server_uri=sip:{t.host}:{t.port}",
+                      f"client_uri=sip:{t.username}@{t.host}:{t.port}",
+                      f"contact_user={t.contact_user or t.username}", "retry_interval=60",
+                      "expiration=300"])
+    d = ["; Generated by PBX. Do not edit.", "[default]", "exten => s,1,Hangup(21)"]
+    for e in sorted(config.extensions, key=lambda e: e.number):
+        d.extend(["", f"[phone-{e.number}]"])
+        for n in sorted(x.number for x in config.extensions):
+            d.extend([f"exten => {n},1,Dial(PJSIP/{n},25)", " same => n,Hangup()"])
+        for r in sorted((r for r in config.outbound if r.extension == e.number), key=lambda r: r.dial):
+            # Explicit authorized destination only; not a wildcard or arbitrary SIP URI.
+            d.extend([f"exten => {r.dial},1,Set(CALLERID(num)={t.caller_id})",
+                      f" same => n,Dial(PJSIP/{r.destination}@carrier,45)", " same => n,Hangup()"])
+        d.append("exten => s,1,Hangup(21)")
+    d.extend(["", "[from-carrier]"])
+    for r in sorted(config.inbound, key=lambda r: r.did):
+        d.extend([f"exten => {r.did},1,Dial(PJSIP/{r.extension},25)", " same => n,Hangup()"])
+    d.append("exten => s,1,Hangup(21)")
+    return {"pjsip.conf": "\n".join(p) + "\n", "extensions.conf": "\n".join(d) + "\n"}

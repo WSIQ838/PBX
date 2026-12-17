@@ -1,0 +1,88 @@
+"""Transactional SQLite state for the single-host lab build."""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import sqlite3
+import tempfile
+from pathlib import Path
+
+from config import Configuration, Network, render
+
+
+class Conflict(Exception):
+    pass
+
+
+class Store:
+    def __init__(self, directory: Path, generated: Path):
+        self.directory, self.generated = directory, generated
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        generated.mkdir(parents=True, exist_ok=True)
+        self.path = directory / "pbx.sqlite3"
+        with self.connect() as c:
+            c.execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL)")
+            c.execute("INSERT OR IGNORE INTO settings VALUES (1, 0, ?)", (Configuration().model_dump_json(),))
+        self.path.chmod(0o600)
+
+    def connect(self):
+        return sqlite3.connect(self.path, timeout=15)
+
+    def current(self, conn):
+        rev, data = conn.execute("SELECT revision, data FROM settings WHERE id=1").fetchone()
+        return rev, Configuration.model_validate_json(data)
+
+    def read(self):
+        with self.connect() as c:
+            rev, config = self.current(c)
+        return rev, config
+
+    def save(self, expected: int, config: Configuration):
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            current, previous = self.current(c)
+            if expected != current:
+                raise Conflict("Configuration changed; refresh and try again.")
+            config = config.with_secrets(previous)
+            c.execute("UPDATE settings SET revision=?, data=? WHERE id=1", (current + 1, config.model_dump_json()))
+        return current + 1, config
+
+    def generated_revision(self):
+        try:
+            value = json.loads((self.generated / "current" / "revision.json").read_text())
+            return int(value["revision"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def generate(self, expected: int, network: Network):
+        # Lock state edits until the complete snapshot is published.
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            current, config = self.current(c)
+            if current != expected:
+                raise Conflict("Configuration changed; refresh and try again.")
+            files = render(config, network)
+            directory = Path(tempfile.mkdtemp(prefix="revision-", dir=self.generated))
+            link = self.generated / (".next-" + directory.name)
+            try:
+                directory.chmod(0o755)
+                # The engine container mounts this Linux named volume read-only.
+                # Asterisk is a different UID. Only containers with this volume can read it.
+                for name, data in {**files, "revision.json": json.dumps({"revision": current})}.items():
+                    target = directory / name
+                    target.write_text(data, encoding="utf-8")
+                    target.chmod(0o644)
+                old = (self.generated / "current").resolve() if (self.generated / "current").is_symlink() else None
+                link.symlink_to(directory.name, target_is_directory=True)
+                os.replace(link, self.generated / "current")
+                # Keep one previous snapshot for diagnostics and remove older generated secrets.
+                for child in self.generated.glob("revision-*"):
+                    if child.is_dir() and not child.is_symlink() and child not in (directory, old):
+                        shutil.rmtree(child)
+            except BaseException:
+                link.unlink(missing_ok=True)
+                if not (self.generated / "current").is_symlink() or (self.generated / "current").resolve() != directory:
+                    shutil.rmtree(directory, ignore_errors=True)
+                raise
+        return current

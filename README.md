@@ -1,3 +1,93 @@
 # PBX
 
-Independent Docker-oriented PBX development project. Initial implementation is being prepared.
+An independently developed, self-hosted phone system using Asterisk/PJSIP, with an original administration interface and first-class Docker Desktop for Windows installation instructions. Voxtelesys is the initial provider target; a generic compatible SIP trunk may use the same lab settings.
+
+**Version 0.1.0 — development/lab build. Not a replacement for an operational PBX yet.** No verified live Voxtelesys call, container build, emergency calling, TLS/SRTP or public administration access is claimed. Do not migrate production telephone numbers or routes to this build until tested and approved.
+
+## Included in milestone 1
+
+- Docker Compose definition for the administration API and Asterisk engine.
+- PowerShell bootstrap with a cryptographically random administration token.
+- Original local web console: token sign-in, configuration dashboard, extensions, one SIP trunk, inbound destinations, per-extension exact-number outbound permissions, config generation.
+- Real Asterisk PJSIP and dialplan configuration generation; a manual engine restart is required to load the snapshot.
+- Voxtelesys-compatible registration/IP-authentication configuration model with operator-supplied settings. Provider interoperability is pending.
+- Validation, local persistent database, revision checks and redacted credential responses.
+- Named Docker volumes for database, generated config, Asterisk state and spool.
+
+## Windows quick start
+
+Prerequisites: Windows with supported Docker Desktop, virtualization enabled, Docker Desktop running Linux containers (WSL 2 recommended), Git and PowerShell. Windows Server installations need a different supported Docker host arrangement; use a Linux VM for Docker Engine instead of assuming Docker Desktop is supported on Windows Server.
+
+Use a dedicated lab host when possible. Existing software including 3CX/FreePBX or another container may already use SIP port 5060, audio ports or the admin port. The installer does not modify your router, Windows firewall, existing PBX or trunk account.
+
+```powershell
+git clone https://github.com/WSIQ838/PBX.git
+cd PBX
+.\install.ps1
+```
+
+If local policy prohibits running unsigned scripts, review the script and use your organization's approved execution process. Do not weaken machine-wide execution policy.
+
+Open **http://127.0.0.1:8085** on the Windows Docker host. The setup creates a random token inside `.env` on first run; read it privately and use it to sign in. Never paste it or provider credentials into GitHub issues, screenshots or public discussions.
+
+```powershell
+docker compose ps
+docker compose logs --tail 50 admin
+docker compose logs --tail 50 asterisk
+```
+
+The default is deliberately local-only (both web admin and published SIP/RTP ports). See [lab deployment](docs/windows-lab.md) before any LAN or carrier test.
+
+## First internal call
+
+1. In the console create extensions 101 and 102 with different strong passwords (use the provided generator). Save passwords privately.
+2. Open Deployment and generate the configuration snapshot.
+3. Restart Asterisk from the repo folder **while no calls are active**:
+
+```powershell
+docker compose restart asterisk
+docker compose exec asterisk asterisk -rx "pjsip show endpoints"
+docker compose exec asterisk asterisk -rx "dialplan show phone-101"
+```
+
+4. Configure two SIP softphone clients on the **same** host with accounts 101 and 102, their passwords, UDP, server 127.0.0.1, port 5060 (or the configured port). Do not reuse your production service's extension credentials. For remote LAN clients, follow the network guide.
+5. Check `pjsip show contacts`, then dial 102 from 101. Confirm bidirectional audio. Repeat in the reverse direction.
+
+Do not proceed to Voxtelesys until this succeeds. The exact configuration model and lab acceptance sequence are in [Windows lab instructions](docs/windows-lab.md).
+
+## Security / data
+
+The public repository contains no actual SIP account details or operational credentials. `.env` is ignored. Both the state volume and generated config volume **contain sensitive SIP passwords** (needed for interoperability). The local database is permission-restricted, not encrypted; keep disk encryption/physical security in place and do not share these volumes or Docker access. Generated previous revisions may retain old credentials for one extra snapshot. The token is visible to authorized Docker administrators through container configuration. Rotate it by replacing the token in `.env` with a strong random value and recreating the admin container.
+
+The console has no live registration telemetry or live application confirmation. A successful configuration save/generation only confirms the corresponding local action. Current phase uses loopback-only HTTP; do not publish the admin, Asterisk management interfaces or database to the internet. SIP and audio are unencrypted in this iteration. This is a test lab, not a hardened service.
+
+```powershell
+docker compose down    # stops the lab, retains named volumes
+```
+
+Never add `-v` unless you have intentionally backed up and intend to erase all local PBX state. Backups/restore automation are not implemented yet.
+
+## Test status
+
+Local source tests: 16 automated tests exercised auth boundaries, secret redaction, input validation, provider source scoping, route constraints, persistence, optimistic concurrency, and snapshot generation. JavaScript syntax and Compose YAML were checked. Docker image build, Compose runtime, Asterisk module loading, SIP registration and RTP were **not** available in the development environment.
+
+To run source tests from a Python 3.12 environment:
+
+```sh
+python -m pip install -r backend/requirements.txt httpx==0.28.1
+python -m unittest discover -s tests -v
+node --check backend/static/app.js
+```
+
+## Development decisions
+
+This first milestone deliberately uses SQLite and a dependency-free web frontend instead of PostgreSQL and React so the single-host foundation can be exercised before adding services. The intended production platform remains modular; these are not necessarily the final technologies. No commercial or open-source license for the custom project has been selected by the owner yet. Asterisk and container packages remain subject to their own licenses; review obligations before redistributing built images.
+
+See [roadmap](docs/roadmap.md).
+
+## References
+
+- [Asterisk PJSIP configuration examples](https://docs.asterisk.org/Configuration/Channel-Drivers/SIP/Configuring-res_pjsip/res_pjsip-Configuration-Examples/)
+- [Asterisk NAT configuration](https://docs.asterisk.org/Configuration/Channel-Drivers/SIP/Configuring-res_pjsip/Configuring-res_pjsip-to-work-through-NAT/)
+- [Docker Desktop networking](https://docs.docker.com/desktop/features/networking/)
+- [Voxtelesys PJSIP IP-authentication setup](https://voxtelesys.com/tutorial/free-pbx-ip-auth-sip-trunk-setup)

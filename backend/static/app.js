@@ -270,7 +270,7 @@ const featureSpecs = {
   business_hours: {label:"schedule", detail:"Route calls on a weekly schedule in the specified IANA time zone. Overnight shifts belong to their starting day. Holiday dates override open hours.",
     fields:[["number","Schedule extension","code"],["name","Name","text"],["start","Opening time","time","09:00"],["end","Closing time","time","17:00"],["weekdays","Open days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["timezone","IANA time zone","text","America/Los_Angeles"],["closed_dates","Holiday / closure dates (YYYY-MM-DD, one per line)","dates"],["open_destination","When open","routable"],["closed_destination","When closed","routable"]]},
   mailboxes: {label:"mailbox", detail:"Enable voicemail after an unanswered call. From the mailbox's own phone dial *97 and enter the PIN to listen.",
-    fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"],["web_access","Allow assigned extension user to preview latest voicemail messages","checkbox"]]},
+    fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"],["web_access","Allow assigned extension user to preview latest voicemail messages","checkbox"],["email","Approved voicemail email address (optional)","optional-email"],["email_attachment","Attach the voice message to email","checkbox"]]},
   conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Participants dial its assigned extension.",
     fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50]]}
 };
@@ -312,7 +312,7 @@ function renderFeatures(c) {
       } else if(type==="choices" || type==="dates" || type==="penalties") {
         input=document.createElement("textarea");input.rows=4;input.placeholder=type==="choices"?"1=100\n2=200":type==="penalties"?"100=0\n101=2":"2027-01-01\n2027-12-25";holder.classList.add("full");
       } else {
-        input=document.createElement("input");input.type=type==="code"?"text":type==="pin"?"password":type;
+        input=document.createElement("input");input.type=type==="code"?"text":type==="pin"?"password":type==="optional-email"?"email":type;
         if(type==="checkbox")holder.classList.add("full","toggle-field");
         if(type==="code"){input.pattern="[1-9][0-9]{2,3}";input.inputMode="numeric";}
         if(type==="pin"){input.pattern="[0-9]{6,12}";input.inputMode="numeric";input.autocomplete="new-password";}
@@ -320,7 +320,7 @@ function renderFeatures(c) {
         if(type==="text")input.maxLength=64;
         if(init!==undefined)input.value=init;
       }
-      input.name=name;input.required=!["optional-extension","dates","penalties","checkbox"].includes(type);holder.append(input);form.append(holder);
+      input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email"].includes(type);holder.append(input);form.append(holder);
     }
     const help=document.createElement("p");help.className="small full";help.textContent="PINs are not displayed after saving. Referenced services cannot be removed until their routes are updated.";
     const actions=document.createElement("div");actions.className="form-actions full";

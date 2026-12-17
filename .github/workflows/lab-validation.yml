@@ -29,6 +29,10 @@ jobs:
           Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret", secrets.token_hex(32)))
           PY
           docker compose config --quiet
+          relay_file=$(mktemp)
+          chmod 600 "$relay_file"
+          PBX_SMTP_HOST=smtp.example.invalid PBX_SMTP_USERNAME=lab PBX_SMTP_FROM=pbx@example.invalid PBX_SMTP_PASSWORD_FILE="$relay_file" docker compose -f compose.yaml -f compose.smtp.yaml config --quiet
+          rm -f "$relay_file"
       - name: Build and start
         run: docker compose up -d --build --wait --wait-timeout 120
       - name: Save a lab configuration and generate snapshot
@@ -46,7 +50,7 @@ jobs:
               "parking":{"members":["101","102"],"timeout":60,"fallback":"101"},
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
               "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}}],
-              "mailboxes":[{"extension":"101","pin":"836419","web_access":True}],
+              "mailboxes":[{"extension":"101","pin":"836419","web_access":True,"email":"lab@example.invalid","email_attachment":True}],
               "conferences":[{"number":"202","name":"Conference","pin":"294715"}],
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
               "business_hours":[{"number":"204","name":"Hours","start":"22:00","end":"06:00","closed_dates":["2027-12-25"],"open_destination":"203","closed_destination":"102"}]
@@ -82,6 +86,17 @@ jobs:
           req=urllib.request.Request("http://127.0.0.1:8085/api/calls/export",headers={"Authorization":"Bearer "+token})
           assert urllib.request.urlopen(req,timeout=10).read().startswith(b"start_utc,source,destination")
           PY
+      - name: Verify notification configuration without SMTP
+        run: |
+          docker compose exec -T asterisk python3 - <<'PYMAIL'
+          import json,os
+          from pathlib import Path
+          assert not os.environ.get("PBX_SMTP_HOST")
+          assert os.access("/usr/local/bin/pbx-voicemail-mail", os.X_OK)
+          config=Path("/var/lib/pbx-config/current")
+          assert "mailcmd=/usr/local/bin/pbx-voicemail-mail" in (config/"voicemail.conf").read_text()
+          assert json.loads((config/"voicemail-email.json").read_text())=={"recipients":{"lab@example.invalid":True}}
+          PYMAIL
       - name: Seed synthetic voicemail file for read-only mirror validation
         run: |
           docker compose exec -T asterisk python3 - <<'PYVOICE'

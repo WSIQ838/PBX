@@ -239,7 +239,7 @@ class Store:
                 directory.chmod(0o755)
                 # The engine container mounts this Linux named volume read-only.
                 # Asterisk is a different UID. Only containers with this volume can read it.
-                for name, data in {**files, "revision.json": json.dumps({"revision": current, "sip_security":network.sip_security,"network":network.model_dump()}), "voicemail-web.json":json.dumps({"mailboxes":[m.extension for m in config.mailboxes if m.web_access]})}.items():
+                for name, data in {**files, "revision.json": json.dumps({"revision": current, "sip_security":network.sip_security,"network":network.model_dump()}), "voicemail-web.json":json.dumps({"mailboxes":[m.extension for m in config.mailboxes if m.web_access]}),"voicemail-email.json":json.dumps({"recipients":{m.email:all(x.email_attachment for x in config.mailboxes if x.email==m.email) for m in config.mailboxes if m.email}})}.items():
                     target = directory / name
                     target.write_text(data, encoding="utf-8")
                     target.chmod(0o644)

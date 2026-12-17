@@ -1,0 +1,16 @@
+# Optional authenticated TLS SMTP relay. No port is published.
+services:
+  asterisk:
+    environment:
+      PBX_SMTP_HOST: ${PBX_SMTP_HOST:?Configure the approved SMTP relay hostname}
+      PBX_SMTP_PORT: ${PBX_SMTP_PORT:-587}
+      PBX_SMTP_MODE: ${PBX_SMTP_MODE:-starttls}
+      PBX_SMTP_USERNAME: ${PBX_SMTP_USERNAME:?Configure the SMTP relay account}
+      PBX_SMTP_FROM: ${PBX_SMTP_FROM:?Configure an authorized sender address}
+    volumes:
+      - type: bind
+        source: ${PBX_SMTP_PASSWORD_FILE:?Provide a protected SMTP password file outside the repository}
+        target: /run/pbx-smtp/password
+        read_only: true
+        bind:
+          create_host_path: false

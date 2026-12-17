@@ -21,7 +21,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [ ] Runtime tests for every service; browser microphone capture/preview acceptance, custom daily intervals/recurring holiday calendars, live SMTP relay validation and web message management, dynamic membership login/logout, richer queue reporting and actual transfer/parking tests remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [ ] Carrier templates, failover interoperability and spend controls.
-- [ ] Production routing rules with per-user permissions, normalization, schedules and toll-fraud limits.
+- [x] Exact per-extension outbound permission status, weekly timezone-aware schedules and bounded call duration; no wildcard dialing.
+- [ ] Production number normalization, broader permission policies, provider-side emergency routing, rate/concurrency/spend limits and toll-fraud controls.
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
 - [x] Extension DND, configurable ring duration, cycle-checked internal forwarding and exclusion of DND group/queue members.
 - [x] Opt-in DTMF internal-only transfers for direct calls and echo test feature code.

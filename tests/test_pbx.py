@@ -76,7 +76,7 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("endpoint=carrier", p)
         self.assertIn("exten => 102,1,Dial(PJSIP/102,25)", d)
         self.assertIn("exten => +12025550101,1,Dial(PJSIP/101,25)", d)
-        self.assertIn("Dial(PJSIP/+12025550102@carrier,45)", d)
+        self.assertIn("Dial(PJSIP/+12025550102@carrier,45,iS(300))", d)
         self.assertNotIn("2025550102", d.split("[phone-102]")[1].split("[from-carrier]")[0])
         self.assertNotIn("exten => _", d)
         self.assertNotIn("exten => 911", d)
@@ -101,6 +101,30 @@ class ConfigTests(unittest.TestCase):
         for ip in ["0.0.0.0/0", "10.0.0.0/24", "172.29.88.1", "8.8.0.0/16"]:
             with self.subTest(ip=ip), self.assertRaises(ValidationError):
                 Configuration.model_validate({**SAMPLE,"trunk":{**SAMPLE["trunk"],"source_ips":[ip]}})
+
+    def test_outbound_guardrails(self):
+        from copy import deepcopy
+        sample=deepcopy(SAMPLE)
+        route=sample["outbound"][0]
+        route.update(mode="scheduled",start="22:00",end="06:00",weekdays="mon-fri",max_connected_seconds=90)
+        dial=render(Configuration.model_validate(sample),Network())["extensions.conf"]
+        phone=dial.split("[phone-101]")[1].split("[phone-102]")[0]
+        self.assertIn("2025550102,1,GotoIfTime(22:00-23:59,mon-fri,*,*,America/Los_Angeles?allowed)",phone)
+        self.assertIn("GotoIfTime(00:00-06:00,tue-sat,*,*,America/Los_Angeles?allowed)",phone)
+        self.assertIn("same => n,Hangup(21)\n same => n(allowed),Set(CALLERID",phone)
+        self.assertIn("Dial(PJSIP/+12025550102@carrier,45,iS(90))",phone)
+        self.assertNotIn("2025550102",dial.split("[phone-102]")[1])
+        route["mode"]="disabled"
+        dial=render(Configuration.model_validate(sample),Network())["extensions.conf"]
+        self.assertIn("2025550102,1,Hangup(21)",dial)
+        self.assertNotIn("Dial(PJSIP/+12025550102@",dial)
+
+    def test_invalid_outbound_guardrails(self):
+        from copy import deepcopy
+        for key,value in (("max_connected_seconds",0),("max_connected_seconds",3601),("mode","open"),("start","09:00)"),("timezone","Nowhere/Fake"),("end","09:00"),("weekdays","*")):
+            sample=deepcopy(SAMPLE);sample["outbound"][0][key]=value
+            with self.subTest(key=key,value=value),self.assertRaises(ValidationError):
+                Configuration.model_validate(sample)
 
     def test_no_outbound_wildcards_and_emergency(self):
         for dial in ["_X.", "*98", "911", "933", "011442012345678", "123;abc"]:

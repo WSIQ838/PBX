@@ -207,7 +207,7 @@ class ServiceTests(unittest.TestCase):
         f = render(cfg, Network())
         self.assertIn("context=from-trunk-backup", f["pjsip.conf"])
         self.assertIn("[trunk-backup-registration]", f["pjsip.conf"])
-        self.assertIn("Dial(PJSIP/+12025550102@trunk-backup,45)", f["extensions.conf"])
+        self.assertIn("Dial(PJSIP/+12025550102@trunk-backup,45,iS(300))", f["extensions.conf"])
         self.assertIn('GotoIf($["${DIALSTATUS}"="CHANUNAVAIL"]?backup)', f["extensions.conf"])
         self.assertIn("[from-trunk-backup]\nexten => +12025550101,1,Goto(pbx-destinations,204,1)", f["extensions.conf"])
         self.assertNotIn("backup-test-secret", str(cfg.redacted()))
@@ -282,7 +282,7 @@ class ServiceTests(unittest.TestCase):
         self.assertIn("[pbx-internal-transfer]\ninclude => pbx-destinations",dial)
         transfer=dial.split("[pbx-internal-transfer]",1)[1]
         self.assertNotIn("2025550102", transfer)
-        self.assertIn("Dial(PJSIP/+12025550102@carrier,45)",dial)
+        self.assertIn("Dial(PJSIP/+12025550102@carrier,45,iS(300))",dial)
         self.assertNotIn("allow_transfer=yes",files["pjsip.conf"])
 
     def test_custom_prompt_validation_upload_and_snapshot(self):

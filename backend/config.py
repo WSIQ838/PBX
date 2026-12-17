@@ -155,12 +155,55 @@ class Inbound(StrictModel):
     def valid_extension(cls, v): return extension_number(v)
 
 
+def validated_weekly_time(value: str) -> str:
+    return matches(value, r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", "24-hour time")
+
+
+def validated_timezone(value: str) -> str:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    matches(value, r"[A-Za-z][A-Za-z0-9_+\-/]{0,63}", "time zone")
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError("unknown IANA time zone") from exc
+    return value
+
+
+def weekly_windows(start, end, weekdays):
+    """Inclusive local minute ranges; an overnight shift belongs to its starting day."""
+    if start < end:
+        return [(start, end, weekdays)]
+    next_day = {"mon-fri":"tue-sat", "mon-sat":"tue-sun",
+                "sat-sun":"sun-mon", "sun-sat":"sun-sat"}
+    return [(start, "23:59", weekdays), ("00:00", end, next_day[weekdays])]
+
+
 class Outbound(StrictModel):
     extension: str
     dial: str
     destination: str
     trunk: str = "carrier"
     failover: str = ""
+    mode: Literal["always", "scheduled", "disabled"] = "always"
+    start: str = "09:00"
+    end: str = "17:00"
+    weekdays: Literal["mon-fri", "mon-sat", "sat-sun", "sun-sat"] = "mon-fri"
+    timezone: str = "America/Los_Angeles"
+    max_connected_seconds: int = Field(default=300, ge=30, le=3600)
+
+    @field_validator("start", "end")
+    @classmethod
+    def valid_time(cls,v): return validated_weekly_time(v)
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_timezone(cls,v): return validated_timezone(v)
+
+    @model_validator(mode="after")
+    def valid_window(self):
+        if self.start == self.end:
+            raise ValueError("opening and closing times must differ")
+        return self
 
     @field_validator("extension")
     @classmethod
@@ -285,18 +328,11 @@ class BusinessHours(Service):
 
     @field_validator("start", "end")
     @classmethod
-    def valid_time(cls, v): return matches(v, r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", "24-hour time")
+    def valid_time(cls, v): return validated_weekly_time(v)
 
     @field_validator("timezone")
     @classmethod
-    def valid_timezone(cls, v):
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-        matches(v, r"[A-Za-z][A-Za-z0-9_+\-/]{0,63}", "time zone")
-        try:
-            ZoneInfo(v)
-        except (ZoneInfoNotFoundError, ValueError) as exc:
-            raise ValueError("unknown IANA time zone") from exc
-        return v
+    def valid_timezone(cls, v): return validated_timezone(v)
 
     @field_validator("closed_dates")
     @classmethod
@@ -315,13 +351,7 @@ class BusinessHours(Service):
         return self
 
     def time_windows(self):
-        """Inclusive minute ranges. An overnight shift's day is its starting day."""
-        if self.start < self.end:
-            return [(self.start, self.end, self.weekdays)]
-        next_day = {"mon-fri":"tue-sat", "mon-sat":"tue-sun",
-                    "sat-sun":"sun-mon", "sun-sat":"sun-sat"}
-        return [(self.start, "23:59", self.weekdays),
-                ("00:00", self.end, next_day[self.weekdays])]
+        return weekly_windows(self.start,self.end,self.weekdays)
 
 
 class ParkingLot(StrictModel):
@@ -626,14 +656,25 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             append_route("*97", [f"VoiceMailMain({e.number}@pbx)", "Hangup()"])
         for r in sorted((r for r in config.outbound if r.extension == e.number), key=lambda r: r.dial):
             # Explicit authorized destination only; never widen external permissions.
+            if r.mode == "disabled":
+                append_route(r.dial, ["Hangup(21)"])
+                continue
             t = trunks[r.trunk]
-            actions = [f"Set(CALLERID(num)={t.caller_id})",
-                       f"Dial(PJSIP/{r.destination}@{endpoint(r.trunk)},45)"]
+            actions = []
+            allowed = ""
+            if r.mode == "scheduled":
+                for start, end, days in weekly_windows(r.start,r.end,r.weekdays):
+                    actions.append(f"GotoIfTime({start}-{end},{days},*,*,{r.timezone}?allowed)")
+                actions.append("Hangup(21)")
+                allowed = "(allowed)"
+            options = f"iS({r.max_connected_seconds})"
+            actions += [f"{allowed}Set(CALLERID(num)={t.caller_id})",
+                        f"Dial(PJSIP/{r.destination}@{endpoint(r.trunk)},45,{options})"]
             if r.failover:
                 backup = trunks[r.failover]
                 actions += ['GotoIf($["${DIALSTATUS}"="CHANUNAVAIL"]?backup)',
                             "Hangup()", f"(backup)Set(CALLERID(num)={backup.caller_id})",
-                            f"Dial(PJSIP/{r.destination}@{endpoint(r.failover)},45)"]
+                            f"Dial(PJSIP/{r.destination}@{endpoint(r.failover)},45,{options})"]
             append_route(r.dial, actions + ["Hangup()"])
         d.append("exten => s,1,Hangup(21)")
     for identifier in ["carrier"] + sorted(t.identifier for t in config.additional_trunks):

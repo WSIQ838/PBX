@@ -83,7 +83,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.
-- [ ] Dependency audits and integration calls in isolated test network.
+- [x] CI workflow for Python and npm dependency advisories, fail on audit errors or qualifying findings; JSON reports and release-security review checklist.
+- [ ] Verify scan results and resolve findings, image/OS/SBOM and custom source security review; integration calls in isolated test network.
 - [x] Windows base-stack host port preflight with listener/PID, reserved port and local IPv4 diagnostics, including recognition of already-published project mappings.
 - [x] Windows preflight source/policy CI and desktop package build.
 - [ ] Windows preflight real host acceptance, upgrade testing, backups and restore, monitoring and alerts.

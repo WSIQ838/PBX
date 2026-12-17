@@ -38,7 +38,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Opt-in explicitly dialed internal recordings with notice, scoped approved endpoints, fixed archive quota, age retention and audited admin playback.
 - [ ] Full historical CDR reporting/retention, production recording policy/consent review, external and queue recording, export/deletion workflows, and real recorded-call verification.
 - [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).
-- [ ] AMI/ARI live event and scoped call-control integration.
+- [x] Bounded aggregate queue event reporting for administrators/operators (counts, wait/talk averages, staleness; no caller IDs).
+- [ ] AMI/ARI live event and scoped call-control integration, persistent queue/agent analytics and monitor/whisper/barge.
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
 - [x] Encrypted portable configuration/account/greeting backup and revision-checked draft restoration, with session revocation.
 - [x] Offline full-volume encrypted archive and fresh-project recovery helper with session/enrollment revocation.

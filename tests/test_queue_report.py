@@ -1,0 +1,41 @@
+import json,sys,tempfile,unittest
+from pathlib import Path
+root=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(root/"backend"),str(root/"asterisk")]
+from queue_summary import summarize,publish
+from queue_report import queue_report
+from main import create_app
+from store import Store
+from config import Network
+from fastapi.testclient import TestClient
+
+class QueueReportTests(unittest.TestCase):
+    def test_aggregate_counts_and_bounds(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"queue_log"; now=1700000000
+            p.write_text("\n".join([
+                f"{now-1}|private-id|q-201|NONE|ENTERQUEUE||private-caller|1",
+                f"{now-1}|private-id|q-201|PJSIP/101|CONNECT|20|bridge-id|1000",
+                f"{now-1}|private-id|q-201|PJSIP/101|COMPLETECALLER|20|45|1",
+                f"{now-1}|other|q-201|NONE|ABANDON|1|1|10",
+                f"{now-1}|other|q-201|NONE|EXITWITHTIMEOUT|1|1|8",
+                f"{now-1}|other|q-201|PJSIP/102|RINGNOANSWER|1000",
+                f"{now-90000}|old|q-201|NONE|ENTERQUEUE||old|1",
+                f"{now-1}|bad|not-a-queue|NONE|ABANDON|1|1|1",
+            ])+"\n"+f"{now}|partial|q-201|NONE|ENTERQUEUE")
+            report=summarize(p,now)
+            j=Path(tmp)/"queues.json";j.write_text(json.dumps(report))
+            result=queue_report(j,now)
+            self.assertEqual(result["status"],"ok")
+            q=result["queues"][0]
+            self.assertEqual((q["entered"],q["connected"],q["completed"],q["abandoned"],q["timed_out"],q["ring_no_answer"]),(1,1,1,1,1,1))
+            self.assertEqual(q["connected_wait_average"],20);self.assertEqual(q["completed_talk_average"],45)
+            self.assertNotIn("private",str(result))
+            self.assertEqual(queue_report(j,now+61)["status"],"stale")
+            j.write_text("{}");self.assertEqual(queue_report(j,now)["status"],"unavailable")
+    def test_api_auth_and_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            r=Path(tmp);store=Store(r/"state",r/"generated");token="test-"+"a"*40
+            with TestClient(create_app(store,token,Network(),telemetry_path=r/"status.txt")) as client:
+                self.assertEqual(client.get("/api/queue-report").status_code,401)
+                self.assertEqual(client.get("/api/queue-report",headers={"Authorization":"Bearer "+token}).json()["status"],"waiting")

@@ -14,6 +14,7 @@ from config import Configuration, Network, StrictModel, matches, extension_numbe
 from store import Store, Conflict
 from history import recent_calls, filter_calls, csv_report
 from engine_status import engine_status
+from queue_report import queue_report
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
 from recordings import recordings as recording_list, audio as recording_audio
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
@@ -439,6 +440,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except FileNotFoundError:
             raise HTTPException(404,"Greeting not found")
         return {"prompts":store.prompt_list(),"file_removed":deleted}
+
+    @app.get("/api/queue-report", dependencies=[Depends(monitor)])
+    def queue_statistics():
+        return queue_report(telemetry_path.with_name("queues.json"))
 
     @app.get("/api/engine", dependencies=[Depends(monitor)])
     def engine():

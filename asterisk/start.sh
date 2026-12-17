@@ -3,7 +3,7 @@
 set -eu
 umask 022
 started_revision="$(cat /var/lib/pbx-config/current/revision.json 2>/dev/null || printf '{}')"
-rm -f /telemetry/status.txt || true
+rm -f /telemetry/status.txt /telemetry/queues.json || true
 # Do not start a plaintext snapshot in a TLS-only deployment or the reverse.
 mode="${PBX_SIP_SECURITY:-udp}"
 case "$mode" in
@@ -46,6 +46,7 @@ report() {
                 chmod 644 "$tmp" && mv -f "$tmp" /telemetry/status.txt || rm -f "$tmp"
             fi
         fi
+        python3 /usr/local/bin/queue_summary.py || true
         sleep 15
     done
 }

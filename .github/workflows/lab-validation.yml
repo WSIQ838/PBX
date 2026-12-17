@@ -272,6 +272,29 @@ jobs:
           else:
               raise RuntimeError("No fresh telemetry containing lab endpoint")
           PYTEST
+      - name: Verify aggregate queue telemetry with synthetic fixture
+        run: |
+          docker compose exec -T asterisk python3 - <<'PYQUEUE'
+          import time
+          from pathlib import Path
+          now=int(time.time())
+          with Path("/var/log/asterisk/queue_log").open("a") as f:
+              f.write(f"{now}|ci-only|q-201|NONE|ENTERQUEUE||ci-synthetic|1\n")
+              f.write(f"{now}|ci-only|q-201|PJSIP/101|CONNECT|10|ci-bridge|500\n")
+              f.write(f"{now}|ci-only|q-201|PJSIP/101|COMPLETECALLER|10|30|1\n")
+          PYQUEUE
+          docker compose exec -T asterisk python3 /usr/local/bin/queue_summary.py
+          python3 - <<'PYREPORT'
+          import json,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          req=urllib.request.Request("http://127.0.0.1:8085/api/queue-report",headers={"Authorization":"Bearer "+token})
+          r=json.load(urllib.request.urlopen(req,timeout=10))
+          row=next(q for q in r["queues"] if q["queue"]=="201")
+          assert row["entered"]==1 and row["connected"]==1 and row["completed"]==1
+          assert row["connected_wait_average"]==10 and row["completed_talk_average"]==30
+          assert "ci-synthetic" not in str(r)
+          PYREPORT
       - name: Preview-only Voxtelesys messaging and installable shell
         run: |
           export PBX_MESSAGING_SENDER=+12025550101 PBX_MESSAGING_RECIPIENTS=+12025550102

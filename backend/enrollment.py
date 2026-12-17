@@ -5,6 +5,7 @@ import json
 import re
 import secrets
 import time
+from xml.etree import ElementTree as ET
 from typing import Literal
 from pydantic import Field, field_validator, model_validator
 from config import StrictModel, extension_number
@@ -18,7 +19,7 @@ TOKEN_RE=re.compile(r"[A-Za-z0-9_-]{43}")
 class EnrollmentRequest(StrictModel):
     revision:int
     extension:str
-    format:Literal["generic","yealink-v73"]="generic"
+    format:Literal["generic","yealink-v73","grandstream-gxp21xx"]="generic"
     mac:str=Field(default="",max_length=17)
 
     @field_validator("extension")
@@ -34,8 +35,8 @@ class EnrollmentRequest(StrictModel):
 
     @model_validator(mode="after")
     def valid_format(self):
-        if (self.format=="yealink-v73") != bool(self.mac):
-            raise ValueError("MAC required for Yealink only")
+        if (self.format!="generic") != bool(self.mac):
+            raise ValueError("MAC required for vendor-specific templates only")
         return self
 
 
@@ -52,7 +53,10 @@ def digest(token):
 
 
 def filename(kind,mac):
-    return mac+".cfg" if kind=="yealink-v73" else "profile.json"
+    if kind=="yealink-v73":return mac+".cfg"
+    if kind=="grandstream-gxp21xx":return "cfg"+mac+".xml"
+    if kind=="generic":return "profile.json"
+    raise ValueError("Unsupported enrollment format")
 
 
 def render_profile(phone,network,kind):
@@ -62,6 +66,16 @@ def render_profile(phone,network,kind):
         return json.dumps({"extension":phone.number,"auth_username":phone.number,"password":phone.password,
             "host":network.external_host,"port":network.sip_port,"transport":"TLS","media_encryption":"SDES-SRTP required",
             "codecs":["PCMU","PCMA"],"dtmf":"RFC4733"}),"application/json"
+    if kind=="grandstream-gxp21xx":
+        # Documented GXP21xx account-1 values; leave trust and firmware settings untouched.
+        root=ET.Element("gs_provision",version="1")
+        cfg=ET.SubElement(root,"config",version="1")
+        values={"P271":"1","P270":phone.name,"P35":phone.number,"P36":phone.number,
+                "P34":phone.password,"P3":phone.name,"P47":f"{network.external_host}:{network.sip_port}",
+                "P31":"1","P130":"2","P183":"2"}
+        for key,value in values.items():ET.SubElement(cfg,key).text=value
+        return ET.tostring(root,encoding="utf-8",xml_declaration=True).decode("utf-8"),"application/xml"
+    if kind!="yealink-v73":raise ValueError("Unsupported enrollment format")
     # Yealink V73 account-1 template. Values already have strict renderer allowlists.
     values={"enable":"1","label":phone.name,"display_name":phone.name,"auth_name":phone.number,
             "user_name":phone.number,"password":phone.password,"transport":"2",

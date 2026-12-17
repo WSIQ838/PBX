@@ -283,7 +283,7 @@ $("enrollment-form").addEventListener("submit",async e=>{
     if($("provisioning").hidden)return;
     $("enrollment-url").value=location.origin+result.path;
     $("enrollment-url-label").hidden=false;$("show-enrollment").hidden=false;
-    $("enrollment-status").textContent="Expires in ten minutes. For Yealink servers that append the MAC filename, remove the last filename from the URL before entering it. Clear the phone's provisioning URL after enrollment.";
+    $("enrollment-status").textContent="Expires in ten minutes. For phones that append the MAC filename, remove the last filename from the URL before entering it. Clear the phone's provisioning URL after enrollment.";
     enrollmentTimer=setTimeout(clearEnrollment,600000);
   }catch(err){notice(err.message,true);}finally{setBusy(false);}
 });

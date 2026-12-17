@@ -4,6 +4,7 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from xml.etree import ElementTree as ET
 from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
@@ -49,6 +50,26 @@ class EnrollmentTests(unittest.TestCase):
         self.assertIn("account.1.transport = 2",response.text)
         self.assertIn("account.1.srtp_encryption = 2",response.text)
         self.assertIn(PASSWORD,response.text)
+        self.assertEqual(self.client.get(path).status_code,404)
+        self.assertNotIn(PASSWORD,str(self.store.audit_log()))
+
+    def test_grandstream_compulsory_encryption_and_exact_file(self):
+        self.assertEqual(self.issue("grandstream-gxp21xx").status_code,422)
+        self.assertEqual(self.issue("generic","001122334455").status_code,422)
+        out=self.issue("grandstream-gxp21xx","00-11-22-33-44-55")
+        self.assertEqual(out.status_code,200,out.text)
+        path=out.json()["path"]
+        self.assertTrue(path.endswith("/cfg001122334455.xml"))
+        self.assertEqual(self.client.get(path.removesuffix(".xml")).status_code,404)
+        self.assertEqual(self.client.get(path.replace("001122334455","aabbccddeeff")).status_code,404)
+        res=self.client.get(path)
+        self.assertEqual(res.status_code,200)
+        self.assertIn("application/xml",res.headers["content-type"])
+        root=ET.fromstring(res.content)
+        self.assertEqual(root.tag,"gs_provision")
+        self.assertEqual({c.tag:c.text for c in root.find("config")},
+            {"P271":"1","P270":"Reception","P35":"100","P36":"100","P34":PASSWORD,
+             "P3":"Reception","P47":"pbx.example.test:5061","P31":"1","P130":"2","P183":"2"})
         self.assertEqual(self.client.get(path).status_code,404)
         self.assertNotIn(PASSWORD,str(self.store.audit_log()))
 

@@ -12,7 +12,8 @@ Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; the
 - [x] Original 0.1.0 Windows startup and endpoint loading reported by owner.
 - [ ] Install and validate the 0.2.0 upgrade on Windows.
 - [x] Isolated synthetic SIP digest-registration and PCMU echo protocol fixture with no carrier trunks.
-- [ ] Verify the isolated SIP/RTP fixture run, then validate physical SIP clients, provider authentication, external calls and real two-way media.
+- [x] Isolated SIP/RTP lab passed digest registration, internal call and 60 matching PCMU echo payloads, followed by deregistration ([CI](https://github.com/WSIQ838/PBX/actions/runs/50163879214)).
+- [ ] Validate physical SIP clients, provider authentication, external calls and real two-way media.
 
 ## Milestone 2 — Core PBX
 v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs passed; latest branch CI and live calls outstanding):
@@ -58,6 +59,7 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 ## Milestone 3 — Endpoint administration
 - [x] Manual generic SIP setup profiles and administrator-only credential rotation with limited disclosure.
 - [x] One-time HTTPS-only generic JSON and initial Yealink V73 configuration enrollment (revision binding, token digest, expiry/revocation).
+- [x] Initial Grandstream GXP21xx account-1 HTTPS XML enrollment lab template, strict MAC filename and mandatory TLS/SRTP.
 - [ ] Device firmware compatibility, additional vendor/model templates, discovery and scheduled reprovisioning.
 - [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
 - [ ] Validate encrypted SIP and media with real phones, secure carrier TLS/SRTP and interoperability.
@@ -88,7 +90,7 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.
 - [x] CI workflow for Python and npm dependency advisories, fail on audit errors or qualifying findings; JSON reports and release-security review checklist.
-- [ ] Verify scan results and resolve findings, image/OS/SBOM and custom source security review; integration calls in isolated test network.
+- [ ] Image/OS/SBOM and custom source security review; additional isolated integration tests beyond the verified internal SIP echo.
 - [x] Windows base-stack host port preflight with listener/PID, reserved port and local IPv4 diagnostics, including recognition of already-published project mappings.
 - [x] Windows preflight source/policy CI and earlier desktop package build.
 - [x] Direct NSIS Windows lab installer source, replacing vulnerable legacy packaging dependency tree; explicit file ownership and disposable installation/uninstallation CI.

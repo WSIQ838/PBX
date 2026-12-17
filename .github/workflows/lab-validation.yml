@@ -592,6 +592,20 @@ jobs:
           try: urllib.request.urlopen(url,context=ctx,timeout=10)
           except urllib.error.HTTPError as e: assert e.code==404
           else: raise RuntimeError("One-time enrollment reused")
+          from xml.etree import ElementTree as ET
+          enrollment=call("/api/enrollments","POST",{"revision":state["revision"],"extension":"102","format":"grandstream-gxp21xx","mac":"aabbccddeeff"})
+          url="https://127.0.0.1:8445"+enrollment["path"]
+          assert url.endswith("/cfgaabbccddeeff.xml")
+          try: urllib.request.urlopen(url.removesuffix(".xml"),context=ctx,timeout=10)
+          except urllib.error.HTTPError as e: assert e.code==404
+          else: raise RuntimeError("Wrong vendor filename served")
+          with urllib.request.urlopen(url,context=ctx,timeout=10) as res:
+              root=ET.fromstring(res.read())
+              assert root.findtext("config/P130")=="2" and root.findtext("config/P183")=="2"
+              assert root.findtext("config/P35")=="102"
+          try: urllib.request.urlopen(url,context=ctx,timeout=10)
+          except urllib.error.HTTPError as e: assert e.code==404
+          else: raise RuntimeError("One-time XML enrollment reused")
           PY
       - name: Start TLS/SRTP engine and verify transport
         run: |

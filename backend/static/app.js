@@ -27,7 +27,7 @@ function showPage(page) {
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -134,6 +134,7 @@ $("refresh").addEventListener("click",async()=>{if(busy)return;const page=docume
   if(page==="recordings"){await loadRecordings();return;}
   if(page==="portal"){await loadPortal();return;}
   if(page==="webphone")return;
+  if(page==="backup"){await loadBackupSchedule();return;}
   if(page==="accounts"){await loadAccounts();return;}
   if(page==="security"||identity.role!=="admin")return;
   setBusy(true);try{state=await request("/api/state");render();notice("Refreshed.");}catch(err){notice(err.message,true);}finally{setBusy(false);}
@@ -888,3 +889,9 @@ $("backup-restore").addEventListener("submit",async ev=>{
     state=await request("/api/state");render();$("backup-restore").reset();notice("Saved draft and named accounts recovered. Review credentials, generate and apply only when ready.");
   }catch(e){notice(e.message,true);}finally{setBusy(false);}
 });
+
+async function loadBackupSchedule(){
+  try{const s=await request("/api/backup/schedule");
+    $("backup-schedule-status").textContent=s.enabled?"Status: "+s.status+" · every "+s.interval_hours+" hours · retain "+s.retain+" archives"+(s.last_success?" · last successful archive: "+s.last_success:" · no successful archive yet"):"Disabled";
+  }catch(err){$("backup-schedule-status").textContent=err.message;}
+}

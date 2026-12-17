@@ -269,6 +269,28 @@ jobs:
           else:
               raise RuntimeError("No fresh telemetry containing lab endpoint")
           PYTEST
+      - name: Verify opt-in scheduled encrypted configuration archive
+        run: |
+          mkdir -p /tmp/pbx-scheduled-ci
+          chmod 777 /tmp/pbx-scheduled-ci
+          printf '%s' 'Disposable-CI-schedule-passphrase' > /tmp/pbx-scheduled-secret
+          chmod 644 /tmp/pbx-scheduled-secret
+          export PBX_BACKUP_DIR=/tmp/pbx-scheduled-ci PBX_BACKUP_PASSPHRASE_FILE=/tmp/pbx-scheduled-secret
+          docker compose -f compose.yaml -f compose.backup.yaml up -d --wait --wait-timeout 120 admin
+          python3 - <<'PYSCHEDULE'
+          import json,time,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          for _ in range(30):
+              req=urllib.request.Request("http://127.0.0.1:8085/api/backup/schedule",headers={"Authorization":"Bearer "+token})
+              status=json.load(urllib.request.urlopen(req,timeout=5))
+              if status.get("last_success") and list(Path("/tmp/pbx-scheduled-ci").glob("scheduled-*.pbxbackup")):break
+              time.sleep(2)
+          else:raise RuntimeError("Scheduled archive not published")
+          PYSCHEDULE
+          docker compose -f compose.yaml -f compose.backup.yaml exec -T admin python -c 'from pathlib import Path; from backup import decrypt_archive; p=next(Path("/scheduled-backups").glob("scheduled-*.pbxbackup")); assert decrypt_archive(p.read_bytes(),Path("/run/pbx-backup/passphrase").read_text()).config.extensions'
+          docker compose up -d --wait --wait-timeout 120 admin
+          rm -rf /tmp/pbx-scheduled-ci /tmp/pbx-scheduled-secret
       - name: Verify offline full-volume recovery into new project
         run: |
           docker compose stop

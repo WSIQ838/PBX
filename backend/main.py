@@ -18,6 +18,7 @@ from voicemail import mailbox as voice_mailbox, audio as voice_audio
 from recordings import recordings as recording_list, audio as recording_audio
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
+from scheduled_backup import ScheduledBackup
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
                       PasswordChange, MFAStart, MFAConfirm, PortalChange)
 
@@ -73,7 +74,7 @@ class Rollback(StrictModel):
 
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
-               mfa_policy: str = "optional"):
+               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -133,7 +134,14 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(403,"Sign in with a named account")
         return actor
 
-    app = FastAPI(title="PBX administration", version="0.2.0",
+    @asynccontextmanager
+    async def lifespan(_app):
+        if scheduled_backup: scheduled_backup.start(store)
+        try: yield
+        finally:
+            if scheduled_backup: scheduled_backup.stop()
+
+    app = FastAPI(title="PBX administration", version="0.2.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -199,6 +207,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def health():
         store.read()
         return {"status": "ok", "component": "admin"}
+
+    @app.get("/api/backup/schedule")
+    def backup_schedule(actor: Principal = Depends(recovery_only)):
+        return dict(scheduled_backup.status) if scheduled_backup else {"enabled":False,"status":"disabled"}
 
     @app.post("/api/backup/export")
     def backup_export(body: BackupRequest, actor: Principal = Depends(recovery_only)):
@@ -508,4 +520,9 @@ def from_env():
                   docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"),
                   ice_container_ip=os.environ.get("PBX_ICE_CONTAINER_IP",""),
                   ice_media_ip=os.environ.get("PBX_ICE_MEDIA_IP",""))
-    return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"))
+    schedule=None
+    if os.environ.get("PBX_SCHEDULED_BACKUP","")=="1":
+        schedule=ScheduledBackup(Path("/scheduled-backups"),Path("/run/pbx-backup/passphrase"),
+                                 int(os.environ.get("PBX_BACKUP_INTERVAL_HOURS","24")),
+                                 int(os.environ.get("PBX_BACKUP_RETAIN","14")))
+    return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule)

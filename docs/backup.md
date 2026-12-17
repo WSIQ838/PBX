@@ -14,8 +14,22 @@ Choose a unique long random passphrase or a strong multiword passphrase (18–25
 
 Wrong passphrase, modified file, incompatible format, stale draft revision or invalid content are rejected. The application does not save the archive or passphrase in its database. Greeting files are content-addressed and a failed transaction may leave an unregistered orphan file; no such file is used by generated configuration.
 
-This is **configuration recovery**, not full disaster recovery. Preserve all named volumes, host configuration, recovery token and service data separately using protected, consistent offline backups. For a separate encrypted offline archive of all PBX named volumes see [volume recovery](docs/volume-recovery.md). Scheduled backup automation, retention and real Windows restore drills remain future work.
+This is **configuration recovery**, not full disaster recovery. Preserve all named volumes, host configuration, recovery token and service data separately using protected, consistent offline backups. For a separate encrypted offline archive of all PBX named volumes see [volume recovery](volume-recovery.md). Scheduled configuration archive automation is available via the optional overlay below; full-volume scheduling and real Windows restore drills remain open.
 
 ## API
 
 POST `/api/backup/export` takes JSON with `passphrase`; returns binary encrypted archive. POST `/api/backup/restore` takes JSON with `passphrase`, current `revision` and base64 `archive` and returns the new draft revision. Both use the local recovery bearer token, are no-store, and are recorded in the capped activity log without credentials. The restore request requires a bounded Content-Length. Do not expose these endpoints publicly.
+
+## Scheduled configuration archives (optional)
+
+Use a dedicated, protected archive directory outside the repository and a separate protected UTF-8 passphrase file (18–256 characters, no trailing newline required). Set host ACLs to allow only the intended administrator and admin container UID 10001 to access them. Preserve an offline copy of the passphrase separately. Never place it in the Compose environment, Git, logs or chat.
+
+Set `PBX_BACKUP_DIR` and `PBX_BACKUP_PASSPHRASE_FILE` in the local lab environment, plus optional `PBX_BACKUP_INTERVAL_HOURS` (1–168, default 24) and `PBX_BACKUP_RETAIN` (2–90, default 14). In an approved lab maintenance window, append the backup overlay to your existing deployment flags, using its existing project and environment file. For the separate default UDP lab:
+
+```powershell
+docker compose -p pbx-lab --env-file .env.lab -f compose.yaml -f compose.backup.yaml up -d --build --wait admin
+```
+
+The scheduler runs inside the single admin process, sharing the same in-process backup lock as manual export/restore. It checks every minute and creates an archive immediately if none exists or the latest matching archive is due. It uses atomic publication, randomly suffixed names and deletes only excess scheduler-named regular files *after* a new archive is published. Unrelated manual backups and symlinks are not removed; use an empty dedicated destination. The recovery-token-only **Encrypted backup** page reports last successful archive, waiting/busy/error and retention. It does not show the secret or archive paths.
+
+These are configuration-only archives; no Asterisk restart, live-volume archive, automatic restore, off-site replication, or disaster-recovery guarantee. Check disk space, copy archives to separate protected storage, and validate a restore to a fresh project before relying on this schedule. If the destination or secret is invalid, opt-in startup fails rather than silently proceeding without a backup. Windows permissions and scheduled restore acceptance remain untested.

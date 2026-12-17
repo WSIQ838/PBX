@@ -41,6 +41,7 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).
 - [x] Bounded aggregate queue event reporting for administrators/operators (counts, wait/talk averages, staleness; no caller IDs).
 - [x] Scoped opt-in administrator queue membership supervisor (pause/resume, dynamic login/logout, verified state, stale/boot checks).
+- [x] Opt-in per-agent event aggregates for assigned agents, operations/admin only, bounded sample with no caller identifiers.
 - [ ] AMI/ARI live event and active-call control integration, persistent queue/agent analytics and monitor/whisper/barge.
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
 - [x] Encrypted portable configuration/account/greeting backup and revision-checked draft restoration, with session revocation.

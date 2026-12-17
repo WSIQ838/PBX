@@ -53,7 +53,7 @@ jobs:
           config.update({
               "parking":{"members":["101","102"],"timeout":60,"fallback":"101"},
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
-              "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"supervisor_controls":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}},{"number":"205","name":"Dynamic agents","members":["101"],"fallback":"102","dynamic_membership":True,"supervisor_controls":True,"member_penalties":{"101":3}}],
+              "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"supervisor_controls":True,"agent_statistics":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}},{"number":"205","name":"Dynamic agents","members":["101"],"fallback":"102","dynamic_membership":True,"supervisor_controls":True,"member_penalties":{"101":3}}],
               "mailboxes":[{"extension":"101","pin":"836419","web_access":True,"web_manage":True,"email":"lab@example.invalid","email_attachment":True}],
               "conferences":[{"number":"202","name":"Conference","pin":"294715"}],
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
@@ -413,6 +413,8 @@ jobs:
           row=next(q for q in r["queues"] if q["queue"]=="201")
           assert row["entered"]==1 and row["connected"]==1 and row["completed"]==1
           assert row["connected_wait_average"]==10 and row["completed_talk_average"]==30
+          agent=next(a for a in r["agents"] if a["queue"]=="201" and a["agent"]=="101")
+          assert agent["connected"]==1 and agent["completed"]==1 and agent["completed_talk_average"]==30
           assert "ci-synthetic" not in str(r)
           PYREPORT
       - name: Verify optional historical CDR archive without live calls

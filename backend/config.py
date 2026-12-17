@@ -251,6 +251,7 @@ class CallQueue(Service):
     agent_controls: bool = False
     dynamic_membership: bool = False
     supervisor_controls: bool = False
+    agent_statistics: bool = False
     fallback: str = ""
 
     @model_validator(mode="after")

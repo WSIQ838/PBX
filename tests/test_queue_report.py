@@ -33,6 +33,37 @@ class QueueReportTests(unittest.TestCase):
             self.assertNotIn("private",str(result))
             self.assertEqual(queue_report(j,now+61)["status"],"stale")
             j.write_text("{}");self.assertEqual(queue_report(j,now)["status"],"unavailable")
+    def test_opt_in_agent_analytics_and_scope(self):
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);now=int(time.time());log=root/"queue_log"
+            log.write_text(f"{now}|private-call|q-201|PJSIP/101|CONNECT|10|secret-bridge|500\n"
+                           f"{now}|private-call|q-201|PJSIP/101|COMPLETEAGENT|10|30|1\n"
+                           f"{now}|private-call|q-201|PJSIP/102|RINGNOANSWER|1000\n"
+                           f"{now}|private-call|q-202|PJSIP/101|CONNECT|20|secret-bridge|500\n")
+            self.assertEqual(summarize(log,now)["agents"],[])
+            output=summarize(log,now,{"201":["101","102"]})
+            report_file=root/"queues.json";report_file.write_text(json.dumps(output))
+            result=queue_report(report_file,now)
+            self.assertEqual(len(result["agents"]),2)
+            a=result["agents"][0]
+            self.assertEqual((a["agent"],a["connected"],a["completed"],a["completed_talk_average"]),("101",1,1,30))
+            self.assertEqual(a["connected_wait_average"],10)
+            self.assertEqual(result["agents"][1]["ring_no_answer"],1)
+            self.assertNotIn("secret",str(result))
+            self.assertNotIn("private-call",str(result))
+            store=Store(root/"state",root/"generated")
+            from config import Configuration
+            cfg=Configuration.model_validate({"extensions":[{"number":"101","name":"One","password":"x"*24},{"number":"102","name":"Two","password":"x"*24}],
+                  "queues":[{"number":"201","name":"Queue","members":["101"],"agent_statistics":True}]})
+            store.save(0,cfg)
+            token="test-"+"a"*40
+            client=TestClient(create_app(store,token,Network(),telemetry_path=root/"status.txt"))
+            rows=client.get("/api/queue-report",headers={"Authorization":"Bearer "+token}).json()["agents"]
+            self.assertEqual([r["agent"] for r in rows],["101"])
+            cfg.queues[0].agent_statistics=False;store.save(1,cfg)
+            self.assertEqual(client.get("/api/queue-report",headers={"Authorization":"Bearer "+token}).json()["agents"],[])
+            client.close()
     def test_api_auth_and_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             r=Path(tmp);store=Store(r/"state",r/"generated");token="test-"+"a"*40

@@ -499,7 +499,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.get("/api/queue-report", dependencies=[Depends(monitor)])
     def queue_statistics():
-        return queue_report(telemetry_path.with_name("queues.json"))
+        report=queue_report(telemetry_path.with_name("queues.json"))
+        _,configuration=store.read()
+        allowed={(q.number,n) for q in configuration.queues if q.agent_statistics for n in q.members}
+        report["agents"]=[row for row in report["agents"] if (row["queue"],row["agent"]) in allowed]
+        return report
 
     @app.get("/api/engine", dependencies=[Depends(monitor)])
     def engine():

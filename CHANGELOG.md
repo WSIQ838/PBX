@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16, 2026)
 
 ### Added
+- Browser greeting capture and local resampling to telephony WAV, authenticated library preview, audited upload/removal with current and prior draft reference protection and JavaScript PCM encoding checks.
 - Manual SIP endpoint setup wizard and personal connection profile; administrator-only revision-checked server-generated password rotation with one-response disclosure, UI clearing and actor/extension audit.
 - Queue member priority, capacity and wrap-up settings; exact phone-specific pause/resume feature codes, scoped personal portal code listing, bounded queue runtime telemetry and empty/unavailable fallback.
 - Opt-in single shared internal parking lot (#72, retrieval spaces 701–710), safe configured member timeout, scoped numeric group pickup (*8), validation against number collisions and mixed parking/pickup permissions.
@@ -35,8 +36,8 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 - Full-volume and scheduled backup/restore, carrier templates, provisioning, voicemail email, queue login/logout, recording/retention, centralized identity/MFA policy, TLS/SRTP, remote clients and emergency-calling integration remain open.
 
 ### Verification
-- 45 local source and API tests passed; JavaScript/shell syntax and YAML parsing checked.
-- [Linux Docker smoke check of the forwarding milestone](https://github.com/WSIQ838/PBX/actions/runs/49971996055) passed. [Named-account Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49972942634) passed. [Encrypted-backup Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49973707775) passed. [Overnight schedule Docker check](https://github.com/WSIQ838/PBX/actions/runs/49973892185) and [filtered CDR Docker check](https://github.com/WSIQ838/PBX/actions/runs/49974124115) passed. [Parking/pickup Docker check](https://github.com/WSIQ838/PBX/actions/runs/49974867511) passed. [Queue administration Docker check](https://github.com/WSIQ838/PBX/actions/runs/49975195343) passed. Latest revisions require their own [CI run](https://github.com/WSIQ838/PBX/actions).
+- 46 local source and API tests passed plus JavaScript PCM encoding checks; JavaScript/shell syntax and YAML parsing checked.
+- [Linux Docker smoke check of the forwarding milestone](https://github.com/WSIQ838/PBX/actions/runs/49971996055) passed. [Named-account Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49972942634) passed. [Encrypted-backup Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49973707775) passed. [Overnight schedule Docker check](https://github.com/WSIQ838/PBX/actions/runs/49973892185) and [filtered CDR Docker check](https://github.com/WSIQ838/PBX/actions/runs/49974124115) passed. [Parking/pickup Docker check](https://github.com/WSIQ838/PBX/actions/runs/49974867511) passed. [Queue administration Docker check](https://github.com/WSIQ838/PBX/actions/runs/49975195343) passed. [Phone setup Docker check](https://github.com/WSIQ838/PBX/actions/runs/49975566883) passed. Latest revisions require their own [CI run](https://github.com/WSIQ838/PBX/actions).
 - No physical phone, softphone call, Voxtelesys, two-way audio, or production acceptance testing performed for this branch.
 
 ## 0.1.0 — Foundation (December 2026)

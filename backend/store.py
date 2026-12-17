@@ -1,6 +1,7 @@
 """Transactional SQLite state for the single-host lab build."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -11,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from config import Configuration, Network, render
-from prompts import canonical_prompt, MAX_PROMPTS
+from prompts import canonical_prompt, MAX_PROMPTS, MAX_WAV_BYTES
 
 
 class Conflict(Exception):
@@ -121,7 +122,7 @@ class Store:
             rows = c.execute("SELECT id,label,seconds FROM prompts ORDER BY label,id").fetchall()
         return [{"id": i, "label": l, "seconds": d} for i,l,d in rows]
 
-    def upload_prompt(self, label: str, encoded: str):
+    def upload_prompt(self, label: str, encoded: str, actor: str = "local-recovery"):
         identifier, wav, seconds = canonical_prompt(encoded)
         with self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
@@ -139,9 +140,50 @@ class Store:
                 path.chmod(0o600)
                 os.replace(path, target)
                 c.execute("INSERT OR REPLACE INTO prompts VALUES (?,?,?)", (identifier,label,seconds))
+                rev,_=self.current(c)
+                self.audit_event(c,"greeting-upload",rev,actor,identifier)
             finally:
                 path.unlink(missing_ok=True)
         return identifier
+
+    def read_prompt(self, identifier: str):
+        # Check registry and digest inside a lock shared with removal/upload.
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if not c.execute("SELECT 1 FROM prompts WHERE id=?",(identifier,)).fetchone():
+                raise FileNotFoundError("Greeting not found")
+            with (self.prompts/(identifier+".wav")).open("rb") as f:
+                data=f.read(MAX_WAV_BYTES+1)
+            if len(data)>MAX_WAV_BYTES or identifier!="custom-"+hashlib.sha256(data).hexdigest():
+                raise ValueError("Greeting integrity check failed")
+            return data
+
+    def remove_prompt(self, identifier: str, expected: int, actor: str):
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            current,config=self.current(c)
+            if current!=expected:
+                raise Conflict("Configuration changed; refresh and try again.")
+            row=c.execute("SELECT data FROM previous_settings WHERE id=1").fetchone()
+            versions=[config]
+            if row:
+                versions.append(Configuration.model_validate_json(row[0]))
+            if any(a.prompt==identifier for version in versions for a in version.auto_attendants):
+                raise Conflict("Greeting is referenced by the current draft or its recovery point; remove those references first.")
+            if not c.execute("DELETE FROM prompts WHERE id=?",(identifier,)).rowcount:
+                raise FileNotFoundError("Greeting not found")
+            self.audit_event(c,"greeting-remove",current,actor,identifier)
+        # Registry transaction commits first. Never unlink a file re-uploaded since that commit.
+        # A failed filesystem cleanup leaves only an unregistered, unusable orphan.
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if c.execute("SELECT 1 FROM prompts WHERE id=?",(identifier,)).fetchone():
+                return False
+            try:
+                (self.prompts/(identifier+".wav")).unlink(missing_ok=True)
+                return True
+            except OSError:
+                return False
 
     def validate_prompts(self, conn, config):
         available = {row[0] for row in conn.execute("SELECT id FROM prompts")}

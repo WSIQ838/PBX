@@ -318,6 +318,47 @@ class ServiceTests(unittest.TestCase):
                 self.assertEqual(len(again["prompts"]),1)
                 self.assertNotIn(payload["data"],client.get("/api/state",headers=headers).text)
 
+    def test_greeting_preview_removal_and_recovery_protection(self):
+        import base64,wave
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);store=Store(root/"state",root/"generated")
+            headers={"Authorization":"Bearer "+"x"*40}
+            wav=io.BytesIO()
+            with wave.open(wav,"wb") as f:
+                f.setparams((1,2,8000,0,"NONE","not compressed"));f.writeframes(bytes(800))
+            with TestClient(create_app(store,"x"*40,Network())) as client:
+                upload=client.post("/api/prompts",headers=headers,json={"label":"Greeting","data":base64.b64encode(wav.getvalue()).decode()})
+                self.assertEqual(upload.status_code,200,upload.text)
+                identifier=upload.json()["identifier"]
+                route="/api/prompts/"+identifier
+                self.assertEqual(client.get(route).status_code,401)
+                preview=client.get(route,headers=headers)
+                self.assertEqual(preview.status_code,200)
+                self.assertEqual(preview.content,wav.getvalue())
+                self.assertEqual(preview.headers["content-type"],"audio/wav")
+                self.assertEqual(preview.headers["cache-control"],"no-store")
+                def remove(rev,auth=headers):
+                    return client.post("/api/prompts/remove",headers=auth,json={"identifier":identifier,"revision":rev})
+                self.assertEqual(remove(0,{}).status_code,401)
+                data=deepcopy(DATA);data["auto_attendants"][0]["prompt"]=identifier
+                self.assertEqual(client.put("/api/state",headers=headers,json={"revision":0,"config":data}).status_code,200)
+                self.assertEqual(remove(0).status_code,409)
+                self.assertEqual(remove(1).status_code,409)
+                self.assertEqual(client.post("/api/generate",headers=headers,json={"revision":1}).status_code,200)
+                data["auto_attendants"][0]["prompt"]="beep"
+                self.assertEqual(client.put("/api/state",headers=headers,json={"revision":1,"config":data}).status_code,200)
+                self.assertEqual(remove(2).status_code,409)
+                self.assertEqual(client.put("/api/state",headers=headers,json={"revision":2,"config":data}).status_code,200)
+                removed=remove(3)
+                self.assertEqual(removed.status_code,200,removed.text)
+                self.assertTrue(removed.json()["file_removed"])
+                self.assertEqual(removed.json()["prompts"],[])
+                self.assertEqual(client.get(route,headers=headers).status_code,404)
+                self.assertFalse((store.prompts/(identifier+".wav")).exists())
+                self.assertTrue((store.generated/"current"/"prompts"/(identifier+".wav")).exists())
+                self.assertEqual(store.audit_log()[0]["action"],"greeting-remove")
+                self.assertEqual(remove(3).status_code,404)
+
     def test_engine_status_age_and_auth(self):
         import time
         with tempfile.TemporaryDirectory() as tmp:

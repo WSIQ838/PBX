@@ -18,7 +18,7 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
-- [ ] Runtime tests for every service; in-browser greeting recording, prompt removal, custom daily intervals/recurring holiday calendars, voicemail email/web retrieval, dynamic membership login/logout, richer queue reporting and actual transfer/parking tests remain open.
+- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, custom daily intervals/recurring holiday calendars, voicemail email/web retrieval, dynamic membership login/logout, richer queue reporting and actual transfer/parking tests remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [ ] Carrier templates, failover interoperability and spend controls.
 - [ ] Production routing rules with per-user permissions, normalization, schedules and toll-fraud limits.
@@ -29,7 +29,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Queue priority, capacity, wrap-up, opt-in own-agent pause/resume codes, personal portal listing and bounded queue telemetry.
 - [x] Internal single-lot call parking, member-only spaces and bounded timeout; group-scoped ringing call pickup.
 - [ ] Remaining advanced service behavior: recurring calendars, native SIP transfer, group/queue transfer, multi-lot and external-call parking.
-- [x] Authenticated custom IVR WAV greeting upload and generated prompt assets.
+- [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
+- [ ] Browser microphone compatibility/live playback verification and text-to-speech.
 - [x] Recent CDR source/destination/date/disposition filtering, record counts and audited CSV export for administrators/operators.
 - [ ] Full historical CDR reporting, retention, recording policies and call recordings.
 - [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).

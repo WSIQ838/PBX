@@ -39,6 +39,15 @@ class GreetingUpload(StrictModel):
         return matches(value, r"[A-Za-z0-9 ._'-]{1,60}", "greeting label")
 
 
+class GreetingRemoval(StrictModel):
+    revision: int
+    identifier: str
+
+    @field_validator("identifier")
+    @classmethod
+    def valid_identifier(cls,value): return matches(value,r"custom-[a-f0-9]{64}","greeting identifier")
+
+
 class CredentialRotation(StrictModel):
     revision: int
     extension: str
@@ -117,7 +126,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
         return response
 
     # Validation errors may include passwords; never echo raw user input.
@@ -271,13 +280,32 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()
 
-    @app.post("/api/prompts", dependencies=[Depends(authorize)])
-    def add_prompt(body: GreetingUpload):
+    @app.post("/api/prompts")
+    def add_prompt(body: GreetingUpload, actor: Principal = Depends(authorize)):
         try:
-            identifier = store.upload_prompt(body.label, body.data)
+            identifier = store.upload_prompt(body.label, body.data,actor.username)
         except ValueError:
             raise HTTPException(422, "Invalid WAV (mono 8 kHz 16-bit PCM, max 60 seconds), or greeting library full")
         return {"identifier": identifier, "prompts": store.prompt_list()}
+
+    @app.get("/api/prompts/{identifier}")
+    def preview_prompt(identifier: str, actor: Principal = Depends(authorize)):
+        try:
+            matches(identifier,r"custom-[a-f0-9]{64}","greeting identifier")
+            wav=store.read_prompt(identifier)
+        except FileNotFoundError:
+            raise HTTPException(404,"Greeting not found")
+        except (ValueError,OSError):
+            raise HTTPException(422,"Invalid or unreadable greeting")
+        return Response(wav,media_type="audio/wav")
+
+    @app.post("/api/prompts/remove")
+    def remove_prompt(body: GreetingRemoval, actor: Principal = Depends(authorize)):
+        try:
+            deleted=store.remove_prompt(body.identifier,body.revision,actor.username)
+        except FileNotFoundError:
+            raise HTTPException(404,"Greeting not found")
+        return {"prompts":store.prompt_list(),"file_removed":deleted}
 
     @app.get("/api/engine", dependencies=[Depends(monitor)])
     def engine():

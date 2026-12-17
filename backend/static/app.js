@@ -17,6 +17,7 @@ async function request(path, method="GET", data) {
   return body;
 }
 function showPage(page) {
+  if(page!=="auto_attendants")disposeGreetingMedia();
   if(page!=="provisioning")clearSipSecret();
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
@@ -247,6 +248,7 @@ function allDestinations(c) {
   return [...c.extensions,...c.ring_groups,...c.queues,...c.conferences,...c.auto_attendants,...c.business_hours];
 }
 function renderFeatures(c) {
+  disposeGreetingMedia();
   for(const [key,spec] of Object.entries(featureSpecs)) {
     const root=$(key); root.replaceChildren();
     const panel=document.createElement("div"); panel.className="panel";
@@ -438,6 +440,8 @@ async function loadEngine(){
 }
 $("refresh-engine").addEventListener("click",loadEngine);
 
+let greetingCleanup=null;
+function disposeGreetingMedia(){if(greetingCleanup)greetingCleanup();}
 function uploadPanel(){
   const panel=document.createElement("div");panel.className="panel";
   const title=document.createElement("h2");title.textContent="Greeting library ("+state.prompts.length+"/60)";
@@ -445,24 +449,106 @@ function uploadPanel(){
   const nameLabel=document.createElement("label");nameLabel.textContent="Greeting name";
   const name=document.createElement("input");name.required=true;name.maxLength=60;nameLabel.append(name);
   const fileLabel=document.createElement("label");fileLabel.textContent="PCM WAV file";
-  const file=document.createElement("input");file.type="file";file.accept=".wav,audio/wav,audio/x-wav";file.required=true;fileLabel.append(file);
+  const file=document.createElement("input");file.type="file";file.accept=".wav,audio/wav,audio/x-wav";fileLabel.append(file);
+  const player=document.createElement("audio");player.controls=true;player.hidden=true;player.className="full";
+  const status=document.createElement("p");status.className="small full";status.setAttribute("role","status");
   const submit=document.createElement("button");submit.type="submit";submit.textContent="Upload greeting";
-  const info=document.createElement("p");info.className="small full";info.textContent="Convert recordings to mono, 8 kHz, signed 16-bit PCM WAV before uploading. Maximum 60 seconds. Existing recordings are retained for draft recovery; removal is not yet supported.";
-  form.append(nameLabel,fileLabel,info,submit);panel.append(title,form);
+  const info=document.createElement("p");info.className="small full";info.textContent="Upload mono 8 kHz, 16-bit PCM WAV or record up to 60 seconds in your browser. Review before uploading. Unused greetings may be removed; current and recovery-point references are protected.";
+  let recording=null, recorded=null, previewUrl=null, generation=0;
+  function clearPreview(){
+    player.pause();player.removeAttribute("src");player.load();player.hidden=true;
+    if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=null;
+  }
+  function preview(blob){
+    clearPreview();previewUrl=URL.createObjectURL(blob);player.src=previewUrl;player.hidden=false;
+  }
+  function stop(){
+    if(recording?.recorder.state==="recording")recording.recorder.stop();
+  }
+  const record=button("Record greeting",async()=>{
+    if(recording||busy)return;
+    if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder||!window.OfflineAudioContext||!window.AudioContext){
+      status.textContent="Microphone recording is not available in this browser. Upload a WAV file instead.";return;
+    }
+    const attempt=++generation;
+    record.disabled=true;submit.disabled=true;file.disabled=true;status.textContent="Waiting for microphone permission…";
+    let stream;
+    try{
+      stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1},video:false});
+      if(attempt!==generation){stream.getTracks().forEach(t=>t.stop());return;}
+      const recorder=new MediaRecorder(stream), chunks=[];
+      const session={recorder,stream,timer:null,total:0};
+      recording=session;recorded=null;file.value="";clearPreview();
+      recorder.ondataavailable=e=>{
+        session.total+=e.data.size;
+        if(session.total>8*1024*1024){session.failed=true;stop();return;}
+        if(e.data.size)chunks.push(e.data);
+      };
+      recorder.onerror=()=>{session.failed=true;stop();};
+      recorder.onstop=async()=>{
+        clearTimeout(session.timer);stream.getTracks().forEach(t=>t.stop());
+        if(recording!==session||attempt!==generation)return;
+        stopButton.disabled=true;status.textContent="Converting recording to 8 kHz mono WAV…";
+        try{
+          if(session.failed||!chunks.length)throw Error("Recording unavailable or too large.");
+          const blob=new Blob(chunks,{type:recorder.mimeType});
+          const wav=await recordingToGreetingWav(blob);
+          if(recording!==session||attempt!==generation)return;
+          recorded=wav;preview(wav);status.textContent="Recording ready. Listen, enter a name and upload when ready.";
+        }catch(e){if(attempt===generation)status.textContent="Could not convert microphone audio. Upload a compatible WAV instead.";}
+        finally{if(recording===session){recording=null;record.disabled=false;submit.disabled=false;file.disabled=false;}}
+      };
+      recorder.start(1000);stopButton.disabled=false;
+      session.timer=setTimeout(stop,59000);status.textContent="Recording… stops automatically after 59 seconds.";
+    }catch(e){
+      stream?.getTracks().forEach(t=>t.stop());
+      if(attempt===generation){recording=null;record.disabled=false;submit.disabled=false;file.disabled=false;stopButton.disabled=true;status.textContent="Microphone unavailable or permission denied.";}
+    }
+  });
+  const stopButton=button("Stop recording",stop);stopButton.disabled=true;
+  greetingCleanup=()=>{
+    generation++;const old=recording;recording=null;recorded=null;
+    if(old){clearTimeout(old.timer);if(old.recorder.state==="recording")old.recorder.stop();old.stream.getTracks().forEach(t=>t.stop());}
+    clearPreview();record.disabled=false;submit.disabled=false;file.disabled=false;stopButton.disabled=true;status.textContent="";
+  };
+  file.addEventListener("change",()=>{recorded=null;clearPreview();if(file.files[0])preview(file.files[0]);});
+  const actions=document.createElement("div");actions.className="form-actions full";actions.append(record,stopButton,submit);
+  form.append(nameLabel,fileLabel,info,actions,status,player);panel.append(title,form);
+  function addRow(prompt){
+    const row=document.createElement("div");row.className="form-actions";
+    const text=document.createElement("span");text.textContent=prompt.label+" · "+prompt.seconds.toFixed(1)+" s";
+    row.append(text,button("Preview",async()=>{
+      const at=generation;
+      try{
+        const r=await fetch("/api/prompts/"+encodeURIComponent(prompt.id),{headers:{Authorization:"Bearer "+token}});
+        if(!r.ok)throw Error("Greeting preview unavailable.");
+        const wav=await r.blob();if(generation!==at||$("auto_attendants").hidden)return;
+        preview(wav);status.textContent="Preview: "+prompt.label;
+      }catch(e){notice(e.message,true);}
+    }),button("Remove",async()=>{
+      if(busy||recording||!confirm("Remove "+prompt.label+"? References in the current or previous draft prevent deletion."))return;
+      setBusy(true);
+      try{
+        const result=await request("/api/prompts/remove","POST",{identifier:prompt.id,revision:state.revision});
+        state.prompts=result.prompts;renderFeatures(state.config);
+        notice(result.file_removed?"Greeting removed from the library.":"Greeting removed from the library; file cleanup was not confirmed.");
+      }catch(e){notice(e.message,true);}finally{setBusy(false);}
+    },"danger"));
+    return row;
+  }
+  for(const p of state.prompts)panel.append(addRow(p));
   form.addEventListener("submit",async event=>{
-    event.preventDefault();if(busy)return;
-    const selected=file.files[0];if(!selected)return;
+    event.preventDefault();if(busy||recording)return;
+    const selected=recorded||file.files[0];if(!selected){notice("Record or select a WAV file first.",true);return;}
     if(selected.size>1100000){notice("WAV file exceeds the maximum upload size.",true);return;}
     setBusy(true);
-    try {
+    try{
       const bytes=new Uint8Array(await selected.arrayBuffer());
       let binary="";for(let at=0;at<bytes.length;at+=8192)binary+=String.fromCharCode(...bytes.subarray(at,at+8192));
       const result=await request("/api/prompts","POST",{label:name.value,data:btoa(binary)});
-      state.prompts=result.prompts;
-      renderFeatures(state.config);
+      state.prompts=result.prompts;renderFeatures(state.config);
       notice("Greeting uploaded. Select it in your auto attendant, save and generate a snapshot.");
-    }catch(err){notice(err.message,true);}
-    finally{setBusy(false);}
+    }catch(err){notice(err.message,true);}finally{setBusy(false);}
   });
   return panel;
 }

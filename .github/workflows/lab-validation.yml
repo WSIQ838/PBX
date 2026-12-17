@@ -19,6 +19,8 @@ jobs:
           .test-venv/bin/pip install -r backend/requirements.txt httpx==0.28.1
           .test-venv/bin/python -m unittest discover -s tests -v
           node --check backend/static/app.js
+          node --check backend/static/greeting-audio.js
+          node tests/test_greeting_audio.js
       - name: Initialize disposable lab credentials
         run: |
           python3 - <<'PY'
@@ -32,7 +34,7 @@ jobs:
       - name: Save a lab configuration and generate snapshot
         run: |
           python3 - <<'PY'
-          import base64, io, json, secrets, urllib.request, wave
+          import base64, io, json, secrets, urllib.request, urllib.error, wave
           from pathlib import Path
           token = next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
           def call(path, method, data=None):
@@ -55,7 +57,12 @@ jobs:
               wav.writeframes(bytes(800))
           upload=call("/api/prompts","POST",{"label":"Lab greeting","data":base64.b64encode(greeting.getvalue()).decode()})
           config["auto_attendants"][0]["prompt"]=upload["identifier"]
+          req=urllib.request.Request("http://127.0.0.1:8085/api/prompts/"+upload["identifier"],headers={"Authorization":"Bearer "+token})
+          assert urllib.request.urlopen(req,timeout=10).read()==greeting.getvalue()
           state=call("/api/state","PUT",{"revision":state["revision"],"config":config})
+          try: call("/api/prompts/remove","POST",{"revision":state["revision"],"identifier":upload["identifier"]})
+          except urllib.error.HTTPError as e: assert e.code==409
+          else: raise RuntimeError("Referenced greeting was removed")
           state=call("/api/generate","POST",{"revision":state["revision"]})
           assert state["generated_revision"]==state["revision"]
           assert all(not e["password"] for e in state["config"]["extensions"])

@@ -17,6 +17,7 @@ USER = r"[A-Za-z0-9_.+\-]{1,80}"
 RESERVED = {"911", "933", "112", "999", "988"}
 PARK_SLOTS = tuple(str(n) for n in range(701, 711))
 PARK_NUMBERS = {"700", *PARK_SLOTS}
+DAYS = ("mon","tue","wed","thu","fri","sat","sun")
 
 
 def matches(value: str, pattern: str, label: str) -> str:
@@ -174,7 +175,8 @@ def weekly_windows(start, end, weekdays):
     if start < end:
         return [(start, end, weekdays)]
     next_day = {"mon-fri":"tue-sat", "mon-sat":"tue-sun",
-                "sat-sun":"sun-mon", "sun-sat":"sun-sat"}
+                "sat-sun":"sun-mon", "sun-sat":"sun-sat",
+                **{day:DAYS[(i+1)%7] for i,day in enumerate(DAYS)}}
     return [(start, "23:59", weekdays), ("00:00", end, next_day[weekdays])]
 
 
@@ -318,12 +320,38 @@ class AutoAttendant(Service):
     fallback: str
 
 
+class WeeklyShift(StrictModel):
+    days: list[Literal["mon","tue","wed","thu","fri","sat","sun"]] = Field(min_length=1,max_length=7)
+    start: str
+    end: str
+
+    @field_validator("start","end")
+    @classmethod
+    def valid_time(cls,v): return validated_weekly_time(v)
+
+    @field_validator("days")
+    @classmethod
+    def valid_days(cls,v):
+        if len(set(v))!=len(v):
+            raise ValueError("duplicate weekday")
+        return sorted(v,key=DAYS.index)
+
+    @model_validator(mode="after")
+    def valid_shift(self):
+        if self.start==self.end:
+            raise ValueError("shift opening and closing times must differ")
+        return self
+
+
 class BusinessHours(Service):
     start: str = "09:00"
     end: str = "17:00"
     weekdays: Literal["mon-fri", "mon-sat", "sat-sun", "sun-sat"] = "mon-fri"
     timezone: str = "America/Los_Angeles"
     closed_dates: list[str] = Field(default_factory=list, max_length=100)
+    annual_closures: list[str] = Field(default_factory=list,max_length=100)
+    schedule_mode: Literal["standard","custom"] = "standard"
+    shifts: list[WeeklyShift] = Field(default_factory=list,max_length=28)
     open_destination: str
     closed_destination: str
 
@@ -345,14 +373,29 @@ class BusinessHours(Service):
             raise ValueError("duplicate closure date")
         return sorted(values)
 
+    @field_validator("annual_closures")
+    @classmethod
+    def valid_annual_closures(cls,values):
+        for value in values:
+            matches(value,r"[0-9]{2}-[0-9]{2}","annual closure month-day")
+            date.fromisoformat("2000-"+value)  # Leap day is allowed; it only matches in leap years.
+        if len(set(values))!=len(values):
+            raise ValueError("duplicate annual closure date")
+        return sorted(values)
+
     @model_validator(mode="after")
     def valid_interval(self):
         if self.start == self.end:
             raise ValueError("opening and closing times must differ")
+        if len({(tuple(s.days),s.start,s.end) for s in self.shifts})!=len(self.shifts):
+            raise ValueError("duplicate custom shift")
         return self
 
     def time_windows(self):
-        return weekly_windows(self.start,self.end,self.weekdays)
+        if self.schedule_mode=="standard":
+            return weekly_windows(self.start,self.end,self.weekdays)
+        return list(dict.fromkeys(window for shift in self.shifts for day in shift.days
+                                  for window in weekly_windows(shift.start,shift.end,day)))
 
 
 class ParkingLot(StrictModel):
@@ -733,10 +776,12 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         append_route(menu.number, actions + [fallback_action(menu.fallback)])
     for hours in config.business_hours:
         actions = []
-        if hours.closed_dates:
+        if hours.closed_dates or hours.annual_closures:
             actions.append(f"Set(PBX_LOCAL_DATE=${{STRFTIME(${{EPOCH}},{hours.timezone},%Y-%m-%d)}})")
             for day in hours.closed_dates:
                 actions.append(f'GotoIf($["${{PBX_LOCAL_DATE}}"="{day}"]?pbx-destinations,{hours.closed_destination},1)')
+            for day in hours.annual_closures:
+                actions.append(f'GotoIf($["${{PBX_LOCAL_DATE:5}}"="{day}"]?pbx-destinations,{hours.closed_destination},1)')
         for start, end, days in hours.time_windows():
             actions.append(f"GotoIfTime({start}-{end},{days},*,*,{hours.timezone}?pbx-destinations,{hours.open_destination},1)")
         append_route(hours.number, actions + [fallback_action(hours.closed_destination)])

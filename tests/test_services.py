@@ -70,6 +70,44 @@ class ServiceTests(unittest.TestCase):
             hours["weekdays"]=days
             self.assertEqual(Configuration.model_validate(data).business_hours[0].time_windows()[1][2],shift)
 
+    def test_custom_daily_shifts_and_annual_closure(self):
+        data=deepcopy(DATA)
+        hours=data["business_hours"][0]
+        shifts=[{"days":["mon","wed"],"start":"09:00","end":"12:00"},
+                {"days":["mon"],"start":"13:00","end":"17:00"},
+                {"days":["sun"],"start":"22:00","end":"06:00"}]
+        hours.update(schedule_mode="custom",shifts=shifts,closed_dates=["2027-01-05"],annual_closures=["12-25","02-29"])
+        cfg=Configuration.model_validate(data)
+        self.assertEqual(cfg.business_hours[0].time_windows(),[("09:00","12:00","mon"),("09:00","12:00","wed"),
+                         ("13:00","17:00","mon"),("22:00","23:59","sun"),("00:00","06:00","mon")])
+        dial=render(cfg,Network())["extensions.conf"]
+        date_check='GotoIf($["${PBX_LOCAL_DATE}"="2027-01-05"]?pbx-destinations,100,1)'
+        annual_check='GotoIf($["${PBX_LOCAL_DATE:5}"="12-25"]?pbx-destinations,100,1)'
+        first_window='GotoIfTime(09:00-12:00,mon,*,*,America/Los_Angeles?pbx-destinations,203,1)'
+        self.assertLess(dial.index(date_check),dial.index(first_window))
+        self.assertLess(dial.index(annual_check),dial.index(first_window))
+        self.assertIn("GotoIfTime(00:00-06:00,mon,*,*,America/Los_Angeles?pbx-destinations,203,1)",dial)
+        self.assertNotIn("GotoIfTime(09:00-17:00,mon-fri",dial)
+        hours["shifts"]=[]
+        dial=render(Configuration.model_validate(data),Network())["extensions.conf"]
+        self.assertNotIn("GotoIfTime(",dial)
+        hours.update(schedule_mode="standard",shifts=shifts)
+        dial=render(Configuration.model_validate(data),Network())["extensions.conf"]
+        self.assertIn("GotoIfTime(09:00-17:00,mon-fri",dial)
+
+    def test_invalid_custom_shifts_and_annual_dates(self):
+        for field,value in [
+            ("annual_closures",["02-30"]),("annual_closures",["12-25","12-25"]),
+            ("shifts",[{"days":[],"start":"09:00","end":"17:00"}]),
+            ("shifts",[{"days":["mon","mon"],"start":"09:00","end":"17:00"}]),
+            ("shifts",[{"days":["*"],"start":"09:00","end":"17:00"}]),
+            ("shifts",[{"days":["mon"],"start":"09:00","end":"09:00"}]),
+            ("schedule_mode","anything"),
+        ]:
+            data=deepcopy(DATA);data["business_hours"][0][field]=value
+            with self.subTest(field=field,value=value),self.assertRaises(ValidationError):
+                Configuration.model_validate(data)
+
     def test_parking_and_pickup_are_scoped(self):
         data=deepcopy(DATA)
         data["extensions"].append({"number":"102","name":"Other","password":PASSWORD})

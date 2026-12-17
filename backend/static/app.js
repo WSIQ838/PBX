@@ -282,8 +282,8 @@ const featureSpecs = {
     fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["dynamic_membership","Require agents to log in after engine restart","checkbox"],["fallback","Fallback extension","optional-extension"]]},
   auto_attendants: {label:"auto attendant", detail:"Route a caller's DTMF key to an extension or service. Select a bundled prompt or upload your own 8 kHz, mono, 16-bit PCM WAV greeting (60 seconds max).",
     fields:[["number","Menu extension","code"],["name","Name","text"],["prompt","Greeting","prompt"],["timeout","Time to choose (seconds)","number",8,3,30],["choices","Key destinations (one per line, e.g. 1=100)","choices"],["fallback","Invalid key / no input destination","direct"]]},
-  business_hours: {label:"schedule", detail:"Route calls on a weekly schedule in the specified IANA time zone. Overnight shifts belong to their starting day. Holiday dates override open hours.",
-    fields:[["number","Schedule extension","code"],["name","Name","text"],["start","Opening time","time","09:00"],["end","Closing time","time","17:00"],["weekdays","Open days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["timezone","IANA time zone","text","America/Los_Angeles"],["closed_dates","Holiday / closure dates (YYYY-MM-DD, one per line)","dates"],["open_destination","When open","routable"],["closed_destination","When closed","routable"]]},
+  business_hours: {label:"schedule", detail:"Route calls using standard weekly hours or custom daily shifts. Overnight shifts belong to their starting day. Exact-date and annual closures override hours. Custom mode with no shifts is closed all week.",
+    fields:[["number","Schedule extension","code"],["name","Name","text"],["schedule_mode","Schedule mode","select",["standard","custom"]],["start","Standard opening time","time","09:00"],["end","Standard closing time","time","17:00"],["weekdays","Standard open days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["shifts","Custom shifts (days HH:MM-HH:MM, one per line; days use mon,tue,wed,thu,fri,sat,sun)","shifts"],["timezone","IANA time zone","text","America/Los_Angeles"],["closed_dates","Exact closure dates (YYYY-MM-DD, one per line)","dates"],["annual_closures","Annual closure dates (MM-DD, one per line)","dates","01-01\n12-25"],["open_destination","When open","routable"],["closed_destination","When closed","routable"]]},
   mailboxes: {label:"mailbox", detail:"Enable voicemail after an unanswered call. From the mailbox's own phone dial *97 and enter the PIN to listen.",
     fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"],["web_access","Allow assigned extension user to preview latest voicemail messages","checkbox"],["email","Approved voicemail email address (optional)","optional-email"],["email_attachment","Attach the voice message to email","checkbox"]]},
   conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Participants dial its assigned extension.",
@@ -324,8 +324,8 @@ function renderFeatures(c) {
         if(type==="select") input.value=init[0];
         if(type==="prompt") input.value="beep";
         if(type==="members")holder.classList.add("full");
-      } else if(type==="choices" || type==="dates" || type==="penalties") {
-        input=document.createElement("textarea");input.rows=4;input.placeholder=type==="choices"?"1=100\n2=200":type==="penalties"?"100=0\n101=2":"2027-01-01\n2027-12-25";holder.classList.add("full");
+      } else if(type==="choices" || type==="dates" || type==="penalties" || type==="shifts") {
+        input=document.createElement("textarea");input.rows=4;input.placeholder=type==="choices"?"1=100\n2=200":type==="penalties"?"100=0\n101=2":type==="shifts"?"mon,tue,wed,thu,fri 09:00-12:00\nmon,tue,wed,thu,fri 13:00-17:00\nsat 10:00-14:00":init||"2027-01-01\n2027-12-25";holder.classList.add("full");
       } else {
         input=document.createElement("input");input.type=type==="code"?"text":type==="pin"?"password":type==="optional-email"?"email":type;
         if(type==="checkbox")holder.classList.add("full","toggle-field");
@@ -335,7 +335,7 @@ function renderFeatures(c) {
         if(type==="text")input.maxLength=64;
         if(init!==undefined)input.value=init;
       }
-      input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email"].includes(type);holder.append(input);form.append(holder);
+      input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email","shifts"].includes(type);holder.append(input);form.append(holder);
     }
     const help=document.createElement("p");help.className="small full";help.textContent="PINs are not displayed after saving. Referenced services cannot be removed until their routes are updated.";
     const actions=document.createElement("div");actions.className="form-actions full";
@@ -348,6 +348,7 @@ function renderFeatures(c) {
         const input=form.elements.namedItem(name), value=item[name];
         if(type==="members") for(const opt of input.options)opt.selected=value.includes(opt.value);
         else if(type==="dates") input.value=value.join("\n");
+        else if(type==="shifts") input.value=value.map(x=>x.days.join(",")+" "+x.start+"-"+x.end).join("\n");
         else if(type==="penalties") input.value=Object.entries(value).map(([ext,penalty])=>ext+"="+penalty).join("\n");
         else if(type==="checkbox")input.checked=value;
         else if(type==="choices") input.value=value.map(x=>x.digit+"="+x.destination).join("\n");
@@ -358,7 +359,7 @@ function renderFeatures(c) {
       editor.scrollIntoView({block:"nearest"});
     }
     const displayFields=spec.fields.filter(x=>x[0]!=="pin");
-    const summary=(item,name,type)=>(type==="members"||type==="dates")?item[name].join(", "):type==="penalties"?Object.entries(item[name]).map(([ext,p])=>ext+"="+p).join(", "):type==="checkbox"?(item[name]?"Enabled":"Disabled"):type==="choices"?item[name].map(x=>x.digit+" → "+x.destination).join(", "):type==="prompt"?(state.prompts.find(x=>x.id===item[name])?.label||item[name]):String(item[name]??"");
+    const summary=(item,name,type)=>(type==="members"||type==="dates")?item[name].join(", "):type==="shifts"?item[name].map(x=>x.days.join(",")+" "+x.start+"–"+x.end).join("; "):type==="penalties"?Object.entries(item[name]).map(([ext,p])=>ext+"="+p).join(", "):type==="checkbox"?(item[name]?"Enabled":"Disabled"):type==="choices"?item[name].map(x=>x.digit+" → "+x.destination).join(", "):type==="prompt"?(state.prompts.find(x=>x.id===item[name])?.label||item[name]):String(item[name]??"");
     table(list.id,[...displayFields.map(x=>x[1]),"Actions"],c[key].map(item=>[
       ...displayFields.map(([name,label,type])=>summary(item,name,type)),
       [button("Edit",()=>edit(item)),button("Remove",()=>{if(confirm("Remove "+spec.label+" "+item[identity]+"?"))save(d=>d[key]=d[key].filter(x=>x[identity]!==item[identity]));},"danger")]
@@ -383,6 +384,11 @@ function renderFeatures(c) {
             value=Object.fromEntries(pairs);
           }
           if(type==="dates")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+          if(type==="shifts")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(line=>{
+            const m=line.match(/^([a-z,]+)\s+([0-9]{2}:[0-9]{2})-([0-9]{2}:[0-9]{2})$/);
+            if(!m)throw Error("Each custom shift must look like mon,tue 09:00-17:00.");
+            return {days:m[1].split(","),start:m[2],end:m[3]};
+          });
           if(type==="choices")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(x=>{
             const match=x.match(/^([0-9])\s*=\s*([1-9][0-9]{2,3})$/);
             if(!match)throw Error("Each IVR key must use digit=destination (example: 1=100).");

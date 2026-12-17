@@ -36,7 +36,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [ ] Browser microphone compatibility/live playback verification and text-to-speech.
 - [x] Recent CDR source/destination/date/disposition filtering, record counts and audited CSV export for administrators/operators.
 - [x] Opt-in explicitly dialed internal recordings with notice, scoped approved endpoints, fixed archive quota, age retention and audited admin playback.
-- [ ] Full historical CDR reporting/retention, production recording policy/consent review, external and queue recording, export/deletion workflows, and real recorded-call verification.
+- [x] Optional persisted bounded CDR archive with cursor/checkpoint, retention, daily UTC summary, filter pagination and audited export.
+- [ ] Full carrier reconciliation and original log retention, production recording policy/consent review, external and queue recording, export/deletion workflows, and real recorded-call verification.
 - [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).
 - [x] Bounded aggregate queue event reporting for administrators/operators (counts, wait/talk averages, staleness; no caller IDs).
 - [x] Scoped opt-in administrator queue membership supervisor (pause/resume, dynamic login/logout, verified state, stale/boot checks).

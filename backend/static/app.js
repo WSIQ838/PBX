@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
+const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", call_archive:"Historical reporting", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -27,7 +27,7 @@ function showPage(page) {
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="queue_report")loadQueueReport(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -99,7 +99,7 @@ async function save(change){
 }
 function openConsole(){
   const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&p!=="webphone"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
-    identity.role==="operator"?["engine","calls","queue_report","security"]:["portal","webphone","security"];
+    identity.role==="operator"?["engine","calls","call_archive","queue_report","security"]:["portal","webphone","security"];
   document.querySelectorAll("nav button").forEach(b=>b.hidden=!allowed.includes(b.dataset.page));
   $("identity-label").textContent=identity.username+" · "+identity.role;
   $("login").hidden=true;$("shell").hidden=false;
@@ -131,6 +131,7 @@ $("refresh").addEventListener("click",async()=>{if(busy)return;const page=docume
   if(page==="engine"){await loadEngine();return;}
   if(page==="provisioning"){clearSipSecret();await loadPhoneSetup();return;}
   if(page==="calls"){await loadCalls();return;}
+  if(page==="call_archive"){await loadCallArchive();return;}
   if(page==="queue_report"){await loadQueueReport();return;}
   if(page==="messaging"){await loadMessaging();return;}
   if(page==="recordings"){await loadRecordings();return;}
@@ -995,3 +996,45 @@ async function supervisorAction(revision,agent,action){
   finally{supervisorBusy=false;await loadSupervisor();}
 }
 $("refresh-supervisor").addEventListener("click",loadSupervisor);
+
+let archiveBefore=null,archiveNext=null,archiveSequence=0;
+function archiveFilters(before=null){
+  const q=new URLSearchParams();
+  for(const [k,v] of Object.entries(data("archive-filter")))if(v)q.set(k,v);
+  if(before!==null)q.set("before",String(before));
+  return q.size?"?"+q.toString():"";
+}
+async function loadCallArchive(before=null){
+  const sequence=++archiveSequence;$("archive-status").textContent="Loading archive…";
+  $("archive-first").disabled=true;$("archive-next").disabled=true;$("archive-export").disabled=true;
+  try{
+    const r=await request("/api/call-archive"+archiveFilters(before));
+    if(sequence!==archiveSequence||$("call_archive").hidden)return;
+    archiveBefore=before;archiveNext=r.next_before??null;
+    if(!r.enabled){
+      $("archive-status").textContent="Historical archive is disabled. Enable the optional host configuration.";
+      $("archive-summary").textContent="";$("archive-table").replaceChildren();$("archive-daily").replaceChildren();return;
+    }
+    $("archive-status").textContent=r.status+" · "+r.retention_days+" day retention · at most "+r.max_records.toLocaleString()+" records"+
+      (r.ingest.initial_truncated?" · Initial import was limited to the recent file tail.":"")+
+      (r.ingest.rotations?" · CDR rotation/reset observed: "+r.ingest.rotations:"")+
+      (r.ingest.invalid?" · Rejected records: "+r.ingest.invalid:"");
+    $("archive-summary").textContent=r.summary.records.toLocaleString()+" CDR entries · "+r.summary.answered+" answered · "+r.summary.other+" other · "+r.summary.answered_seconds+" answered seconds";
+    table("archive-table",["Started (UTC)","Source","Destination","Context","Duration (s)","Answered (s)","Disposition"],r.records.map(x=>[x.start_utc,x.source,x.destination,x.context,x.duration_seconds,x.answered_seconds,x.disposition]));
+    table("archive-daily",["Date","Records","Answered","Answered seconds"],r.daily.map(d=>[d.day,d.records,d.answered,d.answered_seconds]));
+    $("archive-export").disabled=false;$("archive-first").disabled=before===null;$("archive-next").disabled=archiveNext===null;
+  }catch(err){if(sequence===archiveSequence)$("archive-status").textContent=err.message;}
+}
+$("archive-filter").addEventListener("submit",e=>{e.preventDefault();loadCallArchive();});
+$("archive-clear").addEventListener("click",()=>{$("archive-filter").reset();loadCallArchive();});
+$("archive-first").addEventListener("click",()=>loadCallArchive());
+$("archive-next").addEventListener("click",()=>{if(archiveNext!==null)loadCallArchive(archiveNext);});
+$("archive-export").addEventListener("click",async()=>{
+  const b=$("archive-export");b.disabled=true;
+  try{
+    const r=await fetch("/api/call-archive/export"+archiveFilters(),{headers:{Authorization:"Bearer "+token}});
+    if(!r.ok)throw Error("Historical export failed");
+    const url=URL.createObjectURL(await r.blob()),a=document.createElement("a");a.href=url;a.download="pbx-call-archive.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    notice(r.headers.get("X-PBX-Truncated")==="1"?"Export limited to 5,000 records. Narrow your date filter for the remaining entries.":"Historical report downloaded. Store securely.");
+  }catch(err){notice(err.message,true);}finally{b.disabled=false;}
+});

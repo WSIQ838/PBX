@@ -13,6 +13,7 @@ from pydantic import ValidationError, Field, field_validator
 from config import Configuration, Network, StrictModel, matches, extension_number
 from store import Store, Conflict
 from history import recent_calls, filter_calls, csv_report
+from call_archive import CallArchive
 from engine_status import engine_status
 from queue_report import queue_report
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
@@ -78,7 +79,7 @@ class Rollback(StrictModel):
 
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
-               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None):
+               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -141,8 +142,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @asynccontextmanager
     async def lifespan(_app):
         if scheduled_backup: scheduled_backup.start(store)
+        if call_archive: call_archive.start()
         try: yield
         finally:
+            if call_archive: call_archive.stop()
             if scheduled_backup: scheduled_backup.stop()
 
     app = FastAPI(title="PBX administration", version="0.2.0", lifespan=lifespan,
@@ -499,6 +502,26 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(422,"Start date must not follow end date")
         return filter_calls(recent_calls(cdr_path),source,destination,disposition,date_from,date_to)
 
+    def archive_filters(source: str = Query("",max_length=100),
+                        destination: str = Query("",max_length=100),
+                        disposition: str = Query("",max_length=50),
+                        date_from:date|None=None,date_to:date|None=None):
+        if date_from and date_to and date_from>date_to:raise HTTPException(422,"Start date must not follow end date")
+        return {"source":source,"destination":destination,"disposition":disposition,"date_from":date_from,"date_to":date_to}
+
+    @app.get("/api/call-archive",dependencies=[Depends(monitor)])
+    def historical_calls(filters:dict=Depends(archive_filters),before:int|None=Query(None,ge=1,le=9223372036854775807)):
+        return call_archive.query(**filters,before=before) if call_archive else {"enabled":False}
+
+    @app.get("/api/call-archive/export")
+    def historical_export(filters:dict=Depends(archive_filters),actor:Principal=Depends(monitor)):
+        if not call_archive:raise HTTPException(403,"Historical archive disabled")
+        csv,truncated=call_archive.export(**filters)
+        with store.connect() as c:
+            rev,_=store.current(c)
+            store.audit_event(c,"call-archive-export",rev,actor.username,"truncated" if truncated else "")
+        return Response(csv,media_type="text/csv",headers={"Content-Disposition":'attachment; filename="pbx-call-archive.csv"',"X-PBX-Truncated":"1" if truncated else "0"})
+
     @app.get("/api/recordings",dependencies=[Depends(authorize)])
     def list_recordings():
         result=recording_list(voice_path/"recordings")
@@ -590,4 +613,8 @@ def from_env():
                            os.environ.get("PBX_MESSAGING_RECIPIENTS","").split(","),
                            tuple(filter(None,os.environ.get("PBX_MESSAGING_MEDIA","").split("|"))),
                            Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")))
-    return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages)
+    archive=None
+    if os.environ.get("PBX_CDR_ARCHIVE","")=="1":
+        archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
+                            int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
+    return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive)

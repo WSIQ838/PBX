@@ -363,6 +363,34 @@ jobs:
           assert row["connected_wait_average"]==10 and row["completed_talk_average"]==30
           assert "ci-synthetic" not in str(r)
           PYREPORT
+      - name: Verify optional historical CDR archive without live calls
+        run: |
+          docker compose exec -T asterisk python3 - <<'PYCDR'
+          import csv
+          from datetime import datetime,timezone
+          from pathlib import Path
+          stamp=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+          path=Path("/var/log/asterisk/cdr-csv/Master.csv")
+          with path.open("a",newline="") as f:
+              csv.writer(f).writerow(["","ci-history","101","phone-101","","","","","",stamp,stamp,stamp,"30","20","ANSWERED","DOCUMENTATION","ci-history-record"])
+          PYCDR
+          docker compose -f compose.yaml -f compose.history.yaml up -d --wait --wait-timeout 120 admin
+          python3 - <<'PYCDRAPI'
+          import json,time,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          def call(path):
+              return urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token}),timeout=10)
+          for _ in range(15):
+              with call("/api/call-archive?source=ci-history") as response:report=json.load(response)
+              if report.get("summary",{}).get("records")==1:break
+              time.sleep(3)
+          else:raise RuntimeError("Synthetic historical record not imported")
+          assert report["summary"]["answered_seconds"]==20 and report["daily"][0]["records"]==1
+          with call("/api/call-archive/export?source=ci-history") as response:
+              assert b"ci-history-record" in response.read() and response.headers["X-PBX-Truncated"]=="0"
+          PYCDRAPI
+          docker compose up -d --wait --wait-timeout 120 admin
       - name: Preview-only Voxtelesys messaging and installable shell
         run: |
           export PBX_MESSAGING_SENDER=+12025550101 PBX_MESSAGING_RECIPIENTS=+12025550102

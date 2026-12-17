@@ -34,6 +34,7 @@
       <button data-page="outbound">Outbound routes</button>
       <button data-page="engine">Engine status</button>
       <button data-page="calls">Call history</button>
+      <button data-page="call_archive">Historical reporting</button>
       <button data-page="queue_report">Queue analytics</button>
       <button data-page="messaging" hidden>Messaging</button>
       <button data-page="recordings">Call recordings</button>
@@ -177,6 +178,20 @@
       <div class="panel"><h2>Queue event analytics</h2><p id="queue-report-status" role="status">Checking status…</p>
         <div id="queue-report-table"></div><p class="small">Counts refer to events in the latest 24 hours of the current engine log, limited to its most recent 512 KiB. Re-entry and calls crossing the sample window can cause counts to differ. For current member/queue status, see Engine status.</p>
       </div>
+    </section>
+    <section id="call_archive" class="page" hidden>
+      <div class="panel"><h2>Historical call records</h2><p id="archive-status" role="status">Checking archive…</p>
+        <form id="archive-filter" class="fieldgrid">
+          <label>Source contains<input name="source" maxlength="100"></label>
+          <label>Destination contains<input name="destination" maxlength="100"></label>
+          <label>Disposition<select name="disposition"><option value="">All</option><option>ANSWERED</option><option>NO ANSWER</option><option>BUSY</option><option>FAILED</option></select></label>
+          <label>From date (UTC)<input name="date_from" type="date"></label><label>To date (UTC)<input name="date_to" type="date"></label>
+          <div class="form-actions"><button type="submit">Filter</button><button id="archive-clear" type="button" class="secondary">Clear</button></div>
+        </form><p id="archive-summary"></p>
+        <div class="form-actions"><button id="archive-export" type="button" disabled>Export CSV</button><button id="archive-first" type="button" class="secondary" disabled>Newest</button><button id="archive-next" type="button" class="secondary" disabled>Older records</button></div>
+        <div id="archive-table"></div><p class="small">Each row represents a CDR entry, not necessarily a unique call. This archive does not replace carrier billing.</p>
+      </div>
+      <div class="panel"><h2>Daily totals (UTC)</h2><div id="archive-daily"></div></div>
     </section>
     <section id="calls" class="page" hidden>
       <div class="panel"><div class="panel-head"><h2>Recent completed calls</h2><button id="refresh-calls" class="secondary">Refresh calls</button></div><form id="calls-filter" class="fieldgrid"><label>Source contains<input name="source" maxlength="100"></label><label>Destination contains<input name="destination" maxlength="100"></label><label>Disposition<select name="disposition"><option value="">All</option><option>ANSWERED</option><option>NO ANSWER</option><option>BUSY</option><option>FAILED</option><option>CONGESTION</option></select></label><label>From date (UTC)<input name="date_from" type="date"></label><label>Through date (UTC)<input name="date_to" type="date"></label><div class="form-actions full"><button type="submit">Filter records</button><button type="button" class="secondary" id="clear-calls">Clear filters</button><button type="button" class="secondary" id="export-calls">Export filtered CSV</button></div></form><p id="calls-status" role="status"></p><p id="calls-summary"></p><div id="calls-table"></div><p class="small">Filters and export cover only the latest 200 readable Asterisk CDR entries; UTC timestamps. Protect call metadata and exported CSV files. Multiple records may represent one call. This is not a live call monitor or billing report.</p></div>

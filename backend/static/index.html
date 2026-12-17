@@ -26,6 +26,7 @@
       <button data-page="inbound">Inbound routes</button>
       <button data-page="outbound">Outbound routes</button>
       <button data-page="calls">Call history</button>
+      <button data-page="audit">Configuration audit</button>
       <button data-page="deploy">Deployment</button>
     </nav>
     <div class="aside-footer">Version 0.2.0 <button id="logout" class="secondary">Sign out</button></div>
@@ -93,9 +94,13 @@
     <section id="calls" class="page" hidden>
       <div class="panel"><div class="panel-head"><h2>Recent completed calls</h2><button id="refresh-calls" class="secondary">Refresh calls</button></div><p id="calls-status" role="status"></p><div id="calls-table"></div><p class="small">Latest 200 readable Asterisk CDR entries; UTC timestamps. Multiple records may represent one call. This is not a live call monitor or billing report.</p></div>
     </section>
+    <section id="audit" class="page" hidden>
+      <div class="panel"><div class="panel-head"><h2>Configuration activity</h2><button id="refresh-audit" class="secondary">Refresh activity</button></div><p id="audit-status"></p><div id="audit-table"></div><p class="small">Last 200 configuration actions; one local administrator token. This is not a user-attributed or tamper-resistant log.</p></div>
+    </section>
     <section id="deploy" class="page" hidden>
       <div class="panel"><h2>Generate Asterisk configuration</h2><p id="deploy-status"></p><p>Generate a complete config snapshot in the shared Docker volume. This does not reload Asterisk.</p>
       <button id="generate">Generate configuration</button></div>
+      <div class="panel"><h2>Recover previous saved configuration</h2><p id="rollback-status"></p><p>Restoring creates a new draft revision; it does not change live calls or apply the snapshot. Previous credentials and routes may return; review and rotate any revoked credentials before generating.</p><button id="rollback" class="secondary">Restore previous draft</button></div>
       <div class="panel"><h2>Apply the configuration manually</h2><p>Run in PowerShell from the repository folder. Restarting the engine disconnects existing calls.</p><pre><code>docker compose restart asterisk
 docker compose exec asterisk asterisk -rx "pjsip show endpoints"
 docker compose exec asterisk asterisk -rx "pjsip show registrations"</code></pre><p>Confirm extensions register before configuring external routes. A successful config generation is not confirmation that Asterisk parsed or applied it.</p></div>

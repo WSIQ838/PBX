@@ -25,6 +25,7 @@ Sign in locally, save changes, open Deployment, generate, then restart in a main
 - [ ] Conference: wrong PIN denied, correct PIN joins, participant limit applied, both directions of audio.
 - [ ] History: verify Asterisk writes CDR CSV and admin reads recent entries. Check privacy, retention and disk growth; automatic rotation/retention policy is not implemented.
 - [ ] Recreate/restart services and verify existing setup and voicemail persist.
+- [ ] Confirm restoring the previous draft increments revision without applying changes; inspect restored credentials/routes before generating again. Verify audit history displays save/generate/restore, not secrets.
 - [ ] With a separate approved Voxtelesys test account/number, route inbound to a service and exercise authorized outbound only; no general dialing or emergency service. If a separate backup trunk is configured, test the explicitly approved same destination with the primary unavailable, confirm no duplicate call or unexpected charges, verify distinct provider source networks and caller ID. Failover is only attempted on CHANUNAVAIL, not busy/no answer or all SIP errors.
 - [ ] Ensure local admin only, secure credentials, no unauthenticated or excessive external access.
 

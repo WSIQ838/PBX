@@ -24,6 +24,11 @@ class Generate(StrictModel):
     revision: int
 
 
+class Rollback(StrictModel):
+    revision: int
+    previous_revision: int
+
+
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv")):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
@@ -67,6 +72,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def state():
         rev, config = store.read()
         return {"revision": rev, "generated_revision": store.generated_revision(),
+                "previous_revision": store.previous_revision(),
                 "config": config.redacted(), "network": network.model_dump()}
 
     @app.get("/")
@@ -79,6 +85,15 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()
+
+    @app.get("/api/audit", dependencies=[Depends(authorize)])
+    def audit():
+        return {"events": store.audit_log()}
+
+    @app.post("/api/rollback", dependencies=[Depends(authorize)])
+    def rollback(body: Rollback):
+        store.restore_previous(body.revision, body.previous_revision)
+        return state()
 
     @app.get("/api/calls", dependencies=[Depends(authorize)])
     def calls():

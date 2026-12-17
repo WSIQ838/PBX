@@ -25,7 +25,8 @@ v0.2.0 implementation (source checks; live calls and Docker runtime validation o
 - [ ] Remaining advanced service behavior: holidays, transfers, call parking and custom prompts.
 - [ ] Advanced CDR reporting, retention, recording policies and call recordings.
 - [ ] Asterisk management integration (AMI/ARI) with least privilege and real-time status.
-- [ ] Validated apply/reload workflow and configuration rollback.
+- [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
+- [ ] Verified engine apply/reload workflow, full disaster recovery and tamper-resistant multi-user audit.
 - [ ] PostgreSQL migration and schema migrations when appropriate.
 
 ## Milestone 3 — Endpoint administration

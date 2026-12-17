@@ -6,6 +6,7 @@ import os
 import shutil
 import sqlite3
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 from config import Configuration, Network, render
@@ -26,6 +27,8 @@ class Store:
         with self.connect() as c:
             c.execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL)")
             c.execute("INSERT OR IGNORE INTO settings VALUES (1, 0, ?)", (Configuration().model_dump_json(),))
+            c.execute("CREATE TABLE IF NOT EXISTS previous_settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL)")
+            c.execute("CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, revision INTEGER NOT NULL)")
         self.path.chmod(0o600)
 
     def connect(self):
@@ -47,8 +50,39 @@ class Store:
             if expected != current:
                 raise Conflict("Configuration changed; refresh and try again.")
             config = config.with_secrets(previous)
+            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1, ?, ?)", (current, previous.model_dump_json()))
             c.execute("UPDATE settings SET revision=?, data=? WHERE id=1", (current + 1, config.model_dump_json()))
+            self.audit_event(c, "save", current + 1)
         return current + 1, config
+
+    def audit_event(self, conn, action, revision):
+        conn.execute("INSERT INTO audit(at,action,revision) VALUES (?,?,?)",
+                     (datetime.now(timezone.utc).isoformat(), action, revision))
+        # Cap records; no secrets or raw configuration in the audit log.
+        conn.execute("DELETE FROM audit WHERE id <= (SELECT COALESCE(MAX(id),0)-1000 FROM audit)")
+
+    def audit_log(self):
+        with self.connect() as c:
+            rows = c.execute("SELECT at,action,revision FROM audit ORDER BY id DESC LIMIT 200").fetchall()
+        return [{"at": a, "action": b, "revision": r} for a,b,r in rows]
+
+    def previous_revision(self):
+        with self.connect() as c:
+            row = c.execute("SELECT revision FROM previous_settings WHERE id=1").fetchone()
+        return None if row is None else row[0]
+
+    def restore_previous(self, expected: int, expected_previous: int):
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            current, config = self.current(c)
+            row = c.execute("SELECT revision,data FROM previous_settings WHERE id=1").fetchone()
+            if current != expected or row is None or row[0] != expected_previous:
+                raise Conflict("Configuration or recovery point changed; refresh and try again.")
+            previous = Configuration.model_validate_json(row[1]).with_secrets(Configuration())
+            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1, ?, ?)", (current,config.model_dump_json()))
+            c.execute("UPDATE settings SET revision=?,data=? WHERE id=1", (current+1,previous.model_dump_json()))
+            self.audit_event(c, "restore", current+1)
+        return current+1, previous
 
     def generated_revision(self):
         try:
@@ -82,6 +116,7 @@ class Store:
                 for child in self.generated.glob("revision-*"):
                     if child.is_dir() and not child.is_symlink() and child not in (directory, old):
                         shutil.rmtree(child)
+                self.audit_event(c, "generate", current)
             except BaseException:
                 link.unlink(missing_ok=True)
                 if not (self.generated / "current").is_symlink() or (self.generated / "current").resolve() != directory:

@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", state = null, busy = false, editingTrunk = "carrier";
 
-const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history"};
+const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", audit:"Configuration audit"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -19,7 +19,7 @@ async function request(path, method="GET", data) {
 function showPage(page) {
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls();
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="audit")loadAudit();
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -59,6 +59,8 @@ function render() {
   $("ext-count").textContent=c.extensions.length;$("trunk-count").textContent=trunkEntries(c).length;$("in-count").textContent=c.inbound.length;$("out-count").textContent=c.outbound.length;
   const msg=state.generated_revision===state.revision?"Current revision "+state.revision+" generated. Engine application not verified.":"Revision "+state.revision+" has not been generated.";
   $("config-status").textContent=msg;$("deploy-status").textContent=msg;
+  $("rollback-status").textContent=state.previous_revision===null?"No recovery point yet.":"Previous saved revision: "+state.previous_revision;
+  $("rollback").disabled=state.previous_revision===null || busy;
   $("network-status").textContent="Advertised SIP host: "+(state.network.external_host||"not configured")+" · port "+state.network.sip_port+". Internal lab only until network validation.";
   table("ext-table",["Extension","Name","Actions"],c.extensions.map(e=>[e.number,e.name,[button("Edit",()=>editExtension(e)),button("Remove",()=>{if(confirm("Remove extension "+e.number+"?")) save(d=>d.extensions=d.extensions.filter(x=>x.number!==e.number));},"danger")]]));
   table("in-table",["Trunk","DID","Destination","Actions"],c.inbound.map(r=>[r.trunk,r.did,r.extension,[button("Remove",()=>save(d=>d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk)),"danger")]]));
@@ -74,6 +76,7 @@ function render() {
 }
 function setBusy(value){
   busy=value; document.querySelectorAll("form button[type=submit], #refresh, #generate").forEach(b=>b.disabled=value);
+  $("rollback").disabled=value || state?.previous_revision===null;
 }
 async function save(change){
   if(busy)return;setBusy(true);
@@ -254,3 +257,25 @@ function renderTrunks(c){
     for(const t of trunks){const opt=document.createElement("option");opt.value=t.identifier;opt.textContent=t.identifier+" — "+t.host;select.append(opt);}
   }
 }
+
+$("rollback").addEventListener("click",async()=>{
+  if(busy||state.previous_revision===null)return;
+  if(!confirm("Restore previous draft? This can bring back old credentials and routes. Review them before generating."))return;
+  setBusy(true);
+  try{
+    state=await request("/api/rollback","POST",{revision:state.revision,previous_revision:state.previous_revision});
+    render();notice("Previous configuration restored as a new revision. No change to the live engine.");
+  }catch(err){notice(err.message,true);}
+  finally{setBusy(false);}
+});
+async function loadAudit(){
+  $("refresh-audit").disabled=true;
+  $("audit-status").textContent="Loading activity…";
+  try{
+    const result=await request("/api/audit");
+    table("audit-table",["Time (UTC)","Action","Revision"],result.events.map(x=>[x.at,x.action,x.revision]));
+    $("audit-status").textContent=result.events.length+" records";
+  }catch(err){$("audit-status").textContent=err.message;}
+  finally{$("refresh-audit").disabled=false;}
+}
+$("refresh-audit").addEventListener("click",loadAudit);

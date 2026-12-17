@@ -121,6 +121,32 @@ class ServiceTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(ValidationError):
                 Configuration.model_validate(bad)
 
+    def test_draft_rollback_and_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); store=Store(root/"state",root/"generated"); net=Network()
+            token="x"*40
+            with TestClient(create_app(store,token,net,root/"calls.csv")) as client:
+                headers={"Authorization":"Bearer "+token}
+                self.assertEqual(client.get("/api/audit").status_code,401)
+                self.assertEqual(client.post("/api/rollback",json={"revision":0,"previous_revision":0}).status_code,401)
+                response=client.put("/api/state",headers=headers,json={"revision":0,"config":DATA})
+                self.assertEqual(response.status_code,200)
+                store.generate(1,net)
+                updated=response.json()["config"];updated["extensions"][0]["name"]="Changed"
+                self.assertEqual(client.put("/api/state",headers=headers,json={"revision":1,"config":updated}).status_code,200)
+                self.assertEqual(client.post("/api/rollback",headers=headers,json={"revision":1,"previous_revision":1}).status_code,409)
+                restored=client.post("/api/rollback",headers=headers,json={"revision":2,"previous_revision":1})
+                self.assertEqual(restored.status_code,200)
+                state=restored.json()
+                self.assertEqual(state["revision"],3)
+                self.assertEqual(state["generated_revision"],1)
+                self.assertEqual(state["config"]["extensions"][0]["name"],"Reception")
+                self.assertEqual(store.read()[1].mailboxes[0].pin,PIN)
+                events=client.get("/api/audit",headers=headers).json()["events"]
+                self.assertEqual([e["action"] for e in events],["restore","save","generate","save"])
+                self.assertNotIn(PIN,str(events))
+                self.assertNotIn(PASSWORD,str(events))
+
     def test_cdr_access_and_shape(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)

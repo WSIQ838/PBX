@@ -177,6 +177,49 @@ class AccountTests(unittest.TestCase):
             self.assertEqual(self.client.get("/api/session",headers=h2).status_code,401)
             self.assertEqual(self.client.get("/api/session",headers=self.login("mfa-user")).json()["mfa"],False)
 
+    def test_mandatory_mfa_policy_scopes_existing_sessions_and_enrollment(self):
+        self.create("policy-admin","admin")
+        self.create("policy-operator","operator")
+        self.create("policy-user")
+        admin=self.login("policy-admin");operator=self.login("policy-operator");user=self.login("policy-user")
+        with TestClient(create_app(self.store,RECOVERY,Network(),mfa_policy="privileged")) as restricted:
+            self.assertTrue(restricted.get("/api/session",headers=admin).json()["mfa_required"])
+            self.assertTrue(restricted.get("/api/session",headers=operator).json()["mfa_required"])
+            self.assertFalse(restricted.get("/api/session",headers=user).json()["mfa_required"])
+            self.assertEqual(restricted.get("/api/portal",headers=user).status_code,200)
+            for path in ("/api/state","/api/accounts","/api/recordings","/api/engine"):
+                self.assertEqual(restricted.get(path,headers=admin).status_code,403,path)
+            self.assertEqual(restricted.get("/api/engine",headers=operator).status_code,403)
+            self.assertEqual(restricted.get("/api/state",headers=self.headers).status_code,200)
+            self.assertFalse(restricted.get("/api/session",headers=self.headers).json()["mfa_required"])
+            self.assertEqual(restricted.post("/api/session/password",headers=admin,json={"current_password":PASSWORD,"new_password":"New-strong-password-12345"}).status_code,403)
+            self.assertEqual(restricted.post("/api/generate",headers=admin,json={"revision":1}).status_code,403)
+            self.assertEqual(restricted.post("/api/session/mfa/start",headers=self.headers,json={"password":PASSWORD}).status_code,403)
+            start=restricted.post("/api/session/mfa/start",headers=admin,json={"password":PASSWORD})
+            self.assertEqual(start.status_code,200,start.text)
+            secret=start.json()["secret"];now=int(time.time())
+            with patch("accounts.time.time",return_value=now):
+                self.assertEqual(restricted.post("/api/session/mfa/confirm",headers=admin,json={"code":totp(secret,now//30)}).status_code,200)
+                self.assertEqual(restricted.get("/api/session",headers=admin).status_code,401)
+            with patch("accounts.time.time",return_value=now+30):
+                login=restricted.post("/api/session/login",json={"username":"policy-admin","password":PASSWORD,"code":totp(secret,now//30+1)})
+                self.assertEqual(login.status_code,200,login.text)
+                self.assertFalse(login.json()["account"]["mfa_required"])
+                auth={"Authorization":"Bearer "+login.json()["token"]}
+                self.assertEqual(restricted.get("/api/state",headers=auth).status_code,200)
+                self.assertEqual(restricted.post("/api/accounts/reset-mfa",headers=self.headers,json={"username":"policy-admin"}).status_code,200)
+                self.assertEqual(restricted.get("/api/state",headers=auth).status_code,401)
+                login=restricted.post("/api/session/login",json={"username":"policy-admin","password":PASSWORD})
+                self.assertTrue(login.json()["account"]["mfa_required"])
+                auth={"Authorization":"Bearer "+login.json()["token"]}
+                self.assertEqual(restricted.get("/api/state",headers=auth).status_code,403)
+                self.assertEqual(restricted.post("/api/session/logout",headers=auth,json={}).status_code,200)
+        with TestClient(create_app(self.store,RECOVERY,Network(),mfa_policy="all")) as restricted:
+            self.assertTrue(restricted.get("/api/session",headers=user).json()["mfa_required"])
+            self.assertEqual(restricted.get("/api/portal",headers=user).status_code,403)
+        with self.assertRaises(RuntimeError):
+            create_app(self.store,RECOVERY,Network(),mfa_policy="typo")
+
     def test_password_change_and_idle_expiry(self):
         self.create("desk")
         h=self.login("desk")

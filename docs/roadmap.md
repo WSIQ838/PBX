@@ -53,7 +53,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [ ] Validate encrypted SIP and media with real phones, secure carrier TLS/SRTP and interoperability.
 - [ ] Remote endpoints/SBC with robust NAT traversal.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
-- [ ] Centralized identity providers, mandatory MFA policies, tenant boundaries, tamper-resistant audit and formal security review.
+- [x] Optional host-enforced named-account MFA policy (privileged roles or all accounts); limit pre-enrollment sessions to identity, setup and logout.
+- [ ] Centralized identity providers, tenant boundaries, tamper-resistant audit and formal security review.
 - [x] Optional HTTPS administration with operator-supplied certificate/key and default loopback binding.
 - [ ] Production remote administration hardening/certificate renewal and VPN/firewall acceptance.
 

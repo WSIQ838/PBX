@@ -16,6 +16,7 @@
 | Manage accounts / assignments | Yes | No | No |
 | Reset another account's MFA | Recovery only | No | No |
 | View engine and global completed-call history | Yes | Yes | No |
+| View and preview completed call recordings | Yes | No | No |
 | View own extension and internal directory | No (use administration screens) | No | Yes |
 | Draft own DND, forwarding and ring time | No (use administration screens) | No | Yes |
 | Change own password and enroll MFA | Named account only | Yes | Yes |
@@ -26,8 +27,27 @@ Permissions are enforced on API routes and constrained write models, not merely 
 
 This is a local development system, not hardened public identity infrastructure. The recovery token remains independently privileged and does not expire until rotated. Keep the admin port loopback-only. Named sessions are random and hashed at rest, expire after 30 minutes idle / eight hours maximum, and are revoked when credentials, roles, MFA or assignments change. Browser tokens are held in page memory rather than local storage. Passwords use salted scrypt (N=2^17, r=8, p=1). Login and credential-check attempts are bounded by account and deployment across five minutes; local throttling may temporarily lock out users and is not a substitute for remote abuse controls.
 
-TOTP enrollment uses RFC 6238 time steps and rejects a previously accepted step; the seed must remain available to the verifier and is stored in the local permission-restricted SQLite database. Protect the whole state volume and recovery token; do not expose the console, account API, logs or backup over plaintext remote access. MFA is optional; mandatory enrollment policy, external identity providers, secure remote TLS, recovery codes, separate tenants and immutable audit are still pending. Departments are descriptive only. Authenticated operators can inspect global completed-call metadata, so assign this role carefully.
+TOTP enrollment uses RFC 6238 time steps and rejects a previously accepted step; the seed must remain available to the verifier and is stored in the local permission-restricted SQLite database. Protect the whole state volume and recovery token; do not expose the console, account API, logs or backup over plaintext remote access. MFA is optional by default and may be required by the host policy described below; external identity providers, production remote access hardening, recovery codes, separate tenants and immutable audit are still pending. Departments are descriptive only. Authenticated operators can inspect global completed-call metadata, so assign this role carefully.
 
 References:
 - [OWASP password storage guidance](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
 - [RFC 6238 (TOTP)](https://www.rfc-editor.org/rfc/rfc6238)
+
+
+## Mandatory named-account MFA policy
+
+An operator may set `PBX_MFA_POLICY` in the existing private host `.env` file. The default `optional` preserves prior behavior. `privileged` requires TOTP for named administrator and operations-monitor accounts; `all` requires it for every named account including assigned extension users. Invalid values refuse admin startup rather than silently weakening policy.
+
+Recreate the admin service during an approved maintenance window (preserve the same project and all of its deployment overlay files):
+
+```powershell
+docker compose up -d --force-recreate --no-deps admin
+```
+
+Do not use the command above unmodified if you have selected optional Compose overlays; include those same files. This host setting is independent of the generated Asterisk dialplan and of the portable configuration backup. It applies to existing sessions at the next protected request.
+
+A named user without MFA can sign in with the password, see only My security, start/confirm TOTP enrollment and sign out. Role-protected state, provisioning, playback, operations, personal portal and password-change requests reject this setup-only session. Confirmation revokes all named sessions and requires a new sign-in with a fresh authenticator code. Recovery reset also revokes sessions; a required user is restricted again until re-enrollment.
+
+The local recovery token is independently exempt to prevent total lockout. Protect it with strict host/network access and a password manager or offline secret storage; it is not a named MFA session. Keep the admin port loopback-bound and use the approved HTTPS overlay where appropriate. Enrollment starts from a valid password: establish the user's identity and provision their initial credential securely to prevent the wrong person from enrolling first. No centralized IdP or hardware-key policy is claimed.
+
+The automated tests exercise existing sessions when policy changes, role coverage, restricted sign-in, valid enrollment, reset and recovery exemption. No user account or running Windows deployment was modified.

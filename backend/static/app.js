@@ -17,6 +17,7 @@ async function request(path, method="GET", data) {
   return body;
 }
 function showPage(page) {
+  if(identity?.mfa_required && page!=="security")return;
   if(page!=="auto_attendants")disposeGreetingMedia();
   if(page!=="portal")clearVoicePreview();
   if(page!=="recordings")clearRecordingPlayback();
@@ -94,18 +95,19 @@ async function save(change){
   catch(err){notice(err.message,true);}finally{setBusy(false);}
 }
 function openConsole(){
-  const allowed=identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
+  const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
     identity.role==="operator"?["engine","calls","security"]:["portal","security"];
   document.querySelectorAll("nav button").forEach(b=>b.hidden=!allowed.includes(b.dataset.page));
   $("identity-label").textContent=identity.username+" · "+identity.role;
   $("login").hidden=true;$("shell").hidden=false;
-  if(identity.role==="admin"){render();showPage("overview");}
+  if(identity.mfa_required){showPage("security");}
+  else if(identity.role==="admin"){render();showPage("overview");}
   else showPage(identity.role==="operator"?"engine":"portal");
 }
 async function signIn(raw){
   token=raw;
   identity=await request("/api/session");
-  if(identity.role==="admin")state=await request("/api/state");
+  if(identity.role==="admin"&&!identity.mfa_required)state=await request("/api/state");
   $("token").value="";$("account-login").reset();openConsole();
 }
 $("login-form").addEventListener("submit",async event=>{
@@ -770,7 +772,8 @@ $("portal-form").addEventListener("submit",async ev=>{
   }catch(e){notice(e.message,true);}finally{setBusy(false);}
 });
 function renderSecurity(){
-  $("mfa-status").textContent=identity.mfa?"Authenticator MFA enabled.":"Authenticator MFA is not enabled.";
+  $("mfa-status").textContent=identity.mfa_required?"Your account must enroll an authenticator before accessing the PBX. Confirm your password to start.":identity.mfa?"Authenticator MFA enabled.":"Authenticator MFA is not enabled.";
+  $("password-panel").hidden=!!identity.mfa_required;
   $("mfa-start").hidden=identity.mfa;$("mfa-pending").hidden=true;$("mfa-key").textContent="";
   $("mfa-start").reset();$("mfa-confirm").reset();$("password-form").reset();
 }

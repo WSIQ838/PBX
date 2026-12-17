@@ -66,19 +66,35 @@ class Rollback(StrictModel):
 
 
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
-               telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice")):
+               telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
+               mfa_policy: str = "optional"):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
+
+    if mfa_policy not in ("optional","privileged","all"):
+        raise RuntimeError("PBX_MFA_POLICY must be optional, privileged or all")
 
     accounts = Accounts(store)
     enrollments = Enrollments(store)
 
-    def authenticated(authorization: str = Header(default="")):
+    def session_actor(authorization: str = Header(default="")):
         if hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             return Principal("local-recovery","admin",recovery=True)
         if authorization.startswith("Bearer "):
             return accounts.resolve(authorization[7:])
         raise AuthError("Invalid administration token or session")
+
+    def needs_mfa(actor: Principal):
+        return (not actor.recovery and not actor.mfa and
+                (mfa_policy=="all" or (mfa_policy=="privileged" and actor.role in ("admin","operator"))))
+
+    def public_identity(actor: Principal):
+        return {**actor.public(),"mfa_required":needs_mfa(actor),"mfa_policy":mfa_policy}
+
+    def authenticated(actor: Principal=Depends(session_actor)):
+        if needs_mfa(actor):
+            raise HTTPException(403,"Authenticator enrollment required before using the PBX")
+        return actor
 
     def authorize(actor: Principal = Depends(authenticated)):
         if actor.role != "admin":
@@ -101,6 +117,12 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         return actor
 
     def named(actor: Principal = Depends(authenticated)):
+        if actor.recovery:
+            raise HTTPException(403,"Sign in with a named account")
+        return actor
+
+    def enrollment_actor(actor: Principal=Depends(session_actor)):
+        # The only password-authenticated exception to mandatory MFA is enrollment.
         if actor.recovery:
             raise HTTPException(403,"Sign in with a named account")
         return actor
@@ -191,14 +213,14 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.post("/api/session/login")
     def login(body: Login):
         raw, actor = accounts.login(body)
-        return {"token":raw, "account":actor.public()}
+        return {"token":raw, "account":public_identity(actor)}
 
     @app.get("/api/session")
-    def whoami(actor: Principal = Depends(authenticated)):
-        return actor.public()
+    def whoami(actor: Principal = Depends(session_actor)):
+        return public_identity(actor)
 
     @app.post("/api/session/logout")
-    def logout(actor: Principal = Depends(authenticated), authorization: str = Header(default="")):
+    def logout(actor: Principal = Depends(session_actor), authorization: str = Header(default="")):
         if not actor.recovery:
             accounts.logout(authorization[7:])
         return {"status":"signed_out"}
@@ -231,11 +253,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         return {"status":"sign_in_again"}
 
     @app.post("/api/session/mfa/start")
-    def mfa_start(body: MFAStart, actor: Principal = Depends(named)):
+    def mfa_start(body: MFAStart, actor: Principal = Depends(enrollment_actor)):
         return accounts.start_mfa(actor,body)
 
     @app.post("/api/session/mfa/confirm")
-    def mfa_confirm(body: MFAConfirm, actor: Principal = Depends(named)):
+    def mfa_confirm(body: MFAConfirm, actor: Principal = Depends(enrollment_actor)):
         accounts.confirm_mfa(actor,body)
         return {"status":"sign_in_again"}
 
@@ -448,4 +470,4 @@ def from_env():
                   sip_port=int(os.environ.get("PBX_SIP_PORT", "5060")),
                   sip_security=os.environ.get("PBX_SIP_SECURITY","udp"),
                   docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"))
-    return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net)
+    return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"))

@@ -289,7 +289,7 @@ jobs:
           python3 - <<'PY'
           import secrets
           from pathlib import Path
-          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret", secrets.token_hex(32)))
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret", secrets.token_hex(32)).replace("PBX_MFA_POLICY=optional","PBX_MFA_POLICY=privileged"))
           PY
           docker compose -f compose.yaml -f compose.secure.yaml config --format json > /tmp/pbx-secure-compose.json
           python3 - <<'PY'
@@ -315,6 +315,16 @@ jobs:
                   return json.load(res)
           state=call("/api/state")
           assert state["network"]["sip_security"]=="tls-srtp"
+          import secrets
+          password="Disposable-MFA-"+secrets.token_hex(12)
+          call("/api/accounts","POST",{"create":True,"account":{"username":"mfa-ci-admin","display_name":"MFA lab","role":"admin","password":password}})
+          login=call("/api/session/login","POST",{"username":"mfa-ci-admin","password":password})
+          assert login["account"]["mfa_required"] and login["account"]["mfa_policy"]=="privileged"
+          req=urllib.request.Request("https://127.0.0.1:8445/api/state",headers={"Authorization":"Bearer "+login["token"]})
+          try: urllib.request.urlopen(req,context=ctx,timeout=10)
+          except urllib.error.HTTPError as e: assert e.code==403
+          else: raise RuntimeError("MFA enrollment bypassed")
+
           cfg={"extensions":[{"number":"101","name":"Secure One","password":secrets.token_hex(24)},{"number":"102","name":"Secure Two","password":secrets.token_hex(24)}]}
           state=call("/api/state","PUT",{"revision":state["revision"],"config":cfg})
           assert call("/api/provisioning/101")["profile"]["transport"]=="TLS"

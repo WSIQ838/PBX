@@ -13,6 +13,7 @@ from pathlib import Path
 
 from config import Configuration, Network, render
 from prompts import canonical_prompt, MAX_PROMPTS, MAX_WAV_BYTES
+from onboarding import parse_extensions,plan
 
 
 class Conflict(Exception):
@@ -66,6 +67,37 @@ class Store:
             c.execute("UPDATE settings SET revision=?, data=? WHERE id=1", (current + 1, config.model_dump_json()))
             self.audit_event(c, "save", current + 1, actor)
         return current + 1, config
+
+    def preview_import(self,expected,raw):
+        rows=parse_extensions(raw)
+        with self.connect() as c:
+            current,previous=self.current(c)
+            if current!=expected:
+                raise Conflict("Configuration changed; refresh and preview again.")
+            plan(previous,rows)
+        return [{"number":e.number,"name":e.name} for e in rows]
+
+    def import_extensions(self,expected,raw,actor):
+        rows=parse_extensions(raw)
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            current,previous=self.current(c)
+            if current!=expected:
+                raise Conflict("Configuration changed; refresh and preview again.")
+            planned=plan(previous,rows).model_dump()
+            new_numbers={e.number for e in rows}
+            credentials=[]
+            for phone in planned["extensions"]:
+                if phone["number"] not in new_numbers:continue
+                phone["password"]=secrets.token_hex(24)
+                credentials.append({k:phone[k] for k in ("number","name","password")})
+            config=Configuration.model_validate(planned).with_secrets(previous)
+            self.validate_prompts(c,config)
+            self.validate_account_extensions(c,config)
+            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1,?,?)",(current,previous.model_dump_json()))
+            c.execute("UPDATE settings SET revision=?,data=? WHERE id=1",(current+1,config.model_dump_json()))
+            self.audit_event(c,"extension-csv-import",current+1,actor,str(len(credentials)))
+        return current+1,credentials
 
     def rotate_sip_password(self, expected: int, number: str, actor: str):
         """Create a new draft secret and return it only to the initiating admin."""

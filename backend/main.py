@@ -60,6 +60,11 @@ class CredentialRotation(StrictModel):
     def valid_extension(cls,value): return extension_number(value)
 
 
+class ExtensionImport(StrictModel):
+    revision: int
+    csv: str = Field(min_length=1,max_length=16000)
+
+
 class Rollback(StrictModel):
     revision: int
     previous_revision: int
@@ -447,6 +452,18 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except (ValueError, ValidationError):
             raise HTTPException(422, "Missing or invalid credentials or configuration")
         return state()
+
+    @app.post("/api/extensions/import/preview",dependencies=[Depends(authorize)])
+    def preview_extension_import(body: ExtensionImport):
+        try: rows=store.preview_import(body.revision,body.csv)
+        except ValueError as exc:raise HTTPException(422,str(exc))
+        return {"revision":body.revision,"extensions":rows}
+
+    @app.post("/api/extensions/import")
+    def import_extensions(body: ExtensionImport,actor: Principal=Depends(authorize)):
+        try: revision,credentials=store.import_extensions(body.revision,body.csv,actor.username)
+        except ValueError as exc:raise HTTPException(422,str(exc))
+        return {"revision":revision,"credentials":credentials,"status":"draft-imported"}
 
     @app.post("/api/generate")
     def generate(body: Generate, actor: Principal = Depends(authorize)):

@@ -18,9 +18,11 @@ async function request(path, method="GET", data) {
 }
 function showPage(page) {
   if(identity?.mfa_required && page!=="security")return;
+  if(importCommitting&&page!=="extensions"){notice("Wait for the extension import to finish.",true);return;}
   if(page!=="auto_attendants")disposeGreetingMedia();
   if(page!=="portal")clearVoicePreview();
   if(page!=="recordings")clearRecordingPlayback();
+  if(page!=="extensions"){clearImportSecrets();clearImportPreview();}
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
@@ -176,6 +178,76 @@ $("out-form").addEventListener("submit",event=>{
   save(d=>{d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial);d.outbound.push(r);});
 });
 $("generate").addEventListener("click",async()=>{if(busy)return;setBusy(true);try{state=await request("/api/generate","POST",{revision:state.revision});render();notice("Snapshot generated. Restart Asterisk manually when safe.");}catch(err){notice(err.message,true);}finally{setBusy(false);}});
+
+let importPreview=null,importCredentials=[],importSecretTimer=null,importReveal=false,importCommitting=false;
+function clearImportPreview(){
+  importPreview=null;$("commit-extension-import").disabled=true;$("extension-import-preview").replaceChildren();
+}
+function clearImportSecrets(){
+  if(importSecretTimer)clearTimeout(importSecretTimer);importSecretTimer=null;
+  importCredentials=[];importReveal=false;$("extension-credential-table").replaceChildren();
+  $("extension-import-secrets").hidden=true;
+}
+function renderImportedCredentials(){
+  table("extension-credential-table",["Extension","Name","New SIP password"],importCredentials.map(x=>[x.number,x.name,importReveal?x.password:"••••••••••••"]));
+  $("reveal-imported-credentials").textContent=importReveal?"Hide passwords":"Reveal passwords";
+}
+$("extension-import-text").addEventListener("input",clearImportPreview);
+$("extension-import-file").addEventListener("change",async ()=>{
+  clearImportPreview();
+  const file=$("extension-import-file").files[0];
+  if(!file)return;
+  if(file.size>64000){notice("CSV file too large.",true);return;}
+  try{
+    const contents=await file.text();
+    if(contents.length>16000)throw Error("CSV must be at most 16,000 characters.");
+    $("extension-import-text").value=contents;
+  }catch(err){notice(err.message,true);}
+  finally{$("extension-import-file").value="";}
+});
+$("preview-extension-import").addEventListener("click",async ()=>{
+  if(busy)return;
+  clearImportPreview();const contents=$("extension-import-text").value,revision=state.revision;
+  if(!contents.trim()){notice("Enter or choose the extension CSV.",true);return;}
+  setBusy(true);$("preview-extension-import").disabled=true;
+  try{
+    const result=await request("/api/extensions/import/preview","POST",{revision,csv:contents});
+    if($("extensions").hidden||$("extension-import-text").value!==contents)return;
+    importPreview={revision,contents,count:result.extensions.length};
+    table("extension-import-preview",["New extension","Name"],result.extensions.map(x=>[x.number,x.name]));
+    $("commit-extension-import").disabled=false;
+    notice(result.extensions.length+" new extension(s) validated. No changes saved yet.");
+  }catch(err){notice(err.message,true);}
+  finally{setBusy(false);$("preview-extension-import").disabled=false;}
+});
+$("commit-extension-import").addEventListener("click",async ()=>{
+  if(busy||!importPreview)return;
+  if(importCredentials.length){notice("Save or clear the existing one-time credentials before importing again.",true);return;}
+  const preview=importPreview;
+  if(!confirm("Create "+preview.count+" new extensions in the saved draft? Each will receive a new random SIP password."))return;
+  setBusy(true);importCommitting=true;$("commit-extension-import").disabled=true;
+  try{
+    const result=await request("/api/extensions/import","POST",{revision:preview.revision,csv:preview.contents});
+    clearImportPreview();$("extension-import-text").value="";
+    if(!$("extensions").hidden&&identity.role==="admin"){
+      importCredentials=result.credentials;importReveal=false;renderImportedCredentials();$("extension-import-secrets").hidden=false;
+      importSecretTimer=setTimeout(clearImportSecrets,90000);
+    }
+    try{state=await request("/api/state");render();notice(result.credentials.length+" extensions saved. Generate and apply later.");}
+    catch(err){notice("Import saved. Refresh configuration before further edits. Secure the credentials now.",true);}
+  }catch(err){clearImportPreview();notice(err.message,true);}
+  finally{importCommitting=false;setBusy(false);}
+});
+$("reveal-imported-credentials").addEventListener("click",()=>{importReveal=!importReveal;renderImportedCredentials();});
+$("clear-imported-credentials").addEventListener("click",clearImportSecrets);
+$("download-imported-credentials").addEventListener("click",()=>{
+  if(!importCredentials.length)return;
+  if(!confirm("Download plaintext SIP credentials to protected local storage? Delete unneeded copies after provisioning."))return;
+  function cell(value){let v=String(value);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replaceAll('"','""')+'"';}
+  const csv=["extension,name,sip_password",...importCredentials.map(x=>[x.number,x.name,x.password].map(cell).join(","))].join("\r\n")+"\r\n";
+  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
+  const anchor=document.createElement("a");anchor.href=url;anchor.download="pbx-new-extension-credentials.csv";document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
 
 let setupRevision=null, setupTimer=null, enrollmentTimer=null;
 function clearEnrollment(){

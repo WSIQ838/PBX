@@ -76,6 +76,15 @@
           <div class="form-actions full"><button type="submit">Save extension</button><button type="button" id="ext-reset" class="secondary">Clear</button></div>
         </form>
       </div>
+      <div class="panel"><h2>Bulk extension onboarding</h2><p>Import new phones only. Use a CSV with exactly two columns: extension,name. Preview the list, then create new SIP passwords in a single saved draft. Existing extensions and routes are not overwritten.</p>
+        <label>Choose a CSV file<input id="extension-import-file" type="file" accept=".csv,text/csv"></label>
+        <label>CSV contents<textarea id="extension-import-text" rows="5" maxlength="16000" placeholder="extension,name&#10;103,Reception&#10;104,Office"></textarea></label>
+        <div class="form-actions"><button id="preview-extension-import" type="button" class="secondary">Preview import</button><button id="commit-extension-import" type="button" disabled>Create extensions</button></div>
+        <div id="extension-import-preview"></div>
+        <div id="extension-import-secrets" hidden><h3>New SIP credentials</h3><p>These generated passwords are shown once. Save them securely within 90 seconds; leaving this page clears them. The import is a draft until generated and applied.</p>
+          <div id="extension-credential-table"></div><div class="form-actions"><button type="button" class="secondary" id="reveal-imported-credentials">Reveal passwords</button><button type="button" id="download-imported-credentials">Download credentials CSV</button><button type="button" class="secondary" id="clear-imported-credentials">Clear credentials</button></div>
+        </div>
+      </div>
     </section>
     <section id="provisioning" class="page" hidden>
       <div class="panel"><h2>Manual phone setup</h2><p>Select a configured phone. Use these settings on a compatible SIP phone or softphone. The advertised host may not be the address reachable by your phone; verify your network. One-time device enrollment is available separately in the TLS-only lab; vendor compatibility remains unverified.</p>

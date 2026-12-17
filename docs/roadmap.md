@@ -71,6 +71,7 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Linux CI image builds, service configuration and disposable recovery drill.
 - [ ] Dependency audits and integration calls in isolated test network.
 - [ ] Windows reliability/upgrade testing, backups and restore, monitoring and alerts.
-- [ ] Migration plan from 3CX/FreePBX and rollback procedures.
+- [x] Generic new-extension CSV import with read-only preview, atomic revision-checked draft, one-response random credentials and previous-draft rollback.
+- [ ] Vendor-specific migration plan from 3CX/FreePBX, complete migration and live rollback procedures.
 - [ ] License and third-party obligations review.
 - [ ] Production validation, documentation, packaging and version 1.0 release.

@@ -82,6 +82,15 @@ jobs:
           assert state["revision"]==rotated["revision"]
           assert not state["config"]["extensions"][0]["password"]
           state=call("/api/generate","POST",{"revision":state["revision"]})
+          payload={"revision":state["revision"],"csv":"extension,name\n105,Imported lab phone\n"}
+          preview=call("/api/extensions/import/preview","POST",payload)
+          assert preview["extensions"]==[{"number":"105","name":"Imported lab phone"}]
+          imported=call("/api/extensions/import","POST",payload)
+          assert len(imported["credentials"])==1 and len(imported["credentials"][0]["password"])==48
+          state=call("/api/state","GET")
+          assert state["revision"]==imported["revision"] and state["generated_revision"]!=state["revision"]
+          assert all(not e["password"] for e in state["config"]["extensions"])
+          state=call("/api/generate","POST",{"revision":state["revision"]})
           assert call("/api/calls","GET")["status"] in ("ok","no_data")
           assert call("/api/calls?date_from=2027-01-01","GET")["summary"]["records"]==0
           req=urllib.request.Request("http://127.0.0.1:8085/api/calls/export",headers={"Authorization":"Bearer "+token})
@@ -178,6 +187,7 @@ jobs:
           docker compose exec -T asterisk asterisk -rx "core show version"
           docker compose exec -T asterisk asterisk -rx "pjsip show endpoint 101" | tee /tmp/pbx-endpoint.txt
           grep -Eq 'Endpoint:[[:space:]]+101' /tmp/pbx-endpoint.txt
+          docker compose exec -T asterisk asterisk -rx "pjsip show endpoint 105" | grep -Eq 'Endpoint:[[:space:]]+105'
           docker compose exec -T asterisk asterisk -rx "dialplan show phone-101" | tee /tmp/pbx-dialplan.txt
           grep -F 'PJSIP/102' /tmp/pbx-dialplan.txt
           grep -F 'kK' /tmp/pbx-dialplan.txt

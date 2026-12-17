@@ -14,7 +14,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 - Parallel/sequential ring groups, static call queues, configured distribution and timeout/fallback behavior.
 - DTMF auto attendants (IVR), timeouts and invalid-digit fallback, prompt selection and an authenticated custom WAV greeting library (canonical 8 kHz mono PCM, 60 seconds max).
 - PIN-protected extension mailboxes and conferences; voicemail retrieval with *97; bounded conference capacity.
-- Weekly same-day business-hours routing with timezone and open/closed destinations.
+- Weekly daytime and overnight business-hours routing with timezone, exact dated closure overrides and open/closed destinations.
 - Multiple SIP trunks with isolated inbound contexts, non-overlapping provider source networks, selected exact outbound routes and opt-in failover only on unavailable channels.
 - Recent completed-call CDR history, isolated call-history volume mounted read-only in admin.
 - Periodic engine status for Asterisk uptime, channels, endpoints, contacts and outbound registrations, with stale reports clearly marked.
@@ -32,7 +32,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 - Full-volume and scheduled backup/restore, carrier templates, provisioning, voicemail email, queue login/logout, recording/retention, centralized identity/MFA policy, TLS/SRTP, remote clients and emergency-calling integration remain open.
 
 ### Verification
-- 37 local source and API tests passed; JavaScript/shell syntax and YAML parsing checked.
+- 38 local source and API tests passed; JavaScript/shell syntax and YAML parsing checked.
 - [Linux Docker smoke check of the forwarding milestone](https://github.com/WSIQ838/PBX/actions/runs/49971996055) passed. [Named-account Docker smoke check](https://github.com/WSIQ838/PBX/actions/runs/49972942634) passed. Latest revisions require their own [CI run](https://github.com/WSIQ838/PBX/actions).
 - No physical phone, softphone call, Voxtelesys, two-way audio, or production acceptance testing performed for this branch.
 

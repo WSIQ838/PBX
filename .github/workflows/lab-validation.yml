@@ -46,7 +46,7 @@ jobs:
               "mailboxes":[{"extension":"101","pin":"836419"}],
               "conferences":[{"number":"202","name":"Conference","pin":"294715"}],
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
-              "business_hours":[{"number":"204","name":"Hours","open_destination":"203","closed_destination":"102"}]
+              "business_hours":[{"number":"204","name":"Hours","start":"22:00","end":"06:00","closed_dates":["2027-12-25"],"open_destination":"203","closed_destination":"102"}]
           })
           greeting=io.BytesIO()
           with wave.open(greeting,"wb") as wav:
@@ -119,7 +119,7 @@ jobs:
           docker compose exec -T asterisk asterisk -rx "dialplan show phone-101" | tee /tmp/pbx-dialplan.txt
           grep -F 'PJSIP/102' /tmp/pbx-dialplan.txt
           docker compose exec -T asterisk asterisk -rx "dialplan show pbx-destinations" | tee /tmp/pbx-services.txt
-          for phrase in 'PJSIP/101&PJSIP/102' 'Queue(q-201' 'ConfBridge(202' 'Read(PBX_CHOICE' 'GotoIfTime(' 'VoiceMail(101@pbx'; do
+          for phrase in 'PJSIP/101&PJSIP/102' 'Queue(q-201' 'ConfBridge(202' 'Read(PBX_CHOICE' 'GotoIfTime(22:00-23:59,mon-fri' 'GotoIfTime(00:00-06:00,tue-sat' 'STRFTIME(' '2027-12-25' 'VoiceMail(101@pbx'; do
             grep -F "$phrase" /tmp/pbx-services.txt
           done
           for module in app_queue.so app_voicemail.so app_confbridge.so cdr_csv.so; do

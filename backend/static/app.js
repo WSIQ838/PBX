@@ -161,8 +161,8 @@ const featureSpecs = {
     fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["fallback","Fallback extension","optional-extension"]]},
   auto_attendants: {label:"auto attendant", detail:"Route a caller's DTMF key to an extension or service. Select a bundled prompt or upload your own 8 kHz, mono, 16-bit PCM WAV greeting (60 seconds max).",
     fields:[["number","Menu extension","code"],["name","Name","text"],["prompt","Greeting","prompt"],["timeout","Time to choose (seconds)","number",8,3,30],["choices","Key destinations (one per line, e.g. 1=100)","choices"],["fallback","Invalid key / no input destination","direct"]]},
-  business_hours: {label:"schedule", detail:"Route calls according to a weekly same-day schedule in the specified IANA time zone.",
-    fields:[["number","Schedule extension","code"],["name","Name","text"],["start","Opening time","time","09:00"],["end","Closing time","time","17:00"],["weekdays","Open days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["timezone","IANA time zone","text","America/Los_Angeles"],["open_destination","When open","routable"],["closed_destination","When closed","routable"]]},
+  business_hours: {label:"schedule", detail:"Route calls on a weekly schedule in the specified IANA time zone. Overnight shifts belong to their starting day. Holiday dates override open hours.",
+    fields:[["number","Schedule extension","code"],["name","Name","text"],["start","Opening time","time","09:00"],["end","Closing time","time","17:00"],["weekdays","Open days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["timezone","IANA time zone","text","America/Los_Angeles"],["closed_dates","Holiday / closure dates (YYYY-MM-DD, one per line)","dates"],["open_destination","When open","routable"],["closed_destination","When closed","routable"]]},
   mailboxes: {label:"mailbox", detail:"Enable voicemail after an unanswered call. From the mailbox's own phone dial *97 and enter the PIN to listen.",
     fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"]]},
   conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Participants dial its assigned extension.",
@@ -202,8 +202,8 @@ function renderFeatures(c) {
         if(type==="select") input.value=init[0];
         if(type==="prompt") input.value="beep";
         if(type==="members")holder.classList.add("full");
-      } else if(type==="choices") {
-        input=document.createElement("textarea");input.rows=4;input.placeholder="1=100\n2=200";holder.classList.add("full");
+      } else if(type==="choices" || type==="dates") {
+        input=document.createElement("textarea");input.rows=4;input.placeholder=type==="choices"?"1=100\n2=200":"2027-01-01\n2027-12-25";holder.classList.add("full");
       } else {
         input=document.createElement("input");input.type=type==="code"?"text":type==="pin"?"password":type;
         if(type==="code"){input.pattern="[1-9][0-9]{2,3}";input.inputMode="numeric";}
@@ -212,7 +212,7 @@ function renderFeatures(c) {
         if(type==="text")input.maxLength=64;
         if(init!==undefined)input.value=init;
       }
-      input.name=name;input.required=type!=="optional-extension";holder.append(input);form.append(holder);
+      input.name=name;input.required=type!=="optional-extension"&&type!=="dates";holder.append(input);form.append(holder);
     }
     const help=document.createElement("p");help.className="small full";help.textContent="PINs are not displayed after saving. Referenced services cannot be removed until their routes are updated.";
     const actions=document.createElement("div");actions.className="form-actions full";
@@ -224,6 +224,7 @@ function renderFeatures(c) {
       for(const [name,label,type] of spec.fields) {
         const input=form.elements.namedItem(name), value=item[name];
         if(type==="members") for(const opt of input.options)opt.selected=value.includes(opt.value);
+        else if(type==="dates") input.value=value.join("\n");
         else if(type==="choices") input.value=value.map(x=>x.digit+"="+x.destination).join("\n");
         else input.value=value;
         if(type==="pin"){input.value="";input.required=false;input.placeholder="Leave blank to retain PIN";}
@@ -232,7 +233,7 @@ function renderFeatures(c) {
       editor.scrollIntoView({block:"nearest"});
     }
     const displayFields=spec.fields.filter(x=>x[0]!=="pin");
-    const summary=(item,name,type)=>type==="members"?item[name].join(", "):type==="choices"?item[name].map(x=>x.digit+" → "+x.destination).join(", "):type==="prompt"?(state.prompts.find(x=>x.id===item[name])?.label||item[name]):String(item[name]??"");
+    const summary=(item,name,type)=>(type==="members"||type==="dates")?item[name].join(", "):type==="choices"?item[name].map(x=>x.digit+" → "+x.destination).join(", "):type==="prompt"?(state.prompts.find(x=>x.id===item[name])?.label||item[name]):String(item[name]??"");
     table(list.id,[...displayFields.map(x=>x[1]),"Actions"],c[key].map(item=>[
       ...displayFields.map(([name,label,type])=>summary(item,name,type)),
       [button("Edit",()=>edit(item)),button("Remove",()=>{if(confirm("Remove "+spec.label+" "+item[identity]+"?"))save(d=>d[key]=d[key].filter(x=>x[identity]!==item[identity]));},"danger")]
@@ -246,6 +247,7 @@ function renderFeatures(c) {
           let value=input.value;
           if(type==="members")value=[...input.selectedOptions].map(x=>x.value);
           if(type==="number")value=Number(value);
+          if(type==="dates")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
           if(type==="choices")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(x=>{
             const match=x.match(/^([0-9])\s*=\s*([1-9][0-9]{2,3})$/);
             if(!match)throw Error("Each IVR key must use digit=destination (example: 1=100).");

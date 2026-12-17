@@ -1,6 +1,7 @@
 """Validated configuration and pure Asterisk renderers. Never accept dialplan text."""
 from __future__ import annotations
 
+from datetime import date
 import ipaddress
 import re
 from typing import Literal
@@ -251,6 +252,7 @@ class BusinessHours(Service):
     end: str = "17:00"
     weekdays: Literal["mon-fri", "mon-sat", "sat-sun", "sun-sat"] = "mon-fri"
     timezone: str = "America/Los_Angeles"
+    closed_dates: list[str] = Field(default_factory=list, max_length=100)
     open_destination: str
     closed_destination: str
 
@@ -269,11 +271,30 @@ class BusinessHours(Service):
             raise ValueError("unknown IANA time zone") from exc
         return v
 
+    @field_validator("closed_dates")
+    @classmethod
+    def valid_closed_dates(cls, values):
+        for value in values:
+            matches(value, r"[0-9]{4}-[0-9]{2}-[0-9]{2}", "closure date")
+            date.fromisoformat(value)
+        if len(set(values)) != len(values):
+            raise ValueError("duplicate closure date")
+        return sorted(values)
+
     @model_validator(mode="after")
     def valid_interval(self):
-        if self.start >= self.end:
-            raise ValueError("opening time must precede closing time; overnight schedules not supported")
+        if self.start == self.end:
+            raise ValueError("opening and closing times must differ")
         return self
+
+    def time_windows(self):
+        """Inclusive minute ranges. An overnight shift's day is its starting day."""
+        if self.start < self.end:
+            return [(self.start, self.end, self.weekdays)]
+        next_day = {"mon-fri":"tue-sat", "mon-sat":"tue-sun",
+                    "sat-sun":"sun-mon", "sun-sat":"sun-sat"}
+        return [(self.start, "23:59", self.weekdays),
+                ("00:00", self.end, next_day[self.weekdays])]
 
 
 class Configuration(StrictModel):
@@ -568,9 +589,14 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             actions.append(f'GotoIf($["${{PBX_CHOICE}}"="{choice.digit}"]?pbx-destinations,{choice.destination},1)')
         append_route(menu.number, actions + [fallback_action(menu.fallback)])
     for hours in config.business_hours:
-        append_route(hours.number, [
-            f"GotoIfTime({hours.start}-{hours.end},{hours.weekdays},*,*,{hours.timezone}?pbx-destinations,{hours.open_destination},1)",
-            fallback_action(hours.closed_destination)])
+        actions = []
+        if hours.closed_dates:
+            actions.append(f"Set(PBX_LOCAL_DATE=${{STRFTIME(${{EPOCH}},{hours.timezone},%Y-%m-%d)}})")
+            for day in hours.closed_dates:
+                actions.append(f'GotoIf($["${{PBX_LOCAL_DATE}}"="{day}"]?pbx-destinations,{hours.closed_destination},1)')
+        for start, end, days in hours.time_windows():
+            actions.append(f"GotoIfTime({start}-{end},{days},*,*,{hours.timezone}?pbx-destinations,{hours.open_destination},1)")
+        append_route(hours.number, actions + [fallback_action(hours.closed_destination)])
     d.append("exten => s,1,Hangup(21)")
     d.extend(["", "[pbx-internal-transfer]", "include => pbx-destinations", "exten => s,1,Hangup(21)"])
     return {name: "\n".join(lines) + "\n" for name, lines in {

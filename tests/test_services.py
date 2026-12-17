@@ -51,6 +51,24 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn("exten => _", dial)
         self.assertNotIn("exten => 911", dial)
 
+    def test_overnight_and_date_closure_precedence(self):
+        data=deepcopy(DATA)
+        hours=data["business_hours"][0]
+        hours.update(start="22:00",end="06:00",weekdays="mon-fri",closed_dates=["2028-02-29","2027-12-25"])
+        cfg=Configuration.model_validate(data)
+        self.assertEqual(cfg.business_hours[0].closed_dates,["2027-12-25","2028-02-29"])
+        self.assertEqual(cfg.business_hours[0].time_windows(),[("22:00","23:59","mon-fri"),("00:00","06:00","tue-sat")])
+        dial=render(cfg,Network())["extensions.conf"]
+        date_check='GotoIf($["${PBX_LOCAL_DATE}"="2027-12-25"]?pbx-destinations,100,1)'
+        night='GotoIfTime(22:00-23:59,mon-fri,*,*,America/Los_Angeles?pbx-destinations,203,1)'
+        morning='GotoIfTime(00:00-06:00,tue-sat,*,*,America/Los_Angeles?pbx-destinations,203,1)'
+        self.assertIn('Set(PBX_LOCAL_DATE=${STRFTIME(${EPOCH},America/Los_Angeles,%Y-%m-%d)})',dial)
+        self.assertLess(dial.index(date_check),dial.index(night))
+        self.assertLess(dial.index(night),dial.index(morning))
+        for days,shift in [("mon-sat","tue-sun"),("sat-sun","sun-mon"),("sun-sat","sun-sat")]:
+            hours["weekdays"]=days
+            self.assertEqual(Configuration.model_validate(data).business_hours[0].time_windows()[1][2],shift)
+
     def test_inbound_service_destination(self):
         data = deepcopy(DATA)
         data["trunk"] = {"mode":"ip","host":"sip.example.invalid","source_ips":["8.8.8.8/32"],"caller_id":"+12025550101"}
@@ -72,7 +90,10 @@ class ServiceTests(unittest.TestCase):
             ("auto_attendants", "choices", [{"digit":"1","destination":"100"},{"digit":"1","destination":"101"}]),
             ("business_hours", "open_destination", "204"),
             ("business_hours", "timezone", "America/Los_Angeles\n[evil]"),
-            ("business_hours", "end", "08:00"),
+            ("business_hours", "end", "09:00"),
+            ("business_hours", "closed_dates", ["2027-02-29"]),
+            ("business_hours", "closed_dates", ["2028-02-29","2028-02-29"]),
+            ("business_hours", "closed_dates", ["2027-01-01\n[evil]"]),
             ("conferences", "number", "911"),
             ("conferences", "pin", "123456\n[evil]"),
         ]

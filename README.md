@@ -15,7 +15,7 @@ Development is tracked in [PR #1 — Core PBX services](https://github.com/WSIQ8
 | Ring groups and queues | Parallel/sequential groups, static queue agents, distribution types, timeouts and internal fallback |
 | Auto attendant | DTMF key routing, timeout/invalid-key fallback, validated custom WAV greetings |
 | Voicemail | Per-extension PIN-protected mailbox; *97 retrieval and unanswered-call routing |
-| Business hours | Weekly same-day schedules, IANA timezone and open/closed destinations |
+| Business hours | Weekly day/overnight schedules, dated holiday closures, IANA timezone and open/closed destinations |
 | Conferences | PIN-protected bridges with participant limits |
 | Call history | Authenticated recent CDR records (up to 200 rows) |
 | Engine monitoring | Periodic read-only Asterisk status, channels, endpoints, contacts and registrations with stale detection |
@@ -24,9 +24,9 @@ Development is tracked in [PR #1 — Core PBX services](https://github.com/WSIQ8
 | Identity and portal | Named administrators, operations monitors and extension users; department labels, expiring opaque sessions, scrypt password hashing, optional TOTP MFA, personal extension preferences |
 | Docker / deployment | Additional persistent CDR/telemetry volumes, generated service and audio files, expanded Docker smoke validation |
 
-**Build evidence:** 37 local automated source/API tests pass; JavaScript and shell syntax and YAML parsing checked. Intermediate 0.2.0 Docker checks passed through internal forwarding and DND ([CI](https://github.com/WSIQ838/PBX/actions/runs/49971996055)). The named-account revision also passed [Docker CI](https://github.com/WSIQ838/PBX/actions/runs/49972942634). The encrypted-backup revision requires its own [branch CI](https://github.com/WSIQ838/PBX/actions). None of this evidence confirms actual calls.
+**Build evidence:** 38 local automated source/API tests pass; JavaScript and shell syntax and YAML parsing checked. Intermediate 0.2.0 Docker checks passed through internal forwarding and DND ([CI](https://github.com/WSIQ838/PBX/actions/runs/49971996055)). The named-account revision also passed [Docker CI](https://github.com/WSIQ838/PBX/actions/runs/49972942634). The encrypted-backup and schedule revisions require their own [branch CI](https://github.com/WSIQ838/PBX/actions). None of this evidence confirms actual calls.
 
-**Still under development:** full phone provisioning, production outbound permissions and fraud controls, holiday/overnight schedules, call parking, richer queue controls, voicemail email and portal access, recordings, stronger centralized identity policies and tamper-resistant auditing, HTTPS, TLS/SRTP, browser/desktop/mobile clients, full-volume disaster recovery, emergency-calling integration, and production acceptance. See the linked roadmap rather than treating this development snapshot as completed software.
+**Still under development:** full phone provisioning, production outbound permissions and fraud controls, custom per-day shifts and recurring holiday calendars, call parking, richer queue controls, voicemail email and portal access, recordings, stronger centralized identity policies and tamper-resistant auditing, HTTPS, TLS/SRTP, browser/desktop/mobile clients, full-volume disaster recovery, emergency-calling integration, and production acceptance. See the linked roadmap rather than treating this development snapshot as completed software.
 
 ## Included in milestone 1
 
@@ -40,10 +40,11 @@ Development is tracked in [PR #1 — Core PBX services](https://github.com/WSIQ8
 
 ## Core PBX services (milestone 2 implementation)
 
-The administration console now supports opt-in internal DTMF feature-code transfers, an internal echo test (*43), ring groups, static call queues, numeric voicemail PINs, PIN-protected conferences, DTMF auto attendants with validated custom WAV greetings, same-day weekly business-hours schedules, recent completed-call history, multiple isolated SIP trunks with explicit exact-number failover, one-step draft rollback, configuration activity history and periodic read-only engine status. All use the same transactional configuration and explicit generate/restart workflow.
+The administration console now supports opt-in internal DTMF feature-code transfers, an internal echo test (*43), ring groups, static call queues, numeric voicemail PINs, PIN-protected conferences, DTMF auto attendants with validated custom WAV greetings, weekly daytime/overnight business-hours schedules with dated closure overrides, recent completed-call history, multiple isolated SIP trunks with explicit exact-number failover, one-step draft rollback, configuration activity history and periodic read-only engine status. All use the same transactional configuration and explicit generate/restart workflow.
 
 - Direct phone calls support an adjustable ring duration, unconditional/unanswered forwarding to another existing phone extension and DND. DND excludes group and queue members, while group/queue dialing intentionally bypasses per-phone forwarding. Forwarding loops and external forwarding are rejected.
 - For enabled phone extensions, direct extension calls can use #1 (blind transfer) or *2 (attended transfer) to internal destinations only; native SIP REFER stays disabled. Group/queue/external outbound transfer permissions are not enabled; verify actual transfer behavior before production.
+- Business-hour intervals use inclusive minute bounds, preserving existing schedule behavior. An overnight shift (e.g. Friday 22:00–Saturday 06:00) belongs to its starting weekday. Exact local calendar closure dates override both daytime and overnight windows. Closing dates include the year; no recurring or automatic public holiday calendars.
 - Assign each service a unique 3–4 digit extension. Members are existing phone extensions; routing references are validated. Group/queue fallbacks are phone extensions, menus can target extensions/groups/queues/conferences, and schedules may also target a menu. Cyclic service chains are rejected.
 - Enable mailbox service on an existing phone, then dial *97 from that phone with its PIN. PIN changes are managed in the admin console. Voicemail is stored in the existing Asterisk spool volume.
 - Select a bundled lab prompt or upload a mono, 8 kHz, 16-bit PCM WAV file (maximum 60 seconds, 60 unique recordings). The server canonicalizes audio; only validated WAVs are copied into the generated configuration. A missing/invalid digit goes to its fallback. In-browser recording, prompt removal and TTS are not implemented.

@@ -1,0 +1,27 @@
+name: PBX Windows preflight source checks
+on:
+  push:
+    branches: [main]
+    paths: ['*.ps1', 'tests/*.ps1', '.github/workflows/windows-preflight.yml']
+  pull_request:
+    branches: [main]
+    paths: ['*.ps1', 'tests/*.ps1', '.github/workflows/windows-preflight.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preflight:
+    runs-on: windows-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Parse PowerShell scripts and test detection policy
+        shell: powershell
+        run: |
+          foreach ($file in @('install.ps1','preflight.ps1','recovery.ps1','tests/test_preflight.ps1')) {
+            $tokens = $null
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$tokens, [ref]$errors)
+            if ($errors.Count) { throw "$file failed parser validation: $($errors[0])" }
+          }
+          .\tests\test_preflight.ps1

@@ -79,7 +79,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.
 - [ ] Dependency audits and integration calls in isolated test network.
-- [ ] Windows reliability/upgrade testing, backups and restore, monitoring and alerts.
+- [x] Windows base-stack host port preflight with listener/PID, reserved port and local IPv4 diagnostics, including recognition of already-published project mappings.
+- [ ] Windows preflight CI and real host acceptance, upgrade testing, backups and restore, monitoring and alerts.
 - [x] Generic new-extension CSV import with read-only preview, atomic revision-checked draft, one-response random credentials and previous-draft rollback.
 - [ ] Vendor-specific migration plan from 3CX/FreePBX, complete migration and live rollback procedures.
 - [ ] License and third-party obligations review.

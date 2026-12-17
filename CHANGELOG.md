@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Non-mutating Windows Docker installer preflight with exact resolved Compose IPv4 TCP/UDP host ports, existing matching project port recognition, active process diagnostics, reserved range checks and PowerShell source/policy CI. Does not stop any other PBX.
 - Windows desktop client source and unsigned x64 NSIS packaging workflow: HTTPS-only selected origin, ephemeral session, sandboxed portal without local IPC, restricted microphone permission and blocked popups/downloads. Foreground web phone only.
 - Optional persistent bounded CDR reporting archive, incremental offset checkpoints, deduplication, age/count pruning, paginated filters, daily UTC summary and audited formula-safe bounded CSV export. Original engine CSV untouched.
 - Opt-in assigned-user voicemail read/unread and permanent deletion via native Asterisk message-ID operations, exact source hash/unique-ID validation, bounded boot/revision requests and actor auditing; no API spool writes.

@@ -18,6 +18,7 @@ if (-not (Test-Path '.env')) {
     [System.IO.File]::WriteAllText((Join-Path (Get-Location) '.env'), $content, (New-Object System.Text.UTF8Encoding($false)))
     Write-Host 'Created .env with a random local administration token. Keep this file private.'
 }
+& (Join-Path $PSScriptRoot 'preflight.ps1')
 docker compose config --quiet
 if ($LASTEXITCODE -ne 0) { throw 'Compose configuration is invalid.' }
 docker compose up -d --build

@@ -156,7 +156,7 @@
       <div class="panel"><h2>Call pickup</h2><p>Assign the same nonzero pickup group in Extensions to phones that may answer each other's ringing calls. Dial *8 from an assigned phone. Group 0 disables pickup. No arbitrary directed pickup is enabled.</p></div>
     </section>
     <section id="engine" class="page" hidden>
-      <div class="panel"><div class="panel-head"><h2>Asterisk status</h2><button id="refresh-engine" class="secondary">Refresh status</button></div><p id="engine-status" role="status"></p><pre id="engine-report"></pre><p class="small">Periodic read-only engine report. A recent report is not proof that every endpoint or route works. Snapshot startup metadata is not an apply acknowledgment.</p></div>
+      <div class="panel"><div class="panel-head"><h2>Asterisk status</h2><button id="refresh-engine" class="secondary">Refresh status</button></div><p id="engine-status" role="status"></p><pre id="engine-report"></pre><p class="small">Periodic read-only engine report. A recent report is not proof that every endpoint or route works. The deployment section compares exact startup snapshot identity. This is not proof of successful calls or every dialplan route.</p></div>
     </section>
     <section id="recordings" class="page" hidden>
       <div class="panel"><h2>Internal recording policy</h2>
@@ -296,8 +296,9 @@
     <section id="deploy" class="page" hidden>
       <div class="panel"><h2>Generate Asterisk configuration</h2><p id="deploy-status"></p><p>Generate a complete config snapshot in the shared Docker volume. This does not reload Asterisk.</p>
       <button id="generate">Generate configuration</button></div>
+      <div class="panel"><div class="panel-head"><h2>Running snapshot</h2><button id="refresh-deployment" class="secondary">Refresh status</button></div><p id="running-snapshot" role="status">Checking engine…</p><p class="small">A startup match confirms the engine published the identity of the staged snapshot, not that every route, phone or carrier call works.</p></div>
       <div class="panel"><h2>Recover previous saved configuration</h2><p id="rollback-status"></p><p>Restoring creates a new draft revision; it does not change live calls or apply the snapshot. Previous credentials and routes may return; review and rotate any revoked credentials before generating.</p><button id="rollback" class="secondary">Restore previous draft</button></div>
-      <div class="panel"><h2>Apply the configuration manually</h2><p>Run in PowerShell from the repository folder. Restarting the engine disconnects existing calls.</p><pre><code>docker compose restart asterisk
+      <div class="panel"><h2>Apply the configuration manually</h2><p>Run in PowerShell from the repository folder. The optional apply.ps1 helper checks the expected revision, requests confirmation, refuses nonzero active calls and verifies startup identity. See the README for usage. Restarting the engine disconnects existing calls.</p><pre><code>docker compose restart asterisk
 docker compose exec asterisk asterisk -rx "pjsip show endpoints"
 docker compose exec asterisk asterisk -rx "pjsip show registrations"</code></pre><p>Confirm extensions register before configuring external routes. A successful config generation is not confirmation that Asterisk parsed or applied it.</p></div>
       <div class="panel"><h2>Before connecting to Voxtelesys</h2><ul><li>Verify your Windows firewall and router configuration.</li><li>Confirm the provider's required authentication mode, inbound source addresses, DID formatting, and caller ID.</li><li>Test two-way audio on internal calls. Perform controlled external tests on authorized numbers only.</li></ul></div>

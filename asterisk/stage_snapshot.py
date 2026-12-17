@@ -1,0 +1,88 @@
+"""Freeze the published snapshot in a private, engine-owned runtime directory on startup."""
+from pathlib import Path
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+from voice_mirror import read_file
+
+ROOT = Path("/var/lib/pbx-config")
+ACTIVE = Path("/run/asterisk/pbx-active")
+NAME = re.compile(r"revision-[A-Za-z0-9_-]{1,80}")
+PROMPT = re.compile(r"custom-([a-f0-9]{64})\.wav")
+FILES = {
+    "revision.json", "pjsip.conf", "extensions.conf", "voicemail.conf", "queues.conf",
+    "confbridge.conf", "res_parking.conf", "http-pbx.conf", "rtp-ice.conf",
+    "supervisor-policy.json", "voicemail-web.json", "voicemail-management.json",
+    "recording-policy.json", "voicemail-email.json"
+}
+REQUIRED = {"revision.json", "pjsip.conf", "extensions.conf"}
+
+
+def stage(root=ROOT, runtime=ACTIVE, mode="udp"):
+    root, runtime = Path(root), Path(runtime)
+    if mode not in ("udp","tls-srtp","wss-dtls"):
+        raise ValueError("invalid engine mode")
+    current=root/"current"
+    source=None
+    if current.is_symlink():
+        source=current.resolve(strict=True)
+        if source.parent!=root.resolve() or not NAME.fullmatch(source.name) or not source.is_dir():
+            raise ValueError("invalid snapshot directory")
+    elif current.exists():
+        raise ValueError("expected generated snapshot symlink")
+    if source is None and mode!="udp":
+        raise ValueError("secure engine requires generated snapshot")
+    with tempfile.TemporaryDirectory(prefix=".pbx-stage-",dir=runtime.parent) as tmp:
+        pending=Path(tmp)/"active"
+        pending.mkdir(mode=0o700)
+        if source:
+            metadata=json.loads(read_file(source/"revision.json",8192))
+            if type(metadata.get("revision")) is not int or metadata["revision"]<0:
+                raise ValueError("invalid snapshot revision")
+            if metadata.get("sip_security","udp")!=mode:
+                raise ValueError("snapshot transport does not match engine mode")
+            for name in sorted(FILES):
+                try: raw=read_file(source/name,8*1024*1024)
+                except FileNotFoundError:
+                    if name in REQUIRED or (mode=="wss-dtls" and name in {"http-pbx.conf","rtp-ice.conf"}):raise
+                    continue
+                if name=="extensions.conf":
+                    raw=raw.replace(b"/var/lib/pbx-config/current/prompts/",str(runtime/"prompts").encode()+b"/")
+                target=pending/name
+                target.write_bytes(raw);target.chmod(0o600)
+            prompts=source/"prompts"
+            if prompts.exists():
+                if prompts.is_symlink() or not prompts.is_dir():raise ValueError("invalid prompts directory")
+                members=list(prompts.iterdir())
+                if len(members)>60:raise ValueError("too many prompts")
+                (pending/"prompts").mkdir(mode=0o700)
+                for path in members:
+                    match=PROMPT.fullmatch(path.name)
+                    if not match:raise ValueError("unexpected prompt asset")
+                    data=read_file(path,1_100_000)
+                    if hashlib.sha256(data).hexdigest()!=match[1]:raise ValueError("prompt integrity failed")
+                    target=pending/"prompts"/path.name
+                    target.write_bytes(data);target.chmod(0o600)
+            # A parallel generate may have replaced or pruned the source during the copy.
+            if current.resolve(strict=True)!=source:
+                raise ValueError("generated snapshot changed during startup; retry")
+        elif current.exists() or current.is_symlink():
+            raise ValueError("generated snapshot appeared during startup; retry")
+        if runtime.is_symlink() or (runtime.exists() and not runtime.is_dir()):
+            raise ValueError("invalid runtime directory")
+        # No Asterisk process is running yet. Never use a previous copy on failure.
+        if runtime.exists():shutil.rmtree(runtime)
+        os.replace(pending,runtime)
+    return str(source) if source else ""
+
+
+if __name__=="__main__":
+    try:
+        print(stage(mode=os.environ.get("PBX_SIP_SECURITY","udp")))
+    except (OSError,ValueError,TypeError):
+        print("PBX runtime snapshot could not be staged; verify generated configuration and restart.",file=sys.stderr)
+        raise SystemExit(1)

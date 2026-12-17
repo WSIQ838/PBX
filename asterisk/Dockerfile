@@ -7,6 +7,7 @@ RUN apk add --no-cache asterisk asterisk-srtp asterisk-sounds-en asterisk-sounds
     && mkdir -p /telemetry /voice && chmod 1777 /telemetry /voice
 COPY asterisk.conf pjsip.conf extensions.conf rtp.conf modules.conf logger.conf manager.conf http.conf ari.conf voicemail.conf queues.conf confbridge.conf cdr.conf features.conf res_parking.conf /etc/asterisk/
 COPY start.sh /usr/local/bin/pbx-start
+COPY stage_snapshot.py /usr/local/bin/stage_snapshot.py
 COPY voice_mirror.py /usr/local/bin/voice_mirror.py
 COPY queue_summary.py /usr/local/bin/queue_summary.py
 COPY supervisor_worker.py /usr/local/bin/supervisor_worker.py

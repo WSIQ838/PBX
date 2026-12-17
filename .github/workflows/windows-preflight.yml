@@ -18,7 +18,7 @@ jobs:
       - name: Parse PowerShell scripts and test detection policy
         shell: powershell
         run: |
-          foreach ($file in @('install.ps1','preflight.ps1','recovery.ps1','tests/test_preflight.ps1')) {
+          foreach ($file in @('install.ps1','preflight.ps1','apply.ps1','recovery.ps1','tests/test_preflight.ps1')) {
             $tokens = $null
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$tokens, [ref]$errors)

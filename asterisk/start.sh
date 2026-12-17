@@ -2,9 +2,10 @@
 # Publish bounded status and optionally execute only approved queue membership actions.
 set -eu
 umask 022
-startup_snapshot="$(readlink -f /var/lib/pbx-config/current 2>/dev/null || true)"
-started_revision="$(cat /var/lib/pbx-config/current/revision.json 2>/dev/null || printf '{}')"
 rm -f /telemetry/status.txt /telemetry/queues.json /telemetry/supervisor.json /telemetry/voicemail-actions.json || true
+startup_snapshot="$(python3 /usr/local/bin/stage_snapshot.py)"
+started_revision="$(cat /run/asterisk/pbx-active/revision.json 2>/dev/null || printf '{}')"
+snapshot_identity="${startup_snapshot##*/}"
 # Do not start a plaintext snapshot in a TLS-only deployment or the reverse.
 mode="${PBX_SIP_SECURITY:-udp}"
 case "$mode" in
@@ -16,7 +17,7 @@ case "$mode" in
   wss-dtls)
     if ! printf '%s' "$started_revision" | grep -q '"sip_security"[[:space:]]*:[[:space:]]*"wss-dtls"' ||
        [ ! -r /run/pbx-tls/sip.crt ] || [ ! -r /run/pbx-tls/sip.key ] ||
-       [ ! -r /var/lib/pbx-config/current/http-pbx.conf ] || [ ! -r /var/lib/pbx-config/current/rtp-ice.conf ]; then
+       [ ! -r /run/asterisk/pbx-active/http-pbx.conf ] || [ ! -r /run/asterisk/pbx-active/rtp-ice.conf ]; then
       echo "WebRTC requires a matching generated snapshot, ICE mapping and readable WSS certificate/key." >&2; exit 1
     fi ;;
   udp)
@@ -31,7 +32,8 @@ report() {
             if printf '%s' "$uptime" | grep -q "System uptime" && tmp="$(mktemp /telemetry/.status.XXXXXX)"; then
                 {
                     printf '%s\n' "$(date +%s)"
-                    printf '\nSnapshot metadata at startup: %s\n\n' "$started_revision"
+                    printf '\nSnapshot identity at startup: %s\n' "$snapshot_identity"
+                    printf 'Snapshot metadata at startup: %s\n\n' "$started_revision"
                     printf '=== Engine uptime ===\n%s\n\n' "$uptime"
                     printf '=== Active channels ===\n'
                     timeout 5 asterisk -rx "core show channels count" || true

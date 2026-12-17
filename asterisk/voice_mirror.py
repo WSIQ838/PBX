@@ -135,6 +135,6 @@ def sync(source,target,policy_file):
 
 if __name__=="__main__":
     while True:
-        try:sync(Path("/var/spool/asterisk/voicemail/pbx"),Path("/voice"),Path("/var/lib/pbx-config/current/voicemail-web.json"))
+        try:sync(Path("/var/spool/asterisk/voicemail/pbx"),Path("/voice"),Path("/run/asterisk/pbx-active/voicemail-web.json"))
         except (OSError,ValueError):pass
         time.sleep(20)

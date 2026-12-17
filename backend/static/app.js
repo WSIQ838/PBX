@@ -28,7 +28,7 @@ function showPage(page) {
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -70,6 +70,7 @@ function render() {
   $("ext-count").textContent=c.extensions.length;$("trunk-count").textContent=trunkEntries(c).length;$("in-count").textContent=c.inbound.length;$("out-count").textContent=c.outbound.length;
   const msg=state.generated_revision===state.revision?"Current revision "+state.revision+" generated. Engine application not verified.":"Revision "+state.revision+" has not been generated.";
   $("config-status").textContent=msg;$("deploy-status").textContent=msg;
+  if(!$("deploy").hidden)loadDeployment();
   $("rollback-status").textContent=state.previous_revision===null?"No recovery point yet.":"Previous saved revision: "+state.previous_revision;
   $("rollback").disabled=state.previous_revision===null || busy;
   $("network-status").textContent="Advertised SIP host: "+(state.network.external_host||"not configured")+" · port "+state.network.sip_port+" · "+state.network.sip_security+". Lab only until network validation.";
@@ -619,6 +620,19 @@ async function loadAudit(){
   finally{$("refresh-audit").disabled=false;}
 }
 $("refresh-audit").addEventListener("click",loadAudit);
+
+let deploymentSequence=0;
+async function loadDeployment(){
+  const seq=++deploymentSequence;
+  $("running-snapshot").textContent="Checking engine…";
+  try{
+    const result=await request("/api/deployment");
+    if(seq!==deploymentSequence||$("deploy").hidden)return;
+    const labels={"not-generated":"No generated snapshot.","generated-unavailable":"Generated snapshot unavailable.","engine-waiting":"Waiting for engine telemetry.","engine-stale":"Engine telemetry is stale.","engine-unavailable":"Engine telemetry unavailable.","startup-unconfirmed":"Engine startup identity not confirmed.","network-changed":"Network settings changed; regenerate before restart.","restart-required":"Generated snapshot differs from running snapshot; restart when safe.","draft-pending":"Engine startup matches the generated snapshot; newer draft is not generated.","startup-matched":"Engine startup identity matches the current generated draft."};
+    $("running-snapshot").textContent=(labels[result.status]||"Unknown deployment status.")+" Draft "+result.draft_revision+" · generated "+(result.generated_revision??"—")+" · engine "+(result.engine_revision??"—");
+  }catch(err){if(seq===deploymentSequence)$("running-snapshot").textContent=err.message;}
+}
+$("refresh-deployment").addEventListener("click",loadDeployment);
 
 async function loadEngine(){
   $("refresh-engine").disabled=true;

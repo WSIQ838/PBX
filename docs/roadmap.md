@@ -46,7 +46,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Encrypted portable configuration/account/greeting backup and revision-checked draft restoration, with session revocation.
 - [x] Offline full-volume encrypted archive and fresh-project recovery helper with session/enrollment revocation.
 - [x] Optional automatic encrypted configuration/account/greeting archives with interval, retention and recovery administrator status.
-- [ ] Verified engine apply/reload workflow, scheduled full-volume disaster recovery, Windows restore drills and tamper-resistant multi-user audit.
+- [x] Private runtime snapshot staging, exact startup identity status and operator-run Windows apply helper with active-call refusal and explicit restart confirmation.
+- [ ] Real Windows apply/rollback drills, live service checks, scheduled full-volume disaster recovery and tamper-resistant multi-user audit.
 - [ ] PostgreSQL migration and schema migrations when appropriate.
 
 ## Milestone 3 — Endpoint administration

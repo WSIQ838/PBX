@@ -14,7 +14,7 @@ from config import Configuration, Network, StrictModel, matches, extension_numbe
 from store import Store, Conflict
 from history import recent_calls, filter_calls, csv_report
 from call_archive import CallArchive
-from engine_status import engine_status
+from engine_status import engine_status, deployment_status
 from queue_report import queue_report
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
@@ -493,6 +493,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/engine", dependencies=[Depends(monitor)])
     def engine():
         return engine_status(telemetry_path)
+
+    @app.get("/api/deployment",dependencies=[Depends(monitor)])
+    def deployment():
+        revision,_=store.read()
+        return deployment_status(telemetry_path,store.generated,revision,network.model_dump())
 
     @app.get("/api/audit", dependencies=[Depends(authorize)])
     def audit():

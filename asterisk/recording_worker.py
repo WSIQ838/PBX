@@ -15,7 +15,7 @@ from voice_mirror import atomic_write, read_file
 
 ROOT=Path("/var/spool/asterisk/pbx-recordings")
 MIRROR=Path("/voice/recordings")
-SNAPSHOT=Path("/var/lib/pbx-config/current")
+SNAPSHOT=Path("/run/asterisk/pbx-active")
 RUNTIME=Path("/run/asterisk/recording-policy.json")
 ID=re.compile(r"([1-9][0-9]{2,3})-([1-9][0-9]{2,3})-([0-9]{1,20})\.([0-9]{1,20})")
 NOTICE=re.compile(r"custom-[a-f0-9]{64}")

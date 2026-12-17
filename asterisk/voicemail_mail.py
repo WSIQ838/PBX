@@ -74,7 +74,7 @@ def main():
         with Path("/run/pbx-smtp/password").open("rb") as f:
             password=f.read(4097).decode().rstrip("\r\n")
         if len(password)>4096:raise ValueError("invalid relay credential")
-        with Path("/var/lib/pbx-config/current/voicemail-email.json").open("rb") as f:
+        with Path("/run/asterisk/pbx-active/voicemail-email.json").open("rb") as f:
             raw_policy=f.read(32769)
         if len(raw_policy)>32768:raise ValueError("invalid recipient policy")
         recipients=json.loads(raw_policy)["recipients"]

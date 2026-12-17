@@ -113,6 +113,7 @@ jobs:
           PYMAIL
       - name: Seed synthetic voicemail file for read-only mirror validation
         run: |
+          docker compose restart asterisk
           docker compose exec -T asterisk python3 - <<'PYVOICE'
           from pathlib import Path
           import time,wave
@@ -340,6 +341,38 @@ jobs:
           else:
               raise RuntimeError("No fresh telemetry containing lab endpoint")
           PYTEST
+      - name: Confirm exact running snapshot remains frozen until restart
+        run: |
+          python3 - <<'PYSTAGE'
+          import json, time, urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          def call(path,body=None):
+              request=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              return json.load(urllib.request.urlopen(request,timeout=10))
+          for _ in range(20):
+              result=call("/api/deployment")
+              if result["status"]=="startup-matched":break
+              time.sleep(3)
+          else:raise RuntimeError(result)
+          state=call("/api/state")
+          call("/api/generate",{"revision":state["revision"]})
+          assert call("/api/deployment")["status"]=="restart-required"
+          PYSTAGE
+          docker compose exec -T admin python /app/deployment_check.py | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"]=="restart-required"'
+          docker compose exec -T asterisk sh -c 'test -r /run/asterisk/pbx-active/pjsip.conf && test -r /run/asterisk/pbx-active/revision.json'
+          docker compose restart asterisk
+          python3 - <<'PYSTAGE'
+          import json,time,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          for _ in range(20):
+              req=urllib.request.Request("http://127.0.0.1:8085/api/deployment",headers={"Authorization":"Bearer "+token})
+              result=json.load(urllib.request.urlopen(req,timeout=10))
+              if result["status"]=="startup-matched":break
+              time.sleep(3)
+          else:raise RuntimeError(result)
+          PYSTAGE
       - name: Verify aggregate queue telemetry with synthetic fixture
         run: |
           docker compose exec -T asterisk python3 - <<'PYQUEUE'

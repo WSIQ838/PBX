@@ -1,0 +1,150 @@
+"""Named-account security regression tests (no SIP or external activity)."""
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
+from accounts import totp, accepted_step, session_digest, ATTEMPT_WINDOW
+from config import Network
+from main import create_app
+from store import Store
+from fastapi.testclient import TestClient
+
+RECOVERY="test-recovery-"+"a"*40
+PASSWORD="Local-test-passphrase-12345"
+SIP="test-sip-secret-"+("x"*20)
+
+
+class AccountTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        root=Path(self.tmp.name)
+        self.store=Store(root/"state",root/"generated")
+        self.client=TestClient(create_app(self.store,RECOVERY,Network(),root/"cdr.csv",root/"status.txt"))
+        self.headers={"Authorization":"Bearer "+RECOVERY}
+        r=self.client.put("/api/state",headers=self.headers,json={"revision":0,"config":{"extensions":[
+            {"number":"100","name":"Reception","password":SIP},{"number":"101","name":"Office","password":SIP}]}})
+        self.assertEqual(r.status_code,200)
+
+    def tearDown(self):
+        self.client.close()
+        self.tmp.cleanup()
+
+    def create(self,name,role="user",extension="100"):
+        response=self.client.post("/api/accounts",headers=self.headers,json={"create":True,"account":{
+            "username":name,"display_name":name,"department":"Support","role":role,
+            "extension":extension if role=="user" else "","password":PASSWORD,"enabled":True}})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertNotIn(PASSWORD,response.text)
+
+    def login(self,name,code="",password=PASSWORD):
+        response=self.client.post("/api/session/login",json={"username":name,"password":password,"code":code})
+        self.assertEqual(response.status_code,200,response.text)
+        return {"Authorization":"Bearer "+response.json()["token"]}
+
+    def test_roles_scoped_portal_and_reference_protection(self):
+        self.create("desk")
+        headers=self.login("desk")
+        self.assertEqual(self.client.get("/api/session",headers=headers).json()["extension"],"100")
+        for path in ("/api/state","/api/accounts","/api/audit","/api/calls","/api/engine"):
+            self.assertEqual(self.client.get(path,headers=headers).status_code,403)
+        portal=self.client.get("/api/portal",headers=headers).json()
+        self.assertEqual(portal["extension"]["number"],"100")
+        self.assertNotIn("password",portal["extension"])
+        self.assertNotIn(SIP,str(portal))
+        opts={"revision":portal["revision"],"do_not_disturb":True,"forward_mode":"always","forward_to":"101","ring_timeout":30}
+        self.assertEqual(self.client.put("/api/portal",headers=headers,json={**opts,"extension":"101"}).status_code,422)
+        self.assertEqual(self.client.put("/api/portal",headers=headers,json=opts).status_code,200)
+        self.assertEqual(self.client.put("/api/portal",headers=headers,json=opts).status_code,409)
+        rev,cfg=self.store.read()
+        self.assertTrue(cfg.extensions[0].do_not_disturb)
+        self.assertFalse(cfg.extensions[1].do_not_disturb)
+        self.assertEqual(cfg.extensions[0].password,SIP)
+        self.assertEqual(self.client.post("/api/generate",headers=headers,json={"revision":rev}).status_code,403)
+        data=cfg.model_dump();data["extensions"]=[data["extensions"][1]]
+        self.assertEqual(self.client.put("/api/state",headers=self.headers,json={"revision":rev,"config":data}).status_code,422)
+        self.assertEqual(self.store.audit_log()[0]["actor"],"desk")
+
+    def test_operator_and_account_update_revoke_session(self):
+        self.create("monitor","operator")
+        h=self.login("monitor")
+        self.assertEqual(self.client.get("/api/engine",headers=h).status_code,200)
+        self.assertEqual(self.client.get("/api/calls",headers=h).status_code,200)
+        self.assertEqual(self.client.get("/api/state",headers=h).status_code,403)
+        self.assertEqual(self.client.get("/api/portal",headers=h).status_code,403)
+        self.assertEqual(self.client.post("/api/accounts",headers=h,json={"create":False,"account":{
+            "username":"monitor","display_name":"Monitor","role":"admin"}}).status_code,403)
+        self.assertEqual(self.client.post("/api/accounts",headers=self.headers,json={"account":{
+            "username":"monitor","display_name":"Monitor","role":"operator","enabled":False}}).status_code,200)
+        self.assertEqual(self.client.get("/api/engine",headers=h).status_code,401)
+
+    def test_admin_audit_logout_and_session_storage(self):
+        self.create("admin-user","admin")
+        h=self.login("admin-user")
+        self.assertEqual(self.client.get("/api/state",headers=h).status_code,200)
+        rev=self.store.read()[0]
+        self.assertEqual(self.client.post("/api/generate",headers=h,json={"revision":rev}).status_code,200)
+        self.assertEqual(self.store.audit_log()[0]["actor"],"admin-user")
+        self.assertEqual(self.client.post("/api/accounts/reset-mfa",headers=h,json={"username":"admin-user"}).status_code,403)
+        token=h["Authorization"][7:]
+        with self.store.connect() as c:
+            digest=c.execute("SELECT digest FROM account_sessions WHERE username='admin-user'").fetchone()[0]
+            salt,kh=c.execute("SELECT salt,password_hash FROM accounts WHERE username='admin-user'").fetchone()
+            self.assertEqual(digest,session_digest(token))
+            self.assertEqual(len(salt),16)
+            self.assertNotEqual(kh,PASSWORD.encode())
+        self.assertEqual(self.client.post("/api/session/logout",headers=h,json={}).status_code,200)
+        self.assertEqual(self.client.get("/api/state",headers=h).status_code,401)
+
+    def test_mfa_enrollment_replay_and_recovery(self):
+        self.create("mfa-user","admin")
+        h=self.login("mfa-user")
+        start=self.client.post("/api/session/mfa/start",headers=h,json={"password":PASSWORD})
+        self.assertEqual(start.status_code,200,start.text)
+        secret=start.json()["secret"]
+        current=int(time.time())
+        with patch("accounts.time.time",return_value=current):
+            step=current//30
+            code=totp(secret,step)
+            self.assertEqual(self.client.post("/api/session/mfa/confirm",headers=h,json={"code":code}).status_code,200)
+            self.assertEqual(self.client.get("/api/session",headers=h).status_code,401)
+            self.assertEqual(self.client.post("/api/session/login",json={"username":"mfa-user","password":PASSWORD,"code":code}).status_code,401)
+        with patch("accounts.time.time",return_value=current+30):
+            h2=self.login("mfa-user",totp(secret,step+1))
+            self.assertTrue(self.client.get("/api/session",headers=h2).json()["mfa"])
+            self.assertEqual(self.client.post("/api/session/login",json={"username":"mfa-user","password":PASSWORD,"code":totp(secret,step+1)}).status_code,401)
+            self.assertEqual(self.client.post("/api/accounts/reset-mfa",headers=self.headers,json={"username":"mfa-user"}).status_code,200)
+            self.assertEqual(self.client.get("/api/session",headers=h2).status_code,401)
+            self.assertEqual(self.client.get("/api/session",headers=self.login("mfa-user")).json()["mfa"],False)
+
+    def test_password_change_and_idle_expiry(self):
+        self.create("desk")
+        h=self.login("desk")
+        new="Stronger-new-passphrase-for-test"
+        response=self.client.post("/api/session/password",headers=h,json={"current_password":PASSWORD,"new_password":new})
+        self.assertEqual(response.status_code,200,response.text)
+        self.assertEqual(self.client.get("/api/session",headers=h).status_code,401)
+        h2=self.login("desk",password=new)
+        with self.store.connect() as c:
+            c.execute("UPDATE account_sessions SET last_seen=? WHERE username='desk'",(int(time.time())-1900,))
+        self.assertEqual(self.client.get("/api/session",headers=h2).status_code,401)
+
+    def test_throttling_and_duplicate_assignments(self):
+        self.create("desk")
+        duplicate=self.client.post("/api/accounts",headers=self.headers,json={"create":True,"account":{
+            "username":"other","display_name":"Other","role":"user","extension":"100","password":PASSWORD}})
+        self.assertEqual(duplicate.status_code,422)
+        with self.store.connect() as c:
+            c.executemany("INSERT INTO login_attempts VALUES(?,?)",[("desk",int(time.time()))]*8)
+        self.assertEqual(self.client.post("/api/session/login",json={"username":"desk","password":PASSWORD}).status_code,429)
+
+    def test_rfc_totp_vector(self):
+        # RFC 6238 SHA-1 8-digit vector for time 59: 94287082; six-digit truncation.
+        self.assertEqual(totp("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",1),"287082")
+        self.assertIsNone(accepted_step("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ","287082",1,59))
+
+if __name__=="__main__":
+    unittest.main()

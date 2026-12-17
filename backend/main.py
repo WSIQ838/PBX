@@ -12,6 +12,8 @@ from config import Configuration, Network, StrictModel, matches
 from store import Store, Conflict
 from history import recent_calls
 from engine_status import engine_status
+from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
+                      PasswordChange, MFAStart, MFAConfirm, PortalChange)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -45,10 +47,34 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
-    def authorize(authorization: str = Header(default="")):
-        if not hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
-            raise HTTPException(401, "Invalid administration token",
-                                headers={"WWW-Authenticate": "Bearer"})
+    accounts = Accounts(store)
+
+    def authenticated(authorization: str = Header(default="")):
+        if hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
+            return Principal("local-recovery","admin",recovery=True)
+        if authorization.startswith("Bearer "):
+            return accounts.resolve(authorization[7:])
+        raise AuthError("Invalid administration token or session")
+
+    def authorize(actor: Principal = Depends(authenticated)):
+        if actor.role != "admin":
+            raise HTTPException(403,"Administrator permission required")
+        return actor
+
+    def monitor(actor: Principal = Depends(authenticated)):
+        if actor.role not in ("admin","operator"):
+            raise HTTPException(403,"Operations permission required")
+        return actor
+
+    def personal(actor: Principal = Depends(authenticated)):
+        if actor.role != "user":
+            raise HTTPException(403,"Assigned extension account required")
+        return actor
+
+    def named(actor: Principal = Depends(authenticated)):
+        if actor.recovery:
+            raise HTTPException(403,"Sign in with a named account")
+        return actor
 
     app = FastAPI(title="PBX administration", version="0.2.0",
                   docs_url=None, redoc_url=None, openapi_url=None)
@@ -77,6 +103,12 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             {"field": ".".join(map(str, e["loc"])), "message": e["msg"]}
             for e in exc.errors()]}, 422)
 
+    @app.exception_handler(AuthError)
+    async def authentication_error(_request, exc):
+        if isinstance(exc, RateLimited):
+            return JSONResponse({"detail":str(exc)},429,headers={"Retry-After":"300"})
+        return JSONResponse({"detail":str(exc)},401,headers={"WWW-Authenticate":"Bearer"})
+
     @app.exception_handler(Conflict)
     async def conflict(_request, exc):
         return JSONResponse({"detail": str(exc)}, 409)
@@ -95,6 +127,78 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         store.read()
         return {"status": "ok", "component": "admin"}
 
+    @app.post("/api/session/login")
+    def login(body: Login):
+        raw, actor = accounts.login(body)
+        return {"token":raw, "account":actor.public()}
+
+    @app.get("/api/session")
+    def whoami(actor: Principal = Depends(authenticated)):
+        return actor.public()
+
+    @app.post("/api/session/logout")
+    def logout(actor: Principal = Depends(authenticated), authorization: str = Header(default="")):
+        if not actor.recovery:
+            accounts.logout(authorization[7:])
+        return {"status":"signed_out"}
+
+    @app.get("/api/accounts", dependencies=[Depends(authorize)])
+    def list_accounts():
+        return {"accounts":accounts.list()}
+
+    @app.post("/api/accounts")
+    def write_account(body: AccountWrite, actor: Principal = Depends(authorize)):
+        try:
+            accounts.write(body, actor)
+        except ValueError as exc:
+            raise HTTPException(422,str(exc))
+        return {"accounts":accounts.list()}
+
+    @app.post("/api/accounts/reset-mfa")
+    def reset_mfa(body: AccountTarget, actor: Principal = Depends(authorize)):
+        if not actor.recovery:
+            raise HTTPException(403,"MFA recovery reset requires the local recovery token")
+        try:
+            accounts.reset_mfa(body.username,actor)
+        except ValueError as exc:
+            raise HTTPException(422,str(exc))
+        return {"accounts":accounts.list()}
+
+    @app.post("/api/session/password")
+    def change_password(body: PasswordChange, actor: Principal = Depends(named)):
+        accounts.change_password(actor,body)
+        return {"status":"sign_in_again"}
+
+    @app.post("/api/session/mfa/start")
+    def mfa_start(body: MFAStart, actor: Principal = Depends(named)):
+        return accounts.start_mfa(actor,body)
+
+    @app.post("/api/session/mfa/confirm")
+    def mfa_confirm(body: MFAConfirm, actor: Principal = Depends(named)):
+        accounts.confirm_mfa(actor,body)
+        return {"status":"sign_in_again"}
+
+    def portal_state(actor):
+        rev, config = store.read()
+        phone = next((e for e in config.extensions if e.number==actor.extension),None)
+        if not phone:
+            raise HTTPException(404,"Assigned phone extension not found")
+        return {"revision":rev,"generated_revision":store.generated_revision(),
+                "extension":phone.model_dump(exclude={"password"}),
+                "directory":[{"number":e.number,"name":e.name} for e in config.extensions]}
+
+    @app.get("/api/portal")
+    def get_portal(actor: Principal = Depends(personal)):
+        return portal_state(actor)
+
+    @app.put("/api/portal")
+    def save_portal(body: PortalChange, actor: Principal = Depends(personal)):
+        try:
+            store.update_portal(actor,body)
+        except (ValueError,ValidationError):
+            raise HTTPException(422,"Invalid forwarding, ring time or extension assignment")
+        return portal_state(actor)
+
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()
 
@@ -106,7 +210,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(422, "Invalid WAV (mono 8 kHz 16-bit PCM, max 60 seconds), or greeting library full")
         return {"identifier": identifier, "prompts": store.prompt_list()}
 
-    @app.get("/api/engine", dependencies=[Depends(authorize)])
+    @app.get("/api/engine", dependencies=[Depends(monitor)])
     def engine():
         return engine_status(telemetry_path)
 
@@ -114,27 +218,30 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def audit():
         return {"events": store.audit_log()}
 
-    @app.post("/api/rollback", dependencies=[Depends(authorize)])
-    def rollback(body: Rollback):
-        store.restore_previous(body.revision, body.previous_revision)
+    @app.post("/api/rollback")
+    def rollback(body: Rollback, actor: Principal = Depends(authorize)):
+        try:
+            store.restore_previous(body.revision, body.previous_revision,actor.username)
+        except ValueError:
+            raise HTTPException(422,"Recovery point is incompatible with current account assignments or greetings")
         return state()
 
-    @app.get("/api/calls", dependencies=[Depends(authorize)])
+    @app.get("/api/calls", dependencies=[Depends(monitor)])
     def calls():
         return recent_calls(cdr_path)
 
-    @app.put("/api/state", dependencies=[Depends(authorize)])
-    def save(body: Change):
+    @app.put("/api/state")
+    def save(body: Change, actor: Principal = Depends(authorize)):
         try:
-            store.save(body.revision, body.config)
+            store.save(body.revision, body.config,actor.username)
         except (ValueError, ValidationError):
             raise HTTPException(422, "Missing or invalid credentials or configuration")
         return state()
 
-    @app.post("/api/generate", dependencies=[Depends(authorize)])
-    def generate(body: Generate):
+    @app.post("/api/generate")
+    def generate(body: Generate, actor: Principal = Depends(authorize)):
         try:
-            store.generate(body.revision, network)
+            store.generate(body.revision, network,actor.username)
         except ValueError:
             raise HTTPException(422, "Configuration or referenced greeting is invalid")
         return state()

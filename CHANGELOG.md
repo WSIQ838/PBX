@@ -5,6 +5,9 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16, 2026)
 
 ### Added
+- Named admin, operations-monitor and extension-user accounts with department labels, explicit server-side permissions, salted scrypt password verification, hashed opaque sessions, time limits and revocation.
+- Optional authenticator-app TOTP MFA with setup expiration, replay protection, throttled attempts, and local recovery-token reset.
+- Scoped extension self-service portal and internal phone directory; user-attributed configuration/activity history and extension assignment safeguards.
 - Per-extension ring duration, do-not-disturb, always/unanswered call forwarding to existing internal extensions, forwarding cycle validation.
 - Optional internal DTMF transfer feature codes (#1 blind, *2 attended) for direct calls; *43 echo test.
 - Parallel/sequential ring groups, static call queues, configured distribution and timeout/fallback behavior.
@@ -20,16 +23,16 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 - Expanded test suite and Linux Docker workflow that validates generated service configuration, greeting asset accessibility and engine telemetry.
 
 ### Security / limitations
-- No public admin exposure; localhost plaintext HTTP with token authentication remains the development default.
+- No public admin exposure; localhost plaintext HTTP with named accounts and recovery-token authentication remains the development default.
 - SIP/RTP is still unencrypted. Native SIP REFER and external transfers remain disabled; transfer behavior must be verified on actual calls.
 - Outbound routes still permit only individually configured exact North American test numbers; no wildcard paid routes, full E911, or production carrier claim.
 - Previous draft and generated recovery snapshots may contain old credentials. Protect all volumes and backups.
 - CDR/engine status are administrative diagnostics, not authoritative billing or live call control.
-- Full backup/restore, carrier templates, provisioning, voicemail email, queue login/logout, recording/retention, role-based access, TLS/SRTP, remote clients and emergency-calling integration remain open.
+- Full backup/restore, carrier templates, provisioning, voicemail email, queue login/logout, recording/retention, centralized identity/MFA policy, TLS/SRTP, remote clients and emergency-calling integration remain open.
 
 ### Verification
-- 28 local source and API tests passed; JavaScript/shell syntax and YAML parsing checked.
-- [Linux Docker smoke check of the greeting milestone](https://github.com/WSIQ838/PBX/actions/runs/49971441379) passed. Latest revisions require their own [CI run](https://github.com/WSIQ838/PBX/actions).
+- 35 local source and API tests passed; JavaScript/shell syntax and YAML parsing checked.
+- [Linux Docker smoke check of the forwarding milestone](https://github.com/WSIQ838/PBX/actions/runs/49971996055) passed. Latest revisions require their own [CI run](https://github.com/WSIQ838/PBX/actions).
 - No physical phone, softphone call, Voxtelesys, two-way audio, or production acceptance testing performed for this branch.
 
 ## 0.1.0 — Foundation (December 2026)

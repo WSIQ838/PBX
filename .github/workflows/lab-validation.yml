@@ -62,6 +62,29 @@ jobs:
           assert not state["config"]["conferences"][0]["pin"]
           assert call("/api/calls","GET")["status"] in ("ok","no_data")
           PY
+      - name: Verify named account authorization
+        run: |
+          python3 - <<'PYAUTH'
+          import json,secrets,urllib.request,urllib.error
+          from pathlib import Path
+          recovery=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          password=secrets.token_urlsafe(24)
+          def call(path,token="",body=None):
+              headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,data=None if body is None else json.dumps(body).encode(),headers=headers)
+              return json.load(urllib.request.urlopen(req,timeout=15))
+          call("/api/accounts",recovery,{"create":True,"account":{"username":"lab-user","display_name":"Lab User","role":"user","extension":"101","password":password}})
+          session=call("/api/session/login",body={"username":"lab-user","password":password})["token"]
+          assert call("/api/portal",session)["extension"]["number"]=="101"
+          for path in ("/api/state","/api/accounts","/api/calls"):
+              try: call(path,session)
+              except urllib.error.HTTPError as e: assert e.code==403
+              else: raise RuntimeError("User accessed a protected admin endpoint")
+          call("/api/session/logout",session,{})
+          try: call("/api/portal",session)
+          except urllib.error.HTTPError as e: assert e.code==401
+          else: raise RuntimeError("Revoked session was accepted")
+          PYAUTH
       - name: Verify generated settings load in Asterisk
         run: |
           docker compose restart asterisk

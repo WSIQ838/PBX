@@ -20,11 +20,12 @@ Development is tracked in [PR #1 — Core PBX services](https://github.com/WSIQ8
 | Call history | Authenticated recent CDR records (up to 200 rows) |
 | Engine monitoring | Periodic read-only Asterisk status, channels, endpoints, contacts and registrations with stale detection |
 | Recovery and audit | Previous-draft restoration, configuration activity history, credential redaction and revision checks |
+| Identity and portal | Named administrators, operations monitors and extension users; department labels, expiring opaque sessions, scrypt password hashing, optional TOTP MFA, personal extension preferences |
 | Docker / deployment | Additional persistent CDR/telemetry volumes, generated service and audio files, expanded Docker smoke validation |
 
-**Build evidence:** 28 local automated source/API tests pass; JavaScript and shell syntax and YAML parsing checked. Earlier 0.2.0 Docker smoke runs passed through custom greeting upload ([CI #6](https://github.com/WSIQ838/PBX/actions/runs/49971441379)). The latest internal-transfer/forwarding revision must complete its [branch CI](https://github.com/WSIQ838/PBX/actions) before Docker runtime success is claimed. None of this evidence confirms actual calls.
+**Build evidence:** 35 local automated source/API tests pass; JavaScript and shell syntax and YAML parsing checked. Intermediate 0.2.0 Docker checks passed through internal forwarding and DND ([CI](https://github.com/WSIQ838/PBX/actions/runs/49971996055)). The new accounts/MFA revision must complete its [branch CI](https://github.com/WSIQ838/PBX/actions) before Docker runtime success is claimed. None of this evidence confirms actual calls.
 
-**Still under development:** full phone provisioning, production outbound permissions and fraud controls, holiday/overnight schedules, call parking, richer queue controls, voicemail email and portal access, recordings, multi-user roles/MFA, HTTPS, TLS/SRTP, browser/desktop/mobile clients, full backup/restore, emergency-calling integration, and production acceptance. See the linked roadmap rather than treating this development snapshot as completed software.
+**Still under development:** full phone provisioning, production outbound permissions and fraud controls, holiday/overnight schedules, call parking, richer queue controls, voicemail email and portal access, recordings, stronger centralized identity policies and tamper-resistant auditing, HTTPS, TLS/SRTP, browser/desktop/mobile clients, full backup/restore, emergency-calling integration, and production acceptance. See the linked roadmap rather than treating this development snapshot as completed software.
 
 ## Included in milestone 1
 
@@ -50,6 +51,14 @@ The administration console now supports opt-in internal DTMF feature-code transf
 - Old saved configurations can load unchanged; new collections default to empty. Rebuild both services, regenerate a complete snapshot, and restart Asterisk only in a maintenance window. Do not delete named volumes.
 
 This is an implementation milestone; verify the Docker CI result and complete the controlled call-service tests in [Core services test plan](docs/core-services.md) before using it. See the remaining [roadmap](docs/roadmap.md).
+
+## Named user accounts and extension portal
+
+Sign in locally using the existing recovery token, then open **User accounts** to create named accounts. Choose an administrator, an operations monitor (read-only engine status and call history), or an extension user (only their assigned extension preferences and the internal phone directory). A user cannot modify SIP credentials, carrier routes, other extensions, or apply configuration. Department names are labels, not tenant isolation. Only one enabled user account can be assigned to an extension; disable or reassign that user before removing its extension.
+
+Named accounts sign in with a password (14+ characters, salted scrypt), receive a random session token stored only as a hash server-side, and can enable TOTP in **My security**. Sessions expire after 30 minutes idle or 8 hours absolute, and are revoked by logout or account/password/MFA changes. Sign-in and MFA attempts are throttled locally. The local recovery token remains an independent administrator credential and is the only way to reset lost MFA. Guard it separately. Account and configuration activity records name the actor and, where relevant, the subject; the audit log is not immutable.
+
+This local portal does not yet provide browser telephone calls, voicemail web playback, online presence, or remote administration. Personal preferences are draft revisions; an administrator must generate/apply them. See [account administration](docs/accounts.md).
 
 ## Windows quick start
 
@@ -94,7 +103,7 @@ Do not proceed to Voxtelesys until this succeeds. The exact configuration model 
 
 ## Security / data
 
-The public repository contains no actual SIP account details or operational credentials. `.env` is ignored. Both the state volume and generated config volume **contain sensitive SIP passwords** (needed for interoperability). The local database is permission-restricted, not encrypted; keep disk encryption/physical security in place and do not share these volumes or Docker access. The single previous saved recovery point and previous generated snapshot may retain old credentials. Restoring creates a new draft revision and may reintroduce revoked credentials; review before generating. The capped configuration audit records save/generate/restore actions and times, not secrets; it is not a tamper-resistant or per-user audit. The token is visible to authorized Docker administrators through container configuration. Rotate it by replacing the token in `.env` with a strong random value and recreating the admin container.
+The public repository contains no actual SIP account details or operational credentials. `.env` is ignored. Both the state volume and generated config volume **contain sensitive SIP passwords** (needed for interoperability). The local database is permission-restricted, not encrypted; keep disk encryption/physical security in place and do not share these volumes or Docker access. The single previous saved recovery point and previous generated snapshot may retain old credentials. Restoring creates a new draft revision and may reintroduce revoked credentials; review before generating. The capped configuration audit records save/generate/restore and account actions with the named actor (or local recovery token), not secrets; it is not tamper-resistant. Account TOTP secrets are stored in the protected local SQLite state. The token is visible to authorized Docker administrators through container configuration. Rotate it by replacing the token in `.env` with a strong random value and recreating the admin container.
 
 The console now provides a periodic read-only Asterisk status report (uptime, channels, SIP endpoints, contacts and registrations). It does not provide live application confirmation, call controls or streaming events. The engine writes to a separate telemetry volume, read-only for the admin container. A successful configuration save/generation only confirms the corresponding local action. Current phase uses loopback-only HTTP; do not publish the admin, Asterisk management interfaces or database to the internet. SIP and audio are unencrypted in this iteration. This is a test lab, not a hardened service.
 

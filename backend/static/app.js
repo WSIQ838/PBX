@@ -1,8 +1,8 @@
 "use strict";
 const $ = id => document.getElementById(id);
-let token = "", state = null, busy = false, editingTrunk = "carrier";
+let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", audit:"Configuration audit", engine:"Engine status"};
+const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", security:"My security"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -19,7 +19,7 @@ async function request(path, method="GET", data) {
 function showPage(page) {
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine();
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="security")renderSecurity();
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -89,15 +89,43 @@ async function save(change){
   try{const config=structuredClone(state.config);change(config);state=await request("/api/state","PUT",{revision:state.revision,config});render();notice("Saved. Generate a snapshot in Deployment, then restart Asterisk to apply.");}
   catch(err){notice(err.message,true);}finally{setBusy(false);}
 }
+function openConsole(){
+  const allowed=identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&(p!=="security"||!identity.recovery)):
+    identity.role==="operator"?["engine","calls","security"]:["portal","security"];
+  document.querySelectorAll("nav button").forEach(b=>b.hidden=!allowed.includes(b.dataset.page));
+  $("identity-label").textContent=identity.username+" · "+identity.role;
+  $("login").hidden=true;$("shell").hidden=false;
+  if(identity.role==="admin"){render();showPage("overview");}
+  else showPage(identity.role==="operator"?"engine":"portal");
+}
+async function signIn(raw){
+  token=raw;
+  identity=await request("/api/session");
+  if(identity.role==="admin")state=await request("/api/state");
+  $("token").value="";$("account-login").reset();openConsole();
+}
 $("login-form").addEventListener("submit",async event=>{
-  event.preventDefault();token=$("token").value;
-  try{state=await request("/api/state");$("token").value="";$("login").hidden=true;$("shell").hidden=false;render();showPage("overview");}
-  catch(err){token="";$("login-error").textContent=err.message;}
+  event.preventDefault();
+  try{await signIn($("token").value);}
+  catch(err){token="";identity=null;$("login-error").textContent=err.message;}
 });
-$("logout").addEventListener("click",()=>location.reload());
+$("account-login").addEventListener("submit",async event=>{
+  event.preventDefault();if(busy)return;setBusy(true);
+  try{token="";const result=await request("/api/session/login","POST",data("account-login"));await signIn(result.token);}
+  catch(err){token="";identity=null;$("login-error").textContent=err.message;}
+  finally{setBusy(false);}
+});
+$("logout").addEventListener("click",async()=>{try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
-$("refresh").addEventListener("click",async()=>{if(busy)return;setBusy(true);try{state=await request("/api/state");render();notice("Refreshed.");}catch(err){notice(err.message,true);}finally{setBusy(false);}});
+$("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
+  if(page==="engine"){await loadEngine();return;}
+  if(page==="calls"){await loadCalls();return;}
+  if(page==="portal"){await loadPortal();return;}
+  if(page==="accounts"){await loadAccounts();return;}
+  if(page==="security"||identity.role!=="admin")return;
+  setBusy(true);try{state=await request("/api/state");render();notice("Refreshed.");}catch(err){notice(err.message,true);}finally{setBusy(false);}
+});
 $("extension-form").addEventListener("submit",event=>{event.preventDefault();const fields=data("extension-form");fields.internal_transfer=$("extension-form").elements.internal_transfer.checked;fields.do_not_disturb=$("extension-form").elements.do_not_disturb.checked;fields.ring_timeout=Number(fields.ring_timeout);if(fields.forward_mode==="off")fields.forward_to="";save(d=>{const i=d.extensions.findIndex(x=>x.number===fields.number);if(i<0)d.extensions.push(fields);else d.extensions[i]=fields;});});
 $("ext-reset").addEventListener("click",resetExtension);
 $("make-password").addEventListener("click",()=>{
@@ -282,7 +310,7 @@ async function loadAudit(){
   $("audit-status").textContent="Loading activity…";
   try{
     const result=await request("/api/audit");
-    table("audit-table",["Time (UTC)","Action","Revision"],result.events.map(x=>[x.at,x.action,x.revision]));
+    table("audit-table",["Time (UTC)","Action","Revision","Actor","Subject"],result.events.map(x=>[x.at,x.action,x.revision,x.actor,x.subject||"—"]));
     $("audit-status").textContent=result.events.length+" records";
   }catch(err){$("audit-status").textContent=err.message;}
   finally{$("refresh-audit").disabled=false;}
@@ -330,3 +358,92 @@ function uploadPanel(){
   });
   return panel;
 }
+
+function syncAccountRole(){
+  const f=$("account-form").elements;
+  const user=f.role.value==="user";
+  $("account-extension-label").hidden=!user;f.extension.required=user;f.extension.disabled=!user;
+}
+function extensionSelect(select,extensions,placeholder){
+  select.replaceChildren();
+  const none=document.createElement("option");none.value="";none.textContent=placeholder;select.append(none);
+  for(const e of extensions){const option=document.createElement("option");option.value=e.number;option.textContent=e.number+" — "+e.name;select.append(option);}
+}
+function resetAccount(){
+  editingAccount=null;$("account-form").reset();
+  $("account-form").elements.username.readOnly=false;
+  $("account-form").elements.password.required=true;
+  $("account-title").textContent="Create account";syncAccountRole();
+}
+function editAccount(account){
+  editingAccount=account.username;
+  set("account-form",{...account,password:""});
+  const f=$("account-form").elements;f.enabled.checked=!!account.enabled;f.username.readOnly=true;f.password.required=false;
+  $("account-title").textContent="Edit "+account.username+" (leave password blank to keep it)";syncAccountRole();
+}
+async function loadAccounts(){
+  try{
+    state=await request("/api/state");
+    const result=await request("/api/accounts");
+    extensionSelect($("account-form").elements.extension,state.config.extensions,"Select extension");
+    table("accounts-table",["Username","Name","Department","Role","Extension","Enabled","MFA","Actions"],result.accounts.map(a=>{
+      const actions=[button("Edit",()=>editAccount(a))];
+      if(identity.recovery&&a.mfa)actions.push(button("Reset MFA",async()=>{if(!confirm("Reset the authenticator and revoke sessions for "+a.username+"?"))return;try{await request("/api/accounts/reset-mfa","POST",{username:a.username});await loadAccounts();notice("MFA reset.");}catch(e){notice(e.message,true);}},"danger"));
+      return [a.username,a.display_name,a.department||"—",a.role,a.extension||"—",a.enabled?"Yes":"No",a.mfa?"Enabled":"Off",actions];
+    }));
+    resetAccount();
+  }catch(e){notice(e.message,true);}
+}
+$("refresh-accounts").addEventListener("click",loadAccounts);
+$("account-clear").addEventListener("click",resetAccount);
+$("account-form").elements.role.addEventListener("change",syncAccountRole);
+$("account-form").addEventListener("submit",async ev=>{
+  ev.preventDefault();if(busy)return;setBusy(true);
+  try{
+    const a=data("account-form");
+    a.enabled=$("account-form").elements.enabled.checked;if(a.role!=="user")a.extension="";
+    if(!a.password&&!editingAccount)throw Error("A new account requires a password.");
+    if(editingAccount&&!confirm("Save changes and revoke this account’s existing sessions?"))return;
+    await request("/api/accounts","POST",{account:a,create:!editingAccount});
+    if(a.username===identity.username){alert("Account updated. Sign in again.");location.reload();return;}
+    await loadAccounts();notice("Account saved.");
+  }catch(e){notice(e.message,true);}finally{setBusy(false);}
+});
+async function loadPortal(){
+  try{
+    portal=await request("/api/portal");
+    const e=portal.extension;
+    $("portal-title").textContent=e.name+" · Extension "+e.number;
+    $("portal-status").textContent=portal.generated_revision===portal.revision?"Draft generated; engine application not verified.":"Preferences pending administrator deployment.";
+    extensionSelect($("portal-form").elements.forward_to,portal.directory.filter(x=>x.number!==e.number),"No forwarding");
+    set("portal-form",e);$("portal-form").elements.do_not_disturb.checked=e.do_not_disturb;
+    table("portal-directory",["Extension","Name"],portal.directory.map(x=>[x.number,x.name]));
+  }catch(e){notice(e.message,true);}
+}
+$("portal-form").addEventListener("submit",async ev=>{
+  ev.preventDefault();if(!portal||busy)return;setBusy(true);
+  try{
+    const dataValue=data("portal-form");
+    dataValue.revision=portal.revision;dataValue.ring_timeout=Number(dataValue.ring_timeout);
+    dataValue.do_not_disturb=$("portal-form").elements.do_not_disturb.checked;
+    if(dataValue.forward_mode==="off")dataValue.forward_to="";
+    await request("/api/portal","PUT",dataValue);await loadPortal();notice("Preferences saved to draft; administrator deployment is required.");
+  }catch(e){notice(e.message,true);}finally{setBusy(false);}
+});
+function renderSecurity(){
+  $("mfa-status").textContent=identity.mfa?"Authenticator MFA enabled.":"Authenticator MFA is not enabled.";
+  $("mfa-start").hidden=identity.mfa;$("mfa-pending").hidden=true;$("mfa-key").textContent="";
+  $("mfa-start").reset();$("mfa-confirm").reset();$("password-form").reset();
+}
+async function securityAction(path,body,message){
+  if(busy)return;setBusy(true);
+  try{await request(path,"POST",body);alert(message);token="";location.reload();}
+  catch(e){notice(e.message,true);}finally{setBusy(false);}
+}
+$("password-form").addEventListener("submit",e=>{e.preventDefault();securityAction("/api/session/password",data("password-form"),"Password changed. Sign in again.");});
+$("mfa-start").addEventListener("submit",async e=>{
+  e.preventDefault();if(busy)return;setBusy(true);
+  try{const setup=await request("/api/session/mfa/start","POST",data("mfa-start"));$("mfa-start").reset();$("mfa-key").textContent=setup.secret;$("mfa-pending").hidden=false;}
+  catch(err){notice(err.message,true);}finally{setBusy(false);}
+});
+$("mfa-confirm").addEventListener("submit",e=>{e.preventDefault();securityAction("/api/session/mfa/confirm",data("mfa-confirm"),"MFA enabled. Sign in again with your next authenticator code.");});

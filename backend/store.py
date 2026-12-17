@@ -32,6 +32,10 @@ class Store:
             c.execute("INSERT OR IGNORE INTO settings VALUES (1, 0, ?)", (Configuration().model_dump_json(),))
             c.execute("CREATE TABLE IF NOT EXISTS previous_settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL)")
             c.execute("CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, revision INTEGER NOT NULL)")
+            columns={row[1] for row in c.execute("PRAGMA table_info(audit)")}
+            for column in ("actor", "subject"):
+                if column not in columns:
+                    c.execute(f"ALTER TABLE audit ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             c.execute("CREATE TABLE IF NOT EXISTS prompts (id TEXT PRIMARY KEY, label TEXT NOT NULL, seconds REAL NOT NULL)")
         self.path.chmod(0o600)
 
@@ -47,7 +51,7 @@ class Store:
             rev, config = self.current(c)
         return rev, config
 
-    def save(self, expected: int, config: Configuration):
+    def save(self, expected: int, config: Configuration, actor: str = "local-recovery"):
         with self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
             current, previous = self.current(c)
@@ -55,28 +59,29 @@ class Store:
                 raise Conflict("Configuration changed; refresh and try again.")
             config = config.with_secrets(previous)
             self.validate_prompts(c, config)
+            self.validate_account_extensions(c, config)
             c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1, ?, ?)", (current, previous.model_dump_json()))
             c.execute("UPDATE settings SET revision=?, data=? WHERE id=1", (current + 1, config.model_dump_json()))
-            self.audit_event(c, "save", current + 1)
+            self.audit_event(c, "save", current + 1, actor)
         return current + 1, config
 
-    def audit_event(self, conn, action, revision):
-        conn.execute("INSERT INTO audit(at,action,revision) VALUES (?,?,?)",
-                     (datetime.now(timezone.utc).isoformat(), action, revision))
+    def audit_event(self, conn, action, revision, actor="local-recovery", subject=""):
+        conn.execute("INSERT INTO audit(at,action,revision,actor,subject) VALUES (?,?,?,?,?)",
+                     (datetime.now(timezone.utc).isoformat(), action, revision, actor, subject))
         # Cap records; no secrets or raw configuration in the audit log.
         conn.execute("DELETE FROM audit WHERE id <= (SELECT COALESCE(MAX(id),0)-1000 FROM audit)")
 
     def audit_log(self):
         with self.connect() as c:
-            rows = c.execute("SELECT at,action,revision FROM audit ORDER BY id DESC LIMIT 200").fetchall()
-        return [{"at": a, "action": b, "revision": r} for a,b,r in rows]
+            rows = c.execute("SELECT at,action,revision,actor,subject FROM audit ORDER BY id DESC LIMIT 200").fetchall()
+        return [{"at": a, "action": b, "revision": r, "actor": u or "legacy-token", "subject": v} for a,b,r,u,v in rows]
 
     def previous_revision(self):
         with self.connect() as c:
             row = c.execute("SELECT revision FROM previous_settings WHERE id=1").fetchone()
         return None if row is None else row[0]
 
-    def restore_previous(self, expected: int, expected_previous: int):
+    def restore_previous(self, expected: int, expected_previous: int, actor: str = "local-recovery"):
         with self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
             current, config = self.current(c)
@@ -85,9 +90,10 @@ class Store:
                 raise Conflict("Configuration or recovery point changed; refresh and try again.")
             previous = Configuration.model_validate_json(row[1]).with_secrets(Configuration())
             self.validate_prompts(c, previous)
+            self.validate_account_extensions(c, previous)
             c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1, ?, ?)", (current,config.model_dump_json()))
             c.execute("UPDATE settings SET revision=?,data=? WHERE id=1", (current+1,previous.model_dump_json()))
-            self.audit_event(c, "restore", current+1)
+            self.audit_event(c, "restore", current+1, actor)
         return current+1, previous
 
     def prompt_list(self):
@@ -124,6 +130,31 @@ class Store:
                 if attendant.prompt not in available or not (self.prompts / (attendant.prompt + ".wav")).is_file():
                     raise ValueError("auto attendant greeting is not uploaded")
 
+    def validate_account_extensions(self, c, config):
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'").fetchone():
+            assigned = {r[0] for r in c.execute("SELECT extension FROM accounts WHERE enabled=1 AND role='user'")}
+            if assigned - {e.number for e in config.extensions}:
+                raise ValueError("Disable or reassign enabled user accounts before removing their phone extension")
+
+    def update_portal(self, actor, change):
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            current, previous = self.current(c)
+            if current != change.revision:
+                raise Conflict("Configuration changed; refresh and try again.")
+            account = c.execute("SELECT extension FROM accounts WHERE username=? AND role='user' AND enabled=1", (actor.username,)).fetchone()
+            if not account or account[0] != actor.extension:
+                raise ValueError("Account assignment changed")
+            data = previous.model_dump()
+            phone = next((e for e in data["extensions"] if e["number"] == actor.extension), None)
+            if phone is None:
+                raise ValueError("No phone extension assigned")
+            phone.update(change.model_dump(exclude={"revision"}))
+            config = Configuration.model_validate(data).with_secrets(Configuration())
+            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1,?,?)",(current,previous.model_dump_json()))
+            c.execute("UPDATE settings SET revision=?,data=? WHERE id=1",(current+1,config.model_dump_json()))
+            self.audit_event(c,"user-extension-save",current+1,actor.username,actor.extension)
+
     def generated_revision(self):
         try:
             value = json.loads((self.generated / "current" / "revision.json").read_text())
@@ -131,7 +162,7 @@ class Store:
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
-    def generate(self, expected: int, network: Network):
+    def generate(self, expected: int, network: Network, actor: str = "local-recovery"):
         # Lock state edits until the complete snapshot is published.
         with self.connect() as c:
             c.execute("BEGIN IMMEDIATE")
@@ -167,7 +198,7 @@ class Store:
                 for child in self.generated.glob("revision-*"):
                     if child.is_dir() and not child.is_symlink() and child not in (directory, old):
                         shutil.rmtree(child)
-                self.audit_event(c, "generate", current)
+                self.audit_event(c, "generate", current, actor)
             except BaseException:
                 link.unlink(missing_ok=True)
                 if not (self.generated / "current").is_symlink() or (self.generated / "current").resolve() != directory:

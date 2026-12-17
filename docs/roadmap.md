@@ -38,11 +38,13 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [ ] Phone provisioning and verified vendor/model templates.
 - [ ] SIP TLS and SRTP.
 - [ ] Remote endpoints/SBC with robust NAT traversal.
-- [ ] Multi-user accounts, roles, departments, audit records, MFA, session management.
+- [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
+- [ ] Centralized identity providers, mandatory MFA policies, tenant boundaries, tamper-resistant audit and formal security review.
 - [ ] Secure HTTPS remote administration.
 
 ## Milestone 4 — User communications
-- [ ] User portal and web softphone using validated WebRTC, WSS and TURN.
+- [x] Personal extension portal for own draft DND, ring duration, forwarding and directory.
+- [ ] Browser softphone using validated WebRTC, WSS and TURN.
 - [ ] Desktop application and native mobile apps.
 - [ ] Presence, contacts, voicemail, messaging, SMS/MMS via provider API.
 - [ ] Conferencing and call-control UX.

@@ -5,9 +5,14 @@
 <body>
 <main id="login" class="login">
   <div class="brand"><span class="brandmark">P</span><span>PBX Console</span></div>
-  <h1>Sign in</h1><p>Use the administration token from your local <code>.env</code> file.</p>
-  <form id="login-form"><label>Administration token<input id="token" type="password" autocomplete="current-password" required></label>
-  <button type="submit">Continue</button><p id="login-error" role="alert"></p></form>
+  <h1>Sign in</h1><p>Sign in to your PBX account.</p>
+  <form id="account-login"><label>Username<input name="username" autocomplete="username" required maxlength="40"></label>
+    <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+    <label>Authenticator code (if enabled)<input name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="6"></label>
+    <button type="submit">Sign in</button></form>
+  <details><summary>Local recovery administrator</summary><p>Use the administration token from your local <code>.env</code> file. Create named accounts after signing in.</p>
+    <form id="login-form"><label>Administration token<input id="token" type="password" autocomplete="off" required></label><button type="submit">Continue</button></form>
+  </details><p id="login-error" role="alert"></p>
   <small>Local lab deployment · v0.2.0</small>
 </main>
 <div id="shell" hidden>
@@ -29,8 +34,11 @@
       <button data-page="calls">Call history</button>
       <button data-page="audit">Configuration audit</button>
       <button data-page="deploy">Deployment</button>
+      <button data-page="accounts">User accounts</button>
+      <button data-page="portal" hidden>My extension</button>
+      <button data-page="security" hidden>My security</button>
     </nav>
-    <div class="aside-footer">Version 0.2.0 <button id="logout" class="secondary">Sign out</button></div>
+    <div class="aside-footer"><span id="identity-label">Version 0.2.0</span> <button id="logout" class="secondary">Sign out</button></div>
   </aside>
   <main class="main">
     <header><div><p class="eyebrow">Administration</p><h1 id="heading">Overview</h1></div><button id="refresh" class="secondary">Refresh</button></header>
@@ -104,7 +112,46 @@
       <div class="panel"><div class="panel-head"><h2>Recent completed calls</h2><button id="refresh-calls" class="secondary">Refresh calls</button></div><p id="calls-status" role="status"></p><div id="calls-table"></div><p class="small">Latest 200 readable Asterisk CDR entries; UTC timestamps. Multiple records may represent one call. This is not a live call monitor or billing report.</p></div>
     </section>
     <section id="audit" class="page" hidden>
-      <div class="panel"><div class="panel-head"><h2>Configuration activity</h2><button id="refresh-audit" class="secondary">Refresh activity</button></div><p id="audit-status"></p><div id="audit-table"></div><p class="small">Last 200 configuration actions; one local administrator token. This is not a user-attributed or tamper-resistant log.</p></div>
+      <div class="panel"><div class="panel-head"><h2>Configuration activity</h2><button id="refresh-audit" class="secondary">Refresh activity</button></div><p id="audit-status"></p><div id="audit-table"></div><p class="small">Last 200 configuration and account actions. Configuration actions identify the named account or local recovery token. This is not tamper-resistant.</p></div>
+    </section>
+    <section id="accounts" class="page" hidden>
+      <div class="panel"><div class="panel-head"><h2>Named accounts</h2><button type="button" id="refresh-accounts" class="secondary">Refresh</button></div><div id="accounts-table"></div>
+      <p class="small">Administrators manage configuration and accounts; operators monitor engine and call history; extension users manage their own draft phone preferences. Departments are labels, not separate tenants.</p></div>
+      <div class="panel"><h2 id="account-title">Create account</h2><form id="account-form" class="fieldgrid">
+        <label>Username<input name="username" required minlength="3" maxlength="40" autocomplete="off"></label>
+        <label>Display name<input name="display_name" required maxlength="60"></label>
+        <label>Department<input name="department" maxlength="60"></label>
+        <label>Role<select name="role"><option value="user">Extension user</option><option value="operator">Operations monitor</option><option value="admin">Administrator</option></select></label>
+        <label id="account-extension-label">Assigned phone extension<select name="extension"></select></label>
+        <label>New password<input name="password" type="password" minlength="14" maxlength="128" autocomplete="new-password" required></label>
+        <label class="full toggle-field"><input name="enabled" type="checkbox" checked> Account enabled</label>
+        <div class="form-actions full"><button type="submit">Save account</button><button type="button" class="secondary" id="account-clear">Clear</button></div>
+      </form><p class="small">Account changes revoke that account's active sessions. Do not reuse SIP passwords. MFA reset is available only through the local recovery token.</p></div>
+    </section>
+    <section id="portal" class="page" hidden>
+      <div class="panel"><h2 id="portal-title">My extension</h2><p id="portal-status"></p>
+        <form id="portal-form" class="fieldgrid">
+          <label>Ring duration (seconds)<input name="ring_timeout" type="number" min="5" max="90" required></label>
+          <label>Forward direct calls<select name="forward_mode"><option value="off">Off</option><option value="always">Always</option><option value="unanswered">When unanswered / unavailable</option></select></label>
+          <label>Forward to extension<select name="forward_to"></select></label>
+          <label class="full toggle-field"><input name="do_not_disturb" type="checkbox"> Do not disturb</label>
+          <div class="full"><button type="submit">Save draft preferences</button></div>
+        </form><p class="small">An administrator must generate and apply the new revision. Audio, credentials and call routing permissions are not editable here.</p>
+      </div><div class="panel"><h2>Internal phone directory</h2><div id="portal-directory"></div></div>
+    </section>
+    <section id="security" class="page" hidden>
+      <div class="panel"><h2>Change account password</h2><form id="password-form" class="fieldgrid">
+        <label>Current password<input name="current_password" type="password" required autocomplete="current-password"></label>
+        <label>New password<input name="new_password" type="password" required minlength="14" maxlength="128" autocomplete="new-password"></label>
+        <label>Authenticator code (if enabled)<input name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+        <div class="full"><button type="submit">Change password and sign out</button></div>
+      </form></div>
+      <div class="panel"><h2>Authenticator app MFA</h2><p id="mfa-status"></p>
+        <form id="mfa-start"><label>Confirm password<input name="password" type="password" required autocomplete="current-password"></label><button type="submit">Start setup</button></form>
+        <div id="mfa-pending" hidden><p>In your authenticator app add a time-based account called PBX. Enter the setup key manually (6 digits, 30 seconds interval, SHA-1).</p><pre id="mfa-key"></pre>
+        <form id="mfa-confirm"><label>Current authenticator code<input name="code" required maxlength="6" minlength="6" inputmode="numeric" autocomplete="one-time-code"></label><button type="submit">Enable MFA and sign out</button></form></div>
+        <p class="small">Setup keys expire after ten minutes. Keep the local recovery token securely available; it is required to reset a lost authenticator.</p>
+      </div>
     </section>
     <section id="deploy" class="page" hidden>
       <div class="panel"><h2>Generate Asterisk configuration</h2><p id="deploy-status"></p><p>Generate a complete config snapshot in the shared Docker volume. This does not reload Asterisk.</p>

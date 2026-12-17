@@ -89,7 +89,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Windows base-stack host port preflight with listener/PID, reserved port and local IPv4 diagnostics, including recognition of already-published project mappings.
 - [x] Windows preflight source/policy CI and earlier desktop package build.
 - [x] Direct NSIS Windows lab installer source, replacing vulnerable legacy packaging dependency tree; explicit file ownership and disposable installation/uninstallation CI.
-- [ ] Replacement packaging audit and installer CI verification, then signing and actual runtime validation.
+- [x] Replacement npm packaging audit and Python/browser advisory checks passed.
+- [ ] Direct installer CI verification, then signing and actual runtime validation.
 - [ ] Windows preflight real host acceptance, upgrade testing, backups and restore, monitoring and alerts.
 - [x] Generic new-extension CSV import with read-only preview, atomic revision-checked draft, one-response random credentials and previous-draft rollback.
 - [x] Offline explicit-header CSV conversion of approved extension inventories (3CX/FreePBX/other exports), with validation and no discarded credential output.

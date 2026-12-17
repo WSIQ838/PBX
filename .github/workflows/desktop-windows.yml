@@ -24,7 +24,7 @@ jobs:
         with:
           node-version: '24'
       - name: Install locked Electron runtime
-        run: npm ci
+        run: npm ci --ignore-scripts
       - name: Validate policy and scripts
         run: npm test
       - name: Stage the standalone Windows x64 app

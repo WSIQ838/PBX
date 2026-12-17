@@ -8,19 +8,9 @@
   "scripts": {
     "start": "electron .",
     "test": "node --test policy.test.cjs && node --check main.cjs && node --check preload.cjs && node --check launcher.js",
-    "dist:win": "electron-builder --win nsis --x64 --publish never"
+    "stage:win": "powershell -NoProfile -File stage.ps1"
   },
   "devDependencies": {
-    "electron": "45.8.1",
-    "electron-builder": "26.18.0"
-  },
-  "build": {
-    "appId": "org.pbx.privateclient",
-    "productName": "PBX Desktop",
-    "asar": true,
-    "files": ["main.cjs", "policy.cjs", "preload.cjs", "launcher.html", "launcher.js", "launcher.css", "package.json"],
-    "directories": {"output": "dist"},
-    "win": {"target": "nsis", "signAndEditExecutable": false},
-    "nsis": {"oneClick": false, "perMachine": false, "allowToChangeInstallationDirectory": true}
+    "electron": "45.8.1"
   }
 }

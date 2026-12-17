@@ -28,3 +28,6 @@ backups/
 
 /desktop/node_modules/
 /desktop/dist/
+
+/desktop/stage/
+/desktop/build/

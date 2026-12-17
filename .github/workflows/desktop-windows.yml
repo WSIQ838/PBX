@@ -10,32 +10,59 @@ on:
 permissions:
   contents: read
 jobs:
-  windows:
+  windows-stage:
     runs-on: windows-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: desktop
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: Install pinned dependencies
+      - name: Install locked Electron runtime
         run: npm ci
       - name: Validate policy and scripts
         run: npm test
-      - name: Build unsigned lab installer
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run dist:win
-      - name: Verify installer output and checksums
+      - name: Stage the standalone Windows x64 app
         shell: pwsh
+        run: ./stage.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pbx-desktop-windows-x64-stage
+          path: desktop/stage/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+  installer:
+    needs: windows-stage
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: pbx-desktop-windows-x64-stage
+          path: desktop/stage
+      - name: Install NSIS from signed Ubuntu package repositories
         run: |
-          $installer = @(Get-ChildItem dist -Filter '*.exe' -File)
-          if ($installer.Count -ne 1 -or $installer[0].Length -lt 1MB) { throw 'Expected one Windows installer.' }
-          $hash = Get-FileHash $installer[0].FullName -Algorithm SHA256
-          "$($hash.Hash)  $($installer[0].Name)" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nsis
+          makensis -VERSION
+      - name: Create installer from explicit payload manifest
+        run: |
+          python3 make_installer.py
+          makensis -V2 installer.nsi
+          test "$(find dist -maxdepth 1 -name '*.exe' -size +1M | wc -l)" -eq 1
+          (cd dist && sha256sum ./*.exe > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
           name: pbx-desktop-windows-x64-unsigned-lab
@@ -44,3 +71,38 @@ jobs:
             desktop/dist/SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14
+  verify-windows:
+    needs: installer
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: pbx-desktop-windows-x64-unsigned-lab
+          path: package
+      - name: Verify checksum, silent local install and nonrecursive uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = @(Get-ChildItem package -Filter '*.exe' -File)
+          if ($installer.Count -ne 1) { throw 'Expected one installer' }
+          $expected = ((Get-Content package/SHA256SUMS.txt -Raw).Trim() -split '\s+')[0]
+          if ((Get-FileHash $installer[0].FullName -Algorithm SHA256).Hash -ne $expected) { throw 'Checksum mismatch' }
+          $target = Join-Path $env:LOCALAPPDATA 'Programs\PBX Desktop Lab'
+          if (Test-Path -LiteralPath $target) { throw 'Disposable runner unexpectedly has an existing install' }
+          $process = Start-Process -FilePath $installer[0].FullName -ArgumentList '/S' -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw 'Installer failed' }
+          foreach ($file in @('PBX Desktop.exe','LICENSE','LICENSES.chromium.html','resources\app\main.cjs','Uninstall.exe')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $target $file) -PathType Leaf)) { throw "Missing payload: $file" }
+          }
+          $registry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\PBXDesktopLab'
+          if (-not (Test-Path $registry)) { throw 'Missing uninstall entry' }
+          $sentinel = Join-Path $target 'unowned-ci-file.txt'
+          Set-Content -LiteralPath $sentinel -Value 'Preserve this file.'
+          $uninstall = Start-Process -FilePath (Join-Path $target 'Uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+          if ($uninstall.ExitCode -ne 0) { throw 'Uninstaller failed' }
+          for ($i=0; $i -lt 30 -and (Test-Path $registry); $i++) { Start-Sleep -Seconds 1 }
+          if ((Test-Path $registry) -or (Test-Path -LiteralPath (Join-Path $target 'PBX Desktop.exe'))) { throw 'Uninstall did not complete' }
+          if (-not (Test-Path -LiteralPath $sentinel)) { throw 'Uninstaller removed an unowned file' }
+          Remove-Item -LiteralPath $sentinel
+          Write-Host 'Unsigned package installed and uninstalled on disposable CI runner; the app was not launched.'

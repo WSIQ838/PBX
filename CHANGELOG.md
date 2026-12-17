@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Replace the desktop electron-builder packaging dependency tree after audit findings with direct Windows x64 Electron staging and explicit NSIS file manifests. Use distro-provided NSIS on isolated CI, preserve runtime license notices, refuse occupied per-user lab install paths and remove only owned files; add checksum and Windows disposable install/uninstall checks.
 - Opt-in incremental daily queue and agent event archive, atomic private checkpoint and aggregate-only buckets for 30 UTC calendar days, filtered operator/admin UI, current policy scoping, no call IDs, bounded 500 displayed rows; explicit discontinuity indication without historical backfill.
 - Separate read-only CI dependency advisory checks for Python requirements and both npm locked dependency trees, including development packages; retain JSON reports, fail on unresolved/qualifying advisory findings; documented release security checklist.
 - Conference participant-only keypad menu (own mute toggle, private participant count, leave), optional join-muted and bounded per-participant session timeout; explicitly disable DTMF passthrough, conference text messaging and admin privileges for participants.

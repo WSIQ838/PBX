@@ -6,17 +6,19 @@ The user enters only the administrator-provided HTTPS origin (e.g. `https://pbx.
 
 ## Build and verify
 
-On an approved Windows development computer with current Node.js and npm:
+On an approved Windows development computer with current Node.js/npm, Python 3, and the trusted NSIS compiler installed separately and available on PATH:
 
 ```powershell
 cd desktop
 npm ci
 npm test
-npm run dist:win
+npm run stage:win
+py -3 make_installer.py
+makensis installer.nsi
 ```
 
-The Windows CI workflow builds an x64 unsigned NSIS installer and a SHA-256 manifest as temporary workflow artifacts. A build is not a signed release or runtime acceptance. Do not bypass your organization's trust policies; obtain production signing and security review before distributing. Dependencies are locked; refresh Electron continuously as security updates become available.
+The CI workflow stages the locked Windows x64 Electron runtime, compiles an unsigned installer using NSIS from the signed Ubuntu package repository, and verifies install/uninstall on a disposable Windows runner without launching the app. The legacy electron-builder tree was removed after its transitive dependency audit failed. The build uses an explicit bounded payload manifest, includes the original Electron and Chromium license notices, and verifies the Windows x64 executable header. The installer uses the separate per-user **PBX Desktop Lab** directory under LocalAppData, never requests administrative privileges, refuses an occupied directory or registered existing installation, and only removes known installed files. Uninstall an earlier direct lab build before installing another; the previous electron-builder installation has a separate directory and uninstall entry. Unowned files left in the new directory are preserved; move them elsewhere after review before reinstalling. A package build and file installation check are not a signed release or runtime acceptance. Do not bypass your organization's trust policies; obtain production signing and security review before distributing. Dependencies are locked; refresh Electron continuously as security updates become available.
 
 After the system build and deployment are approved: verify the launcher's invalid-origin rejection, trusted HTTPS login, rejection of invalid certificates, microphone permission, extension registration and two-way internal calls, closing and reconnecting to confirm no persistent sign-in. Closing the window ends the client; no background ring, tray or push notification guarantee. Use only the isolated lab and never a live emergency or carrier number for acceptance.
 
-References: [Electron security](https://www.electronjs.org/docs/latest/tutorial/security/), [session permissions](https://www.electronjs.org/docs/latest/api/session), [electron-builder NSIS](https://www.electron.build/nsis.html).
+References: [Electron security](https://www.electronjs.org/docs/latest/tutorial/security/), [session permissions](https://www.electronjs.org/docs/latest/api/session), [NSIS manual](https://nsis.sourceforge.io/Docs/).

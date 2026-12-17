@@ -95,6 +95,39 @@ class ServiceTests(unittest.TestCase):
         dial=render(Configuration.model_validate(data),Network())["extensions.conf"]
         self.assertIn("GotoIfTime(09:00-17:00,mon-fri",dial)
 
+    def test_recurring_weekday_closures(self):
+        data=deepcopy(DATA)
+        rules=["11 thu 4","05 mon last","01 mon 3","02 sun last","02 mon last"]
+        data["business_hours"][0]["recurring_closures"]=rules
+        cfg=Configuration.model_validate(data)
+        self.assertEqual(cfg.business_hours[0].recurring_closures,sorted(rules))
+        dial=render(cfg,Network())["extensions.conf"]
+        regular="GotoIfTime(09:00-17:00,mon-fri,*,*,America/Los_Angeles?pbx-destinations,203,1)"
+        for phrase in ("GotoIfTime(*,thu,22-28,nov,America/Los_Angeles?pbx-destinations,100,1)",
+                       "GotoIfTime(*,mon,25-31,may,America/Los_Angeles?pbx-destinations,100,1)",
+                       "GotoIfTime(*,mon,15-21,jan,America/Los_Angeles?pbx-destinations,100,1)",
+                       "GotoIfTime(*,sun,23-29,feb,America/Los_Angeles?pbx-destinations,100,1)",
+                       'GotoIf($["${PBX_LOCAL_DATE:5}"="02-22" & "${PBX_LOCAL_WEEKDAY}"="0" & ${PBX_NON_LEAP}=1]?pbx-destinations,100,1)',
+                       'GotoIf($["${PBX_LOCAL_DATE:5}"="02-22" & "${PBX_LOCAL_WEEKDAY}"="1" & ${PBX_NON_LEAP}=1]?pbx-destinations,100,1)'):
+            self.assertLess(dial.index(phrase),dial.index(regular))
+        self.assertIn("${PBX_LOCAL_DATE:0:4} % 400 != 0",dial)
+        # Sanity check the special 22 February calendar logic across a Gregorian cycle.
+        from calendar import monthrange,isleap
+        from datetime import date
+        for year in range(2000,2400):
+            last=monthrange(year,2)[1]
+            for weekday in range(7):
+                expected=max(day for day in range(1,last+1) if date(year,2,day).weekday()==weekday)
+                matches=[day for day in range(22,last+1) if date(year,2,day).weekday()==weekday and (day>=23 or not isleap(year))]
+                self.assertEqual(matches,[expected])
+
+    def test_invalid_recurring_closures(self):
+        for rules in [["00 mon 1"],["13 sun last"],["02 mon 5"],["02 mon 1?Hangup()"],["02 MON 1"],["02 mon 1","02 mon 1"],["02 mon last "]]:
+            data=deepcopy(DATA)
+            data["business_hours"][0]["recurring_closures"]=rules
+            with self.subTest(rules=rules),self.assertRaises(ValidationError):
+                Configuration.model_validate(data)
+
     def test_invalid_custom_shifts_and_annual_dates(self):
         for field,value in [
             ("annual_closures",["02-30"]),("annual_closures",["12-25","12-25"]),

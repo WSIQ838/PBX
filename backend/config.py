@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date
+from calendar import monthrange
 import ipaddress
 import re
 from typing import Annotated, Literal
@@ -18,6 +19,7 @@ RESERVED = {"911", "933", "112", "999", "988"}
 PARK_SLOTS = tuple(str(n) for n in range(701, 711))
 PARK_NUMBERS = {"700", *PARK_SLOTS}
 DAYS = ("mon","tue","wed","thu","fri","sat","sun")
+MONTHS = ("jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec")
 
 
 def matches(value: str, pattern: str, label: str) -> str:
@@ -354,6 +356,7 @@ class BusinessHours(Service):
     timezone: str = "America/Los_Angeles"
     closed_dates: list[str] = Field(default_factory=list, max_length=100)
     annual_closures: list[str] = Field(default_factory=list,max_length=100)
+    recurring_closures: list[str] = Field(default_factory=list,max_length=50)
     schedule_mode: Literal["standard","custom"] = "standard"
     shifts: list[WeeklyShift] = Field(default_factory=list,max_length=28)
     open_destination: str
@@ -385,6 +388,16 @@ class BusinessHours(Service):
             date.fromisoformat("2000-"+value)  # Leap day is allowed; it only matches in leap years.
         if len(set(values))!=len(values):
             raise ValueError("duplicate annual closure date")
+        return sorted(values)
+
+    @field_validator("recurring_closures")
+    @classmethod
+    def valid_recurring_closures(cls, values):
+        for value in values:
+            matches(value,r"(?:0[1-9]|1[0-2]) (?:mon|tue|wed|thu|fri|sat|sun) (?:[1-4]|last)",
+                    "recurring closure (MM weekday 1-4 or last)")
+        if len(set(values)) != len(values):
+            raise ValueError("duplicate recurring closure")
         return sorted(values)
 
     @model_validator(mode="after")
@@ -857,12 +870,32 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         append_route(menu.number, actions + [fallback_action(menu.fallback)])
     for hours in config.business_hours:
         actions = []
-        if hours.closed_dates or hours.annual_closures:
+        if hours.closed_dates or hours.annual_closures or hours.recurring_closures:
             actions.append(f"Set(PBX_LOCAL_DATE=${{STRFTIME(${{EPOCH}},{hours.timezone},%Y-%m-%d)}})")
             for day in hours.closed_dates:
                 actions.append(f'GotoIf($["${{PBX_LOCAL_DATE}}"="{day}"]?pbx-destinations,{hours.closed_destination},1)')
             for day in hours.annual_closures:
                 actions.append(f'GotoIf($["${{PBX_LOCAL_DATE:5}}"="{day}"]?pbx-destinations,{hours.closed_destination},1)')
+        # Month-day and weekday restrictions are applied together. February 22
+        # is the last such weekday only in non-leap years; other months have fixed lengths.
+        feb_last = any(rule.startswith("02 ") and rule.endswith(" last") for rule in hours.recurring_closures)
+        if feb_last:
+            actions.append(f"Set(PBX_LOCAL_WEEKDAY=${{STRFTIME(${{EPOCH}},{hours.timezone},%w)}})")
+            actions.append('Set(PBX_NON_LEAP=$[(${PBX_LOCAL_DATE:0:4} % 4 != 0) | ((${PBX_LOCAL_DATE:0:4} % 100 = 0) & (${PBX_LOCAL_DATE:0:4} % 400 != 0))])')
+        for rule in hours.recurring_closures:
+            month_str, weekday, occurrence = rule.split()
+            month = int(month_str)
+            if occurrence == "last":
+                last = monthrange(2000, month)[1]
+                first = last - 6
+            else:
+                first = (int(occurrence) - 1) * 7 + 1
+                last = first + 6
+            actions.append(f"GotoIfTime(*,{weekday},{first}-{last},{MONTHS[month-1]},{hours.timezone}?pbx-destinations,{hours.closed_destination},1)")
+            if month == 2 and occurrence == "last":
+                # STRFTIME %w: Sunday=0, Monday=1, ..., Saturday=6.
+                weekday_number = (DAYS.index(weekday) + 1) % 7
+                actions.append(f'GotoIf($["${{PBX_LOCAL_DATE:5}}"="02-22" & "${{PBX_LOCAL_WEEKDAY}}"="{weekday_number}" & ${{PBX_NON_LEAP}}=1]?pbx-destinations,{hours.closed_destination},1)')
         for start, end, days in hours.time_windows():
             actions.append(f"GotoIfTime({start}-{end},{days},*,*,{hours.timezone}?pbx-destinations,{hours.open_destination},1)")
         append_route(hours.number, actions + [fallback_action(hours.closed_destination)])

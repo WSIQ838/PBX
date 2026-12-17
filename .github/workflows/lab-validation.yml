@@ -57,7 +57,7 @@ jobs:
               "mailboxes":[{"extension":"101","pin":"836419","web_access":True,"web_manage":True,"email":"lab@example.invalid","email_attachment":True}],
               "conferences":[{"number":"202","name":"Conference","pin":"294715"}],
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
-              "business_hours":[{"number":"204","name":"Hours","start":"22:00","end":"06:00","closed_dates":["2027-12-25"],"open_destination":"203","closed_destination":"102"},{"number":"206","name":"Custom hours","schedule_mode":"custom","shifts":[{"days":["mon","wed"],"start":"09:00","end":"12:00"},{"days":["sun"],"start":"22:00","end":"06:00"}],"annual_closures":["12-25"],"open_destination":"203","closed_destination":"102"}]
+              "business_hours":[{"number":"204","name":"Hours","start":"22:00","end":"06:00","closed_dates":["2027-12-25"],"open_destination":"203","closed_destination":"102"},{"number":"206","name":"Custom hours","schedule_mode":"custom","shifts":[{"days":["mon","wed"],"start":"09:00","end":"12:00"},{"days":["sun"],"start":"22:00","end":"06:00"}],"annual_closures":["12-25"],"recurring_closures":["05 mon last","11 thu 4","02 sun last"],"open_destination":"203","closed_destination":"102"}]
           })
           greeting=io.BytesIO()
           with wave.open(greeting,"wb") as wav:
@@ -204,7 +204,7 @@ jobs:
           grep -F 'pbx-parked,701,1' /tmp/pbx-dialplan.txt
           docker compose exec -T asterisk asterisk -rx "dialplan show 701@pbx-parked" | grep -F 'ParkedCall'
           docker compose exec -T asterisk asterisk -rx "dialplan show pbx-destinations" | tee /tmp/pbx-services.txt
-          for phrase in 'PJSIP/101&PJSIP/102' 'Queue(q-201' 'ConfBridge(202' 'Read(PBX_CHOICE' 'GotoIfTime(22:00-23:59,mon-fri' 'GotoIfTime(00:00-06:00,tue-sat' 'STRFTIME(' '2027-12-25' 'GotoIfTime(09:00-12:00,wed' 'GotoIfTime(00:00-06:00,mon' 'PBX_LOCAL_DATE:5' '12-25' 'VoiceMail(101@pbx'; do
+          for phrase in 'PJSIP/101&PJSIP/102' 'Queue(q-201' 'ConfBridge(202' 'Read(PBX_CHOICE' 'GotoIfTime(22:00-23:59,mon-fri' 'GotoIfTime(00:00-06:00,tue-sat' 'STRFTIME(' '2027-12-25' 'GotoIfTime(09:00-12:00,wed' 'GotoIfTime(00:00-06:00,mon' 'PBX_LOCAL_DATE:5' '12-25' 'GotoIfTime(*,mon,25-31,may' 'GotoIfTime(*,thu,22-28,nov' 'GotoIfTime(*,sun,23-29,feb' 'PBX_NON_LEAP' 'VoiceMail(101@pbx'; do
             grep -F "$phrase" /tmp/pbx-services.txt
           done
           for module in app_queue.so app_voicemail.so app_confbridge.so cdr_csv.so res_parking.so app_directed_pickup.so app_mixmonitor.so; do

@@ -18,7 +18,7 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
-- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, automatic/movable holiday calendars, live SMTP relay and native web voicemail acceptance, richer queue reporting and supervision and actual transfer/parking tests remain open.
+- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, country-specific/observed holiday calendars, live SMTP relay and native web voicemail acceptance, richer queue reporting and supervision and actual transfer/parking tests remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [ ] Carrier templates, failover interoperability and spend controls.
 - [x] Exact per-extension outbound permission status, weekly timezone-aware schedules and bounded call duration; no wildcard dialing.
@@ -27,11 +27,11 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Extension DND, configurable ring duration, cycle-checked internal forwarding and exclusion of DND group/queue members.
 - [x] Opt-in DTMF internal-only transfers for direct calls and echo test feature code.
 - [x] Overnight weekly schedule windows and explicit calendar-date holiday closure overrides.
-- [x] Custom daily/split weekly shifts and manually configured fixed annual month-day closures.
+- [x] Custom daily/split weekly shifts, fixed annual month-day closures and configured recurring weekday-of-month closures, including leap-year handling.
 - [x] Queue priority, capacity, wrap-up, opt-in own-agent pause/resume codes, personal portal listing and bounded queue telemetry.
 - [x] Opt-in dynamic queue login/logout for assigned agents, nonpersistent runtime membership and fallback routing.
 - [x] Internal single-lot call parking, member-only spaces and bounded timeout; group-scoped ringing call pickup.
-- [ ] Remaining advanced service behavior: moving-date/automatic holiday calendars, native SIP transfer, group/queue transfer, multi-lot and external-call parking.
+- [ ] Remaining advanced service behavior: country-specific/observed holiday calendars, native SIP transfer, group/queue transfer, multi-lot and external-call parking.
 - [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
 - [ ] Browser microphone compatibility/live playback verification and text-to-speech.
 - [x] Recent CDR source/destination/date/disposition filtering, record counts and audited CSV export for administrators/operators.
@@ -80,7 +80,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Linux CI image builds, service configuration and disposable recovery drill.
 - [ ] Dependency audits and integration calls in isolated test network.
 - [x] Windows base-stack host port preflight with listener/PID, reserved port and local IPv4 diagnostics, including recognition of already-published project mappings.
-- [ ] Windows preflight CI and real host acceptance, upgrade testing, backups and restore, monitoring and alerts.
+- [x] Windows preflight source/policy CI and desktop package build.
+- [ ] Windows preflight real host acceptance, upgrade testing, backups and restore, monitoring and alerts.
 - [x] Generic new-extension CSV import with read-only preview, atomic revision-checked draft, one-response random credentials and previous-draft rollback.
 - [ ] Vendor-specific migration plan from 3CX/FreePBX, complete migration and live rollback procedures.
 - [ ] License and third-party obligations review.

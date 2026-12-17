@@ -20,7 +20,7 @@ function showPage(page) {
   if(identity?.mfa_required && page!=="security")return;
   if(importCommitting&&page!=="extensions"){notice("Wait for the extension import to finish.",true);return;}
   if(page!=="auto_attendants")disposeGreetingMedia();
-  if(page!=="portal")clearVoicePreview();
+  if(page!=="portal"){clearVoicePreview();clearContacts();}
   if(page!=="webphone")window.PBXWebphone?.close();
   if(page!=="recordings")clearRecordingPlayback();
   if(page!=="messaging")clearInbox();
@@ -128,7 +128,7 @@ $("account-login").addEventListener("submit",async event=>{
   catch(err){token="";identity=null;$("login-error").textContent=err.message;}
   finally{setBusy(false);}
 });
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -888,7 +888,51 @@ $("refresh-directory").addEventListener("click",async()=>{
   try{const result=await request("/api/portal");if($("portal").hidden)return;portal.directory=result.directory;renderDirectory();}
   catch(err){notice(err.message,true);}
 });
+let contacts=[],contactEdit=null,contactsGeneration=0,contactsBusy=false;
+function clearContactEdit(){
+  contactEdit=null;$("contact-form").reset();$("save-contact").textContent="Add contact";
+}
+function clearContacts(){
+  contactsGeneration++;contacts=[];contactsBusy=false;clearContactEdit();
+  $("contact-search").value="";$("contacts-status").textContent="";$("contacts-table").replaceChildren();
+}
+function renderContacts(){
+  const q=$("contact-search").value.trim().toLowerCase();
+  const filtered=contacts.filter(x=>(x.name+" "+x.number).toLowerCase().includes(q));
+  $("contacts-status").textContent=contacts.length+" / 100 private contacts";
+  table("contacts-table",["Name","Phone number","Actions"],filtered.map(x=>[
+    x.name,x.number,[button("Edit",()=>{contactEdit=x;set("contact-form",x);$("save-contact").textContent="Save changes";}),
+      button("Remove",()=>{if(confirm("Remove this contact?"))changeContact("/api/portal/contacts/remove","POST",{identifier:x.identifier,version:x.version});},"danger")]
+  ]));
+}
+async function loadContacts(){
+  const generation=++contactsGeneration,session=token;
+  try{
+    const r=await request("/api/portal/contacts");
+    if(generation!==contactsGeneration||session!==token||$("portal").hidden)return;
+    contacts=r.contacts;renderContacts();
+  }catch(err){if(generation===contactsGeneration&&session===token&&!$("portal").hidden){contacts=[];$("contacts-table").replaceChildren();$("contacts-status").textContent=err.message;}}
+}
+async function changeContact(path,method,body){
+  if(contactsBusy)return;
+  contactsBusy=true;const generation=++contactsGeneration,session=token;
+  try{
+    const r=await request(path,method,body);
+    if(generation!==contactsGeneration||session!==token||$("portal").hidden)return;
+    contacts=r.contacts;clearContactEdit();renderContacts();
+  }catch(err){if(generation===contactsGeneration&&session===token&&!$("portal").hidden)notice(err.message,true);}
+  finally{contactsBusy=false;}
+}
+$("contact-search").addEventListener("input",renderContacts);
+$("refresh-contacts").addEventListener("click",()=>{if(!contactsBusy){clearContactEdit();loadContacts();}});
+$("clear-contact").addEventListener("click",clearContactEdit);
+$("contact-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  changeContact("/api/portal/contacts","PUT",{...data("contact-form"),identifier:contactEdit?.identifier||"",version:contactEdit?.version||0});
+});
+
 async function loadPortal(){
+  void loadContacts();
   try{
     portal=await request("/api/portal");
     const e=portal.extension;

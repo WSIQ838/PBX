@@ -375,7 +375,7 @@ jobs:
               time.sleep(3)
           else:raise RuntimeError(result)
           PYSTAGE
-      - name: Verify private directory presence and favorites without placing calls
+      - name: Verify private directory, favorites and external contacts without placing calls
         run: |
           python3 - <<'PYDIR'
           import json,urllib.request,time,secrets
@@ -395,6 +395,10 @@ jobs:
           assert directory["101"]["presence"]=="private"
           assert call("/api/portal/favorites",token,{"number":"102","favorite":True},"PUT")["favorites"]==["102"]
           assert next(row for row in call("/api/portal",token)["directory"] if row["number"]=="102")["favorite"]
+          contact=call("/api/portal/contacts",token,{"name":"Synthetic contact","number":"+12025550101"},"PUT")["contacts"][0]
+          assert call("/api/portal/contacts",token)["contacts"]==[contact]
+          assert contact["version"]==1
+          assert call("/api/portal/contacts/remove",token,{"identifier":contact["identifier"],"version":1})["contacts"]==[]
           call("/api/session/logout",token,{})
           PYDIR
       - name: Verify aggregate queue telemetry with synthetic fixture

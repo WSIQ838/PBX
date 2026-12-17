@@ -78,7 +78,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Optional mailbox email notifications with certificate-verified SMTP TLS and optional bounded WAV attachments.
 - [x] Voxtelesys outbound SMS/MMS preview and restricted API test adapter with persisted attempt controls and status lookup.
 - [x] Independent opt-in Voxtelesys inbound MO lab receiver with bounded authenticated notifications, test allowlists and audited administrator inbox.
-- [ ] Live SMTP relay interoperability, richer presence and external contacts, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachments and conversation history.
+- [x] Named assigned-user private external address book with bounds, search, version-checked edits and deletion, no carrier authorization.
+- [ ] Live SMTP relay interoperability, richer presence, shared contacts/CRM integration, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachments and conversation history.
 - [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
 - [ ] Conference moderation dashboard, host privileges/participant ACL, scheduling, and broader active-call control UX.
 

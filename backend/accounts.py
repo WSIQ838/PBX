@@ -144,6 +144,43 @@ class FavoriteChange(StrictModel):
     _number = field_validator("number")(extension_number)
 
 
+class ContactWrite(StrictModel):
+    identifier: str = ""
+    version: int = Field(default=0,ge=0,le=2**31-1)
+    name: str = Field(min_length=1,max_length=60)
+    number: str
+
+    @field_validator("identifier")
+    @classmethod
+    def valid_identifier(cls,v):return matches(v,r"[a-f0-9]{32}","contact identifier") if v else v
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls,v):
+        v=v.strip()
+        if not v or not all(ch.isprintable() for ch in v):raise ValueError("invalid contact name")
+        return v
+
+    @field_validator("number")
+    @classmethod
+    def valid_number(cls,v):return matches(v,r"\+[1-9][0-9]{6,14}","international contact number")
+
+    @model_validator(mode="after")
+    def valid_version(self):
+        if bool(self.identifier)!=(self.version>0):raise ValueError("Contact identifier and version must correspond")
+        return self
+
+
+class ContactRemove(StrictModel):
+    identifier: str
+    version: int=Field(ge=1,le=2**31-1)
+    _identifier=field_validator("identifier")(lambda v:matches(v,r"[a-f0-9]{32}","contact identifier"))
+
+
+class ContactConflict(Exception):
+    pass
+
+
 def password_hash(password, salt):
     return hashlib.scrypt(password.encode("utf-8"), salt=salt, n=2**17, r=8, p=1,
                           maxmem=192 * 1024 * 1024, dklen=32)
@@ -207,6 +244,8 @@ class Accounts:
             """)
             if "directory_favorites" not in {r[1] for r in c.execute("PRAGMA table_info(accounts)")}:
                 c.execute("ALTER TABLE accounts ADD COLUMN directory_favorites TEXT NOT NULL DEFAULT '[]'")
+            if "private_contacts" not in {r[1] for r in c.execute("PRAGMA table_info(accounts)")}:
+                c.execute("ALTER TABLE accounts ADD COLUMN private_contacts TEXT NOT NULL DEFAULT '[]'")
 
     def conn(self):
         c = self.store.connect()
@@ -265,7 +304,7 @@ class Accounts:
                          mfa_pending='',mfa_pending_until=0""",
                       (a.username,a.display_name,a.department,a.role,a.extension,int(a.enabled),salt,digest))
             if row and (row["role"]!=a.role or row["extension"]!=a.extension or not a.enabled):
-                c.execute("UPDATE accounts SET directory_favorites='[]' WHERE username=?",(a.username,))
+                c.execute("UPDATE accounts SET directory_favorites='[]',private_contacts='[]' WHERE username=?",(a.username,))
             # Prevent old sessions from inheriting new permissions, assignment or credentials.
             c.execute("DELETE FROM account_sessions WHERE username=?", (a.username,))
             self.store.audit_event(c, "account-create" if not row else "account-update",
@@ -291,6 +330,53 @@ class Accounts:
             else:favorites.discard(change.number)
             c.execute("UPDATE accounts SET directory_favorites=? WHERE username=?",(json.dumps(sorted(favorites)),actor.username))
         return sorted(favorites)
+
+    def _contacts(self,c,actor):
+        row=c.execute("SELECT private_contacts FROM accounts WHERE username=? AND role='user' AND enabled=1 AND extension=?",(actor.username,actor.extension)).fetchone()
+        if not row:raise ContactConflict("Account assignment changed")
+        _,cfg=self.store.current(c)
+        if not any(e.number==actor.extension for e in cfg.extensions):raise ContactConflict("Phone assignment unavailable")
+        entries=json.loads(row[0])
+        if not isinstance(entries,list) or len(entries)>100:raise ValueError("Contact storage unavailable")
+        result=[ContactWrite.model_validate(x) for x in entries]
+        if any(not x.identifier for x in result) or len({x.identifier for x in result})!=len(result) or len({x.number for x in result})!=len(result):
+            raise ValueError("Contact storage unavailable")
+        return result
+
+    @staticmethod
+    def _contact_list(entries):
+        return [x.model_dump() for x in sorted(entries,key=lambda v:(v.name.casefold(),v.number))]
+
+    def own_contacts(self,actor):
+        with self.conn() as c:
+            c.execute("BEGIN")
+            return self._contact_list(self._contacts(c,actor))
+
+    def write_contact(self,actor,change):
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            entries=self._contacts(c,actor)
+            old=next((x for x in entries if x.identifier==change.identifier),None)
+            if change.identifier and (old is None or old.version!=change.version):
+                raise ContactConflict("Contact was changed or removed")
+            if not change.identifier and len(entries)>=100:raise ValueError("Private contact limit reached")
+            if any(x.number==change.number and x.identifier!=change.identifier for x in entries):
+                raise ValueError("A contact with this number already exists")
+            new=ContactWrite(identifier=change.identifier or secrets.token_hex(16),version=change.version+1,name=change.name,number=change.number)
+            entries=[x for x in entries if x.identifier!=new.identifier]+[new]
+            result=self._contact_list(entries)
+            c.execute("UPDATE accounts SET private_contacts=? WHERE username=?",(json.dumps(result),actor.username))
+            return result
+
+    def remove_contact(self,actor,change):
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            entries=self._contacts(c,actor)
+            old=next((x for x in entries if x.identifier==change.identifier),None)
+            if old is None or old.version!=change.version:raise ContactConflict("Contact was changed or removed")
+            result=self._contact_list([x for x in entries if x.identifier!=old.identifier])
+            c.execute("UPDATE accounts SET private_contacts=? WHERE username=?",(json.dumps(result),actor.username))
+            return result
 
     def reset_mfa(self, name, actor):
         with self.conn() as c:

@@ -28,7 +28,7 @@ from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
 from inbox import inbox_listing
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
-                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange)
+                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, ContactWrite, ContactRemove, ContactConflict)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -393,6 +393,24 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def update_directory_favorite(body:FavoriteChange,actor:Principal=Depends(personal)):
         try:return {"favorites":accounts.update_favorite(actor,body)}
         except ValueError:raise HTTPException(422,"Choose an existing other internal extension")
+
+    @app.get("/api/portal/contacts")
+    def user_contacts(actor:Principal=Depends(personal)):
+        try:return {"contacts":accounts.own_contacts(actor)}
+        except ContactConflict:raise HTTPException(409,"Account assignment changed")
+        except ValueError:raise HTTPException(422,"Contact storage unavailable")
+
+    @app.put("/api/portal/contacts")
+    def user_contact_write(body:ContactWrite,actor:Principal=Depends(personal)):
+        try:return {"contacts":accounts.write_contact(actor,body)}
+        except ContactConflict:raise HTTPException(409,"Contact was changed or removed; refresh first")
+        except ValueError:raise HTTPException(422,"Invalid, duplicate or unavailable contact; limit 100")
+
+    @app.post("/api/portal/contacts/remove")
+    def user_contact_remove(body:ContactRemove,actor:Principal=Depends(personal)):
+        try:return {"contacts":accounts.remove_contact(actor,body)}
+        except ContactConflict:raise HTTPException(409,"Contact was changed or removed; refresh first")
+        except ValueError:raise HTTPException(422,"Contact storage unavailable")
 
     @app.get("/api/portal/webphone")
     def webphone_profile(request: Request, actor: Principal = Depends(personal)):

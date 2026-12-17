@@ -243,6 +243,15 @@
           <div class="full"><button type="submit">Save draft preferences</button></div>
         </form><p class="small">An administrator must generate and apply the new revision. Audio, credentials and call routing permissions are not editable here.</p>
       </div><div class="panel"><div class="panel-head"><h2>Internal phone directory</h2><button id="refresh-directory" class="secondary">Refresh</button></div><label>Search directory<input id="directory-search" type="search" placeholder="Name or extension" maxlength="60"></label><label class="toggle-field"><input id="directory-favorites-only" type="checkbox"> Favorites only</label><p class="small">Presence is opt-in and reflects periodic phone state, not the person’s availability. Private and unverified states are not shared.</p><div id="portal-directory"></div></div>
+      <div class="panel"><div class="panel-head"><h2>My external contacts</h2><button id="refresh-contacts" type="button" class="secondary">Refresh</button></div>
+        <label>Search contacts<input id="contact-search" type="search" maxlength="60" placeholder="Name or number"></label>
+        <p id="contacts-status" role="status"></p><div id="contacts-table"></div>
+        <form id="contact-form" class="fieldgrid">
+          <label>Name<input name="name" maxlength="60" required autocomplete="off"></label>
+          <label>International phone number<input name="number" maxlength="16" pattern="\+[1-9][0-9]{6,14}" placeholder="+12025550101" required autocomplete="off" inputmode="tel"></label>
+          <div class="form-actions full"><button type="submit" id="save-contact">Add contact</button><button id="clear-contact" type="button" class="secondary">Clear</button></div>
+        </form><p class="small">Private address book, up to 100 contacts. Saving a number does not authorize a call, send a message or change PBX routing.</p>
+      </div>
       <div class="panel"><h2>Phone connection settings</h2><div id="portal-profile"></div><p class="small">Ask your administrator for your SIP password and reachable server address. Saved credentials are not displayed here.</p></div>
       <div class="panel"><h2>Visual voicemail</h2><p id="visual-voicemail-status">Waiting for mailbox status.</p><div id="visual-voicemail-list"></div><audio controls id="visual-voicemail-audio" hidden></audio><p class="small">Preview the latest ten supported Inbox/Old messages. Message controls appear when explicitly enabled, the current engine is ready, and the message has a native ID. Use *97 for other messages.</p></div>
       <div class="panel"><h2>My queue feature codes</h2><p class="small">From your own phone dial an available code to log in, log out, pause or resume queue calls. These codes reflect saved permissions, not runtime status.</p><div id="portal-queues"></div></div>

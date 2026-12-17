@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", state = null, busy = false, editingTrunk = "carrier";
 
-const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", audit:"Configuration audit"};
+const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history", audit:"Configuration audit", engine:"Engine status"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -19,7 +19,7 @@ async function request(path, method="GET", data) {
 function showPage(page) {
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="audit")loadAudit();
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="calls")loadCalls(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine();
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -279,3 +279,16 @@ async function loadAudit(){
   finally{$("refresh-audit").disabled=false;}
 }
 $("refresh-audit").addEventListener("click",loadAudit);
+
+async function loadEngine(){
+  $("refresh-engine").disabled=true;
+  $("engine-status").textContent="Reading engine report…";
+  try{
+    const result=await request("/api/engine");
+    const names={recent:"Recent report",stale:"Stale report — engine status not confirmed",waiting:"Waiting for first report",unavailable:"Report unavailable"};
+    $("engine-status").textContent=(names[result.status]||"Unknown status")+(result.timestamp?" · "+new Date(result.timestamp*1000).toISOString():"");
+    $("engine-report").textContent=result.report||"No report received.";
+  }catch(err){$("engine-status").textContent=err.message;}
+  finally{$("refresh-engine").disabled=false;}
+}
+$("refresh-engine").addEventListener("click",loadEngine);

@@ -14,6 +14,7 @@ services:
       - state:/state
       - generated:/generated
       - cdr:/cdr:ro
+      - telemetry:/telemetry:ro
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -37,6 +38,7 @@ services:
       - asterisk-data:/var/lib/asterisk
       - asterisk-spool:/var/spool/asterisk
       - cdr:/var/log/asterisk/cdr-csv
+      - telemetry:/telemetry
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -57,3 +59,4 @@ volumes:
   asterisk-data:
   asterisk-spool:
   cdr:
+  telemetry:

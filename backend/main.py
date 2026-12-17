@@ -11,6 +11,7 @@ from pydantic import ValidationError
 from config import Configuration, Network, StrictModel
 from store import Store, Conflict
 from history import recent_calls
+from engine_status import engine_status
 
 STATIC = Path(__file__).parent / "static"
 
@@ -29,7 +30,8 @@ class Rollback(StrictModel):
     previous_revision: int
 
 
-def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv")):
+def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
+               telemetry_path: Path = Path("/telemetry/status.txt")):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -85,6 +87,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()
+
+    @app.get("/api/engine", dependencies=[Depends(authorize)])
+    def engine():
+        return engine_status(telemetry_path)
 
     @app.get("/api/audit", dependencies=[Depends(authorize)])
     def audit():

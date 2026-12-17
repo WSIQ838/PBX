@@ -23,6 +23,7 @@ Sign in locally, save changes, open Deployment, generate, then restart in a main
 - [ ] IVR: each configured digit reaches the intended destination; invalid and timeout reach fallback. Default lab sound is a beep; custom greeting upload is pending.
 - [ ] Business hours: test open/closed time and timezone against a schedule intentionally configured for current local time. Overnight and holidays are not supported.
 - [ ] Conference: wrong PIN denied, correct PIN joins, participant limit applied, both directions of audio.
+- [ ] Engine status: wait for recent report, verify endpoints/contacts/registration against CLI; stopping engine must eventually mark report stale. Startup metadata is advisory only.
 - [ ] History: verify Asterisk writes CDR CSV and admin reads recent entries. Check privacy, retention and disk growth; automatic rotation/retention policy is not implemented.
 - [ ] Recreate/restart services and verify existing setup and voicemail persist.
 - [ ] Confirm restoring the previous draft increments revision without applying changes; inspect restored credentials/routes before generating again. Verify audit history displays save/generate/restore, not secrets.

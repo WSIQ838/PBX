@@ -9,6 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 from config import Configuration, Network, render
 from history import recent_calls
+from engine_status import engine_status
 from main import create_app
 from store import Store
 from fastapi.testclient import TestClient
@@ -146,6 +147,24 @@ class ServiceTests(unittest.TestCase):
                 self.assertEqual([e["action"] for e in events],["restore","save","generate","save"])
                 self.assertNotIn(PIN,str(events))
                 self.assertNotIn(PASSWORD,str(events))
+
+    def test_engine_status_age_and_auth(self):
+        import time
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp); report=root/"status.txt"
+            self.assertEqual(engine_status(report)["status"],"waiting")
+            report.write_text("100\nEngine report")
+            self.assertEqual(engine_status(report,now=130)["status"],"recent")
+            self.assertEqual(engine_status(report,now=180)["status"],"stale")
+            report.write_text("invalid")
+            self.assertEqual(engine_status(report)["status"],"unavailable")
+            report.write_text(str(int(time.time()))+"\nSystem uptime: 1 second")
+            store=Store(root/"state",root/"generated")
+            with TestClient(create_app(store,"x"*40,Network(),root/"calls.csv",report)) as client:
+                self.assertEqual(client.get("/api/engine").status_code,401)
+                status=client.get("/api/engine",headers={"Authorization":"Bearer "+"x"*40}).json()
+                self.assertEqual(status["status"],"recent")
+                self.assertIn("System uptime",status["report"])
 
     def test_cdr_access_and_shape(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -24,7 +24,8 @@ v0.2.0 implementation (source checks; live calls and Docker runtime validation o
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
 - [ ] Remaining advanced service behavior: holidays, transfers, call parking and custom prompts.
 - [ ] Advanced CDR reporting, retention, recording policies and call recordings.
-- [ ] Asterisk management integration (AMI/ARI) with least privilege and real-time status.
+- [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).
+- [ ] AMI/ARI live event and scoped call-control integration.
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
 - [ ] Verified engine apply/reload workflow, full disaster recovery and tamper-resistant multi-user audit.
 - [ ] PostgreSQL migration and schema migrations when appropriate.

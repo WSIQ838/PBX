@@ -75,6 +75,21 @@ jobs:
           done
           docker compose exec -T asterisk asterisk -rx "queue show q-201" | grep -F 'PJSIP/101'
           docker compose exec -T asterisk asterisk -rx "voicemail show users for pbx" | grep -F '101' 
+      - name: Verify authenticated engine telemetry
+        run: |
+          python3 - <<'PYTEST'
+          import json, time, urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          for attempt in range(15):
+              req=urllib.request.Request("http://127.0.0.1:8085/api/engine",headers={"Authorization":"Bearer "+token})
+              state=json.load(urllib.request.urlopen(req,timeout=5))
+              if state["status"]=="recent" and "System uptime" in state["report"] and "101/101" in state["report"]:
+                  break
+              time.sleep(5)
+          else:
+              raise RuntimeError("No fresh telemetry containing lab endpoint")
+          PYTEST
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail 100

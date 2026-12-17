@@ -16,12 +16,12 @@ An independently developed, self-hosted phone system using Asterisk/PJSIP, with 
 
 ## Core PBX services (milestone 2 implementation)
 
-The administration console now supports ring groups, static call queues, numeric voicemail PINs, PIN-protected conferences, DTMF auto attendants, same-day weekly business-hours schedules, and recent completed-call history. All use the same transactional configuration and explicit generate/restart workflow.
+The administration console now supports ring groups, static call queues, numeric voicemail PINs, PIN-protected conferences, DTMF auto attendants, same-day weekly business-hours schedules, recent completed-call history, and multiple isolated SIP trunks with explicit exact-number failover. All use the same transactional configuration and explicit generate/restart workflow.
 
 - Assign each service a unique 3–4 digit extension. Members are existing phone extensions; routing references are validated. Group/queue fallbacks are phone extensions, menus can target extensions/groups/queues/conferences, and schedules may also target a menu. Cyclic service chains are rejected.
 - Enable mailbox service on an existing phone, then dial *97 from that phone with its PIN. PIN changes are managed in the admin console. Voicemail is stored in the existing Asterisk spool volume.
 - Select a bundled lab prompt for an auto attendant and specify digit-to-destination routes; a missing/invalid digit goes to its fallback. Custom greeting recording/upload is not included.
-- Inbound exact DIDs may target a service number; outbound exact-destination permissions still belong only to individual phone extensions. No general dialing, paid-call failover, or emergency calling enabled.
+- Inbound DIDs are scoped per trunk and may target a service number; outbound exact-destination permissions belong only to individual phone extensions. An optional second trunk may be selected for CHANUNAVAIL only, using its own authorized caller ID. Inbound carrier source networks must not overlap across trunks; provider-side verification/spend limits remain mandatory. No general dialing or emergency calling enabled.
 - Call history uses a dedicated Docker volume, mounted read-only on the admin service. It displays up to 200 recent CDR rows, not a live channel monitor, billing ledger, or recordings. Treat call data and PINs as sensitive and restrict admin to localhost.
 - Old saved configurations can load unchanged; new collections default to empty. Rebuild both services, regenerate a complete snapshot, and restart Asterisk only in a maintenance window. Do not delete named volumes.
 

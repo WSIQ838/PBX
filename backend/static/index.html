@@ -16,7 +16,7 @@
     <nav aria-label="Administration">
       <button data-page="overview" class="active">Overview</button>
       <button data-page="extensions">Extensions</button>
-      <button data-page="trunk">SIP trunk</button>
+      <button data-page="trunk">SIP trunks</button>
       <button data-page="ring_groups">Ring groups</button>
       <button data-page="queues">Call queues</button>
       <button data-page="auto_attendants">Auto attendants</button>
@@ -58,9 +58,11 @@
       </div>
     </section>
     <section id="trunk" class="page" hidden>
-      <div class="panel"><div class="panel-head"><h2>Voxtelesys / generic SIP trunk</h2><span id="trunk-status" class="pill"></span></div>
+      <div class="panel"><div class="panel-head"><h2>SIP trunks</h2><button id="new-trunk" class="secondary">Add trunk</button></div><div id="trunk-table"></div></div>
+      <div class="panel"><div class="panel-head"><h2 id="trunk-title">Voxtelesys / generic SIP trunk</h2><span id="trunk-status" class="pill"></span></div>
         <p>Use your assigned SIP server and source IPs from your provider. A saved trunk is not proof of registration.</p>
         <form id="trunk-form" class="fieldgrid">
+          <label>Trunk ID<input name="identifier" pattern="[a-z][a-z0-9-]{1,23}" placeholder="carrier or backup" required></label>
           <label>Authentication<select name="mode"><option value="registration">SIP registration</option><option value="ip">IP authentication</option></select></label>
           <label>SIP server<input name="host" placeholder="Provider-assigned host" required></label>
           <label>SIP port<input name="port" type="number" value="5060" min="1" max="65535" required></label>
@@ -69,18 +71,18 @@
           <label class="reg-field">SIP password<input name="password" type="password" autocomplete="new-password" placeholder="Enter or keep existing"></label>
           <label class="reg-field">Registration contact user (optional)<input name="contact_user" autocomplete="off"></label>
           <label class="full">Provider inbound IPv4 sources (comma-separated)<textarea name="source_ips" required rows="3" placeholder="Provider-supplied public IPs or narrow CIDRs"></textarea></label>
-          <p class="small full">Only UDP is supported in this lab. Confirm caller ID authorization and source IPs with Voxtelesys.</p>
+          <p class="small full">Only UDP is supported in this lab. Provider inbound source networks must not overlap between trunks. Confirm authorized caller ID and source IPs with each carrier.</p>
           <div class="form-actions full"><button type="submit">Save trunk</button><button type="button" id="remove-trunk" class="danger">Remove trunk</button></div>
         </form>
       </div>
     </section>
     <section id="inbound" class="page" hidden>
       <div class="panel"><h2>Inbound routes</h2><p>Route an exact provider-supplied DID to a phone extension or call service.</p><div id="in-table"></div></div>
-      <div class="panel"><h2>Add inbound route</h2><form id="in-form" class="fieldgrid"><label>DID<input name="did" placeholder="+1..." required></label><label>Destination<select name="extension" required></select></label><div class="full"><button type="submit">Save route</button></div></form></div>
+      <div class="panel"><h2>Add inbound route</h2><form id="in-form" class="fieldgrid"><label>Inbound trunk<select name="trunk" required></select></label><label>DID<input name="did" placeholder="+1..." required></label><label>Destination<select name="extension" required></select></label><div class="full"><button type="submit">Save route</button></div></form></div>
     </section>
     <section id="outbound" class="page" hidden>
       <div class="panel"><h2>Outbound permissions</h2><p>Only exact, explicitly approved North American test destinations are allowed, per extension. Emergency and international dialing are not supported.</p><div id="out-table"></div></div>
-      <div class="panel"><h2>Allow a test call</h2><form id="out-form" class="fieldgrid"><label>Authorized extension<select name="extension" required></select></label><label>Number dialed<input name="dial" inputmode="tel" required placeholder="10 or 11 digits"></label><label>Number sent to provider<input name="destination" inputmode="tel" required placeholder="+1..."></label><div class="full"><button type="submit">Save permission</button></div></form></div>
+      <div class="panel"><h2>Allow a test call</h2><form id="out-form" class="fieldgrid"><label>Authorized extension<select name="extension" required></select></label><label>Outbound trunk<select name="trunk" required></select></label><label>Failover on unavailable trunk (optional)<select name="failover"></select></label><label>Number dialed<input name="dial" inputmode="tel" required placeholder="10 or 11 digits"></label><label>Number sent to provider<input name="destination" inputmode="tel" required placeholder="+1..."></label><div class="full"><button type="submit">Save permission</button></div></form></div>
     </section>
     <section id="ring_groups" class="page feature-page" hidden></section>
     <section id="queues" class="page feature-page" hidden></section>

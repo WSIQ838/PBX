@@ -94,6 +94,33 @@ class ServiceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             Configuration.model_validate(data).with_secrets(original)
 
+    def test_multiple_trunks_isolated_and_explicit_failover(self):
+        data = deepcopy(DATA)
+        data["trunk"] = {"mode":"ip","host":"sip.example.invalid","source_ips":["8.8.8.8/32"],"caller_id":"+12025550101"}
+        data["additional_trunks"] = [{"identifier":"backup","mode":"registration","host":"backup.example.invalid","username":"test-user","password":"backup-test-secret","source_ips":["1.1.1.1/32"],"caller_id":"+12025550103"}]
+        data["inbound"] = [{"trunk":"carrier","did":"+12025550101","extension":"100"},{"trunk":"backup","did":"+12025550101","extension":"204"}]
+        data["outbound"] = [{"trunk":"carrier","failover":"backup","extension":"100","dial":"2025550102","destination":"+12025550102"}]
+        cfg = Configuration.model_validate(data).with_secrets(Configuration())
+        f = render(cfg, Network())
+        self.assertIn("context=from-trunk-backup", f["pjsip.conf"])
+        self.assertIn("[trunk-backup-registration]", f["pjsip.conf"])
+        self.assertIn("Dial(PJSIP/+12025550102@trunk-backup,45)", f["extensions.conf"])
+        self.assertIn('GotoIf($["${DIALSTATUS}"="CHANUNAVAIL"]?backup)', f["extensions.conf"])
+        self.assertIn("[from-trunk-backup]\nexten => +12025550101,1,Goto(pbx-destinations,204,1)", f["extensions.conf"])
+        self.assertNotIn("backup-test-secret", str(cfg.redacted()))
+        updated=Configuration.model_validate(cfg.redacted()).with_secrets(cfg)
+        self.assertEqual(updated.additional_trunks[0].password,"backup-test-secret")
+        new=cfg.redacted();new["additional_trunks"][0]["host"]="changed.example.invalid"
+        with self.assertRaises(ValueError): Configuration.model_validate(new).with_secrets(cfg)
+        for mutation in ("overlap","missing","self","reserved"):
+            bad=deepcopy(data)
+            if mutation=="overlap":bad["additional_trunks"][0]["source_ips"]=["8.8.8.0/24"]
+            if mutation=="missing":bad["outbound"][0]["failover"]="unknown"
+            if mutation=="self":bad["outbound"][0]["failover"]="carrier"
+            if mutation=="reserved":bad["additional_trunks"][0]["identifier"]="backup-auth"
+            with self.subTest(mutation=mutation), self.assertRaises(ValidationError):
+                Configuration.model_validate(bad)
+
     def test_cdr_access_and_shape(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)

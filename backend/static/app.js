@@ -1,8 +1,8 @@
 "use strict";
 const $ = id => document.getElementById(id);
-let token = "", state = null, busy = false;
+let token = "", state = null, busy = false, editingTrunk = "carrier";
 
-const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunk", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history"};
+const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", calls:"Call history"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -56,13 +56,13 @@ function syncTrunkMode(){
 }
 function render() {
   const c=state.config;
-  $("ext-count").textContent=c.extensions.length;$("trunk-count").textContent=c.trunk?1:0;$("in-count").textContent=c.inbound.length;$("out-count").textContent=c.outbound.length;
+  $("ext-count").textContent=c.extensions.length;$("trunk-count").textContent=trunkEntries(c).length;$("in-count").textContent=c.inbound.length;$("out-count").textContent=c.outbound.length;
   const msg=state.generated_revision===state.revision?"Current revision "+state.revision+" generated. Engine application not verified.":"Revision "+state.revision+" has not been generated.";
   $("config-status").textContent=msg;$("deploy-status").textContent=msg;
   $("network-status").textContent="Advertised SIP host: "+(state.network.external_host||"not configured")+" · port "+state.network.sip_port+". Internal lab only until network validation.";
   table("ext-table",["Extension","Name","Actions"],c.extensions.map(e=>[e.number,e.name,[button("Edit",()=>editExtension(e)),button("Remove",()=>{if(confirm("Remove extension "+e.number+"?")) save(d=>d.extensions=d.extensions.filter(x=>x.number!==e.number));},"danger")]]));
-  table("in-table",["DID","Extension","Actions"],c.inbound.map(r=>[r.did,r.extension,[button("Remove",()=>save(d=>d.inbound=d.inbound.filter(x=>x.did!==r.did)),"danger")]]));
-  table("out-table",["Extension","Dialed number","Provider destination","Actions"],c.outbound.map(r=>[r.extension,r.dial,r.destination,[button("Remove",()=>save(d=>d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial)),"danger")]]));
+  table("in-table",["Trunk","DID","Destination","Actions"],c.inbound.map(r=>[r.trunk,r.did,r.extension,[button("Remove",()=>save(d=>d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk)),"danger")]]));
+  table("out-table",["Extension","Dialed number","Provider destination","Trunk","Failover","Actions"],c.outbound.map(r=>[r.extension,r.dial,r.destination,r.trunk,r.failover||"None",[button("Remove",()=>save(d=>d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial)),"danger")]]));
   for(const id of ["in-form","out-form"]){
     const s=$(id).elements.extension;s.replaceChildren();
     if(!c.extensions.length){const opt=document.createElement("option");opt.value="";opt.textContent="Create an extension first";s.append(opt);}
@@ -70,9 +70,7 @@ function render() {
     if(destinations.length && !c.extensions.length) s.replaceChildren();
     destinations.forEach(e=>{const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name;s.append(opt);});
   }
-  $("trunk-form").reset();
-  if(c.trunk)set("trunk-form",{...c.trunk,source_ips:c.trunk.source_ips.join(", "),password:""});
-  $("trunk-status").textContent=c.trunk?"Configured":"Not configured";syncTrunkMode();resetExtension();renderFeatures(c);
+  renderTrunks(c);resetExtension();renderFeatures(c);
 }
 function setBusy(value){
   busy=value; document.querySelectorAll("form button[type=submit], #refresh, #generate").forEach(b=>b.disabled=value);
@@ -100,9 +98,22 @@ $("make-password").addEventListener("click",()=>{
 });
 $("show-password").addEventListener("click",()=>{const f=$("extension-form").elements.password;f.type=f.type==="password"?"text":"password";$("show-password").textContent=f.type==="password"?"Show password":"Hide password";});
 $("trunk-form").elements.mode.addEventListener("change",syncTrunkMode);
-$("trunk-form").addEventListener("submit",event=>{event.preventDefault();const t=data("trunk-form");t.port=Number(t.port);t.source_ips=t.source_ips.split(",").map(s=>s.trim()).filter(Boolean);if(t.mode==="ip"){t.username="";t.password="";t.contact_user="";}save(d=>d.trunk=t);});
-$("remove-trunk").addEventListener("click",()=>{if(confirm("Remove trunk? Remove dependent inbound and outbound routes first."))save(d=>d.trunk=null);});
-$("in-form").addEventListener("submit",event=>{event.preventDefault();const r=data("in-form");save(d=>{d.inbound=d.inbound.filter(x=>x.did!==r.did);d.inbound.push(r);});});
+$("trunk-form").addEventListener("submit",event=>{
+  event.preventDefault();const t=data("trunk-form");
+  t.port=Number(t.port);t.source_ips=t.source_ips.split(",").map(s=>s.trim()).filter(Boolean);
+  if(t.mode==="ip"){t.username="";t.password="";t.contact_user="";}
+  if(t.identifier!==editingTrunk && trunkEntries(state.config).some(x=>x.identifier===t.identifier)){notice("Trunk ID is already configured.",true);return;}
+  editingTrunk=t.identifier;
+  save(d=>{
+    if(t.identifier==="carrier"){const {identifier,...primary}=t;d.trunk=primary;}
+    else{d.additional_trunks=d.additional_trunks.filter(x=>x.identifier!==t.identifier);d.additional_trunks.push(t);}
+  });
+});
+$("remove-trunk").addEventListener("click",()=>{if(editingTrunk && confirm("Remove this trunk? Remove dependent inbound and outbound routes first."))save(d=>{
+  if(editingTrunk==="carrier")d.trunk=null;else d.additional_trunks=d.additional_trunks.filter(x=>x.identifier!==editingTrunk);
+});});
+$("new-trunk").addEventListener("click",()=>{editingTrunk="";editTrunk(state.config);});
+$("in-form").addEventListener("submit",event=>{event.preventDefault();const r=data("in-form");save(d=>{d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk);d.inbound.push(r);});});
 $("out-form").addEventListener("submit",event=>{event.preventDefault();const r=data("out-form");save(d=>{d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial);d.outbound.push(r);});});
 $("generate").addEventListener("click",async()=>{if(busy)return;setBusy(true);try{state=await request("/api/generate","POST",{revision:state.revision});render();notice("Snapshot generated. Restart Asterisk manually when safe.");}catch(err){notice(err.message,true);}finally{setBusy(false);}});
 
@@ -219,3 +230,27 @@ async function loadCalls(){
   finally{$("refresh-calls").disabled=false;}
 }
 $("refresh-calls").addEventListener("click",loadCalls);
+
+function trunkEntries(c){return [...(c.trunk?[{...c.trunk,identifier:"carrier"}]:[]),...c.additional_trunks];}
+function editTrunk(c){
+  $("trunk-form").reset();
+  const t=trunkEntries(c).find(x=>x.identifier===editingTrunk);
+  const id=$("trunk-form").elements.identifier;
+  id.readOnly=!!t;
+  id.value=t?.identifier || (c.trunk?"":"carrier");
+  if(t)set("trunk-form",{...t,source_ips:t.source_ips.join(", "),password:""});
+  $("trunk-title").textContent=t?"Edit trunk "+t.identifier:"Add SIP trunk";
+  $("trunk-status").textContent=t?"Configured":"Not configured";
+  $("remove-trunk").disabled=!t;
+  syncTrunkMode();
+}
+function renderTrunks(c){
+  const trunks=trunkEntries(c);
+  table("trunk-table",["Trunk ID","Mode","Host","Port","Caller ID","Actions"],trunks.map(t=>[t.identifier,t.mode,t.host,t.port,t.caller_id,[button("Edit",()=>{editingTrunk=t.identifier;editTrunk(c);})]]));
+  editTrunk(c);
+  for(const [form,field,optional] of [["in-form","trunk",false],["out-form","trunk",false],["out-form","failover",true]]){
+    const select=$(form).elements[field];select.replaceChildren();
+    if(optional||!trunks.length){const opt=document.createElement("option");opt.value="";opt.textContent=optional?"None":"Create a trunk first";select.append(opt);}
+    for(const t of trunks){const opt=document.createElement("option");opt.value=t.identifier;opt.textContent=t.identifier+" — "+t.host;select.append(opt);}
+  }
+}

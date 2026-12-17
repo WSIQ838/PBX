@@ -112,9 +112,22 @@ class Trunk(StrictModel):
         return self
 
 
+class NamedTrunk(Trunk):
+    identifier: str
+
+    @field_validator("identifier")
+    @classmethod
+    def valid_identifier(cls, v):
+        matches(v, r"[a-z][a-z0-9-]{1,23}", "trunk identifier")
+        if v == "carrier" or v.endswith(("-auth", "-identify", "-registration")):
+            raise ValueError("reserved trunk identifier")
+        return v
+
+
 class Inbound(StrictModel):
     did: str
     extension: str
+    trunk: str = "carrier"
 
     @field_validator("did")
     @classmethod
@@ -129,6 +142,8 @@ class Outbound(StrictModel):
     extension: str
     dial: str
     destination: str
+    trunk: str = "carrier"
+    failover: str = ""
 
     @field_validator("extension")
     @classmethod
@@ -243,6 +258,7 @@ class BusinessHours(Service):
 class Configuration(StrictModel):
     extensions: list[Extension] = Field(default_factory=list, max_length=100)
     trunk: Trunk | None = None
+    additional_trunks: list[NamedTrunk] = Field(default_factory=list, max_length=15)
     inbound: list[Inbound] = Field(default_factory=list, max_length=100)
     outbound: list[Outbound] = Field(default_factory=list, max_length=100)
     ring_groups: list[RingGroup] = Field(default_factory=list, max_length=50)
@@ -257,8 +273,20 @@ class Configuration(StrictModel):
         numbers = {e.number for e in self.extensions}
         if len(numbers) != len(self.extensions):
             raise ValueError("duplicate extension number")
-        if (self.inbound or self.outbound) and self.trunk is None:
-            raise ValueError("external routes require a trunk")
+        trunks = self.trunk_map()
+        if len({t.identifier for t in self.additional_trunks}) != len(self.additional_trunks):
+            raise ValueError("duplicate trunk identifier")
+        sources = []
+        for identifier, trunk in trunks.items():
+            for address in trunk.source_ips:
+                network = ipaddress.ip_network(address)
+                if any(other_id != identifier and network.overlaps(other) for other_id, other in sources):
+                    raise ValueError("different trunks cannot share overlapping inbound provider networks")
+                sources.append((identifier, network))
+        if any(r.trunk not in trunks for r in self.inbound + self.outbound):
+            raise ValueError("external routes require an existing trunk")
+        if any(r.failover and (r.failover not in trunks or r.failover == r.trunk) for r in self.outbound):
+            raise ValueError("failover requires a different existing trunk")
         services = self.ring_groups + self.queues + self.conferences + self.auto_attendants + self.business_hours
         service_numbers = {item.number for item in services}
         if len(service_numbers) != len(services) or numbers & service_numbers:
@@ -284,11 +312,15 @@ class Configuration(StrictModel):
         for hours in self.business_hours:
             if hours.open_destination not in menu_targets or hours.closed_destination not in menu_targets:
                 raise ValueError("business hours destinations cannot be other schedules")
-        if len({r.did for r in self.inbound}) != len(self.inbound):
+        if len({(r.trunk, r.did) for r in self.inbound}) != len(self.inbound):
             raise ValueError("duplicate inbound DID")
         if len({(r.extension, r.dial) for r in self.outbound}) != len(self.outbound):
             raise ValueError("duplicate outbound route")
         return self
+
+    def trunk_map(self) -> dict[str, Trunk]:
+        return {**({"carrier": self.trunk} if self.trunk else {}),
+                **{t.identifier: t for t in self.additional_trunks}}
 
     def with_secrets(self, previous: Configuration) -> Configuration:
         old = {e.number: e.password for e in previous.extensions}
@@ -303,13 +335,16 @@ class Configuration(StrictModel):
                 item["pin"] = item["pin"] or old_pins.get(item[identity], "")
                 if not item["pin"]:
                     raise ValueError("new mailboxes and conferences require a PIN")
-        t = data["trunk"]
-        if t and t["mode"] == "registration":
-            p = previous.trunk
-            if not t["password"] and p and p.mode == "registration" and p.host == t["host"] and p.port == t["port"] and p.username == t["username"]:
-                t["password"] = p.password
-            if not t["password"]:
-                raise ValueError("registration requires a password")
+        old_trunks = previous.trunk_map()
+        trunks = [("carrier", data["trunk"])] if data["trunk"] else []
+        trunks += [(t["identifier"], t) for t in data["additional_trunks"]]
+        for identifier, t in trunks:
+            if t["mode"] == "registration":
+                p = old_trunks.get(identifier)
+                if not t["password"] and p and p.mode == "registration" and p.host == t["host"] and p.port == t["port"] and p.username == t["username"]:
+                    t["password"] = p.password
+                if not t["password"]:
+                    raise ValueError("registration requires a password")
         return Configuration.model_validate(data)
 
     def redacted(self) -> dict:
@@ -318,6 +353,8 @@ class Configuration(StrictModel):
             e["password"] = ""
         if data["trunk"]:
             data["trunk"]["password"] = ""
+        for t in data["additional_trunks"]:
+            t["password"] = ""
         for key in ("mailboxes", "conferences"):
             for item in data[key]:
                 item["pin"] = ""
@@ -366,23 +403,28 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                   f"username={n}", f"password={e.password}",
                   "", f"[{n}]", "type=aor", "max_contacts=1", "remove_existing=yes",
                   "qualify_frequency=60"])
-    t = config.trunk
-    if t:
-        p.extend(["", "[carrier]", "type=endpoint", "transport=transport-udp",
-                  "context=from-carrier", "disallow=all", "allow=ulaw,alaw",
-                  "aors=carrier", "direct_media=no", "force_rport=yes", "rtp_symmetric=yes",
+    trunks = config.trunk_map()
+    def endpoint(identifier):
+        return "carrier" if identifier == "carrier" else "trunk-" + identifier
+    def trunk_context(identifier):
+        return "from-carrier" if identifier == "carrier" else "from-trunk-" + identifier
+    for identifier, t in trunks.items():
+        ep = endpoint(identifier)
+        p.extend(["", f"[{ep}]", "type=endpoint", "transport=transport-udp",
+                  f"context={trunk_context(identifier)}", "disallow=all", "allow=ulaw,alaw",
+                  f"aors={ep}", "direct_media=no", "force_rport=yes", "rtp_symmetric=yes",
                   "rewrite_contact=yes", "allow_transfer=no", "identify_by=ip"])
         if t.mode == "registration":
-            p.append("outbound_auth=carrier-auth")
-        p.extend(["", "[carrier]", "type=aor", f"contact=sip:{t.host}:{t.port}",
-                  "qualify_frequency=60", "", "[carrier-identify]", "type=identify",
-                  "endpoint=carrier"])
+            p.append(f"outbound_auth={ep}-auth")
+        p.extend(["", f"[{ep}]", "type=aor", f"contact=sip:{t.host}:{t.port}",
+                  "qualify_frequency=60", "", f"[{ep}-identify]", "type=identify",
+                  f"endpoint={ep}"])
         p.extend(f"match={ip}" for ip in t.source_ips)
         if t.mode == "registration":
-            p.extend(["", "[carrier-auth]", "type=auth", "auth_type=userpass",
+            p.extend(["", f"[{ep}-auth]", "type=auth", "auth_type=userpass",
                       f"username={t.username}", f"password={t.password}",
-                      "", "[carrier-registration]", "type=registration", "transport=transport-udp",
-                      "outbound_auth=carrier-auth", f"server_uri=sip:{t.host}:{t.port}",
+                      "", f"[{ep}-registration]", "type=registration", "transport=transport-udp",
+                      f"outbound_auth={ep}-auth", f"server_uri=sip:{t.host}:{t.port}",
                       f"client_uri=sip:{t.username}@{t.host}:{t.port}",
                       f"contact_user={t.contact_user or t.username}", "retry_interval=60",
                       "expiration=300"])
@@ -427,16 +469,24 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             append_route("*97", [f"VoiceMailMain({e.number}@pbx)", "Hangup()"])
         for r in sorted((r for r in config.outbound if r.extension == e.number), key=lambda r: r.dial):
             # Explicit authorized destination only; never widen external permissions.
-            append_route(r.dial, [f"Set(CALLERID(num)={t.caller_id})",
-                                  f"Dial(PJSIP/{r.destination}@carrier,45)", "Hangup()"])
+            t = trunks[r.trunk]
+            actions = [f"Set(CALLERID(num)={t.caller_id})",
+                       f"Dial(PJSIP/{r.destination}@{endpoint(r.trunk)},45)"]
+            if r.failover:
+                backup = trunks[r.failover]
+                actions += ['GotoIf($["${DIALSTATUS}"="CHANUNAVAIL"]?backup)',
+                            "Hangup()", f"(backup)Set(CALLERID(num)={backup.caller_id})",
+                            f"Dial(PJSIP/{r.destination}@{endpoint(r.failover)},45)"]
+            append_route(r.dial, actions + ["Hangup()"])
         d.append("exten => s,1,Hangup(21)")
-    d.extend(["", "[from-carrier]"])
-    for r in sorted(config.inbound, key=lambda r: r.did):
-        if r.extension in {x.number for x in config.extensions}:
-            append_route(r.did, direct_dial(r.extension))
-        else:
-            append_route(r.did, [f"Goto(pbx-destinations,{r.extension},1)"])
-    d.append("exten => s,1,Hangup(21)")
+    for identifier in ["carrier"] + sorted(t.identifier for t in config.additional_trunks):
+        d.extend(["", f"[{trunk_context(identifier)}]"])
+        for r in sorted((r for r in config.inbound if r.trunk == identifier), key=lambda r: r.did):
+            if r.extension in {x.number for x in config.extensions}:
+                append_route(r.did, direct_dial(r.extension))
+            else:
+                append_route(r.did, [f"Goto(pbx-destinations,{r.extension},1)"])
+        d.append("exten => s,1,Hangup(21)")
     d.extend(["", "[pbx-destinations]"])
     for e in config.extensions:
         append_route(e.number, direct_dial(e.number))

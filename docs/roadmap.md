@@ -18,7 +18,8 @@ v0.2.0 implementation (source checks; live calls and Docker runtime validation o
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
 - [ ] Runtime tests for every service; custom IVR greetings, holiday and overnight calendars, voicemail email/web retrieval, agent controls, richer queue reporting and transfer/parking remain open.
-- [ ] Multiple trunks, failover and provider templates.
+- [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
+- [ ] Carrier templates, failover interoperability and spend controls.
 - [ ] Production routing rules with per-user permissions, normalization, schedules and toll-fraud limits.
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
 - [ ] Remaining advanced service behavior: holidays, transfers, call parking and custom prompts.

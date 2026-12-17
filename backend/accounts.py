@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import json
 import re
 import secrets
 import sqlite3
@@ -133,6 +134,14 @@ class PortalChange(StrictModel):
     forward_mode: Literal["off", "always", "unanswered"]
     forward_to: str = ""
     ring_timeout: int = Field(ge=5, le=90)
+    share_presence: bool | None = None
+
+
+class FavoriteChange(StrictModel):
+    number: str
+    favorite: bool
+
+    _number = field_validator("number")(extension_number)
 
 
 def password_hash(password, salt):
@@ -196,6 +205,8 @@ class Accounts:
                     username TEXT NOT NULL, at INTEGER NOT NULL
                 );
             """)
+            if "directory_favorites" not in {r[1] for r in c.execute("PRAGMA table_info(accounts)")}:
+                c.execute("ALTER TABLE accounts ADD COLUMN directory_favorites TEXT NOT NULL DEFAULT '[]'")
 
     def conn(self):
         c = self.store.connect()
@@ -253,10 +264,33 @@ class Accounts:
                          enabled=excluded.enabled,salt=excluded.salt,password_hash=excluded.password_hash,
                          mfa_pending='',mfa_pending_until=0""",
                       (a.username,a.display_name,a.department,a.role,a.extension,int(a.enabled),salt,digest))
+            if row and (row["role"]!=a.role or row["extension"]!=a.extension or not a.enabled):
+                c.execute("UPDATE accounts SET directory_favorites='[]' WHERE username=?",(a.username,))
             # Prevent old sessions from inheriting new permissions, assignment or credentials.
             c.execute("DELETE FROM account_sessions WHERE username=?", (a.username,))
             self.store.audit_event(c, "account-create" if not row else "account-update",
                                    self.store.current(c)[0], actor.username, a.username)
+
+    def own_favorites(self, actor):
+        with self.conn() as c:
+            row=c.execute("SELECT directory_favorites FROM accounts WHERE username=? AND role='user' AND enabled=1 AND extension=?",(actor.username,actor.extension)).fetchone()
+            if not row:raise ValueError("Account assignment changed")
+            value=json.loads(row[0])
+            return set(value) if isinstance(value,list) else set()
+
+    def update_favorite(self, actor, change):
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT directory_favorites FROM accounts WHERE username=? AND role='user' AND enabled=1 AND extension=?",(actor.username,actor.extension)).fetchone()
+            if not row:raise ValueError("Account assignment changed")
+            _,config=self.store.current(c)
+            allowed={e.number for e in config.extensions}-{actor.extension}
+            if change.number not in allowed:raise ValueError("Choose an existing other internal extension")
+            favorites=set(json.loads(row[0])) & allowed
+            if change.favorite:favorites.add(change.number)
+            else:favorites.discard(change.number)
+            c.execute("UPDATE accounts SET directory_favorites=? WHERE username=?",(json.dumps(sorted(favorites)),actor.username))
+        return sorted(favorites)
 
     def reset_mfa(self, name, actor):
         with self.conn() as c:

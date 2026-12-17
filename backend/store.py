@@ -242,7 +242,7 @@ class Store:
             phone = next((e for e in data["extensions"] if e["number"] == actor.extension), None)
             if phone is None:
                 raise ValueError("No phone extension assigned")
-            phone.update(change.model_dump(exclude={"revision"}))
+            phone.update(change.model_dump(exclude={"revision"},exclude_none=True))
             config = Configuration.model_validate(data).with_secrets(Configuration())
             c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1,?,?)",(current,previous.model_dump_json()))
             c.execute("UPDATE settings SET revision=?,data=? WHERE id=1",(current+1,config.model_dump_json()))

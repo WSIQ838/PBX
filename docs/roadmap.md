@@ -64,7 +64,7 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [ ] Production remote administration hardening/certificate renewal and VPN/firewall acceptance.
 
 ## Milestone 4 — User communications
-- [x] Personal extension portal for own draft DND, ring duration, forwarding and directory.
+- [x] Personal extension portal for own draft DND, ring duration, forwarding and searchable directory, per-account internal favorites and opt-in coarse phone presence.
 - [x] Private browser softphone source with WSS, DTLS-SRTP, internal dial and incoming controls, DTMF and scoped profile.
 - [ ] Browser registration and real media acceptance, mobile/background behavior, TURN and remote connectivity.
 - [x] Installable standalone HTTPS web application shell for supported desktop/mobile browsers (foreground only, no private caching).
@@ -75,7 +75,7 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Optional mailbox email notifications with certificate-verified SMTP TLS and optional bounded WAV attachments.
 - [x] Voxtelesys outbound SMS/MMS preview and restricted API test adapter with persisted attempt controls and status lookup.
 - [x] Independent opt-in Voxtelesys inbound MO lab receiver with bounded authenticated notifications, test allowlists and audited administrator inbox.
-- [ ] Live SMTP relay interoperability, presence, contacts, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachments and conversation history.
+- [ ] Live SMTP relay interoperability, richer presence and external contacts, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachments and conversation history.
 - [ ] Conferencing and call-control UX.
 
 ## Milestone 5 — Release engineering

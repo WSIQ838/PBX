@@ -49,7 +49,7 @@ jobs:
               headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
               return json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8085"+path, data=json.dumps(data).encode() if data is not None else None, method=method, headers=headers),timeout=10))
           state=call("/api/state","GET")
-          config={"extensions":[{"number":"101","name":"Lab One","password":secrets.token_hex(24),"pickup_group":3},{"number":"102","name":"Lab Two","password":secrets.token_hex(24),"pickup_group":3},{"number":"103","name":"Recording One","password":secrets.token_hex(24)},{"number":"104","name":"Recording Two","password":secrets.token_hex(24)}],"trunk":None,"inbound":[],"outbound":[]}
+          config={"extensions":[{"number":"101","name":"Lab One","password":secrets.token_hex(24),"pickup_group":3},{"number":"102","name":"Lab Two","password":secrets.token_hex(24),"pickup_group":3,"share_presence":True},{"number":"103","name":"Recording One","password":secrets.token_hex(24)},{"number":"104","name":"Recording Two","password":secrets.token_hex(24)}],"trunk":None,"inbound":[],"outbound":[]}
           config.update({
               "parking":{"members":["101","102"],"timeout":60,"fallback":"101"},
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
@@ -373,6 +373,25 @@ jobs:
               time.sleep(3)
           else:raise RuntimeError(result)
           PYSTAGE
+      - name: Verify private directory presence and favorites without placing calls
+        run: |
+          python3 - <<'PYDIR'
+          import json,urllib.request,time
+          from pathlib import Path
+          def call(path,token="",body=None,method=None):
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode(),method=method)
+              return json.load(urllib.request.urlopen(req,timeout=10))
+          token=call("/api/session/login",body={"username":"lab-user","password":Path("/tmp/pbx-ci-user-password").read_text()})["token"]
+          for _ in range(20):
+              directory={row["number"]:row for row in call("/api/portal",token)["directory"]}
+              if directory["102"]["presence"]=="unavailable":break
+              time.sleep(3)
+          else:raise RuntimeError(directory)
+          assert directory["101"]["presence"]=="private"
+          assert call("/api/portal/favorites",token,{"number":"102","favorite":True},"PUT")["favorites"]==["102"]
+          assert next(row for row in call("/api/portal",token)["directory"] if row["number"]=="102")["favorite"]
+          call("/api/session/logout",token,{})
+          PYDIR
       - name: Verify aggregate queue telemetry with synthetic fixture
         run: |
           docker compose exec -T asterisk python3 - <<'PYQUEUE'

@@ -68,6 +68,42 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.client.put("/api/state",headers=self.headers,json={"revision":rev,"config":data}).status_code,422)
         self.assertEqual(self.store.audit_log()[0]["actor"],"desk")
 
+    def test_private_directory_favorites_and_opt_in_presence(self):
+        import json
+        self.create("desk")
+        self.create("office",extension="101")
+        desk=self.login("desk")
+        office=self.login("office")
+        url="/api/portal/favorites"
+        self.assertEqual(self.client.put(url,headers=self.headers,json={"number":"101","favorite":True}).status_code,403)
+        self.assertEqual(self.client.put(url,headers=desk,json={"number":"100","favorite":True}).status_code,422)
+        self.assertEqual(self.client.put(url,headers=desk,json={"number":"999","favorite":True}).status_code,422)
+        self.assertEqual(self.client.put(url,headers=desk,json={"number":"101","favorite":True}).json()["favorites"],["101"])
+        def directory(h):
+            return {row["number"]:row for row in self.client.get("/api/portal",headers=h).json()["directory"]}
+        self.assertTrue(directory(desk)["101"]["favorite"])
+        self.assertFalse(directory(office)["101"]["favorite"])
+        self.assertEqual(directory(desk)["101"]["presence"],"private")
+        state=self.client.get("/api/portal",headers=office).json()
+        body={"revision":state["revision"],"do_not_disturb":False,"forward_mode":"off","forward_to":"","ring_timeout":25,"share_presence":True}
+        self.assertEqual(self.client.put("/api/portal",headers=office,json=body).status_code,200)
+        self.assertEqual(directory(desk)["101"]["presence"],"unknown")
+        revision,cfg=self.store.read()
+        self.store.generate(revision,Network())
+        path=(self.store.generated/"current").resolve()
+        metadata=json.loads((path/"revision.json").read_text())
+        report=Path(self.tmp.name)/"status.txt"
+        report.write_text(f"{int(time.time())}\nSnapshot identity at startup: {path.name}\nSnapshot metadata at startup: "+json.dumps(metadata)+
+            "\n=== SIP endpoints ===\n Endpoint: 100/100 Not in use 0 of inf\n Endpoint: 101/101 In use 1 of inf\n Endpoint: carrier/999 Busy 1 of inf\n=== SIP contacts ===\n Contact: private-secret-ip")
+        rows=directory(desk)
+        self.assertEqual(rows["101"]["presence"],"busy")
+        self.assertEqual(rows["100"]["presence"],"private")
+        self.assertNotIn("private-secret-ip",str(rows))
+        self.assertEqual(self.client.put(url,headers=desk,json={"number":"101","favorite":False}).json()["favorites"],[])
+        self.assertFalse(directory(desk)["101"]["favorite"])
+        self.assertEqual(self.client.put("/api/portal",headers=office,json={**body,"revision":revision,"share_presence":False}).status_code,200)
+        self.assertEqual(directory(desk)["101"]["presence"],"private")
+
     def test_phone_setup_scope_and_revision_checked_rotation(self):
         self.create("desk")
         h=self.login("desk")

@@ -58,6 +58,7 @@ function resetExtension() {
 function editExtension(e) {
   set("extension-form",{number:e.number,name:e.name,password:"",ring_timeout:e.ring_timeout,pickup_group:e.pickup_group,forward_mode:e.forward_mode,forward_to:e.forward_to});$("extension-form").elements.number.readOnly=true;
   $("extension-form").elements.internal_transfer.checked=e.internal_transfer;
+  $("extension-form").elements.share_presence.checked=e.share_presence;
   $("extension-form").elements.do_not_disturb.checked=e.do_not_disturb;
   $("ext-title").textContent="Edit extension "+e.number;$("ext-help").textContent="Leave password blank to keep the current SIP password.";
 }
@@ -144,7 +145,7 @@ $("refresh").addEventListener("click",async()=>{if(busy)return;const page=docume
   if(page==="security"||identity.role!=="admin")return;
   setBusy(true);try{state=await request("/api/state");render();notice("Refreshed.");}catch(err){notice(err.message,true);}finally{setBusy(false);}
 });
-$("extension-form").addEventListener("submit",event=>{event.preventDefault();const fields=data("extension-form");fields.internal_transfer=$("extension-form").elements.internal_transfer.checked;fields.do_not_disturb=$("extension-form").elements.do_not_disturb.checked;fields.ring_timeout=Number(fields.ring_timeout);fields.pickup_group=Number(fields.pickup_group);if(fields.forward_mode==="off")fields.forward_to="";save(d=>{const i=d.extensions.findIndex(x=>x.number===fields.number);if(i<0)d.extensions.push(fields);else d.extensions[i]=fields;});});
+$("extension-form").addEventListener("submit",event=>{event.preventDefault();const fields=data("extension-form");fields.internal_transfer=$("extension-form").elements.internal_transfer.checked;fields.share_presence=$("extension-form").elements.share_presence.checked;fields.do_not_disturb=$("extension-form").elements.do_not_disturb.checked;fields.ring_timeout=Number(fields.ring_timeout);fields.pickup_group=Number(fields.pickup_group);if(fields.forward_mode==="off")fields.forward_to="";save(d=>{const i=d.extensions.findIndex(x=>x.number===fields.number);if(i<0)d.extensions.push(fields);else d.extensions[i]=fields;});});
 $("ext-reset").addEventListener("click",resetExtension);
 $("make-password").addEventListener("click",()=>{
   const bytes=crypto.getRandomValues(new Uint8Array(24));
@@ -858,6 +859,29 @@ async function changeVoicemail(message,action){
   }catch(err){notice(err.message,true);}
   finally{voiceActionBusy=false;if(!$("portal").hidden)await loadVisualVoicemail(true);}
 }
+let favoriteBusy=false;
+function renderDirectory(){
+  if(!portal)return;
+  const query=$("directory-search").value.trim().toLowerCase(),only=$("directory-favorites-only").checked;
+  const labels={idle:"Idle",busy:"Busy",unavailable:"Unavailable",unknown:"Unknown",private:"Private"};
+  const rows=portal.directory.filter(x=>(!only||x.favorite)&&(!query||(x.name+" "+x.number).toLowerCase().includes(query)))
+    .sort((a,b)=>Number(b.favorite)-Number(a.favorite)||a.name.localeCompare(b.name));
+  table("portal-directory",["Extension","Name","Phone status","Favorites"],rows.map(x=>[
+    x.number,x.name,labels[x.presence]||"Unknown",x.number===portal.extension.number?[]:[button(x.favorite?"Remove favorite":"Add favorite",async()=>{
+      if(favoriteBusy)return;favoriteBusy=true;
+      try{
+        const result=await request("/api/portal/favorites","PUT",{number:x.number,favorite:!x.favorite});
+        for(const row of portal.directory)row.favorite=result.favorites.includes(row.number);
+        renderDirectory();
+      }catch(err){notice(err.message,true);}finally{favoriteBusy=false;}
+    })]]));
+}
+$("directory-search").addEventListener("input",renderDirectory);
+$("directory-favorites-only").addEventListener("change",renderDirectory);
+$("refresh-directory").addEventListener("click",async()=>{
+  try{const result=await request("/api/portal");if($("portal").hidden)return;portal.directory=result.directory;renderDirectory();}
+  catch(err){notice(err.message,true);}
+});
 async function loadPortal(){
   try{
     portal=await request("/api/portal");
@@ -865,8 +889,8 @@ async function loadPortal(){
     $("portal-title").textContent=e.name+" · Extension "+e.number;
     $("portal-status").textContent=portal.generated_revision===portal.revision?"Draft generated; engine application not verified.":"Preferences pending administrator deployment.";
     extensionSelect($("portal-form").elements.forward_to,portal.directory.filter(x=>x.number!==e.number),"No forwarding");
-    set("portal-form",e);$("portal-form").elements.do_not_disturb.checked=e.do_not_disturb;
-    table("portal-directory",["Extension","Name"],portal.directory.map(x=>[x.number,x.name]));
+    set("portal-form",e);$("portal-form").elements.do_not_disturb.checked=e.do_not_disturb;$("portal-form").elements.share_presence.checked=e.share_presence;
+    renderDirectory();
     table("portal-queues",["Queue","Log in","Log out","Pause","Resume"],portal.queue_controls.map(x=>[x.number+" — "+x.name,x.login_code||"—",x.logout_code||"—",x.pause_code||"—",x.resume_code||"—"]));
     $("portal-recording-panel").hidden=!portal.recording_targets.length;
     table("portal-recording-codes",["Destination","Recording code"],portal.recording_targets.map(x=>[x.number+" — "+x.name,x.code]));
@@ -879,7 +903,7 @@ $("portal-form").addEventListener("submit",async ev=>{
   try{
     const dataValue=data("portal-form");
     dataValue.revision=portal.revision;dataValue.ring_timeout=Number(dataValue.ring_timeout);
-    dataValue.do_not_disturb=$("portal-form").elements.do_not_disturb.checked;
+    dataValue.do_not_disturb=$("portal-form").elements.do_not_disturb.checked;dataValue.share_presence=$("portal-form").elements.share_presence.checked;
     if(dataValue.forward_mode==="off")dataValue.forward_to="";
     await request("/api/portal","PUT",dataValue);await loadPortal();notice("Preferences saved to draft; administrator deployment is required.");
   }catch(e){notice(e.message,true);}finally{setBusy(false);}

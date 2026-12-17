@@ -15,6 +15,7 @@ from store import Store, Conflict
 from history import recent_calls, filter_calls, csv_report
 from call_archive import CallArchive
 from engine_status import engine_status, deployment_status
+from presence import coarse_presence
 from queue_report import queue_report
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
@@ -26,7 +27,7 @@ from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
 from inbox import inbox_listing
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
-                      PasswordChange, MFAStart, MFAConfirm, PortalChange)
+                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -368,9 +369,14 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         phone = next((e for e in config.extensions if e.number==actor.extension),None)
         if not phone:
             raise HTTPException(404,"Assigned phone extension not found")
+        opted={e.number for e in config.extensions if e.share_presence}
+        presence=coarse_presence(telemetry_path,store.generated,rev,network.model_dump(),opted)
+        try:favorites=accounts.own_favorites(actor)
+        except ValueError:raise HTTPException(409,"Account assignment changed")
         return {"revision":rev,"generated_revision":store.generated_revision(),
                 "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone), "web_voicemail":any(m.extension==phone.number and m.web_access for m in config.mailboxes),
-                "directory":[{"number":e.number,"name":e.name} for e in config.extensions],
+                "directory":[{"number":e.number,"name":e.name,"favorite":e.number in favorites,
+                              "presence":presence.get(e.number,"unknown") if e.share_presence else "private"} for e in config.extensions],
                 "recording_targets":[{"number":e.number,"name":e.name,"code":"*49"+e.number}
                     for e in config.extensions if phone.number in config.recording_members() and e.number in config.recording_members()-{phone.number}],
                 "queue_controls":[{"number":q.number,"name":q.name,
@@ -381,6 +387,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/portal")
     def get_portal(actor: Principal = Depends(personal)):
         return portal_state(actor)
+
+    @app.put("/api/portal/favorites")
+    def update_directory_favorite(body:FavoriteChange,actor:Principal=Depends(personal)):
+        try:return {"favorites":accounts.update_favorite(actor,body)}
+        except ValueError:raise HTTPException(422,"Choose an existing other internal extension")
 
     @app.get("/api/portal/webphone")
     def webphone_profile(request: Request, actor: Principal = Depends(personal)):

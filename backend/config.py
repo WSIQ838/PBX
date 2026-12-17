@@ -53,6 +53,7 @@ class Extension(StrictModel):
     internal_transfer: bool = False
     pickup_group: int = Field(default=0, ge=0, le=63)
     do_not_disturb: bool = False
+    share_presence: bool = False
     forward_mode: Literal["off", "always", "unanswered"] = "off"
     forward_to: str = ""
     ring_timeout: int = Field(default=25, ge=5, le=90)

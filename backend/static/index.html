@@ -75,6 +75,7 @@
           <label>Forward direct calls<select name="forward_mode"><option value="off">Off</option><option value="always">Always</option><option value="unanswered">When unanswered / unavailable</option></select></label>
           <label>Forward to phone extension<select name="forward_to"></select></label>
           <label class="full toggle-field"><input name="do_not_disturb" type="checkbox"> Do not disturb — exclude from groups/queues; direct calls use enabled forwarding or voicemail</label>
+          <label class="full toggle-field"><input name="share_presence" type="checkbox"> Share coarse phone status with internal directory users</label>
           <label class="full toggle-field"><input name="internal_transfer" type="checkbox"> Allow internal feature-code transfers (#1 blind, *2 attended)</label>
           <p id="ext-help" class="small full">Save the password to your own password manager before saving. It will not be shown again.</p>
           <div class="form-actions full"><button type="submit">Save extension</button><button type="button" id="ext-reset" class="secondary">Clear</button></div>
@@ -220,9 +221,10 @@
           <label>Forward direct calls<select name="forward_mode"><option value="off">Off</option><option value="always">Always</option><option value="unanswered">When unanswered / unavailable</option></select></label>
           <label>Forward to extension<select name="forward_to"></select></label>
           <label class="full toggle-field"><input name="do_not_disturb" type="checkbox"> Do not disturb</label>
+          <label class="full toggle-field"><input name="share_presence" type="checkbox"> Share my coarse phone status with internal directory users</label>
           <div class="full"><button type="submit">Save draft preferences</button></div>
         </form><p class="small">An administrator must generate and apply the new revision. Audio, credentials and call routing permissions are not editable here.</p>
-      </div><div class="panel"><h2>Internal phone directory</h2><div id="portal-directory"></div></div>
+      </div><div class="panel"><div class="panel-head"><h2>Internal phone directory</h2><button id="refresh-directory" class="secondary">Refresh</button></div><label>Search directory<input id="directory-search" type="search" placeholder="Name or extension" maxlength="60"></label><label class="toggle-field"><input id="directory-favorites-only" type="checkbox"> Favorites only</label><p class="small">Presence is opt-in and reflects periodic phone state, not the person’s availability. Private and unverified states are not shared.</p><div id="portal-directory"></div></div>
       <div class="panel"><h2>Phone connection settings</h2><div id="portal-profile"></div><p class="small">Ask your administrator for your SIP password and reachable server address. Saved credentials are not displayed here.</p></div>
       <div class="panel"><h2>Visual voicemail</h2><p id="visual-voicemail-status">Waiting for mailbox status.</p><div id="visual-voicemail-list"></div><audio controls id="visual-voicemail-audio" hidden></audio><p class="small">Preview the latest ten supported Inbox/Old messages. Message controls appear when explicitly enabled, the current engine is ready, and the message has a native ID. Use *97 for other messages.</p></div>
       <div class="panel"><h2>My queue feature codes</h2><p class="small">From your own phone dial an available code to log in, log out, pause or resume queue calls. These codes reflect saved permissions, not runtime status.</p><div id="portal-queues"></div></div>

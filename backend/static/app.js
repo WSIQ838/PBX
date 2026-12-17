@@ -125,8 +125,8 @@ const featureSpecs = {
     fields:[["number","Group extension","code"],["name","Name","text"],["members","Member extensions","members"],["strategy","Ring strategy","select",["parallel","sequential"]],["timeout","Ring time per attempt (seconds)","number",25,5,60],["fallback","Fallback extension","optional-extension"]]},
   queues: {label:"call queue", detail:"Send callers to a pool of static agents. Callers hear ringing while queued.",
     fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["fallback","Fallback extension","optional-extension"]]},
-  auto_attendants: {label:"auto attendant", detail:"Route a caller's DTMF key to an extension or service. This build offers bundled lab prompts; custom greeting upload is not available yet.",
-    fields:[["number","Menu extension","code"],["name","Name","text"],["prompt","Bundled prompt","select",["beep","vm-enter-num-to-call","vm-extension"]],["timeout","Time to choose (seconds)","number",8,3,30],["choices","Key destinations (one per line, e.g. 1=100)","choices"],["fallback","Invalid key / no input destination","direct"]]},
+  auto_attendants: {label:"auto attendant", detail:"Route a caller's DTMF key to an extension or service. Select a bundled prompt or upload your own 8 kHz, mono, 16-bit PCM WAV greeting (60 seconds max).",
+    fields:[["number","Menu extension","code"],["name","Name","text"],["prompt","Greeting","prompt"],["timeout","Time to choose (seconds)","number",8,3,30],["choices","Key destinations (one per line, e.g. 1=100)","choices"],["fallback","Invalid key / no input destination","direct"]]},
   business_hours: {label:"schedule", detail:"Route calls according to a weekly same-day schedule in the specified IANA time zone.",
     fields:[["number","Schedule extension","code"],["name","Name","text"],["start","Opening time","time","09:00"],["end","Closing time","time","17:00"],["weekdays","Open days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["timezone","IANA time zone","text","America/Los_Angeles"],["open_destination","When open","routable"],["closed_destination","When closed","routable"]]},
   mailboxes: {label:"mailbox", detail:"Enable voicemail after an unanswered call. From the mailbox's own phone dial *97 and enter the PIN to listen.",
@@ -145,6 +145,7 @@ function renderFeatures(c) {
     const detail=document.createElement("p");detail.textContent=spec.detail;
     const list=document.createElement("div");list.id=key+"-table";
     panel.append(heading,detail,list);root.append(panel);
+    if(key==="auto_attendants")root.append(uploadPanel());
     const editor=document.createElement("div");editor.className="panel";
     const editorTitle=document.createElement("h2");editorTitle.textContent="Add "+spec.label;
     const form=document.createElement("form");form.className="fieldgrid";
@@ -155,15 +156,17 @@ function renderFeatures(c) {
     for(const [name,label,type,init,min,max] of spec.fields) {
       const holder=document.createElement("label");holder.textContent=label;
       let input;
-      if(type==="select" || opts[type]) {
+      if(type==="select" || type==="prompt" || opts[type]) {
         input=document.createElement("select");
         if(type==="members"){input.multiple=true;input.size=Math.min(6,Math.max(2,c.extensions.length));}
         if(type!=="members"){
           const opt=document.createElement("option");opt.value="";opt.textContent=type==="optional-extension"?"No fallback":"Select an option";input.append(opt);
         }
-        const values=type==="select"?init.map(x=>[x,x]):opts[type].map(x=>[x.number,x.number+" — "+x.name]);
+        const values=type==="select"?init.map(x=>[x,x]):type==="prompt"?
+          [["beep","Beep (lab)"],["vm-enter-num-to-call","Enter extension (bundled)"],["vm-extension","Extension (bundled)"],...state.prompts.map(x=>[x.id,x.label+" ("+x.seconds.toFixed(1)+" s)"])]:opts[type].map(x=>[x.number,x.number+" — "+x.name]);
         for(const [v,l] of values){const opt=document.createElement("option");opt.value=v;opt.textContent=l;input.append(opt);}
         if(type==="select") input.value=init[0];
+        if(type==="prompt") input.value="beep";
         if(type==="members")holder.classList.add("full");
       } else if(type==="choices") {
         input=document.createElement("textarea");input.rows=4;input.placeholder="1=100\n2=200";holder.classList.add("full");
@@ -195,7 +198,7 @@ function renderFeatures(c) {
       editor.scrollIntoView({block:"nearest"});
     }
     const displayFields=spec.fields.filter(x=>x[0]!=="pin");
-    const summary=(item,name,type)=>type==="members"?item[name].join(", "):type==="choices"?item[name].map(x=>x.digit+" → "+x.destination).join(", "):String(item[name]??"");
+    const summary=(item,name,type)=>type==="members"?item[name].join(", "):type==="choices"?item[name].map(x=>x.digit+" → "+x.destination).join(", "):type==="prompt"?(state.prompts.find(x=>x.id===item[name])?.label||item[name]):String(item[name]??"");
     table(list.id,[...displayFields.map(x=>x[1]),"Actions"],c[key].map(item=>[
       ...displayFields.map(([name,label,type])=>summary(item,name,type)),
       [button("Edit",()=>edit(item)),button("Remove",()=>{if(confirm("Remove "+spec.label+" "+item[identity]+"?"))save(d=>d[key]=d[key].filter(x=>x[identity]!==item[identity]));},"danger")]
@@ -292,3 +295,32 @@ async function loadEngine(){
   finally{$("refresh-engine").disabled=false;}
 }
 $("refresh-engine").addEventListener("click",loadEngine);
+
+function uploadPanel(){
+  const panel=document.createElement("div");panel.className="panel";
+  const title=document.createElement("h2");title.textContent="Greeting library ("+state.prompts.length+"/60)";
+  const form=document.createElement("form");form.className="fieldgrid";
+  const nameLabel=document.createElement("label");nameLabel.textContent="Greeting name";
+  const name=document.createElement("input");name.required=true;name.maxLength=60;nameLabel.append(name);
+  const fileLabel=document.createElement("label");fileLabel.textContent="PCM WAV file";
+  const file=document.createElement("input");file.type="file";file.accept=".wav,audio/wav,audio/x-wav";file.required=true;fileLabel.append(file);
+  const submit=document.createElement("button");submit.type="submit";submit.textContent="Upload greeting";
+  const info=document.createElement("p");info.className="small full";info.textContent="Convert recordings to mono, 8 kHz, signed 16-bit PCM WAV before uploading. Maximum 60 seconds. Existing recordings are retained for draft recovery; removal is not yet supported.";
+  form.append(nameLabel,fileLabel,info,submit);panel.append(title,form);
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();if(busy)return;
+    const selected=file.files[0];if(!selected)return;
+    if(selected.size>1100000){notice("WAV file exceeds the maximum upload size.",true);return;}
+    setBusy(true);
+    try {
+      const bytes=new Uint8Array(await selected.arrayBuffer());
+      let binary="";for(let at=0;at<bytes.length;at+=8192)binary+=String.fromCharCode(...bytes.subarray(at,at+8192));
+      const result=await request("/api/prompts","POST",{label:name.value,data:btoa(binary)});
+      state.prompts=result.prompts;
+      renderFeatures(state.config);
+      notice("Greeting uploaded. Select it in your auto attendant, save and generate a snapshot.");
+    }catch(err){notice(err.message,true);}
+    finally{setBusy(false);}
+  });
+  return panel;
+}

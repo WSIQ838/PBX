@@ -17,12 +17,13 @@ v0.2.0 implementation (source checks; live calls and Docker runtime validation o
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
-- [ ] Runtime tests for every service; custom IVR greetings, holiday and overnight calendars, voicemail email/web retrieval, agent controls, richer queue reporting and transfer/parking remain open.
+- [ ] Runtime tests for every service; in-browser greeting recording, prompt removal, holiday and overnight calendars, voicemail email/web retrieval, agent controls, richer queue reporting and transfer/parking remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [ ] Carrier templates, failover interoperability and spend controls.
 - [ ] Production routing rules with per-user permissions, normalization, schedules and toll-fraud limits.
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
-- [ ] Remaining advanced service behavior: holidays, transfers, call parking and custom prompts.
+- [ ] Remaining advanced service behavior: holidays, transfers, and call parking.
+- [x] Authenticated custom IVR WAV greeting upload and generated prompt assets.
 - [ ] Advanced CDR reporting, retention, recording policies and call recordings.
 - [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).
 - [ ] AMI/ARI live event and scoped call-control integration.

@@ -7,8 +7,8 @@ from pathlib import Path
 from fastapi import FastAPI, Depends, Header, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
-from config import Configuration, Network, StrictModel
+from pydantic import ValidationError, Field, field_validator
+from config import Configuration, Network, StrictModel, matches
 from store import Store, Conflict
 from history import recent_calls
 from engine_status import engine_status
@@ -23,6 +23,16 @@ class Change(StrictModel):
 
 class Generate(StrictModel):
     revision: int
+
+
+class GreetingUpload(StrictModel):
+    label: str
+    data: str = Field(min_length=4, max_length=1_500_000)
+
+    @field_validator("label")
+    @classmethod
+    def valid_label(cls, value):
+        return matches(value, r"[A-Za-z0-9 ._'-]{1,60}", "greeting label")
 
 
 class Rollback(StrictModel):
@@ -75,7 +85,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         rev, config = store.read()
         return {"revision": rev, "generated_revision": store.generated_revision(),
                 "previous_revision": store.previous_revision(),
-                "config": config.redacted(), "network": network.model_dump()}
+                "config": config.redacted(), "network": network.model_dump(), "prompts": store.prompt_list()}
 
     @app.get("/")
     def index(): return FileResponse(STATIC / "index.html")
@@ -87,6 +97,14 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()
+
+    @app.post("/api/prompts", dependencies=[Depends(authorize)])
+    def add_prompt(body: GreetingUpload):
+        try:
+            identifier = store.upload_prompt(body.label, body.data)
+        except ValueError:
+            raise HTTPException(422, "Invalid WAV (mono 8 kHz 16-bit PCM, max 60 seconds), or greeting library full")
+        return {"identifier": identifier, "prompts": store.prompt_list()}
 
     @app.get("/api/engine", dependencies=[Depends(authorize)])
     def engine():
@@ -115,7 +133,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.post("/api/generate", dependencies=[Depends(authorize)])
     def generate(body: Generate):
-        store.generate(body.revision, network)
+        try:
+            store.generate(body.revision, network)
+        except ValueError:
+            raise HTTPException(422, "Configuration or referenced greeting is invalid")
         return state()
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")

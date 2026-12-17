@@ -219,7 +219,15 @@ class MenuChoice(StrictModel):
 
 
 class AutoAttendant(Service):
-    prompt: Literal["beep", "vm-enter-num-to-call", "vm-extension"] = "beep"
+    prompt: str = "beep"
+
+    @field_validator("prompt")
+    @classmethod
+    def valid_prompt(cls, v):
+        if v in {"beep", "vm-enter-num-to-call", "vm-extension"}:
+            return v
+        return matches(v, r"custom-[a-f0-9]{64}", "greeting identifier")
+
     timeout: int = Field(default=8, ge=3, le=30)
     choices: list[MenuChoice] = Field(min_length=1, max_length=10)
     fallback: str
@@ -510,7 +518,8 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                      "", f"[user-{room.number}]", "type=user", f"pin={room.pin}", "quiet=yes"])
         append_route(room.number, ["Answer()", f"ConfBridge({room.number},bridge-{room.number},user-{room.number})", "Hangup()"])
     for menu in config.auto_attendants:
-        actions = ["Answer()", f"Read(PBX_CHOICE,{menu.prompt},1,,1,{menu.timeout})"]
+        prompt = f"/var/lib/pbx-config/current/prompts/{menu.prompt}" if menu.prompt.startswith("custom-") else menu.prompt
+        actions = ["Answer()", f"Read(PBX_CHOICE,{prompt},1,,1,{menu.timeout})"]
         for choice in menu.choices:
             actions.append(f'GotoIf($["${{PBX_CHOICE}}"="{choice.digit}"]?pbx-destinations,{choice.destination},1)')
         append_route(menu.number, actions + [fallback_action(menu.fallback)])

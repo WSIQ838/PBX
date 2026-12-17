@@ -32,7 +32,7 @@ jobs:
       - name: Save a lab configuration and generate snapshot
         run: |
           python3 - <<'PY'
-          import json, secrets, urllib.request
+          import base64, io, json, secrets, urllib.request, wave
           from pathlib import Path
           token = next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
           def call(path, method, data=None):
@@ -48,6 +48,12 @@ jobs:
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
               "business_hours":[{"number":"204","name":"Hours","open_destination":"203","closed_destination":"102"}]
           })
+          greeting=io.BytesIO()
+          with wave.open(greeting,"wb") as wav:
+              wav.setparams((1,2,8000,0,"NONE","not compressed"))
+              wav.writeframes(bytes(800))
+          upload=call("/api/prompts","POST",{"label":"Lab greeting","data":base64.b64encode(greeting.getvalue()).decode()})
+          config["auto_attendants"][0]["prompt"]=upload["identifier"]
           state=call("/api/state","PUT",{"revision":state["revision"],"config":config})
           state=call("/api/generate","POST",{"revision":state["revision"]})
           assert state["generated_revision"]==state["revision"]
@@ -73,6 +79,7 @@ jobs:
             docker compose exec -T asterisk asterisk -rx "module show like $module" | tee /tmp/pbx-module.txt
             grep -F "$module" /tmp/pbx-module.txt | grep -F "Running"
           done
+          docker compose exec -T asterisk sh -c 'test -r /var/lib/pbx-config/current/prompts/*.wav'
           docker compose exec -T asterisk asterisk -rx "queue show q-201" | grep -F 'PJSIP/101'
           docker compose exec -T asterisk asterisk -rx "voicemail show users for pbx" | grep -F '101' 
       - name: Verify authenticated engine telemetry

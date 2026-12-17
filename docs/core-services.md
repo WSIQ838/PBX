@@ -20,7 +20,7 @@ Sign in locally, save changes, open Deployment, generate, then restart in a main
 - [ ] Ring group: simultaneous and sequential calls, answered call does not proceed to fallback; no answer reaches fallback.
 - [ ] Queue: available agent rings, full/empty/unavailable queue exits as configured; answered call ends without dialing fallback. Queue timeout is subject to Asterisk's agent ring/retry behavior.
 - [ ] Voicemail: caller can leave a message, mailbox owner can retrieve with *97, incorrect PIN fails; verify MWI.
-- [ ] IVR: each configured digit reaches the intended destination; invalid and timeout reach fallback. Default lab sound is a beep; custom greeting upload is pending.
+- [ ] IVR: each configured digit reaches the intended destination; invalid and timeout reach fallback. Default lab sound is a beep; upload a valid mono 8 kHz 16-bit PCM WAV greeting (<=60 s), generate and confirm it plays locally. Test invalid files and missing references. Prompt deletion is not supported yet.
 - [ ] Business hours: test open/closed time and timezone against a schedule intentionally configured for current local time. Overnight and holidays are not supported.
 - [ ] Conference: wrong PIN denied, correct PIN joins, participant limit applied, both directions of audio.
 - [ ] Engine status: wait for recent report, verify endpoints/contacts/registration against CLI; stopping engine must eventually mark report stale. Startup metadata is advisory only.

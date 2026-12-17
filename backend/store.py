@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from config import Configuration, Network, render
+from prompts import canonical_prompt, MAX_PROMPTS
 
 
 class Conflict(Exception):
@@ -24,11 +25,14 @@ class Store:
         if not os.access(directory, os.W_OK) or not os.access(generated, os.W_OK):
             raise RuntimeError("PBX state/generated named volumes must be writable by admin UID 10001")
         self.path = directory / "pbx.sqlite3"
+        self.prompts = directory / "prompts"
+        self.prompts.mkdir(exist_ok=True, mode=0o700)
         with self.connect() as c:
             c.execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL)")
             c.execute("INSERT OR IGNORE INTO settings VALUES (1, 0, ?)", (Configuration().model_dump_json(),))
             c.execute("CREATE TABLE IF NOT EXISTS previous_settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL)")
             c.execute("CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, revision INTEGER NOT NULL)")
+            c.execute("CREATE TABLE IF NOT EXISTS prompts (id TEXT PRIMARY KEY, label TEXT NOT NULL, seconds REAL NOT NULL)")
         self.path.chmod(0o600)
 
     def connect(self):
@@ -50,6 +54,7 @@ class Store:
             if expected != current:
                 raise Conflict("Configuration changed; refresh and try again.")
             config = config.with_secrets(previous)
+            self.validate_prompts(c, config)
             c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1, ?, ?)", (current, previous.model_dump_json()))
             c.execute("UPDATE settings SET revision=?, data=? WHERE id=1", (current + 1, config.model_dump_json()))
             self.audit_event(c, "save", current + 1)
@@ -79,10 +84,45 @@ class Store:
             if current != expected or row is None or row[0] != expected_previous:
                 raise Conflict("Configuration or recovery point changed; refresh and try again.")
             previous = Configuration.model_validate_json(row[1]).with_secrets(Configuration())
+            self.validate_prompts(c, previous)
             c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1, ?, ?)", (current,config.model_dump_json()))
             c.execute("UPDATE settings SET revision=?,data=? WHERE id=1", (current+1,previous.model_dump_json()))
             self.audit_event(c, "restore", current+1)
         return current+1, previous
+
+    def prompt_list(self):
+        with self.connect() as c:
+            rows = c.execute("SELECT id,label,seconds FROM prompts ORDER BY label,id").fetchall()
+        return [{"id": i, "label": l, "seconds": d} for i,l,d in rows]
+
+    def upload_prompt(self, label: str, encoded: str):
+        identifier, wav, seconds = canonical_prompt(encoded)
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            existing = c.execute("SELECT label FROM prompts WHERE id=?", (identifier,)).fetchone()
+            if existing is not None and (self.prompts / (identifier + ".wav")).is_file():
+                return identifier
+            count = c.execute("SELECT COUNT(*) FROM prompts").fetchone()[0]
+            if existing is None and count >= MAX_PROMPTS:
+                raise ValueError("greeting library is full (60 recordings)")
+            target = self.prompts / (identifier + ".wav")
+            with tempfile.NamedTemporaryFile(dir=self.prompts, delete=False) as tmp:
+                path = Path(tmp.name)
+                tmp.write(wav)
+            try:
+                path.chmod(0o600)
+                os.replace(path, target)
+                c.execute("INSERT OR REPLACE INTO prompts VALUES (?,?,?)", (identifier,label,seconds))
+            finally:
+                path.unlink(missing_ok=True)
+        return identifier
+
+    def validate_prompts(self, conn, config):
+        available = {row[0] for row in conn.execute("SELECT id FROM prompts")}
+        for attendant in config.auto_attendants:
+            if attendant.prompt.startswith("custom-"):
+                if attendant.prompt not in available or not (self.prompts / (attendant.prompt + ".wav")).is_file():
+                    raise ValueError("auto attendant greeting is not uploaded")
 
     def generated_revision(self):
         try:
@@ -98,6 +138,7 @@ class Store:
             current, config = self.current(c)
             if current != expected:
                 raise Conflict("Configuration changed; refresh and try again.")
+            self.validate_prompts(c, config)
             files = render(config, network)
             directory = Path(tempfile.mkdtemp(prefix="revision-", dir=self.generated))
             link = self.generated / (".next-" + directory.name)
@@ -109,6 +150,16 @@ class Store:
                     target = directory / name
                     target.write_text(data, encoding="utf-8")
                     target.chmod(0o644)
+                custom = {a.prompt for a in config.auto_attendants if a.prompt.startswith("custom-")}
+                if custom:
+                    prompt_dir = directory / "prompts"
+                    prompt_dir.mkdir(mode=0o755)
+                    # umask is restrictive; engine needs read access to this Docker-only directory.
+                    prompt_dir.chmod(0o755)
+                    for identifier in custom:
+                        target = prompt_dir / (identifier + ".wav")
+                        shutil.copyfile(self.prompts / target.name, target)
+                        target.chmod(0o644)
                 old = (self.generated / "current").resolve() if (self.generated / "current").is_symlink() else None
                 link.symlink_to(directory.name, target_is_directory=True)
                 os.replace(link, self.generated / "current")

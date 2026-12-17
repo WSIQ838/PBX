@@ -148,6 +148,39 @@ class ServiceTests(unittest.TestCase):
                 self.assertNotIn(PIN,str(events))
                 self.assertNotIn(PASSWORD,str(events))
 
+    def test_custom_prompt_validation_upload_and_snapshot(self):
+        import base64, io, wave
+        def wav(rate=8000):
+            out=io.BytesIO()
+            with wave.open(out,"wb") as f:
+                f.setparams((1,2,rate,0,"NONE","not compressed"));f.writeframes(bytes(800))
+            return base64.b64encode(out.getvalue()).decode()
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);store=Store(root/"state",root/"generated")
+            headers={"Authorization":"Bearer "+"x"*40}
+            with TestClient(create_app(store,"x"*40,Network())) as client:
+                payload={"label":"Reception greeting","data":wav()}
+                self.assertEqual(client.post("/api/prompts",json=payload).status_code,401)
+                self.assertEqual(client.post("/api/prompts",headers=headers,json={"label":"Wrong","data":wav(44100)}).status_code,422)
+                self.assertEqual(client.post("/api/prompts",headers=headers,json={"label":"Wrong","data":"not a wav"}).status_code,422)
+                uploaded=client.post("/api/prompts",headers=headers,json=payload)
+                self.assertEqual(uploaded.status_code,200,uploaded.text)
+                identifier=uploaded.json()["identifier"]
+                self.assertTrue(identifier.startswith("custom-"))
+                data=deepcopy(DATA);data["auto_attendants"][0]["prompt"]="custom-"+"a"*64
+                self.assertEqual(client.put("/api/state",headers=headers,json={"revision":0,"config":data}).status_code,422)
+                data["auto_attendants"][0]["prompt"]=identifier
+                self.assertEqual(client.put("/api/state",headers=headers,json={"revision":0,"config":data}).status_code,200)
+                self.assertEqual(client.post("/api/generate",headers=headers,json={"revision":1}).status_code,200)
+                current=root/"generated"/"current"
+                with wave.open(str(current/"prompts"/(identifier+".wav")),"rb") as f:
+                    self.assertEqual(f.getframerate(),8000)
+                self.assertIn("/var/lib/pbx-config/current/prompts/"+identifier,(current/"extensions.conf").read_text())
+                again=client.post("/api/prompts",headers=headers,json=payload).json()
+                self.assertEqual(again["identifier"],identifier)
+                self.assertEqual(len(again["prompts"]),1)
+                self.assertNotIn(payload["data"],client.get("/api/state",headers=headers).text)
+
     def test_engine_status_age_and_auth(self):
         import time
         with tempfile.TemporaryDirectory() as tmp:

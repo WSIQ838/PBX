@@ -191,8 +191,8 @@ class TestUA:
         p=self.send("INVITE",uri,2,branch,to=destination,authorization=digest,body=sdp)
         code,h,body=self.final(2,"INVITE",p)
         if expect_rejected:
-            if target not in ("701","721","*8") or code!=404:
-                raise RuntimeError(f"Expected nonexistent private slot route, got {code}")
+            if target not in ("701","721","*8") or code!=(403 if target=="*8" else 404):
+                raise RuntimeError(f"Expected denied fixture feature route, got {code}")
             self.send("ACK",uri,2,branch,to=h["to"])
             return
         if code!=200:raise RuntimeError(f"Authenticated internal INVITE failed: {code}")
@@ -314,9 +314,9 @@ class TestUA:
         self.signal.send(packet)
         return packet
 
-    def answer(self):
-        if self.user not in ("102","103","104","105","107"):raise ValueError("Only designated fixture extensions answer")
-        deadline=time.monotonic()+12;dialog=None;tag=secrets.token_hex(8);reply=None
+    def answer(self,timeout=12):
+        if self.user not in ("102","103","104","105","106","107") or not (timeout==12 or (self.user=="106" and timeout==45)):raise ValueError("Only designated fixture extensions answer")
+        deadline=time.monotonic()+timeout;dialog=None;tag=secrets.token_hex(8);reply=None
         while time.monotonic()<deadline:
             try:message=self.signal.recv(32768)
             except socket.timeout:

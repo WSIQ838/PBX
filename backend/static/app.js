@@ -20,7 +20,7 @@ function showPage(page) {
   if(identity?.mfa_required && page!=="security")return;
   if(importCommitting&&page!=="extensions"){notice("Wait for the extension import to finish.",true);return;}
   if(page!=="auto_attendants")disposeGreetingMedia();
-  if(page!=="portal"){clearVoicePreview();clearContacts();}
+  if(page!=="portal"){clearVoicePreview();clearContacts();clearCalendarBusy();}
   if(page!=="shared_contacts")clearSharedContacts();
   if(page!=="webphone")window.PBXWebphone?.close();
   if(page!=="recordings")clearRecordingPlayback();
@@ -1327,6 +1327,7 @@ $("shared-import-apply").addEventListener("click",async()=>{
 });
 
 async function loadPortal(){
+  clearCalendarBusy();
   void loadContacts();
   try{
     portal=await request("/api/portal");
@@ -1349,6 +1350,30 @@ async function loadPortal(){
     await loadVisualVoicemail(portal.web_voicemail);
   }catch(e){notice(e.message,true);}
 }
+let calendarBusySeq=0;
+function clearCalendarBusy(){
+  calendarBusySeq++;$("calendar-busy-file").value="";
+  $("calendar-busy-status").textContent="";$("calendar-busy-results").replaceChildren();
+}
+$("clear-calendar-busy").addEventListener("click",clearCalendarBusy);
+$("calendar-busy-file").addEventListener("change",async()=>{
+  const file=$("calendar-busy-file").files[0];
+  clearCalendarBusy();
+  const seq=calendarBusySeq,session=token,bookings=portal?.conference_bookings;
+  if(!file)return;
+  if(file.size>65536){$("calendar-busy-status").textContent="Select a free/busy snapshot up to 64 KiB.";return;}
+  try{
+    const source=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+    if(seq!==calendarBusySeq||session!==token||$("portal").hidden)return;
+    if(!window.PBXCalendarBusy||!bookings)throw Error("Refresh your PBX bookings.");
+    const parsed=window.PBXCalendarBusy.parse(source);
+    const matches=window.PBXCalendarBusy.compare(bookings,parsed);
+    $("calendar-busy-status").textContent=`Checked ${parsed.total} periods against ${bookings.length} saved bookings. ${matches.length} booking(s) overlap busy or tentative periods. Only this snapshot was checked.`;
+    table("calendar-busy-results",["Room","Opens","Closes","Busy periods","Tentative periods"],matches.map(r=>[
+      r.number+" — "+r.name,new Date(r.start*1000).toLocaleString(),new Date(r.end*1000).toLocaleString(),String(r.busy),String(r.tentative)
+    ]));
+  }catch(e){if(seq===calendarBusySeq&&session===token&&!$("portal").hidden)$("calendar-busy-status").textContent=e.message;}
+});
 $("download-bookings").addEventListener("click",async()=>{
   const session=token;
   try{

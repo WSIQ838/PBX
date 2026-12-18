@@ -20,10 +20,12 @@ jobs:
           .test-venv/bin/python -m unittest discover -s tests -v
           node --check backend/static/app.js
           node --check backend/static/greeting-audio.js
+          node --check backend/static/calendar-busy.js
           node --check backend/static/sw.js
           node --check backend/static/install-app.js
           python3 backend/make_icons.py
           node tests/test_greeting_audio.js
+          node tests/test_calendar_busy.js
           (cd backend/webphone && npm ci --ignore-scripts && npm test && npm run build)
       - name: Initialize disposable lab credentials
         run: |

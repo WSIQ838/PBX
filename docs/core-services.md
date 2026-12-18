@@ -81,4 +81,26 @@ transfer failure, forbidden caller-initiated transfer, nonexistent and
 external number refusal, a DND/forwarded target, and an unapproved member.
 A loaded dialplan is not evidence of an actual transfer.
 
-The native internal SIP feature CI matrix has separate synthetic ring-group and queue answering-agent transfer scenarios. They verify post-transfer PCMU RTP and disconnect using fixed internal dial targets; both group and queue scenarios [passed](https://github.com/WSIQ838/PBX/actions/runs/50398777257) with 100 matching PCMU payloads in each direction and orderly disconnect. Attended transfer is a separate pending native scenario. External transfer, SIP REFER and live provider operations are not enabled or tested by these scenarios.
+The native internal SIP feature CI matrix has separate synthetic ring-group and queue answering-agent transfer scenarios. They verify post-transfer PCMU RTP and disconnect using fixed internal dial targets; both group and queue scenarios [passed](https://github.com/WSIQ838/PBX/actions/runs/50398777257) with 100 matching PCMU payloads in each direction and orderly disconnect. [Native attended transfer](https://github.com/WSIQ838/PBX/actions/runs/50399264826) also passed consultation and post-transfer RTP. External transfer, SIP REFER and live provider operations are not enabled or tested by these scenarios.
+
+### Compare with external calendar availability
+
+In **My extension → Upcoming private meetings**, select a UTF-8 iCalendar
+**VFREEBUSY** snapshot from your calendar application. It must contain one
+VCALENDAR (version 2.0) with a VFREEBUSY component and at most 500 periods in
+64 KiB. UTC timestamps only; an end timestamp or positive RFC 5545 week/day/time
+duration of at most 31 days is accepted. BUSY and BUSY-UNAVAILABLE mark busy
+periods, BUSY-TENTATIVE is separately counted, FREE is ignored. A booking
+ending exactly when a busy period starts (or vice versa) is not a conflict.
+The comparison includes all saved upcoming bookings visible to your assigned
+extension, not just the first 24 shown. Results are advisory and cleared when
+refreshing the portal or leaving the page. It never changes admission or sends
+an invitation.
+
+The selected file is read locally in the browser. Neither the contents nor
+busy intervals are sent to the PBX or an external service, and metadata such
+as attendee addresses, calendar UID and URL is ignored. No calendar file is
+stored or cached. Ordinary VEVENT calendars, recurrence rules, calendar
+subscriptions and vendor authentication/sync are outside this feature's scope.
+Use only the free/busy snapshot you intend to compare; a snapshot may be
+outdated or incomplete. Reference: [RFC 5545 VFREEBUSY and FREEBUSY](https://www.rfc-editor.org/rfc/rfc5545.html).

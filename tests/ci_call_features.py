@@ -27,7 +27,7 @@ def fixture():
     transfer_members={n for n,e in phones.items() if e["internal_transfer"]}
     if scenario in ("transfer","attended-transfer","parking","second-lot","parking-timeout"):
         if (transfer_members!={"101"} or cfg["ring_groups"] or cfg["queues"] or
-            cfg["parking"]["members"]!=["104","105","106"] or cfg["parking"]["timeout"]!=(30 if scenario=="parking-timeout" else 90)
+            cfg["parking"]["members"]!=["104","105","106"] or cfg["parking"]["timeout"]!=(30 if scenario=="parking-timeout" else 90) or cfg["parking"]["fallback"]!=("106" if scenario=="parking-timeout" else "104")
             or len(cfg["additional_parking"])!=1 or cfg["additional_parking"][0]["base"]!=720
             or cfg["additional_parking"][0]["members"]!=["102","107"]):
             raise RuntimeError("Unexpected direct/parking fixture")
@@ -185,36 +185,29 @@ def pickup(host,passwords):
 
 
 def parking_timeout(host,passwords):
-    a,b=(TestUA(host,passwords[n],n) for n in ("104","105"))
-    fallback=None
+    a,b,fallback=(TestUA(host,passwords[n],n) for n in ("104","105","106"))
     try:
-        for u in (a,b):u.register()
+        for u in (a,b,fallback):u.register()
         with ThreadPoolExecutor(max_workers=2) as pool:
             remote,to,b_dialog,b_tag=connect(pool,a,b,"105")
             paired_media(a,b,[(a,a.callid,a.tag),(b,b_dialog,b_tag)])
             start=time.monotonic()
             a.feature_digits("#72")
             a.answer_bye(a.callid,a.tag)
-            a.register(expires=0)
-            fallback=TestUA(host,passwords["104"],"104");fallback.register()
-            # The exact configured timeout is 30 seconds. Keep the fixture's
-            # hold dialog responsive, then start listening before expiry.
-            deadline=start+23
-            while time.monotonic()<deadline:
-                b.pump_dialog(b_dialog,b_tag);time.sleep(.05)
-            answering=pool.submit(fallback.answer)
-            while not answering.done() and time.monotonic()<start+44:
+            # A distinct configured fallback is already registered. Poll its
+            # SIP socket through the entire bounded timeout, answering OPTIONS.
+            answering=pool.submit(fallback.answer,45)
+            while not answering.done() and time.monotonic()<start+47:
                 b.pump_dialog(b_dialog,b_tag);time.sleep(.05)
             f_dialog,f_tag=answering.result(timeout=1)
             if time.monotonic()<start+28:raise RuntimeError("Parking returned too early")
             paired_media(fallback,b,[(fallback,f_dialog,f_tag),(b,b_dialog,b_tag)])
             bye=pool.submit(b.answer_bye,b_dialog,b_tag)
             fallback.end_incoming();bye.result(timeout=10)
-            print("Native parking timed out to configured member with matching two-way RTP and clean teardown")
-        for u in (fallback,b):u.register(expires=0)
+            print("Native parking timed out to distinct configured member 106 with matching two-way RTP and clean teardown")
+        for u in (a,fallback,b):u.register(expires=0)
     finally:
-        for u in (a,b,fallback):
-            if u:u.close()
+        for u in (a,b,fallback):u.close()
 
 
 if __name__=="__main__":

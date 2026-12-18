@@ -5,7 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
-- Extend isolated SIP protocol lab with a second independent synthetic credential, authenticated direct-dial setup/answer/ACK/BYE and distinct two-way PCMU RTP payload verification through Asterisk, followed by deregistration of both endpoints. No carrier or physical media.
+- Extend isolated SIP protocol lab with a second independent synthetic credential, authenticated direct-dial setup/answer/ACK/BYE and distinct two-way PCMU RTP payload verification through Asterisk, followed by deregistration of both endpoints. CI passed with 100 matching payloads per direction ([run](https://github.com/WSIQ838/PBX/actions/runs/50199121102)). No carrier or physical media.
 - Optional offline Ed25519 audit checkpoint export and independent verification/overlap comparison; network-disabled one-shot Compose service with read-only state and signer-key mounts, bounded retained audit rows, deployment label and public-key fingerprint, explicit signature/gap/regression checks and no automatic upload. Not an immutable audit database.
 - Remove pip and its bundled ensurepip bootstrap from the final backend runtime after checksum-pinned build-time dependency installation and pip check. The upgraded pip vendor SBOM exposed high findings in packages unused by the deployed PBX; eliminating the build tool rather than ignoring the advisories is required.
 - Upgrade the backend image pip bootstrap to the checksum-pinned upstream 26.2.2 wheel before installing runtime requirements; the preceding scan identified six medium/low pip advisory rows. Re-scan required.

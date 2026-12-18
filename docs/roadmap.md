@@ -13,7 +13,7 @@ Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; the
 - [ ] Install and validate the 0.2.0 upgrade on Windows.
 - [x] Isolated synthetic SIP digest-registration and PCMU echo protocol fixture with no carrier trunks.
 - [x] Isolated SIP/RTP lab passed digest registration, internal call and 60 matching PCMU echo payloads, followed by deregistration ([CI](https://github.com/WSIQ838/PBX/actions/runs/50163879214)).
-- [x] Extended synthetic two-extension direct-call and two-direction RTP protocol fixture (initial extended CI pending).
+- [x] Extended synthetic two-extension direct-call lab passed: 100 matching PCMU RTP payloads each direction, both registrations removed ([CI](https://github.com/WSIQ838/PBX/actions/runs/50199121102)).
 - [ ] Validate physical SIP clients, provider authentication, external calls and real two-way media.
 
 ## Milestone 2 — Core PBX
@@ -95,8 +95,8 @@ v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment 
 - [x] Linux CI image builds, service configuration and disposable recovery drill.
 - [x] CI workflow for Python and npm dependency advisories, fail on audit errors or qualifying findings; JSON reports and release-security review checklist.
 - [x] Image/OS and library advisory CI with checksum-pinned scanner, exact image IDs, build-specific CycloneDX SBOM and strict high/critical and evidence gate.
-- [x] Reviewed initial image findings and remediated them without scan exclusions; both final runtime image scans passed with zero reported rows ([CI](https://github.com/WSIQ838/PBX/actions/runs/50198169186)).
-- [ ] Exact release image rescan, custom source security review, packaged runtime/installer toolchain review and additional isolated integration tests beyond the verified internal SIP echo.
+- [x] Reviewed initial image findings and remediated them without scan exclusions; both final runtime image scans passed with zero reported rows ([CI](https://github.com/WSIQ838/PBX/actions/runs/50198169186); [repeat scan](https://github.com/WSIQ838/PBX/actions/runs/50199121089)).
+- [ ] Exact release image rescan, custom source security review, packaged runtime/installer toolchain review and additional isolated integration tests beyond the verified internal SIP echo and direct two-extension call.
 - [x] Windows base-stack host port preflight with listener/PID, reserved port and local IPv4 diagnostics, including recognition of already-published project mappings.
 - [x] Windows preflight source/policy CI and earlier desktop package build.
 - [x] Direct NSIS Windows lab installer source, replacing vulnerable legacy packaging dependency tree; explicit file ownership and disposable installation/uninstallation CI.

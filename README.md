@@ -11,7 +11,7 @@ The initial core services were integrated through [PR #1](https://github.com/WSI
 | Component | What was added in 0.2.0 |
 | --- | --- |
 | Extension management | Ring duration, do-not-disturb, extension-to-extension call forwarding, internal transfer permissions, echo test and validated bulk CSV onboarding |
-| SIP trunks | Multiple isolated trunks, generic/Voxtelesys/Twilio/Telnyx guidance, IP/registration/INVITE digest authentication, exact per-trunk inbound routes, opt-in unavailable-channel failover, exact outbound permission enable/disable, weekly time windows, connected-call limits and mandatory local concurrency/daily admission/attempt-spacing limits |
+| SIP trunks | Multiple isolated trunks, generic/Voxtelesys/Twilio/Telnyx guidance, IP/registration/INVITE digest authentication; optional separately approved TLS/SRTP carrier lab, exact per-trunk inbound routes, opt-in unavailable-channel failover, exact outbound permission enable/disable, weekly time windows, connected-call limits and mandatory local concurrency/daily admission/attempt-spacing limits |
 | Call parking and pickup | Up to nine opt-in isolated internal parking lots, ten retrieval spaces per lot, unique phone memberships and timeout to a selected member, scoped *8 pickup groups |
 | Ring groups and queues | Parallel/sequential groups with optional answering-member internal transfers, static or opt-in dynamic queue agents, phone login/logout, distribution, priorities, capacity, wrap-up, scoped pause/resume codes and fallback |
 | Auto attendant | DTMF key routing, timeout/invalid-key fallback, validated WAV greetings, microphone capture, preview, reference-safe removal |
@@ -55,6 +55,8 @@ The initial core services were integrated through [PR #1](https://github.com/WSI
 **Carrier configuration:** [Additional provider setup guide](docs/carrier-setup.md), credential-authenticated outbound INVITEs without REGISTER, Twilio leading-plus validation, unchanged-account secret retention and Telnyx account guidance. All 167 local source/API tests passed, including both scheduled archive tests; no carrier connection or calls.
 
 **Scheduled offline full-volume recovery:** the [Docker recovery drill](https://github.com/WSIQ838/PBX/actions/runs/50229208404) passed, including the encrypted archive helper and fresh-project restoration. All seven workflows also passed at carrier-guidance revision `ed794a6a24`, including [core Docker regression](https://github.com/WSIQ838/PBX/actions/runs/50229805657). Real Windows scheduled execution remains unverified.
+
+**Secure carrier lab:** the additional `compose.secure-carrier.yaml` overlay permits only explicitly configured TLS/mandatory SDES-SRTP trunks, with an approved CA bundle, certificate DNS hostname, SIPS URIs, no UDP fallback and a matching startup snapshot. The standard encrypted lab remains internal-only. [Setup and scope](docs/secure-carrier.md). Native TLS peer lab verification is pending.
 
 **Queue CSV export:** audited [daily queue and agent history](docs/queue-history.md) export for administrators and operations monitors includes the measured denominator, snapshot freshness and discontinuities. Refuses incomplete truncated exports; unknown values remain blank. All 168 source/API tests passed, plus the focused 11 named-account role checks.
 

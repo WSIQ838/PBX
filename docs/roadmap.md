@@ -26,7 +26,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [x] Voxtelesys-specific account setup guidance and optional local per-trunk outbound channel capacity limits, independent primary/failover admission. The disposable [native Asterisk admission lab](https://github.com/WSIQ838/PBX/actions/runs/50223060355) passed independent trunk-group limits and capacity release at revision `afb552a840`; no provider calls.
 - [x] Additional Twilio Elastic SIP Trunking and Telnyx account-guidance selectors, INVITE digest authentication without REGISTER and explicit provider destination validation.
-- [ ] Live additional-carrier and failover interoperability, secure trunk support and provider-side spend controls.
+- [x] Separate explicit TLS/SRTP carrier lab overlay, trusted CA bundle, SIPS URI and mandatory SDES-SRTP trunk, uniform deployment security and startup snapshot opt-in matching.
+- [ ] Live additional-carrier and failover interoperability, secure trunk acceptance and provider-side spend controls.
 - [x] Exact per-extension outbound permission status, weekly timezone-aware schedules and bounded call duration; no wildcard dialing.
 - [x] Mandatory local exact-route admission guardrails: configurable global/per-extension concurrent channels, per-extension persisted daily admission and minimum gap, single engine.
 - [x] Optional exact NANP dial-form aliases sharing the same outbound permission and admission checks; overlapping routes rejected.
@@ -79,7 +80,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Initial Grandstream GXP21xx account-1 HTTPS XML enrollment lab template, strict MAC filename and mandatory TLS/SRTP.
 - [ ] Device firmware compatibility, additional vendor/model templates, discovery and scheduled reprovisioning.
 - [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
-- [ ] Validate encrypted SIP and media with real phones, secure carrier TLS/SRTP and interoperability.
+- [ ] Validate encrypted SIP/media with real phones and secure carrier TLS/SRTP interoperability.
 - [ ] Remote endpoints/SBC with robust NAT traversal.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
 - [x] Optional host-enforced named-account MFA policy (privileged roles or all accounts); limit pre-enrollment sessions to identity, setup and logout.

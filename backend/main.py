@@ -10,7 +10,7 @@ from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, Field, field_validator
-from config import Configuration, Network, StrictModel, matches, extension_number
+from config import Configuration, Network, StrictModel, matches, extension_number, validate_carrier_security
 from store import Store, Conflict
 from history import recent_calls, filter_calls, csv_report
 from call_archive import CallArchive
@@ -734,8 +734,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.put("/api/state")
     def save(body: Change, actor: Principal = Depends(authorize)):
-        if network.sip_security!="udp" and body.config.trunk_map():
-            raise HTTPException(422,"Encrypted modes are internal-only until secure carrier interoperability is validated")
+        try:validate_carrier_security(body.config,network)
+        except ValueError as exc:raise HTTPException(422,str(exc))
         try:
             store.save(body.revision, body.config,actor.username)
         except (ValueError, ValidationError):
@@ -756,8 +756,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.post("/api/generate")
     def generate(body: Generate, actor: Principal = Depends(authorize)):
-        if network.sip_security!="udp" and store.read()[1].trunk_map():
-            raise HTTPException(422,"Remove carrier trunks before generating the internal encrypted snapshot")
+        try:validate_carrier_security(store.read()[1],network)
+        except ValueError as exc:raise HTTPException(422,str(exc))
         try:
             store.generate(body.revision, network,actor.username)
         except ValueError:
@@ -775,6 +775,7 @@ def from_env():
     net = Network(external_host=os.environ.get("PBX_EXTERNAL_HOST", ""),
                   sip_port=int(os.environ.get("PBX_SIP_PORT", "5060")),
                   sip_security=os.environ.get("PBX_SIP_SECURITY","udp"),
+                  allow_secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")=="1",
                   docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"),
                   ice_container_ip=os.environ.get("PBX_ICE_CONTAINER_IP",""),
                   ice_media_ip=os.environ.get("PBX_ICE_MEDIA_IP",""))

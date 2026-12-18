@@ -3,9 +3,7 @@
 The provider selector supplies account-specific guidance. The engine does
 not log into carrier portals or infer a provider hostname, credential,
 permission, DID or IP range. Do not configure a production carrier before
-an approved lab and migration plan. Carrier signaling is UDP only in this
-build; if a carrier requires a secure trunk or unsupported media, do not
-use this build for that account.
+an approved lab and migration plan. The base mode uses UDP. A separate explicitly enabled [TLS/SRTP carrier lab](secure-carrier.md) supports only mandatory SDES-SRTP over TLS signaling; live carrier compatibility is unverified. Do not use this build for an account requiring unsupported authentication or media.
 
 ## Select an authentication method
 

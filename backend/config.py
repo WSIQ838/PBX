@@ -99,6 +99,7 @@ class Extension(StrictModel):
 class Trunk(StrictModel):
     provider: Literal["generic","voxtelesys","twilio","telnyx"] = "generic"
     mode: Literal["registration", "ip", "digest"] = "registration"
+    security: Literal["udp","tls-srtp"] = "udp"
     host: str
     port: int = Field(default=5060, ge=1, le=65535)
     max_concurrent: int = Field(default=0,ge=0,le=10)
@@ -148,6 +149,10 @@ class Trunk(StrictModel):
             raise ValueError("IP authentication must not contain SIP credentials")
         if self.mode != "registration" and self.contact_user:
             raise ValueError("contact user is only used for registration")
+        if self.security == "tls-srtp":
+            # Require a DNS certificate identity, not a literal or single-label host.
+            if not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z][A-Za-z0-9-]*",self.host):
+                raise ValueError("secure carrier requires a fully qualified certificate DNS hostname")
         if self.provider == "twilio":
             if self.mode == "registration":
                 raise ValueError("Twilio Elastic SIP Trunking uses IP or INVITE digest authentication")
@@ -794,7 +799,7 @@ class Configuration(StrictModel):
         for identifier, t in trunks:
             if t["mode"] in ("registration","digest"):
                 p = old_trunks.get(identifier)
-                if not t["password"] and p and p.mode == t["mode"] and p.provider == t["provider"] and p.host == t["host"] and p.port == t["port"] and p.username == t["username"]:
+                if not t["password"] and p and p.mode == t["mode"] and p.security == t["security"] and p.provider == t["provider"] and p.host == t["host"] and p.port == t["port"] and p.username == t["username"]:
                     t["password"] = p.password
                 if not t["password"]:
                     raise ValueError("credential authentication requires a password")
@@ -820,6 +825,7 @@ class Network(StrictModel):
     external_host: str = ""
     sip_port: int = Field(default=5060, ge=1, le=65535)
     sip_security: Literal["udp", "tls-srtp", "wss-dtls"] = "udp"
+    allow_secure_carriers: bool = False
     ice_container_ip: str = ""
     ice_media_ip: str = ""
     docker_subnet: str = "172.29.88.0/24"
@@ -838,6 +844,8 @@ class Network(StrictModel):
 
     @model_validator(mode="after")
     def validate_webrtc_network(self):
+        if self.allow_secure_carriers and (self.sip_security!="tls-srtp" or not self.external_host):
+            raise ValueError("Secure carrier mode requires explicit TLS/SRTP deployment and advertised host")
         if self.sip_security!="wss-dtls":
             if self.ice_container_ip or self.ice_media_ip:
                 raise ValueError("ICE mapping is only available in the WebRTC lab")
@@ -858,12 +866,23 @@ class Network(StrictModel):
         return self
 
 
+def validate_carrier_security(config: Configuration, network: Network):
+    trunks=config.trunk_map().values()
+    if network.sip_security=="udp":
+        if any(t.security!="udp" for t in trunks):
+            raise ValueError("TLS/SRTP trunks require the explicit secure carrier deployment")
+    elif network.sip_security=="tls-srtp" and network.allow_secure_carriers:
+        if any(t.security!="tls-srtp" for t in trunks):
+            raise ValueError("All trunks must use TLS/SRTP in the secure carrier deployment")
+    elif trunks:
+        raise ValueError("This encrypted deployment is internal-only")
+
+
 def render(config: Configuration, network: Network) -> dict[str, str]:
     tls = network.sip_security == "tls-srtp"
     web = network.sip_security == "wss-dtls"
     secure = tls or web
-    if secure and config.trunk_map():
-        raise ValueError("Encrypted internal-only modes do not permit unverified carrier transports")
+    validate_carrier_security(config,network)
     transport = "transport-wss" if web else "transport-tls" if tls else "transport-udp"
     config = config.with_secrets(Configuration())  # Require complete materialized secrets.
     p = [
@@ -877,6 +896,8 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
     if tls:
         p.extend(["method=tlsv1_2", "cert_file=/run/pbx-tls/sip.crt", "priv_key_file=/run/pbx-tls/sip.key",
                   "verify_client=no", "require_client_cert=no", "verify_server=yes"])
+        if network.allow_secure_carriers:
+            p.append("ca_list_file=/run/pbx-tls/carrier-ca.pem")
     if network.external_host and not web:
         p.extend([f"external_media_address={network.external_host}",
                   f"external_signaling_address={network.external_host}",
@@ -918,13 +939,15 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         return "from-carrier" if identifier == "carrier" else "from-trunk-" + identifier
     for identifier, t in trunks.items():
         ep = endpoint(identifier)
-        p.extend(["", f"[{ep}]", "type=endpoint", "transport=transport-udp",
+        scheme="sips" if tls else "sip"
+        p.extend(["", f"[{ep}]", "type=endpoint", f"transport={transport}",
+                  *(["media_encryption=sdes","media_encryption_optimistic=no"] if tls else []),
                   f"context={trunk_context(identifier)}", "disallow=all", "allow=ulaw,alaw",
                   f"aors={ep}", "direct_media=no", "force_rport=yes", "rtp_symmetric=yes",
                   "rewrite_contact=yes", "allow_transfer=no", "identify_by=ip"])
         if t.mode in ("registration","digest"):
             p.append(f"outbound_auth={ep}-auth")
-        p.extend(["", f"[{ep}]", "type=aor", f"contact=sip:{t.host}:{t.port}",
+        p.extend(["", f"[{ep}]", "type=aor", f"contact={scheme}:{t.host}:{t.port}",
                   "qualify_frequency=60", "", f"[{ep}-identify]", "type=identify",
                   f"endpoint={ep}"])
         p.extend(f"match={ip}" for ip in t.source_ips)
@@ -932,9 +955,9 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             p.extend(["", f"[{ep}-auth]", "type=auth", "auth_type=userpass",
                       f"username={t.username}", f"password={t.password}"])
         if t.mode == "registration":
-            p.extend(["", f"[{ep}-registration]", "type=registration", "transport=transport-udp",
-                      f"outbound_auth={ep}-auth", f"server_uri=sip:{t.host}:{t.port}",
-                      f"client_uri=sip:{t.username}@{t.host}:{t.port}",
+            p.extend(["", f"[{ep}-registration]", "type=registration", f"transport={transport}",
+                      f"outbound_auth={ep}-auth", f"server_uri={scheme}:{t.host}:{t.port}",
+                      f"client_uri={scheme}:{t.username}@{t.host}:{t.port}",
                       f"contact_user={t.contact_user or t.username}", "retry_interval=60",
                       "expiration=300"])
     d = ["; Generated by PBX. Do not edit.", "[default]", "exten => s,1,Hangup(21)"]

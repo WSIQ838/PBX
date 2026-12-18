@@ -734,6 +734,7 @@ function editTrunk(c){
   const id=$("trunk-form").elements.identifier;
   id.readOnly=!!t;
   id.value=t?.identifier || (c.trunk?"":"carrier");
+  if(!t&&state?.network?.allow_secure_carriers){$("trunk-form").elements.security.value="tls-srtp";$("trunk-form").elements.port.value=5061;}
   if(t)set("trunk-form",{...t,source_ips:t.source_ips.join(", "),password:""});
   $("trunk-title").textContent=t?"Edit trunk "+t.identifier:"Add SIP trunk";
   $("trunk-status").textContent=t?"Configured":"Not configured";
@@ -742,7 +743,7 @@ function editTrunk(c){
 }
 function renderTrunks(c){
   const trunks=trunkEntries(c);
-  table("trunk-table",["Trunk ID","Provider","Mode","Host","Port","Caller ID","Local channel cap","Actions"],trunks.map(t=>[t.identifier,t.provider,t.mode,t.host,t.port,t.caller_id,t.max_concurrent||"Off",[button("Edit",()=>{editingTrunk=t.identifier;editTrunk(c);})]]));
+  table("trunk-table",["Trunk ID","Provider","Mode","Security","Host","Port","Caller ID","Local channel cap","Actions"],trunks.map(t=>[t.identifier,t.provider,t.mode,t.security,t.host,t.port,t.caller_id,t.max_concurrent||"Off",[button("Edit",()=>{editingTrunk=t.identifier;editTrunk(c);})]]));
   editTrunk(c);
   for(const [form,field,optional] of [["in-form","trunk",false],["out-form","trunk",false],["out-form","failover",true]]){
     const select=$(form).elements[field];select.replaceChildren();

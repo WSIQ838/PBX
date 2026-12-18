@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Explicit separate TLS/SRTP carrier lab overlay, approved CA bundle, SIPS signaling and mandatory SDES media, DNS identity requirement, unchanged-security credential reuse, all-trunk uniform security, and engine snapshot/host opt-in matching. Internal-only TLS and WSS modes remain carrier-disabled. Added isolated TLS OPTIONS peer fixture; no provider acceptance claim.
 - Audited daily queue/agent history CSV export for admins and operations monitors, current-policy scope and applied date/queue filters, measured sample counts, explicit stale/discontinuity metadata and refusal of incomplete truncated exports. Unknown fields remain blank.
 - Account-guidance selectors for Twilio Elastic SIP Trunking and Telnyx, generic outbound INVITE digest authentication without REGISTER, Twilio leading-plus caller ID/provider destination validation, and secret reuse limited to unchanged provider/mode/account/server. No carrier interoperability or secure trunk claim.
 - Schedulable Windows stopped-volume full archive helper for an exact reviewed checkout, local Docker named pipe and volume-label/active-container rechecks before archive. Protected read-only passphrase file, network-disabled archive, authenticated readback before exclusive publication, optional verified same-project retention and no automatic stop/start/restore.

@@ -13,6 +13,9 @@ case "$mode" in
     if ! printf '%s' "$started_revision" | grep -q '"sip_security"[[:space:]]*:[[:space:]]*"tls-srtp"' ||
        [ ! -r /run/pbx-tls/sip.crt ] || [ ! -r /run/pbx-tls/sip.key ]; then
       echo "TLS/SRTP requires a matching generated snapshot and readable SIP certificate/key." >&2; exit 1
+    fi
+    if [ "${PBX_SECURE_CARRIERS:-0}" = 1 ] && { [ ! -s /run/pbx-tls/carrier-ca.pem ] || [ ! -r /run/pbx-tls/carrier-ca.pem ]; }; then
+      echo "Secure carrier mode requires the approved readable CA bundle." >&2; exit 1
     fi ;;
   wss-dtls)
     if ! printf '%s' "$started_revision" | grep -q '"sip_security"[[:space:]]*:[[:space:]]*"wss-dtls"' ||

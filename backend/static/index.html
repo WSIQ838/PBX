@@ -120,6 +120,7 @@
         <form id="trunk-form" class="fieldgrid">
           <label>Trunk ID<input name="identifier" pattern="[a-z][a-z0-9-]{1,23}" placeholder="carrier or backup" required></label>
           <label>Provider setup guide<select name="provider"><option value="generic">Generic SIP</option><option value="voxtelesys">Voxtelesys</option><option value="twilio">Twilio Elastic SIP Trunking</option><option value="telnyx">Telnyx</option></select></label><label>Authentication<select name="mode"><option value="registration">SIP registration</option><option value="ip">IP authentication</option><option value="digest">INVITE digest (no REGISTER)</option></select></label>
+          <label>Signaling and media<select name="security"><option value="udp">UDP / RTP</option><option value="tls-srtp">TLS / mandatory SRTP</option></select></label>
           <label>SIP server<input name="host" placeholder="Provider-assigned host" required></label>
           <label>SIP port<input name="port" type="number" value="5060" min="1" max="65535" required></label>
           <label>Local outbound channel limit (0 = no per-trunk cap)<input name="max_concurrent" type="number" value="0" min="0" max="10" required></label>
@@ -131,7 +132,7 @@
           <p id="voxtelesys-setup" class="small full" hidden>Voxtelesys: select the authentication type assigned to your account. Use the provider-assigned server, authorized caller ID, inbound IPv4 sources and account line limit. <a href="https://voxtelesys.com/tutorial/creating-a-registration-in-the-voxtelesys-portal" target="_blank" rel="noopener noreferrer">Registration guide</a> · <a href="https://voxtelesys.com/tutorial/free-pbx-ip-auth-sip-trunk-setup" target="_blank" rel="noopener noreferrer">IP authentication guide</a>. No carrier settings are inferred.</p>
           <p id="twilio-setup" class="small full" hidden>Twilio Elastic SIP Trunking: use the assigned termination host, IP ACL or INVITE credential authentication, authorized leading-plus caller ID and exact leading-plus provider destinations. No REGISTER. <a href="https://www.twilio.com/docs/sip-trunking" target="_blank" rel="noopener noreferrer">Provider guide</a>.</p>
           <p id="telnyx-setup" class="small full" hidden>Telnyx: use an account-approved SIP connection and verify required registration or IP authentication and inbound sources. Do not assume FQDN-based delivery or INVITE digest works with your account. <a href="https://support.telnyx.com/en/articles/4245868-sip-connection-types" target="_blank" rel="noopener noreferrer">Provider guide</a>.</p>
-          <p class="small full">Only UDP is supported in this lab. Provider inbound source networks must not overlap between trunks. Confirm authorized caller ID and source IPs with each carrier.</p>
+          <p class="small full">UDP/RTP is the base lab mode. Secure carrier mode requires the separate TLS/SRTP carrier overlay, approved CA bundle and provider DNS identity. All trunks must match the deployment. Confirm authorized caller ID and non-overlapping provider source networks.</p>
           <div class="form-actions full"><button type="submit">Save trunk</button><button type="button" id="remove-trunk" class="danger">Remove trunk</button></div>
         </form>
       </div>

@@ -808,6 +808,59 @@ jobs:
               with ctx.wrap_socket(sock,server_hostname="127.0.0.1") as tls:
                   assert tls.version() in ("TLSv1.2","TLSv1.3")
           PY
+      - name: Configure explicit secure carrier overlay with only local synthetic peer
+        run: |
+          docker compose -f compose.yaml -f compose.secure.yaml stop asterisk
+          mkdir test-peer
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=carrier-fixture.test' -addext 'subjectAltName=DNS:carrier-fixture.test' -keyout test-peer/peer.key -out test-peer/peer.crt
+          cp test-peer/peer.crt tls/carrier-ca.pem
+          chmod 644 test-peer/peer.* tls/carrier-ca.pem
+          cp tests/tls_carrier_fixture.py test-peer/fixture.py
+          cat > compose.secure-ci.yaml <<'EOF'
+          services:
+            asterisk:
+              extra_hosts:
+                - "carrier-fixture.test:127.0.0.1"
+              environment:
+                PBX_TLS_FIXTURE: "1"
+              volumes:
+                - ./test-peer:/run/pbx-test:ro
+          EOF
+          docker compose -f compose.yaml -f compose.secure.yaml -f compose.secure-carrier.yaml -f compose.secure-ci.yaml up -d --wait --wait-timeout 120 admin
+          python3 - <<'PY'
+          import json,ssl,urllib.request,urllib.error
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          ctx=ssl.create_default_context(cafile="tls/admin.crt")
+          def call(path,method="GET",body=None):
+              req=urllib.request.Request("https://127.0.0.1:8445"+path,method=method,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,context=ctx,timeout=10) as res:return json.load(res)
+          state=call("/api/state")
+          assert state["network"]["allow_secure_carriers"] is True
+          config=state["config"]
+          config["trunk"]={"mode":"ip","host":"carrier-fixture.test","port":5062,"security":"udp","source_ips":["8.8.8.8/32"],"caller_id":"+12025550101"}
+          try:call("/api/state","PUT",{"revision":state["revision"],"config":config})
+          except urllib.error.HTTPError as e:assert e.code==422
+          else:raise RuntimeError("Plaintext trunk accepted")
+          config["trunk"]["security"]="tls-srtp"
+          state=call("/api/state","PUT",{"revision":state["revision"],"config":config})
+          call("/api/generate","POST",{"revision":state["revision"]})
+          PY
+          docker compose -f compose.yaml -f compose.secure.yaml -f compose.secure-carrier.yaml -f compose.secure-ci.yaml up -d --wait --wait-timeout 120
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip show endpoint carrier" | tee /tmp/pbx-secure-carrier.txt
+          grep -E 'media_encryption[[:space:]]*:.*sdes' /tmp/pbx-secure-carrier.txt
+          grep -E 'media_encryption_optimistic[[:space:]]*:.*false|media_encryption_optimistic[[:space:]]*:.*no' /tmp/pbx-secure-carrier.txt
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip show transports" | tee /tmp/pbx-secure-carrier-transports.txt
+          ! grep -F 'transport-udp' /tmp/pbx-secure-carrier-transports.txt
+          docker compose -f compose.yaml -f compose.secure.yaml exec -d asterisk python3 /run/pbx-test/fixture.py
+          for i in $(seq 1 15); do
+            docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip qualify carrier" || true
+            sleep 3
+            if docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk test -f /tmp/pbx-tls-options-ok; then break; fi
+          done
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk test -f /tmp/pbx-tls-options-ok
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip show contacts" | tee /tmp/secure-carrier-contacts.txt
+          grep -E 'carrier/sips:carrier-fixture.test:5062.*Avail' /tmp/secure-carrier-contacts.txt
       - name: Logs on failure
         if: failure()
         run: docker compose -f compose.yaml -f compose.secure.yaml logs --tail 100

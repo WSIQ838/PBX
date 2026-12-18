@@ -27,6 +27,52 @@ SAMPLE = {
 
 
 class ConfigTests(unittest.TestCase):
+    def test_explicit_secure_carrier_rendering_and_downgrade_refusal(self):
+        from copy import deepcopy
+        secure=Network(external_host="pbx.example.test",sip_port=5061,sip_security="tls-srtp",allow_secure_carriers=True)
+        base=deepcopy(SAMPLE)
+        with self.assertRaises(ValueError):render(Configuration.model_validate(base),secure)
+        base["trunk"].update(security="tls-srtp",port=5061)
+        cfg=Configuration.model_validate(base)
+        p=render(cfg,secure)["pjsip.conf"]
+        self.assertIn("ca_list_file=/run/pbx-tls/carrier-ca.pem",p)
+        self.assertIn("verify_server=yes",p)
+        self.assertIn("contact=sips:sip.example.invalid:5061",p)
+        self.assertIn("server_uri=sips:sip.example.invalid:5061",p)
+        self.assertIn("client_uri=sips:account123@sip.example.invalid:5061",p)
+        self.assertIn("[carrier]\ntype=endpoint\ntransport=transport-tls\nmedia_encryption=sdes\nmedia_encryption_optimistic=no",p)
+        self.assertNotIn("transport-udp",p)
+        self.assertNotIn("contact=sip:",p)
+        for mode in (Network(),Network(external_host="pbx.example.test",sip_security="tls-srtp")):
+            with self.assertRaises(ValueError):render(cfg,mode)
+        with self.assertRaises(ValidationError):Network(allow_secure_carriers=True)
+        with self.assertRaises(ValidationError):Network(sip_security="tls-srtp",allow_secure_carriers=True)
+        for host in ("127.0.0.1","localhost","192.168.1.1"):
+            candidate=deepcopy(base);candidate["trunk"]["host"]=host
+            with self.assertRaises(ValidationError):Configuration.model_validate(candidate)
+        prior=Configuration.model_validate(SAMPLE)
+        changed=prior.redacted();changed["trunk"]["security"]="tls-srtp"
+        with self.assertRaises(ValueError):Configuration.model_validate(changed).with_secrets(prior)
+        base["additional_trunks"]=[{"identifier":"backup","host":"backup.example.invalid","mode":"ip","source_ips":["1.1.1.1/32"],"caller_id":"+12025550100"}]
+        with self.assertRaises(ValueError):render(Configuration.model_validate(base),secure)
+
+    def test_explicit_secure_carrier_api_and_snapshot(self):
+        from copy import deepcopy
+        import json
+        secure=Network(external_host="pbx.example.test",sip_port=5061,sip_security="tls-srtp",allow_secure_carriers=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);store=Store(p/"state",p/"generated")
+            headers={"Authorization":"Bearer "+TOKEN}
+            with TestClient(create_app(store,TOKEN,secure),base_url="https://testserver") as client:
+                self.assertEqual(client.put("/api/state",headers=headers,json={"revision":0,"config":SAMPLE}).status_code,422)
+                cfg=deepcopy(SAMPLE);cfg["trunk"].update(security="tls-srtp",port=5061)
+                result=client.put("/api/state",headers=headers,json={"revision":0,"config":cfg})
+                self.assertEqual(result.status_code,200,result.text)
+                self.assertEqual(result.json()["config"]["trunk"]["password"],"")
+                self.assertEqual(client.post("/api/generate",headers=headers,json={"revision":1}).status_code,200)
+                md=json.loads((store.generated/"current"/"revision.json").read_text())
+                self.assertTrue(md["network"]["allow_secure_carriers"])
+
     def test_tls_only_renderer_and_refusal_of_plaintext_carrier(self):
         secure=Network(external_host="pbx.example.test",sip_port=5061,sip_security="tls-srtp")
         cfg=Configuration.model_validate({"extensions":[{"number":"100","name":"Secure","password":"random-test-password-12345"}]})

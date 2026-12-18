@@ -57,6 +57,14 @@ class SnapshotStageTests(unittest.TestCase):
         self.snapshot("revision-two",mode="wss-dtls")
         with self.assertRaises(FileNotFoundError):stage(self.generated,self.runtime,"wss-dtls")
 
+    def test_secure_carrier_snapshot_requires_matching_host_opt_in(self):
+        source=self.snapshot("revision-secure",mode="tls-srtp")
+        with self.assertRaises(ValueError):stage(self.generated,self.runtime,"tls-srtp",True)
+        (source/"revision.json").write_text(json.dumps({"revision":1,"sip_security":"tls-srtp","network":{"allow_secure_carriers":True}}))
+        with self.assertRaises(ValueError):stage(self.generated,self.runtime,"tls-srtp")
+        self.assertEqual(stage(self.generated,self.runtime,"tls-srtp",True),str(source))
+        with self.assertRaises(ValueError):stage(self.generated,self.runtime,"udp",True)
+
     def test_symlinks_and_invalid_prompt_rejected(self):
         source=self.snapshot("revision-one",prompt=b"hello")
         next((source/"prompts").iterdir()).write_bytes(b"tampered")

@@ -27,6 +27,7 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Exact per-extension outbound permission status, weekly timezone-aware schedules and bounded call duration; no wildcard dialing.
 - [x] Mandatory local exact-route admission guardrails: configurable global/per-extension concurrent channels, per-extension persisted daily admission and minimum gap, single engine.
 - [x] Optional exact NANP dial-form aliases sharing the same outbound permission and admission checks; overlapping routes rejected.
+- [x] Optional persisted single-engine global UTC-day maximum-duration reservation circuit breaker (not a provider spend cap).
 - [ ] International and broader production number normalization, broader permission policies, provider-side emergency routing, carrier spend controls and multi-engine toll-fraud monitoring.
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
 - [x] Extension DND, configurable ring duration, cycle-checked internal forwarding and exclusion of DND group/queue members.

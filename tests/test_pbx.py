@@ -162,6 +162,23 @@ class ConfigTests(unittest.TestCase):
                 Configuration.model_validate({**SAMPLE,"outbound_admission":policy})
         self.assertNotIn("pbx-paid-admission",dial.split("[pbx-internal-transfer]")[1])
 
+    def test_opt_in_global_reserved_duration_budget(self):
+        from copy import deepcopy
+        sample=deepcopy(SAMPLE)
+        sample["outbound_admission"]={"global_daily_reserved_seconds":600}
+        sample["outbound"][0].update(max_connected_seconds=120,accept_nanp_forms=True)
+        dial=render(Configuration.model_validate(sample),Network())["extensions.conf"]
+        phone=dial.split("[phone-101]")[1].split("[phone-102]")[0]
+        self.assertEqual(phone.count("Gosub(pbx-paid-admission,s,1(101,120))"),1)
+        self.assertIn("GotoIf($[${PBX_BUDGET_NEXT}>600]?denied_locked)",dial)
+        self.assertIn("Set(DB(pbx-paid-budget/global)=${PBX_BUDGET_RECORD})",dial)
+        self.assertIn('GotoIf($["${DB(pbx-paid-budget/global)}"!="${PBX_BUDGET_RECORD}"]?denied_locked)',dial)
+        self.assertLess(dial.index("Set(DB(pbx-paid-budget/global)"),dial.index("Set(GROUP(pbx-paid-global)"))
+        self.assertNotIn("pbx-paid-budget",render(Configuration.model_validate(SAMPLE),Network())["extensions.conf"])
+        for value in (-1,864001):
+            sample["outbound_admission"]["global_daily_reserved_seconds"]=value
+            with self.assertRaises(ValidationError):Configuration.model_validate(sample)
+
     def test_invalid_outbound_guardrails(self):
         from copy import deepcopy
         for key,value in (("max_connected_seconds",0),("max_connected_seconds",3601),("mode","open"),("start","09:00)"),("timezone","Nowhere/Fake"),("end","09:00"),("weekdays","*")):

@@ -37,8 +37,8 @@ deletion. Submission is attributed in the local audit log.
 This is ordinary file removal, not forensic erasure. Existing backups,
 downloaded copies, browser copies or other exports are not modified. Do not
 enable manual deletion when retention or a legal hold requires preservation.
-Recovery invalidates transient request/receipt state. Synthetic source/API and
-disposable Docker fixture tests cover the workflow; real calls and operational
+Recovery invalidates transient request/receipt state. Synthetic source/API tests and
+the [disposable Docker fixture](https://github.com/WSIQ838/PBX/actions/runs/50220479475) successfully verified export, selected-file deletion and preservation of another synthetic recording; real calls and operational
 retention acceptance remain separate.
 
 ## Deferred approval and acceptance

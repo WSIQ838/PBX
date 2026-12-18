@@ -30,10 +30,14 @@ jobs:
           import json,urllib.request
           from pathlib import Path
           token=next(x.split('=',1)[1] for x in Path('.env').read_text().splitlines() if x.startswith('PBX_ADMIN_TOKEN='))
-          request=urllib.request.Request('http://127.0.0.1:8085/api/generate',data=json.dumps({'revision':0}).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+          headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'}
+          draft=urllib.request.Request('http://127.0.0.1:8085/api/state',data=json.dumps({'revision':0,'config':{'outbound_admission':{'global_daily_reserved_seconds':600}}}).encode(),method='PUT',headers=headers)
+          with urllib.request.urlopen(draft,timeout=15) as response:
+              rev=json.load(response)['revision']
+          request=urllib.request.Request('http://127.0.0.1:8085/api/generate',data=json.dumps({'revision':rev}).encode(),headers=headers)
           with urllib.request.urlopen(request,timeout=15) as response:
               state=json.load(response)
-              assert state['generated_revision']==0 and not state['config']['outbound']
+              assert state['generated_revision']==rev and not state['config']['outbound']
               assert state['config']['trunk'] is None and not state['config']['additional_trunks'] and not state['config']['extensions']
           PY
           docker compose up -d --build --wait --wait-timeout 120 asterisk

@@ -19,6 +19,29 @@ All approved external routes also pass through the private outbound admission su
 
 Attempt counts and timestamps are stored in Asterisk's local AstDB in the engine data volume. They count admitted starts even if the trunk ultimately fails, reset the daily count at UTC midnight, and persist across ordinary engine restarts. Clearing/restoring the AstDB, clock changes and other engine instances affect the counter. Channels remain in the admission groups until hangup. This is a single-engine, exact-route lab control, not a provider spend cap, carrier-side concurrency guarantee or authoritative billing policy. A compromised endpoint may still use its allowed routes within the local limits. Use provider-side spend and geographic limits, strong credentials, network ACLs and monitoring. An authorized number may still incur provider charges. Do not enter operational or emergency destinations while in development.
 
+## Optional global daily reservation limit
+
+For an additional conservative circuit breaker, set **Global daily reserved
+call seconds** (zero disables it, the default). Every admitted start reserves
+its full configured maximum connected duration once, including starts that
+later fail to connect. An unavailable-only failover shares that reservation.
+The engine reads and verifies a persisted UTC-day counter under the same
+admission mutex, denies when the proposed total exceeds the configured bound,
+and persists the new reservation before allowing the attempt. Malformed or
+future-dated data, invalid duration arguments or failed write verification deny.
+There are no refunds for short calls, failed calls or subsequent admission
+failures; this deliberately errs toward denying attempts.
+
+This separate counter tracks reservations only while enabled, based on the
+UTC day of admission. It is not measured call duration, pricing, a dollar
+budget, a carrier spend cap or a billing ledger. Calls can span midnight;
+clock changes, restoring AstDB, another engine, disabling the rule or partial
+storage failure affect accounting. Start using it at the beginning of an
+approved test day rather than relying on historical calls. Provider-side
+limits, reconciliation and verified emergency routing remain separate.
+The disposable admission lab tests the reservation, quota refusal and
+malformed state without any provider account or external call.
+
 ## Acceptance (deferred)
 
 In an isolated approved test lab, validate rejection for disabled and out-of-window routes, authorization only on the assigned phone, daytime and overnight transitions (including DST), duration enforcement on both primary and failover routes, and rejection of unsolicited redirection. Verify local concurrency, daily attempts, restart persistence, UTC midnight and minimum-spacing behavior with authorized isolated test calls. The Docker CI fixture uses only synthetic Local channels into the admission subroutine with no SIP trunk or external dial. Verify the optional exact three dial forms use one permission and that unapproved extensions/numbers and disabled aliases do not dial. Verify that no call is sent for rejected routes and compare authorized test call records to the provider. No live carrier call was made in this implementation milestone.

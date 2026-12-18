@@ -11,12 +11,13 @@ assert "No objects found" in cli("pjsip show endpoints"),"Lab engine must have n
 assert "TRYLOCK" in cli("dialplan show pbx-paid-admission")
 # Inject a test-only dialplan context into the disposable engine. It has no
 # SIP trunks, no Dial application, and is not reachable from phone contexts.
-for priority,app in enumerate(("Answer()","Gosub(pbx-paid-admission,s,1(101))",
+for priority,app in enumerate(("Answer()","Gosub(pbx-paid-admission,s,1(101,300))",
     "Set(DB(pbx-ci-admit/result)=${GOSUB_RETVAL})","Wait(8)","Hangup()"),1):
     output=cli(f"dialplan add extension 1,{priority},{app} into pbx-ci-admit")
     assert "failed" not in output.lower(),output
 assert "Gosub" in cli("dialplan show pbx-ci-admit")
 cli("database del pbx-paid-admission 101")
+cli("database del pbx-paid-budget global")
 def attempt(expected):
     cli("database del pbx-ci-admit result")
     cli("channel originate Local/1@pbx-ci-admit/n application Wait 10")
@@ -30,8 +31,11 @@ def attempt(expected):
 attempt("OK")
 record=cli("database get pbx-paid-admission 101")
 assert re.search(r"Value: \d{8}:1:\d+",record),record
+budget=cli("database get pbx-paid-budget global")
+assert re.search(r"Value: \d{8}:300",budget),budget
 attempt("DENIED") # concurrent same extension / minimum spacing
 assert cli("database get pbx-paid-admission 101")==record
+assert cli("database get pbx-paid-budget global")==budget
 time.sleep(11)
 day=datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
 cli(f"database put pbx-paid-admission 101 {day}:10:{int(time.time())-60}")
@@ -39,5 +43,11 @@ attempt("DENIED") # daily count, even after spacing
 cli("database put pbx-paid-admission 101 corrupt")
 attempt("DENIED") # malformed counter must fail closed
 cli("database del pbx-paid-admission 101")
+cli(f"database put pbx-paid-budget global {day}:600")
+attempt("DENIED")
+assert "not found" in cli("database get pbx-paid-admission 101").lower()
+cli("database put pbx-paid-budget global corrupt")
+attempt("DENIED")
+cli("database del pbx-paid-budget global")
 cli("database del pbx-ci-admit result")
 time.sleep(11)

@@ -553,6 +553,7 @@ class OutboundAdmission(StrictModel):
     extension_concurrent: int = Field(default=1,ge=1,le=3)
     extension_daily_attempts: int = Field(default=10,ge=1,le=100)
     minimum_attempt_gap: int = Field(default=30,ge=5,le=300)
+    global_daily_reserved_seconds: int = Field(default=0,ge=0,le=864000)
 
     @model_validator(mode="after")
     def consistent_limits(self):
@@ -917,6 +918,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
     def fallback_action(target):
         return f"Goto(pbx-destinations,{target},1)" if target else "Hangup()"
 
+    admission=config.outbound_admission
     for e in sorted(config.extensions, key=lambda e: e.number):
         if e.number in mailboxes:
             m=mailboxes[e.number]
@@ -992,7 +994,8 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                 actions.append("Hangup(21)")
                 allowed = "(allowed)"
             options = f"iS({r.max_connected_seconds})"
-            actions += [f"{allowed}Gosub(pbx-paid-admission,s,1({e.number}))",
+            budget_arg=f",{r.max_connected_seconds}" if admission.global_daily_reserved_seconds else ""
+            actions += [f"{allowed}Gosub(pbx-paid-admission,s,1({e.number}{budget_arg}))",
                         'GotoIf($["${GOSUB_RETVAL}"="OK"]?permitted)',"Hangup(21)",
                         f"(permitted)Set(CALLERID(num)={t.caller_id})",
                         f"Dial(PJSIP/{r.destination}@{endpoint(r.trunk)},45,{options})"]
@@ -1003,7 +1006,27 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                             f"Dial(PJSIP/{r.destination}@{endpoint(r.failover)},45,{options})"]
             append_route(r.dial, actions + ["Hangup()"])
         d.append("exten => s,1,Hangup(21)")
-    admission=config.outbound_admission
+    budget=[]
+    if admission.global_daily_reserved_seconds:
+        budget=[
+            'GotoIf($["${REGEX("^[0-9]{2,4}$" ${ARG2})}"!="1"]?denied_locked)',
+            'GotoIf($[${ARG2}<30 | ${ARG2}>3600]?denied_locked)',
+            'Set(PBX_BUDGET_EXISTS=${DB_EXISTS(pbx-paid-budget/global)})',
+            'GotoIf($["${PBX_BUDGET_EXISTS}"="0"]?new_budget)',
+            'GotoIf($["${PBX_BUDGET_EXISTS}"!="1"]?denied_locked)',
+            'Set(PBX_BUDGET_PREVIOUS=${DB(pbx-paid-budget/global)})',
+            'GotoIf($["${REGEX("^[0-9]{8}:[0-9]{1,6}$" ${PBX_BUDGET_PREVIOUS})}"!="1"]?denied_locked)',
+            'Set(PBX_BUDGET_DAY=${CUT(PBX_BUDGET_PREVIOUS,:,1)})',
+            'Set(PBX_BUDGET_USED=${CUT(PBX_BUDGET_PREVIOUS,:,2)})',
+            'GotoIf($["${PBX_BUDGET_DAY}">"${PBX_DAY}"]?denied_locked)',
+            'GotoIf($["${PBX_BUDGET_DAY}"="${PBX_DAY}"]?check_budget)',
+            '(new_budget)Set(PBX_BUDGET_USED=0)',
+            '(check_budget)Set(PBX_BUDGET_NEXT=$[${PBX_BUDGET_USED}+${ARG2}])',
+            f'GotoIf($[${{PBX_BUDGET_NEXT}}>{admission.global_daily_reserved_seconds}]?denied_locked)',
+            'Set(PBX_BUDGET_RECORD=${PBX_DAY}:${PBX_BUDGET_NEXT})',
+            'Set(DB(pbx-paid-budget/global)=${PBX_BUDGET_RECORD})',
+            'GotoIf($["${DB(pbx-paid-budget/global)}"!="${PBX_BUDGET_RECORD}"]?denied_locked)'
+        ]
     d.extend(["", "[pbx-paid-admission]"])
     append_route("s",[
         # Only fixed authenticated extension arguments are generated; fail closed if
@@ -1032,6 +1055,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         'GotoIf($["${PBX_PREV_DAY}"="${PBX_DAY}"]?check_daily)',
         '(first_attempt)Set(PBX_COUNT=0)',
         f'(check_daily)GotoIf($[${{PBX_COUNT}}>={admission.extension_daily_attempts}]?denied_locked)',
+        *budget,
         'Set(PBX_COUNT=$[${PBX_COUNT}+1])',
         'Set(PBX_ADMISSION_RECORD=${PBX_DAY}:${PBX_COUNT}:${PBX_NOW})',
         'Set(DB(pbx-paid-admission/${ARG1})=${PBX_ADMISSION_RECORD})',

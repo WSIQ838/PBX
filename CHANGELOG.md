@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Optional global daily reserved-duration admission circuit breaker, persisted UTC-day reservation of each route's maximum connected seconds, fail-closed bounds and verification, no refunds or provider billing claims; disabled by default.
 - Per-route opt-in exact NANP dial-form aliases (10 digits, 1 prefix, +1 prefix), one shared admission/permission/provider route, overlap refusal including disabled routes, and default exact dialing preserved.
 - One-off members-only conference bookings with exact UTC admission gates, local IANA timezone validation, overlap and DST ambiguity/refusal, scoped host and attendee admission, and up to 24 windows per room.
 - Audited completed-recording WAV export and separately opt-in individual deletion, verifying exact source/mirror digest, private storage removal, applied snapshot and worker receipt; recovery discards transient control state.

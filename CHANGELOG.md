@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Dedicated disposable synthetic SIP/RTP CI matrix for direct blind-DTMF transfer and parking/retrieval with a separate-lot rejection check, fixed allowed numbers, distinct generated credentials and no trunks. Native runtime results pending.
 - Optional single-issuer private HTTPS OIDC confidential-client sign-in, PKCE S256, browser-bound one-time state/proof, RS256 token validation through pinned PyJWT, explicit recovery-admin immutable subject mapping and mandatory existing local PBX TOTP. No auto-provision, provider group-role grants or external token persistence; mappings discarded on account assignment changes, MFA reset and restore. Synthetic IdP tests pass; real provider and tenant acceptance pending.
 - Native three-endpoint consented queue supervisor SIP/RTP lab passed listen-only non-injection, agent-only whisper, two-party barge, declined-call refusal, ordinary/consented recording isolation and retained WAV checks ([CI](https://github.com/WSIQ838/PBX/actions/runs/50394304129)). Physical media/notice acceptance still pending.
 - Cisco 6800/7800/8800 MPP line-1 flat-profile XML one-time HTTPS enrollment template with fixed TLS and required secure calls, exact MAC-oriented filename, dedicated lab manual profile-rule guidance, and token/credential scope tests. No firmware changes or physical-device verification.

@@ -22,6 +22,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
+- [x] Dedicated isolated CI matrix implemented for direct blind-DTMF transfer and native parking/retrieval, cross-lot denial and post-feature RTP (runtime results pending).
 - [ ] Runtime tests for every service; browser microphone capture/preview acceptance, other automatic/future regional holiday policies, live SMTP relay and native web voicemail acceptance, richer queue reporting and supervision and actual transfer/parking tests remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [x] Voxtelesys-specific account setup guidance and optional local per-trunk outbound channel capacity limits, independent primary/failover admission. The disposable [native Asterisk admission lab](https://github.com/WSIQ838/PBX/actions/runs/50223060355) passed independent trunk-group limits and capacity release at revision `afb552a840`; no provider calls.

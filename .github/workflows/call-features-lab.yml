@@ -1,0 +1,76 @@
+name: PBX native internal call features lab
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-features:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [transfer, parking]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      COMPOSE_PROJECT_NAME: pbx-ci-sip-${{ github.run_id }}-${{ github.run_attempt }}
+      PBX_DISPOSABLE_SIP: "1"
+      PBX_CI_FEATURE_SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare isolated transfer and parking fixture
+        run: |
+          python3 - <<'PY'
+          import secrets
+          from pathlib import Path
+          Path('.env').write_text(Path('.env.example').read_text().replace('replace-with-random-secret',secrets.token_hex(32)))
+          PY
+          docker compose up -d --build --wait --wait-timeout 120 admin
+          python3 - <<'PY'
+          import json,os,secrets,urllib.request
+          from pathlib import Path
+          token=next(x.split('=',1)[1] for x in Path('.env').read_text().splitlines() if x.startswith('PBX_ADMIN_TOKEN='))
+          passwords=[secrets.token_hex(24) for _ in range(7)]
+          with os.fdopen(os.open('/tmp/pbx-ci-feature-passwords',os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),'w') as f:
+              f.write('\n'.join(passwords)+'\n')
+          def call(path,method,body):
+              req=urllib.request.Request('http://127.0.0.1:8085'+path,data=json.dumps(body).encode(),method=method,
+                  headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+              return json.load(urllib.request.urlopen(req,timeout=15))
+          state=call('/api/state','PUT',{'revision':0,'config':{
+              'extensions':[{'number':str(n),'name':'Synthetic phone '+str(n),'password':passwords[n-101],'internal_transfer':n==101} for n in range(101,108)],
+              'parking':{'members':['104','105','106'],'timeout':90,'fallback':'104'},
+              'additional_parking':[{'base':720,'members':['102','107'],'timeout':90,'fallback':'102'}]}})
+          state=call('/api/generate','POST',{'revision':state['revision']})
+          assert state['generated_revision']==state['revision']
+          cfg=state['config']
+          assert cfg['trunk'] is None and not cfg['additional_trunks'] and not cfg['inbound'] and not cfg['outbound']
+          PY
+          docker compose up -d --build --wait --wait-timeout 120 asterisk
+      - name: Execute native internal feature scenario with synthetic RTP
+        run: |
+          docker compose exec -T asterisk asterisk -rx 'pjsip show registrations' | grep -F 'No objects found'
+          docker compose exec -T asterisk asterisk -rx 'core set verbose 5'
+          docker compose exec -T asterisk asterisk -rx 'module show like res_parking.so' | grep -F 'Running'
+          docker compose exec -T admin sh -c 'cat > /tmp/ci_sip.py' < tests/ci_sip.py
+          docker compose exec -T admin sh -c 'cat > /tmp/ci_call_features.py' < tests/ci_call_features.py
+          docker compose exec -T -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 \
+            -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_FEATURE_SCENARIO="$PBX_CI_FEATURE_SCENARIO" \
+            -e PBX_CI_SIP_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-feature-passwords)" \
+            -e PBX_CI_SIP_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-feature-passwords)" \
+            -e PBX_CI_SIP_SUPERVISOR_PASSWORD="$(sed -n '3p' /tmp/pbx-ci-feature-passwords)" \
+            -e PBX_CI_SIP_PASSWORD_104="$(sed -n '4p' /tmp/pbx-ci-feature-passwords)" \
+            -e PBX_CI_SIP_PASSWORD_105="$(sed -n '5p' /tmp/pbx-ci-feature-passwords)" \
+            -e PBX_CI_SIP_PASSWORD_106="$(sed -n '6p' /tmp/pbx-ci-feature-passwords)" \
+            -e PBX_CI_SIP_PASSWORD_107="$(sed -n '7p' /tmp/pbx-ci-feature-passwords)" admin python /tmp/ci_call_features.py
+      - name: Failure diagnostics
+        if: failure()
+        run: docker compose logs --tail 200 asterisk
+      - name: Destroy synthetic fixture
+        if: always()
+        run: |
+          rm -f /tmp/pbx-ci-feature-passwords
+          docker compose down -v

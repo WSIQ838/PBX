@@ -100,7 +100,7 @@ def auth(challenge,username,password,method,uri):
 
 class TestUA:
     def __init__(self,host,password,user="101"):
-        if user not in ("101","102","103"):raise ValueError("Fixture extensions only")
+        if user not in ("101","102","103","104","105","106","107"):raise ValueError("Fixture extensions only")
         self.host,self.password=host,password
         self.peer=(host,5060)
         self.signal=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
@@ -175,8 +175,8 @@ class TestUA:
                          f"c=IN IP4 {self.local}","t=0 0",f"m=audio {self.rtp.getsockname()[1]} RTP/AVP 0 101",
                          "a=rtpmap:0 PCMU/8000","a=rtpmap:101 telephone-event/8000","a=fmtp:101 0-16","a=ptime:20","a=sendrecv",""])
 
-    def start_call(self,target):
-        if target not in ("*43","102","210","211","*49102","*51211*102","*52211*102","*53211*102"):raise ValueError("Fixture route only")
+    def start_call(self,target,expect_rejected=False):
+        if target not in ("*43","102","103","105","701","721","210","211","*49102","*51211*102","*52211*102","*53211*102"):raise ValueError("Fixture route only")
         self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8)
         uri=f"sip:{target}@{self.host}"
         destination=f"<{uri}>"
@@ -187,8 +187,14 @@ class TestUA:
         if code!=401:raise RuntimeError(f"Expected INVITE challenge, got {code}")
         self.send("ACK",uri,1,branch,to=h["to"])
         digest=auth(h["www-authenticate"],self.user,self.password,"INVITE",uri)
-        p=self.send("INVITE",uri,2,self.branch(),to=destination,authorization=digest,body=sdp)
+        branch=self.branch()
+        p=self.send("INVITE",uri,2,branch,to=destination,authorization=digest,body=sdp)
         code,h,body=self.final(2,"INVITE",p)
+        if expect_rejected:
+            if target not in ("701","721") or code!=404:
+                raise RuntimeError(f"Expected nonexistent private slot route, got {code}")
+            self.send("ACK",uri,2,branch,to=h["to"])
+            return
         if code!=200:raise RuntimeError(f"Authenticated internal INVITE failed: {code}")
         contact=h["contact"]
         match=re.search(r"<([^>]+)>",contact)
@@ -221,6 +227,44 @@ class TestUA:
         self.rtp_timestamp=event_ts+960
         for _ in range(10):
             self.pcm(bytes([0xff])*160);time.sleep(.02)
+
+    def feature_digits(self,digits):
+        if digits not in ("#1","103","#72") or self.event_pt is None or not 96<=self.event_pt<=127:
+            raise ValueError("Only negotiated synthetic feature sequences are allowed")
+        for digit in digits:
+            event=11 if digit=="#" else int(digit)
+            for _ in range(5):
+                self.pcm(bytes([0xff])*160);time.sleep(.02)
+            event_ts=(self.rtp_timestamp+160)%2**32
+            for i,duration in enumerate((160,320,480,640,800,960,960,960)):
+                self.rtp_seq=(self.rtp_seq+1)%65536
+                payload=struct.pack("!BBH",event,0x80|10 if i>=5 else 10,duration)
+                header=struct.pack("!BBHII",0x80,(0x80 if i==0 else 0)|self.event_pt,self.rtp_seq,event_ts,self.ssrc)
+                self.rtp.send(header+payload);time.sleep(.02)
+            self.rtp_timestamp=(event_ts+960)%2**32
+            for _ in range(5):
+                self.pcm(bytes([0xff])*160);time.sleep(.02)
+
+    def pump_dialog(self,dialog,tag):
+        """Answer native re-INVITEs/OPTIONS during feature bridge transitions."""
+        self.signal.setblocking(False)
+        try:
+            while True:
+                try:message=self.signal.recv(32768)
+                except BlockingIOError:break
+                request=parse_request(message)
+                if not request:continue
+                method,_,headers,body=request
+                if method=="OPTIONS":
+                    self.response(200,"OK",headers,secrets.token_hex(8))
+                elif headers["call-id"]==dialog and method in ("INVITE","UPDATE"):
+                    if body:
+                        self.rtp.connect(negotiated_media(body,self.host))
+                    self.response(200,"OK",headers,tag,self.offer() if body else "")
+                elif headers["call-id"]==dialog and method=="BYE":
+                    self.response(200,"OK",headers,tag)
+                    raise RuntimeError("Fixture dialog disconnected before expected media")
+        finally:self.signal.settimeout(.5)
 
     def end_call(self,remote,to):
         p=self.send("BYE",remote,3,self.branch(),to=to)
@@ -260,7 +304,7 @@ class TestUA:
         return packet
 
     def answer(self):
-        if self.user!="102":raise ValueError("Only the second fixture extension answers")
+        if self.user not in ("102","103","105"):raise ValueError("Only designated fixture extensions answer")
         deadline=time.monotonic()+12;dialog=None;tag=secrets.token_hex(8);reply=None
         while time.monotonic()<deadline:
             try:message=self.signal.recv(32768)
@@ -272,8 +316,13 @@ class TestUA:
             method,uri,h,body=request
             if method=="OPTIONS":self.response(200,"OK",h,secrets.token_hex(8));continue
             if method=="INVITE" and dialog is None:
-                if not uri.startswith("sip:102@"):raise RuntimeError("Unexpected incoming fixture extension")
+                if not uri.startswith(f"sip:{self.user}@"):raise RuntimeError("Unexpected incoming fixture extension")
                 dialog=h["call-id"]
+                contact=re.search(r"<([^>]+)>",h.get("contact",""))
+                self.incoming_remote=contact[1] if contact else h.get("contact","")
+                self.incoming_to=h["from"]
+                self.incoming_dialog=dialog
+                self.incoming_tag=tag
                 self.rtp.connect(negotiated_media(body,self.host));self.rtp.setblocking(False)
                 self.response(180,"Ringing",h,tag)
                 reply=self.response(200,"OK",h,tag,self.offer())
@@ -282,6 +331,14 @@ class TestUA:
             elif h["call-id"]==dialog and method=="ACK":
                 return dialog,tag
         raise RuntimeError("Synthetic callee did not receive dialog ACK")
+
+    def end_incoming(self):
+        remote=self.incoming_remote
+        if not re.fullmatch(r"sip:[A-Za-z0-9_.+~-]+@"+re.escape(self.host)+r"(?::5060)?(?:;[A-Za-z0-9_=.-]+)?",remote):
+            raise ValueError("Unexpected inbound Contact in synthetic dialog")
+        self.callid=self.incoming_dialog
+        self.tag=self.incoming_tag
+        self.end_call(remote,self.incoming_to)
 
     def answer_bye(self,dialog,tag):
         deadline=time.monotonic()+8
@@ -292,6 +349,9 @@ class TestUA:
             if not request:continue
             method,_,h,_=request
             if method=="OPTIONS":self.response(200,"OK",h,secrets.token_hex(8));continue
+            if method in ("INVITE","UPDATE") and h["call-id"]==dialog:
+                if request[3]:self.rtp.connect(negotiated_media(request[3],self.host))
+                self.response(200,"OK",h,tag,self.offer() if request[3] else "");continue
             if method=="BYE" and h["call-id"]==dialog:
                 self.response(200,"OK",h,tag)
                 return
@@ -301,7 +361,7 @@ class TestUA:
         self.signal.close();self.rtp.close()
 
 
-def paired_media(caller,callee):
+def paired_media(caller,callee,dialogs=None):
     # Two distinguishable non-speech PCMU payload streams; verify both directions.
     payload_a=bytes([0xff,0xee,0xdd,0xcc])*40
     # Avoid the PCMU negative-zero code 0x7f: a signed-linear media hook
@@ -309,6 +369,8 @@ def paired_media(caller,callee):
     payload_b=bytes([0x7e,0x6e,0x5d,0x4c])*40
     counts=[0,0]
     for seq in range(1,101):
+        if dialogs:
+            for ua,dialog,tag in dialogs:ua.pump_dialog(dialog,tag)
         for ua,payload in ((caller,payload_a),(callee,payload_b)):
             ua.pcm(payload)
         time.sleep(.02)

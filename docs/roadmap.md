@@ -13,6 +13,7 @@ Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; the
 - [ ] Install and validate the 0.2.0 upgrade on Windows.
 - [x] Isolated synthetic SIP digest-registration and PCMU echo protocol fixture with no carrier trunks.
 - [x] Isolated SIP/RTP lab passed digest registration, internal call and 60 matching PCMU echo payloads, followed by deregistration ([CI](https://github.com/WSIQ838/PBX/actions/runs/50163879214)).
+- [x] Extended synthetic two-extension direct-call and two-direction RTP protocol fixture (initial extended CI pending).
 - [ ] Validate physical SIP clients, provider authentication, external calls and real two-way media.
 
 ## Milestone 2 — Core PBX

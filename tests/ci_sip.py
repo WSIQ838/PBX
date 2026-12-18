@@ -1,9 +1,10 @@
-"""Disposable single-endpoint SIP digest registration and synthetic RTP echo check.
+"""Disposable SIP digest registration, synthetic RTP echo and two-endpoint direct call check.
 
 Run only inside the dedicated GitHub Actions admin container with a unique
 project name. Never accepts arbitrary hosts, numbers, trunks or credentials.
 """
 import hashlib
+from concurrent.futures import ThreadPoolExecutor
 import ipaddress
 import os
 import re
@@ -22,10 +23,13 @@ def check_fixture():
     password=os.environ.get("PBX_CI_SIP_PASSWORD","")
     if not re.fullmatch(r"[a-f0-9]{48}",password):
         raise SystemExit("Expected an ephemeral CI extension secret")
+    second=os.environ.get("PBX_CI_SIP_SECOND_PASSWORD","")
+    if not re.fullmatch(r"[a-f0-9]{48}",second) or second==password:
+        raise SystemExit("Expected a separate ephemeral CI extension secret")
     host=socket.gethostbyname("asterisk")
     if ipaddress.ip_address(host) not in LAB_NET:
         raise SystemExit("Engine is not in the isolated test subnet")
-    return host,password
+    return host,password,second
 
 
 def parse(message):
@@ -39,6 +43,30 @@ def parse(message):
         if sep:headers.setdefault(key.lower(),value.strip())
     return int(status[1]),headers,body
 
+
+def parse_request(message):
+    head,_,body=message.decode("utf-8",errors="strict").partition("\r\n\r\n")
+    lines=head.split("\r\n")
+    request=re.fullmatch(r"([A-Z]+) (sip:[^ ]+) SIP/2.0",lines[0])
+    if not request:return None
+    headers={}
+    for line in lines[1:]:
+        key,sep,value=line.partition(":")
+        if sep:headers.setdefault(key.lower(),value.strip())
+    if not {"via","from","to","call-id","cseq"}<=headers.keys():
+        raise ValueError("Incomplete SIP request")
+    if int(headers.get("content-length","0"))!=len(body.encode("utf-8")):
+        raise ValueError("SIP request body length mismatch")
+    return request[1],request[2],headers,body
+
+def negotiated_media(sdp,host):
+    media=re.search(r"(?m)^m=audio ([0-9]+) RTP/AVP ([0-9 ]+)\r?$",sdp)
+    addr=re.search(r"(?m)^c=IN IP4 ([0-9.]+)\r?$",sdp)
+    if not media or not addr or addr[1]!=host or "0" not in media[2].split():
+        raise ValueError("Unexpected negotiated RTP address or codec")
+    port=int(media[1])
+    if not 10000<=port<=10200:raise ValueError("RTP port outside the isolated engine range")
+    return (host,port)
 
 def auth(challenge,username,password,method,uri):
     if not challenge.lower().startswith("digest "):raise ValueError("Expected SIP digest authentication")
@@ -64,7 +92,8 @@ def auth(challenge,username,password,method,uri):
 
 
 class TestUA:
-    def __init__(self,host,password):
+    def __init__(self,host,password,user="101"):
+        if user not in ("101","102"):raise ValueError("Fixture extensions only")
         self.host,self.password=host,password
         self.peer=(host,5060)
         self.signal=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
@@ -73,7 +102,7 @@ class TestUA:
         if ipaddress.ip_address(self.local) not in LAB_NET:raise ValueError("UA is not on the CI bridge")
         self.rtp=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
         self.rtp.bind((self.local,0))
-        self.user="101"
+        self.user=user
         self.address=f"sip:{self.user}@{self.host}"
         self.contact=f"<sip:{self.user}@{self.local}:{self.port}>"
         self.tag=secrets.token_hex(8)
@@ -107,7 +136,10 @@ class TestUA:
                     self.signal.send(packet);retransmit=time.monotonic()+1.0
                 continue
             response=parse(message)
-            if not response:continue
+            if not response:
+                req=parse_request(message)
+                if req and req[0]=="OPTIONS":self.response(200,"OK",req[2],secrets.token_hex(8))
+                continue
             code,headers,body=response
             if headers.get("call-id")!=self.callid or headers.get("cseq","").upper()!=f"{cseq} {method}":continue
             if code<200:
@@ -127,13 +159,17 @@ class TestUA:
         code,_,_=self.final(2,"REGISTER",p)
         if code!=200:raise RuntimeError(f"Authenticated REGISTER failed: {code}")
 
-    def echo(self):
-        self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8)
-        uri=f"sip:*43@{self.host}"
-        destination=f"<{uri}>"
-        sdp="\r\n".join(["v=0",f"o=pbxci 1 1 IN IP4 {self.local}","s=PBX synthetic",
+    def offer(self):
+        return "\r\n".join(["v=0",f"o=pbxci 1 1 IN IP4 {self.local}","s=PBX synthetic",
                          f"c=IN IP4 {self.local}","t=0 0",f"m=audio {self.rtp.getsockname()[1]} RTP/AVP 0",
                          "a=rtpmap:0 PCMU/8000","a=ptime:20","a=sendrecv",""])
+
+    def start_call(self,target):
+        if target not in ("*43","102"):raise ValueError("Fixture route only")
+        self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8)
+        uri=f"sip:{target}@{self.host}"
+        destination=f"<{uri}>"
+        sdp=self.offer()
         branch=self.branch()
         p=self.send("INVITE",uri,1,branch,to=destination,body=sdp)
         code,h,_=self.final(1,"INVITE",p)
@@ -149,14 +185,21 @@ class TestUA:
         if not remote.startswith("sip:") or any(c in remote for c in "\r\n"):
             raise ValueError("Invalid remote SIP contact")
         self.send("ACK",remote,2,self.branch(),to=h["to"])
+        self.rtp.connect(negotiated_media(body,self.host));self.rtp.setblocking(False)
+        return remote,h["to"]
+
+    def end_call(self,remote,to):
+        p=self.send("BYE",remote,3,self.branch(),to=to)
+        code,headers,_=self.final(3,"BYE",p)
+        if code==401:
+            digest=auth(headers["www-authenticate"],self.user,self.password,"BYE",remote)
+            p=self.send("BYE",remote,4,self.branch(),to=to,authorization=digest)
+            code,_,_=self.final(4,"BYE",p)
+        if code!=200:raise RuntimeError(f"Internal BYE failed: {code}")
+
+    def echo(self):
+        remote,to=self.start_call("*43")
         try:
-            media=re.search(r"(?m)^m=audio ([0-9]+) RTP/AVP ([0-9 ]+)\r?$",body)
-            addr=re.search(r"(?m)^c=IN IP4 ([0-9.]+)\r?$",body)
-            if not media or not addr or addr[1]!=self.host or "0" not in media[2].split():
-                raise RuntimeError("Unexpected negotiated RTP address or codec")
-            port=int(media[1])
-            if not 10000<=port<=10200:raise RuntimeError("RTP port outside the isolated engine range")
-            self.rtp.connect((self.host,port));self.rtp.setblocking(False)
             payload=bytes([0xff,0xef,0xdf,0xcf,0xbf,0xcf,0xdf,0xef])*20
             ssrc=secrets.randbits(32);received=0
             for seq in range(1,61):
@@ -169,21 +212,98 @@ class TestUA:
                     if len(frame)>=12 and frame[0]>>6==2 and frame[1]&0x7f==0 and frame[12:]==payload:received+=1
             if received<3:raise RuntimeError(f"Insufficient matching synthetic RTP echo frames: {received}")
             print(f"Internal echo returned {received} matching PCMU payloads")
-        finally:
-            p=self.send("BYE",remote,3,self.branch(),to=h["to"])
-            code,headers,_=self.final(3,"BYE",p)
-            if code==401:
-                digest=auth(headers["www-authenticate"],self.user,self.password,"BYE",remote)
-                p=self.send("BYE",remote,4,self.branch(),to=h["to"],authorization=digest)
-                code,_,_=self.final(4,"BYE",p)
-            if code!=200:raise RuntimeError(f"Internal BYE failed: {code}")
+        finally:self.end_call(remote,to)
+
+    def response(self,code,reason,headers,tag,body=""):
+        to=headers["to"]
+        if ";tag=" not in to:to+=";tag="+tag
+        lines=[f"SIP/2.0 {code} {reason}","Via: "+headers["via"],"From: "+headers["from"],
+               "To: "+to,"Call-ID: "+headers["call-id"],"CSeq: "+headers["cseq"],"Contact: "+self.contact]
+        if body:lines.append("Content-Type: application/sdp")
+        lines.append(f"Content-Length: {len(body.encode('ascii'))}")
+        packet=("\r\n".join(lines)+"\r\n\r\n"+body).encode("ascii")
+        self.signal.send(packet)
+        return packet
+
+    def answer(self):
+        if self.user!="102":raise ValueError("Only the second fixture extension answers")
+        deadline=time.monotonic()+12;dialog=None;tag=secrets.token_hex(8);reply=None
+        while time.monotonic()<deadline:
+            try:message=self.signal.recv(32768)
+            except socket.timeout:
+                if reply:self.signal.send(reply)
+                continue
+            request=parse_request(message)
+            if not request:continue
+            method,uri,h,body=request
+            if method=="OPTIONS":self.response(200,"OK",h,secrets.token_hex(8));continue
+            if method=="INVITE" and dialog is None:
+                if not uri.startswith("sip:102@"):raise RuntimeError("Unexpected incoming fixture extension")
+                dialog=h["call-id"]
+                self.rtp.connect(negotiated_media(body,self.host));self.rtp.setblocking(False)
+                self.response(180,"Ringing",h,tag)
+                reply=self.response(200,"OK",h,tag,self.offer())
+            elif h["call-id"]==dialog and method=="INVITE" and reply:
+                self.signal.send(reply)
+            elif h["call-id"]==dialog and method=="ACK":
+                return dialog,tag
+        raise RuntimeError("Synthetic callee did not receive dialog ACK")
+
+    def answer_bye(self,dialog,tag):
+        deadline=time.monotonic()+8
+        while time.monotonic()<deadline:
+            try:msg=self.signal.recv(32768)
+            except socket.timeout:continue
+            request=parse_request(msg)
+            if not request:continue
+            method,_,h,_=request
+            if method=="OPTIONS":self.response(200,"OK",h,secrets.token_hex(8));continue
+            if method=="BYE" and h["call-id"]==dialog:
+                self.response(200,"OK",h,tag)
+                return
+        raise RuntimeError("Synthetic callee did not receive BYE")
 
     def close(self):
         self.signal.close();self.rtp.close()
 
 
+def paired_media(caller,callee):
+    # Two distinguishable non-speech PCMU payload streams; verify both directions.
+    payload_a=bytes([0xff,0xee,0xdd,0xcc])*40
+    payload_b=bytes([0x7f,0x6e,0x5d,0x4c])*40
+    ids=secrets.randbits(32),secrets.randbits(32)
+    counts=[0,0]
+    for seq in range(1,101):
+        for ua,payload,ssrc in ((caller,payload_a,ids[0]),(callee,payload_b,ids[1])):
+            ua.rtp.send(struct.pack("!BBHII",0x80,0,seq,seq*160,ssrc)+payload)
+        time.sleep(.02)
+        for i,(ua,expected) in enumerate(((caller,payload_b),(callee,payload_a))):
+            while True:
+                try:frame=ua.rtp.recv(4096)
+                except BlockingIOError:break
+                if len(frame)>=12 and frame[0]>>6==2 and frame[1]&0x7f==0 and frame[12:]==expected:counts[i]+=1
+    if min(counts)<10:raise RuntimeError(f"Insufficient matching two-way synthetic RTP frames: {counts}")
+    print(f"Direct internal call returned matching PCMU payloads: caller={counts[0]}, callee={counts[1]}")
+
+def direct_call(host,password,second):
+    caller=TestUA(host,password,"101");callee=TestUA(host,second,"102")
+    try:
+        caller.register();callee.register()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            answer=pool.submit(callee.answer)
+            remote,to=caller.start_call("102")
+            dialog,tag=answer.result(timeout=14)
+            try:paired_media(caller,callee)
+            finally:
+                bye=pool.submit(callee.answer_bye,dialog,tag)
+                caller.end_call(remote,to)
+                bye.result(timeout=10)
+        caller.register(expires=0);callee.register(expires=0)
+        print("Two authenticated extensions deregistered after internal direct call")
+    finally:caller.close();callee.close()
+
 def main():
-    host,password=check_fixture()
+    host,password,second=check_fixture()
     ua=TestUA(host,password)
     try:
         ua.register()
@@ -192,6 +312,7 @@ def main():
         ua.register(expires=0)
         print("Internal synthetic session ended and registration removed")
     finally:ua.close()
+    direct_call(host,password,second)
 
 
 if __name__=="__main__":main()

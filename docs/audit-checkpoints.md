@@ -39,6 +39,10 @@ python backend/audit_checkpoint.py compare --previous C:\PBX-Audit\checkpoint-20
 
 Exit code 0 means signature verification or an overlapping comparison succeeded. Exit 1 means invalid signature, malformed input, mismatched deployment identity or signer, changed/missing previous row, time/revision/sequence regression, or other failure. Exit 2 from compare means there are no overlapping retained rows; continuity cannot be established. Export frequently enough for overlap; a new signing key or restored older database requires an explicitly documented new baseline and separate verification history.
 
+## CI evidence
+
+The disposable native signer step [passed in run 50198658354](https://github.com/WSIQ838/PBX/actions/runs/50198658354): generated a unique temporary key, verified read-only/no-network service configuration, exported signed audit snapshots before and after an auditable lab action, verified their overlap and rejected a modified document. No operational key or database was used.
+
 ## Limits
 
 A valid signature authenticates the exported bytes under the selected private key; it does not prove historical rows were accurate before capture. The snapshot has no trusted external timestamp. Comparison detects modifications to overlapping previously signed events and premature removal within the retention window, not changes before the earliest trusted checkpoint or events created and removed between exports. A compromised Docker host or signing key can defeat this protection. It is an evidence and monitoring aid, **not** a tamper-proof or continuously append-only audit system. Independent off-host storage, centralized protected event forwarding/retention, key rotation/revocation procedures and security review remain release tasks.

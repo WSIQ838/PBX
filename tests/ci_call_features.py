@@ -50,6 +50,14 @@ def fixture():
             or not rooms[0]["moderator_controls"] or not rooms[0]["participant_controls"]
             or rooms[0]["booking_only"] or rooms[0]["join_window_enabled"] or rooms[0]["join_muted"]):
             raise RuntimeError("Unexpected hosted conference fixture")
+    elif scenario=="booking-gate":
+        rooms={r["number"]:r for r in cfg["conferences"]}
+        if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
+            or set(rooms)!={"201","202","204"}
+            or any(r["access_mode"]!="members-only" or r["members"]!=["101","102"] or r["hosts"] or not r["booking_only"]
+                   or r["join_timezone"]!="UTC" or len(r["bookings"])!=1 or r["join_muted"] for r in rooms.values())
+            or not rooms["201"]["moderator_controls"]):
+            raise RuntimeError("Unexpected booking gate fixture")
     else:raise RuntimeError("Unknown feature fixture")
     return host,{str(n):secret for n,secret in zip(range(101,108),secrets)}
 
@@ -274,6 +282,30 @@ def hosted_conference(host,passwords):
         for ua in (h,a,b,outside):ua.close()
 
 
+def booking_gate(host,passwords):
+    a,b,outside=(TestUA(host,passwords[n],n) for n in ("101","102","103"))
+    try:
+        for ua in (a,b,outside):ua.register()
+        # The approved participant still cannot enter before or after the
+        # saved UTC date window. The active room also requires membership.
+        a.start_call("202",expect_rejected=True)
+        a.start_call("204",expect_rejected=True)
+        outside.start_call("201",expect_rejected=True)
+        a_remote,a_to=a.start_call("201")
+        conference_pin(a,"135790#")
+        wait_room(1,[a])
+        b_remote,b_to=b.start_call("201")
+        conference_pin(b,"135790#",others=(a,))
+        wait_room(2,[a,b])
+        paired_media(a,b,[(a,a.callid,a.tag),(b,b.callid,b.tag)])
+        a.end_call(a_remote,a_to);b.end_call(b_remote,b_to)
+        wait_room(0,[])
+        print("Native booking admission rejected future/expired windows and outsider, accepted approved members during open window with two-way RTP")
+        for ua in (a,b,outside):ua.register(expires=0)
+    finally:
+        for ua in (a,b,outside):ua.close()
+
+
 if __name__=="__main__":
     host,passwords=fixture()
     scenario=os.environ.get("PBX_CI_FEATURE_SCENARIO")
@@ -286,4 +318,5 @@ if __name__=="__main__":
     elif scenario=="pickup":pickup(host,passwords)
     elif scenario=="parking-timeout":parking_timeout(host,passwords)
     elif scenario=="hosted-conference":hosted_conference(host,passwords)
+    elif scenario=="booking-gate":booking_gate(host,passwords)
     else:raise SystemExit("Unknown synthetic scenario")

@@ -123,3 +123,5 @@ of dates or live engine change.
 The Asterisk image explicitly sets the default music-on-hold class to the bundled Alpine `asterisk-sounds-moh` WAV directory outside the mounted data volume; CI checks the installed assets and loaded class. This does not establish custom hold-music upload or real endpoint/codec acceptance. Package/license review remains a release gate.
 
 A dedicated synthetic hosted conference CI scenario attempts member-only admission, host PIN denial for attendee, waiting-attendee media isolation, host-arrival media and automatic attendee disconnect after the last host leaves. Runtime results are pending; this is not physical phone or external meeting acceptance.
+
+A separate isolated booking-gate fixture creates finite UTC admission windows relative to its disposable runner clock and attempts approved member calls during the open window and denials during future/expired windows. It also checks outsider rejection and open-room RTP. Exact transition/overrun behavior remains a separate live acceptance task.

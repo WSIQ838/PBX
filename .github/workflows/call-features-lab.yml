@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference]
+        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -43,7 +43,7 @@ jobs:
           scenario=os.environ['PBX_CI_FEATURE_SCENARIO']
           direct=scenario in ('transfer','attended-transfer','parking','second-lot','parking-timeout')
           cfg={'extensions':[{'number':str(n),'name':'Synthetic phone '+str(n),'password':passwords[n-101],
-                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference'),
+                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate'),
                               'pickup_group':1 if scenario=='pickup' and n in (102,103) else 0} for n in range(101,108)]}
           if direct:
               cfg.update({'parking':{'members':['104','105','106'],'timeout':30 if scenario=='parking-timeout' else 90,'fallback':'106' if scenario=='parking-timeout' else '104'},
@@ -56,6 +56,15 @@ jobs:
               cfg['conferences']=[{'number':'201','name':'Synthetic hosted room','pin':'135790','host_pin':'246810',
                    'access_mode':'members-only','members':['101','102','104'],'hosts':['101'],
                    'moderator_controls':True,'participant_controls':True}]
+          elif scenario=='booking-gate':
+              from datetime import datetime,timezone,timedelta
+              now=datetime.now(timezone.utc).replace(second=0,microsecond=0)
+              def booking(n,start,end):
+                  return {'number':n,'name':'Synthetic booked room '+n,'pin':'135790','members':['101','102'],
+                          'access_mode':'members-only','booking_only':True,'join_timezone':'UTC','moderator_controls':n=='201',
+                          'bookings':[{'start':(now+timedelta(minutes=start)).strftime('%Y-%m-%dT%H:%M'),
+                                       'end':(now+timedelta(minutes=end)).strftime('%Y-%m-%dT%H:%M')}]}
+              cfg['conferences']=[booking('201',-5,10),booking('202',10,20),booking('204',-20,-10)]
           elif scenario!='pickup':raise ValueError('Unknown fixture')
           state=call('/api/state','PUT',{'revision':0,'config':cfg})
           state=call('/api/generate','POST',{'revision':state['revision']})

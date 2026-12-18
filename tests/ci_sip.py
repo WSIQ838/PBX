@@ -176,7 +176,7 @@ class TestUA:
                          "a=rtpmap:0 PCMU/8000","a=rtpmap:101 telephone-event/8000","a=fmtp:101 0-16","a=ptime:20","a=sendrecv",""])
 
     def start_call(self,target,expect_rejected=False):
-        if target not in ("*43","*8","102","103","105","107","701","721","201","210","211","*49102","*51211*102","*52211*102","*53211*102"):raise ValueError("Fixture route only")
+        if target not in ("*43","*8","102","103","105","107","701","721","201","202","204","210","211","*49102","*51211*102","*52211*102","*53211*102"):raise ValueError("Fixture route only")
         self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8);self.active_target=target
         uri=f"sip:{target}@{self.host}"
         destination=f"<{uri}>"
@@ -191,7 +191,7 @@ class TestUA:
         p=self.send("INVITE",uri,2,branch,to=destination,authorization=digest,body=sdp)
         code,h,body=self.final(2,"INVITE",p)
         if expect_rejected:
-            if target not in ("701","721","*8","201") or code!=(403 if target in ("*8","201") else 404):
+            if target not in ("701","721","*8","201","202","204") or code!=(403 if target in ("*8","201","202","204") else 404):
                 raise RuntimeError(f"Expected denied fixture feature route, got {code}")
             self.send("ACK",uri,2,branch,to=h["to"])
             return

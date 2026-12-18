@@ -257,6 +257,7 @@ class Service(StrictModel):
 class RingGroup(Service):
     members: list[str] = Field(min_length=1, max_length=30)
     strategy: Literal["parallel", "sequential"] = "parallel"
+    agent_transfer: bool = False
     timeout: int = Field(default=25, ge=5, le=60)
     fallback: str = ""
 
@@ -270,6 +271,7 @@ class CallQueue(Service):
     wrapup_seconds: int = Field(default=0, ge=0, le=120)
     member_penalties: dict[str, Annotated[int, Field(ge=0, le=20)]] = Field(default_factory=dict, max_length=30)
     agent_controls: bool = False
+    agent_transfer: bool = False
     dynamic_membership: bool = False
     supervisor_controls: bool = False
     agent_statistics: bool = False
@@ -665,11 +667,14 @@ class Configuration(StrictModel):
             raise ValueError("outbound route references an unknown extension")
         if sum(len(q.members) for q in self.queues if q.historical_statistics and q.agent_statistics)>250:
             raise ValueError("Historical agent reporting supports at most 250 queue/agent pairs")
+        phones_by_number={e.number:e for e in self.extensions}
         for item in self.ring_groups + self.queues:
             if len(set(item.members)) != len(item.members) or not set(item.members) <= numbers:
                 raise ValueError("group/queue members must be unique existing phone extensions")
             if item.fallback and item.fallback not in numbers:
                 raise ValueError("group/queue fallback must be an existing phone extension")
+            if item.agent_transfer and any(not phones_by_number[n].internal_transfer or phones_by_number[n].pickup_group for n in item.members):
+                raise ValueError("service transfer requires every member to enable internal transfer and disable pickup")
         if len({m.extension for m in self.mailboxes}) != len(self.mailboxes) or any(m.extension not in numbers for m in self.mailboxes):
             raise ValueError("mailboxes must belong to unique existing extensions")
         for menu in self.auto_attendants:
@@ -905,16 +910,17 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                  f"comebackcontext={lot_timeout(base)}", "parkedcalltransfers=no", "parkedcallreparking=no",
                  "parkedcallrecording=no", "parkedcallhangup=no"]
 
-    def direct_dial(n, caller=None):
+    def direct_dial(n, caller=None, service_transfer=False):
         phone = phones[n]
+        destination_context = "pbx-service-transfer" if service_transfer else "pbx-destinations"
         if phone.forward_mode == "always":
-            return [f"Goto(pbx-destinations,{phone.forward_to},1)"]
+            return [f"Goto({destination_context},{phone.forward_to},1)"]
         if phone.do_not_disturb:
             if phone.forward_mode == "unanswered":
-                return [f"Goto(pbx-destinations,{phone.forward_to},1)"]
+                return [f"Goto({destination_context},{phone.forward_to},1)"]
             return ([f"VoiceMail({n}@pbx,u)", "Hangup()"] if n in mailboxes else ["Hangup(17)"])
         # DTMF transfer only: no native SIP REFER and no external route contexts.
-        flags = ("t" if phone.internal_transfer else "") + ("T" if caller and phones[caller].internal_transfer else "")
+        flags = "" if service_transfer else (("t" if phone.internal_transfer else "") + ("T" if caller and phones[caller].internal_transfer else ""))
         # Only both members of the same lot receive parking bridge permissions.
         # __PARKINGLOT is inherited by the freshly dialed channel. Both parties
         # thus select the same fixed lot whichever presses the parking code.
@@ -923,11 +929,11 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         lines = ["Set(__TRANSFER_CONTEXT=pbx-internal-transfer)"] if flags else []
         if parking_flags:
             lines.append(f"Set(__PARKINGLOT={lot_name(base)})")
-        dial_flags = flags or parking_flags
+        dial_flags = "i" if service_transfer else flags or parking_flags
         lines += [f"Dial(PJSIP/{n},{phone.ring_timeout},{dial_flags})" if dial_flags else f"Dial(PJSIP/{n},{phone.ring_timeout})"]
         if phone.forward_mode == "unanswered":
             lines += ['GotoIf($["${DIALSTATUS}"="ANSWER"]?done)',
-                      f"Goto(pbx-destinations,{phone.forward_to},1)", "(done)Hangup()"]
+                      f"Goto({destination_context},{phone.forward_to},1)", "(done)Hangup()"]
         elif n in mailboxes:
             lines += ['GotoIf($["${DIALSTATUS}"="ANSWER"]?done)',
                       f"VoiceMail({n}@pbx,u)", "Hangup()", "(done)Hangup()"]
@@ -1138,16 +1144,18 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
     for e in config.extensions:
         append_route(e.number, direct_dial(e.number))
     for group in config.ring_groups:
+        fallback = (f"Goto(pbx-service-transfer,{group.fallback},1)" if group.agent_transfer and group.fallback else fallback_action(group.fallback))
         targets = [f"PJSIP/{n}" for n in group.members if not phones[n].do_not_disturb]
         if group.strategy == "parallel" and targets:
             targets = ["&".join(targets)]
         if not targets:
-            append_route(group.number, [fallback_action(group.fallback)])
+            append_route(group.number, [fallback])
             continue
-        actions = []
+        actions = ["Set(__TRANSFER_CONTEXT=pbx-service-transfer)"] if group.agent_transfer else []
+        flags = ",it" if group.agent_transfer else ""
         for target in targets:
-            actions += [f"Dial({target},{group.timeout})", 'GotoIf($["${DIALSTATUS}"="ANSWER"]?done)']
-        append_route(group.number, actions + [fallback_action(group.fallback), "(done)Hangup()"])
+            actions += [f"Dial({target},{group.timeout}{flags})", 'GotoIf($["${DIALSTATUS}"="ANSWER"]?done)']
+        append_route(group.number, actions + [fallback, "(done)Hangup()"])
     for queue in config.queues:
         ident = f"q-{queue.number}"
         q.extend(["", f"[{ident}]", f"strategy={queue.strategy}", f"timeout={queue.ring_timeout}",
@@ -1157,8 +1165,11 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         active = [n for n in queue.members if not phones[n].do_not_disturb]
         if not queue.dynamic_membership:
             q.extend(f"member => PJSIP/{n},{queue.member_penalties.get(n,0)}" for n in active)
-        append_route(queue.number, ["Answer()", f"Queue({ident},r,,,{queue.max_wait})",
-                                   fallback_action(queue.fallback)] if active else [fallback_action(queue.fallback)])
+        transfer_setup = ["Set(__TRANSFER_CONTEXT=pbx-service-transfer)"] if queue.agent_transfer else []
+        fallback = (f"Goto(pbx-service-transfer,{queue.fallback},1)" if queue.agent_transfer and queue.fallback else fallback_action(queue.fallback))
+        queue_flags = "rit" if queue.agent_transfer else "r"
+        append_route(queue.number, ["Answer()", *transfer_setup, f"Queue({ident},{queue_flags},,,{queue.max_wait})",
+                                   fallback] if active else [fallback])
     for room in config.conferences:
         conf.extend(["", f"[bridge-{room.number}]", "type=bridge", f"max_members={room.max_members}",
                      "", f"[user-{room.number}]", "type=user", f"pin={room.pin}", "quiet=yes",
@@ -1220,6 +1231,13 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         # A timed-out call may only ring its lot's chosen internal phone.
         d.extend(["", f"[{lot_timeout(base)}]", f"exten => s,1,Dial(PJSIP/{lot.fallback},25)", " same => n,Hangup()"])
     d.extend(["", "[pbx-internal-transfer]", "include => pbx-destinations", "exten => s,1,Hangup(21)"])
+    if any(item.agent_transfer for item in config.ring_groups+config.queues):
+        # Agent-initiated service transfer targets only validated phone numbers.
+        # No feature codes, service/trunk routes or transfer/parking permissions.
+        d.extend(["", "[pbx-service-transfer]"])
+        for e in config.extensions:
+            append_route(e.number,direct_dial(e.number,service_transfer=True))
+        d.append("exten => s,1,Hangup(21)")
     http=["[general]","enabled=no","tlsenable=no"]
     ice=["; No WebRTC ICE host override in this mode."]
     if web:

@@ -343,6 +343,44 @@ class ServiceTests(unittest.TestCase):
         data["parking"]=None
         self.assertNotIn("Goto(pbx-parked,",render(Configuration.model_validate(data),Network())["extensions.conf"])
 
+    def test_service_agent_transfer_is_opt_in_phone_only(self):
+        data=deepcopy(DATA)
+        for e in data["extensions"]:e["internal_transfer"]=True
+        data["ring_groups"][0]["agent_transfer"]=True
+        data["queues"][0]["agent_transfer"]=True
+        data["extensions"].append({"number":"102","name":"Forward","password":PASSWORD,"forward_mode":"always","forward_to":"100"})
+        files=render(Configuration.model_validate(data),Network())
+        d=files["extensions.conf"]
+        shared=d.split("[pbx-destinations]\n",1)[1].split("\n[",1)[0]
+        self.assertIn("exten => 200,1,Set(__TRANSFER_CONTEXT=pbx-service-transfer)",shared)
+        self.assertIn("Dial(PJSIP/100&PJSIP/101,25,it)",shared)
+        self.assertIn("Queue(q-201,rit,,,90)",shared)
+        self.assertIn("Goto(pbx-service-transfer,100,1)",shared)
+        limited=d.split("[pbx-service-transfer]\n",1)[1].split("\n[",1)[0]
+        self.assertIn("exten => 102,1,Goto(pbx-service-transfer,100,1)",limited)
+        self.assertIn("Dial(PJSIP/100,25,i)",limited)
+        self.assertNotIn("include =>",limited)
+        self.assertNotIn("exten => 200,",limited)
+        self.assertNotIn("exten => *",limited)
+        self.assertNotIn(",it)",limited)
+        self.assertNotIn(",kK)",limited)
+        self.assertNotIn("allow_transfer=yes",files["pjsip.conf"])
+        data["ring_groups"][0]["strategy"]="sequential"
+        shared=render(Configuration.model_validate(data),Network())["extensions.conf"]
+        self.assertIn("Dial(PJSIP/101,25,it)",shared)
+        for item in data["ring_groups"]+data["queues"]:item["agent_transfer"]=False
+        self.assertNotIn("[pbx-service-transfer]",render(Configuration.model_validate(data),Network())["extensions.conf"])
+
+    def test_service_agent_transfer_refuses_unapproved_and_pickup(self):
+        for key in ("ring_groups","queues"):
+            bad=deepcopy(DATA)
+            bad[key][0]["agent_transfer"]=True
+            with self.assertRaises(ValidationError):Configuration.model_validate(bad)
+            for e in bad["extensions"]:e["internal_transfer"]=True
+            Configuration.model_validate(bad)
+            bad["extensions"][1]["pickup_group"]=4
+            with self.assertRaises(ValidationError):Configuration.model_validate(bad)
+
     def test_multiple_parking_lots_are_scoped(self):
         data=deepcopy(DATA)
         data["extensions"] += [{"number":n,"name":"Phone "+n,"password":PASSWORD} for n in ("102","103","104")]

@@ -34,6 +34,7 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
 - [x] Extension DND, configurable ring duration, cycle-checked internal forwarding and exclusion of DND group/queue members.
 - [x] Opt-in DTMF internal-only transfers for direct calls and echo test feature code.
+- [x] Optional answering-member ring-group and queue DTMF transfer to a dedicated phone-only context, all members explicitly permitted, no pickup groups, no caller transfer/redirect/parking/trunk authority; actual transfer acceptance pending.
 - [x] Overnight weekly schedule windows and explicit calendar-date holiday closure overrides.
 - [x] Optional standard US federal observed-date calendar (including weekend substitutions/year boundary); no automatic special/state holidays.
 - [x] Custom daily/split weekly shifts, fixed annual month-day closures and configured recurring weekday-of-month closures, including leap-year handling.
@@ -41,7 +42,7 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Opt-in dynamic queue login/logout for assigned agents, nonpersistent runtime membership and fallback routing.
 - [x] Internal parking, member-only spaces and bounded timeout; group-scoped ringing call pickup.
 - [x] Additional eight isolated static internal parking lots with disjoint ranges, exclusive phone membership, lot-specific timeout destination and cross-lot pickup rejection; native DTMF/retrieval acceptance pending.
-- [ ] Remaining advanced service behavior: other country/region-specific holiday calendars, native SIP transfer, group/queue transfer, external-call parking and native multi-lot call acceptance.
+- [ ] Remaining advanced service behavior: other country/region-specific holiday calendars, native SIP transfer, actual group/queue transfer acceptance, external-call parking and native multi-lot call acceptance.
 - [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
 - [x] Local text-to-speech greeting preview with explicit upload, basic English (US/UK) and Spanish synthetic voices, bounded PCM conversion and no script in audit.
 - [ ] Browser microphone compatibility, synthetic voice pronunciation and live IVR playback verification.

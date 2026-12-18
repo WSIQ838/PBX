@@ -117,6 +117,11 @@ jobs:
           state=call("/api/state","GET")
           assert state["revision"]==imported["revision"] and state["generated_revision"]!=state["revision"]
           assert all(not e["password"] for e in state["config"]["extensions"])
+          config=state["config"]
+          next(e for e in config["extensions"] if e["number"]=="105")["internal_transfer"]=True
+          config["ring_groups"].append({"number":"211","name":"Transfer group","members":["105"],"agent_transfer":True})
+          config["queues"].append({"number":"212","name":"Transfer queue","members":["105"],"agent_transfer":True})
+          state=call("/api/state","PUT",{"revision":state["revision"],"config":config})
           state=call("/api/generate","POST",{"revision":state["revision"]})
           assert call("/api/calls","GET")["status"] in ("ok","no_data")
           assert call("/api/calls?date_from=2027-01-01","GET")["summary"]["records"]==0
@@ -268,6 +273,12 @@ jobs:
           docker compose exec -T asterisk asterisk -rx "dialplan show 721@pbx-parked-720" | grep -F 'ParkedCall'
           docker compose exec -T asterisk asterisk -rx "dialplan show pbx-parking-timeout-720" | grep -F 'PJSIP/104'
           docker compose exec -T asterisk asterisk -rx "dialplan show pbx-destinations" | tee /tmp/pbx-services.txt
+          grep -F 'TRANSFER_CONTEXT=pbx-service-transfer' /tmp/pbx-services.txt
+          grep -F 'Dial(PJSIP/105,25,it)' /tmp/pbx-services.txt
+          grep -F 'Queue(q-212,rit,,,90)' /tmp/pbx-services.txt
+          docker compose exec -T asterisk asterisk -rx "dialplan show pbx-service-transfer" | tee /tmp/pbx-service-transfer.txt
+          grep -F 'Dial(PJSIP/105,25,i)' /tmp/pbx-service-transfer.txt
+          if grep -E "'(211|212)' =>" /tmp/pbx-service-transfer.txt; then exit 1; fi
           for phrase in 'PJSIP/101&PJSIP/102' 'Queue(q-201' 'ConfBridge(202,bridge-202,user-202,menu-202)' 'Read(PBX_CHOICE' 'GotoIfTime(22:00-23:59,mon-fri' 'GotoIfTime(00:00-06:00,tue-sat' 'STRFTIME(' '2027-12-25' 'GotoIfTime(09:00-12:00,wed' 'GotoIfTime(00:00-06:00,mon' 'PBX_LOCAL_DATE:5' '12-25' 'GotoIfTime(*,mon,25-31,may' 'GotoIfTime(*,thu,22-28,nov' 'GotoIfTime(*,sun,23-29,feb' 'PBX_NON_LEAP' 'GotoIfTime(*,fri,31,dec' 'GotoIfTime(*,mon,5,jul' 'VoiceMail(101@pbx'; do
             grep -F "$phrase" /tmp/pbx-services.txt
           done

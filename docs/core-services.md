@@ -59,3 +59,24 @@ Asterisk references:
 Schedule rendering uses [GotoIfTime](https://docs.asterisk.org/Asterisk_21_Documentation/API_Documentation/Dialplan_Applications/GotoIfTime/) and [STRFTIME](https://docs.asterisk.org/Asterisk_21_Documentation/API_Documentation/Dialplan_Functions/STRFTIME/).
 
 - [ ] CDR report: after lab calls, verify substring filters, disposition and inclusive UTC date ranges; compare the filtered rows to downloaded CSV. Confirm named operators can export, extension users cannot, and export is recorded in audit history. Reports are limited to the recent 200 CDR rows, not unique calls or billing data.
+
+## Optional ring-group and queue answering-agent transfers
+
+Enable internal transfers on **every** assigned phone extension; each must
+have pickup group 0. Then enable **Allow answering members/agents to
+transfer internally** on that specific ring group or queue. An answering
+agent can use #1 (blind) or *2 (attended) to transfer to an exact existing
+phone extension. The caller does not receive the transfer permission.
+
+The agent-transfer dialplan uses a separate phone-only context, honors
+validated phone forwarding and DND, ignores SIP call-forward/redirect
+requests, and grants no second bridge transfer, parking or recording
+permission. The optional service fallback also uses this restricted context.
+No carrier destinations, feature codes, groups, queues, conferences or
+menus exist in it. Native SIP REFER remains disabled. Static and dynamic
+members obey the same explicit permissions. This feature is off by default.
+
+In an isolated lab, verify both transfer types against a consenting phone,
+transfer failure, forbidden caller-initiated transfer, nonexistent and
+external number refusal, a DND/forwarded target, and an unapproved member.
+A loaded dialplan is not evidence of an actual transfer.

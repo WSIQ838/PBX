@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", conference_live:"Conference moderation", calls:"Call history", call_archive:"Historical reporting", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", shared_contacts:"Shared directory", portal:"My extension", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
+const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", conference_live:"Conference moderation", calls:"Call history", call_archive:"Historical reporting", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", live_calls:"Live internal calls", accounts:"User accounts", shared_contacts:"Shared directory", portal:"My extension", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -29,7 +29,7 @@ function showPage(page) {
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -91,7 +91,7 @@ function render() {
   const fwd=$("extension-form").elements.forward_to;fwd.replaceChildren();
   const none=document.createElement("option");none.value="";none.textContent="No forwarding";fwd.append(none);
   for(const e of c.extensions){const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name;fwd.append(opt);}
-  resetExtension();renderFeatures(c);renderParking(c);renderSetupChoices(c);renderRecordingPolicy(c);
+  resetExtension();renderFeatures(c);renderParking(c);renderSetupChoices(c);renderRecordingPolicy(c);renderLiveCallPolicy(c);
 }
 function setBusy(value){
   busy=value; document.querySelectorAll("form button[type=submit], #refresh, #generate").forEach(b=>b.disabled=value);
@@ -99,12 +99,12 @@ function setBusy(value){
 }
 async function save(change){
   if(busy)return;setBusy(true);
-  try{const config=structuredClone(state.config);change(config);state=await request("/api/state","PUT",{revision:state.revision,config});render();notice("Saved. Generate a snapshot in Deployment, then restart Asterisk to apply.");}
+  try{const config=structuredClone(state.config);change(config);state=await request("/api/state","PUT",{revision:state.revision,config});render();if(!$("live_calls").hidden)await loadLiveCalls();notice("Saved. Generate a snapshot in Deployment, then restart Asterisk to apply.");}
   catch(err){notice(err.message,true);}finally{setBusy(false);}
 }
 function openConsole(){
   const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&p!=="webphone"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
-    identity.role==="operator"?["engine","calls","call_archive","queue_report","conference_live","security"]:["portal","shared_contacts","webphone","security"];
+    identity.role==="operator"?["engine","live_calls","calls","call_archive","queue_report","conference_live","security"]:["portal","shared_contacts","webphone","security"];
   document.querySelectorAll("nav button").forEach(b=>b.hidden=!allowed.includes(b.dataset.page));
   $("identity-label").textContent=identity.username+" · "+identity.role;
   $("login").hidden=true;$("shell").hidden=false;
@@ -134,6 +134,7 @@ document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",(
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
   if(page==="engine"){await loadEngine();return;}
+  if(page==="live_calls"){await loadLiveCalls();return;}
   if(page==="provisioning"){clearSipSecret();await loadPhoneSetup();return;}
   if(page==="calls"){await loadCalls();return;}
   if(page==="call_archive"){await loadCallArchive();return;}
@@ -1142,6 +1143,55 @@ async function loadQueueHistory(){
   }catch(err){$("queue-history-status").textContent=err.message;$("queue-history-table").replaceChildren();}
 }
 $("queue-history-filter").addEventListener("submit",event=>{event.preventDefault();loadQueueHistory();});
+
+let liveCallBusy=false,liveCallSequence=0;
+function renderLiveCallPolicy(config){
+  $("live-call-policy").hidden=identity?.role!=="admin";
+  const select=$("live-call-form").elements.members;
+  select.replaceChildren();
+  for(const ext of config.extensions){
+    const opt=document.createElement("option");opt.value=ext.number;opt.textContent=ext.number+" — "+ext.name;
+    opt.selected=config.active_call_members.includes(ext.number);select.append(opt);
+  }
+}
+async function loadLiveCalls(){
+  const sequence=++liveCallSequence,session=token;
+  try{
+    const r=await request("/api/live-calls");
+    if(sequence!==liveCallSequence||session!==token||$("live_calls").hidden)return;
+    $("live-call-policy").hidden=!r.can_control;
+    $("live-call-status").textContent=r.status==="ready"?"Current eligible direct calls · Refresh to update":
+      r.enabled?"Not ready. Generate and apply the current policy.":"Live-call supervision is disabled.";
+    table("live-call-table",["From extension","To extension","Actions"],r.calls.map(row=>[
+      row.from,row.to,r.can_control&&!liveCallBusy?[button("Disconnect",()=>disconnectInternalCall(r.revision,row),"danger")]:[]
+    ]));
+  }catch(err){if(sequence===liveCallSequence&&session===token&&!$("live_calls").hidden){
+    $("live-call-status").textContent=err.message;$("live-call-table").replaceChildren();
+  }}
+}
+async function disconnectInternalCall(revision,row){
+  if(liveCallBusy||!confirm("Disconnect the active internal call between "+row.from+" and "+row.to+"? Both parties will be disconnected."))return;
+  liveCallBusy=true;const session=token;await loadLiveCalls();
+  try{
+    const r=await request("/api/live-calls/disconnect","POST",{revision,call:row.id});
+    $("live-call-status").textContent="Disconnect submitted; waiting for native verification…";
+    let status="submitted";
+    for(let n=0;n<10&&session===token;n++){
+      await new Promise(resolve=>setTimeout(resolve,1500));
+      status=(await request("/api/live-calls/receipts/"+r.id)).status;
+      if(status!=="submitted")break;
+    }
+    if(session===token&&!$("live_calls").hidden)notice("Disconnect: "+status+". Refresh before retrying.",status!=="verified");
+  }catch(err){if(session===token&&!$("live_calls").hidden)notice(err.message,true);}
+  finally{liveCallBusy=false;if(session===token&&!$("live_calls").hidden)await loadLiveCalls();}
+}
+$("refresh-live-calls").addEventListener("click",loadLiveCalls);
+$("live-call-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  const members=[...$("live-call-form").elements.members.selectedOptions].map(o=>o.value);
+  if(members.length===1){notice("Select at least two extensions, or none to disable.",true);return;}
+  save(d=>d.active_call_members=members);
+});
 
 let conferenceBusy=false,conferenceSequence=0;
 async function loadConferenceRooms(){

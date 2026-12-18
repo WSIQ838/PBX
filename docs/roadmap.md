@@ -92,6 +92,7 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Opt-in live conference moderation dashboard with room-level participant count and administrator lock/unlock, native verification, operator read-only status and scoped private startup policy.
 - [x] Direct-dial members-only conference ACL plus mandatory PIN; denies shared contexts, DIDs, IVRs, schedules and transfers.
 - [x] Optional members-only hosted meetings with separate redacted host PIN, marked host profile and attendee wait/end-marked lifecycle; optional timezone-aware weekly direct-admission windows.
+- [x] Opt-in two-party direct internal-call observation and administrator disconnect with scoped verified engine receipts; operator read-only access.
 - [ ] Real hosted conference PIN/media/waiting lifecycle acceptance, one-off calendar bookings, participant-specific controls and broader active-call control UX.
 
 ## Milestone 5 — Release engineering

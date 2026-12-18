@@ -530,12 +530,16 @@ class Configuration(StrictModel):
     business_hours: list[BusinessHours] = Field(default_factory=list, max_length=50)
     parking: ParkingLot | None = None
     recording: RecordingPolicy = Field(default_factory=RecordingPolicy)
+    active_call_members: list[str] = Field(default_factory=list,max_length=100)
 
     @model_validator(mode="after")
     def references(self):
         numbers = {e.number for e in self.extensions}
         if len(numbers) != len(self.extensions):
             raise ValueError("duplicate extension number")
+        if (len(self.active_call_members)==1 or len(set(self.active_call_members))!=len(self.active_call_members)
+                or not set(self.active_call_members)<=numbers):
+            raise ValueError("Live call monitoring requires zero or at least two unique existing phone extensions")
         if not set(self.recording.members)<=numbers:
             raise ValueError("recording members must be existing phone extensions")
         if self.recording.enabled and any(e.pickup_group for e in self.extensions if e.number in self.recording.members):

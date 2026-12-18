@@ -34,6 +34,7 @@
       <button data-page="inbound">Inbound routes</button>
       <button data-page="outbound">Outbound routes</button>
       <button data-page="engine">Engine status</button>
+      <button data-page="live_calls">Live internal calls</button>
       <button data-page="calls">Call history</button>
       <button data-page="call_archive">Historical reporting</button>
       <button data-page="queue_report">Queue analytics</button>
@@ -171,6 +172,19 @@
         </form>
       </div>
       <div class="panel"><h2>Call pickup</h2><p>Assign the same nonzero pickup group in Extensions to phones that may answer each other's ringing calls. Dial *8 from an assigned phone. Group 0 disables pickup. No arbitrary directed pickup is enabled.</p></div>
+    </section>
+    <section id="live_calls" class="page" hidden>
+      <div class="panel"><div class="panel-head"><h2>Eligible active internal calls</h2><button type="button" id="refresh-live-calls" class="secondary">Refresh</button></div>
+        <p>Only simple bridged calls between explicitly approved phone extensions are shown. Carrier, queue, conference, recording, transferred and parked calls are not controlled here.</p>
+        <p id="live-call-status" role="status"></p><div id="live-call-table"></div>
+      </div>
+      <div class="panel" id="live-call-policy" hidden><h2>Approved extensions</h2>
+        <p>Leave all extensions unselected to disable. Both parties must be selected. Saving changes the draft only; generate and apply in a maintenance window.</p>
+        <form id="live-call-form" class="fieldgrid">
+          <label class="full">Choose 2 or more approved extensions<select name="members" multiple size="6"></select></label>
+          <div class="form-actions full"><button type="submit">Save live-call policy</button></div>
+        </form>
+      </div>
     </section>
     <section id="engine" class="page" hidden>
       <div class="panel"><div class="panel-head"><h2>Asterisk status</h2><button id="refresh-engine" class="secondary">Refresh status</button></div><p id="engine-status" role="status"></p><pre id="engine-report"></pre><p class="small">Periodic read-only engine report. A recent report is not proof that every endpoint or route works. The deployment section compares exact startup snapshot identity. This is not proof of successful calls or every dialplan route.</p></div>

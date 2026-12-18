@@ -13,6 +13,7 @@ COPY queue_summary.py /usr/local/bin/queue_summary.py
 COPY queue_history.py /usr/local/bin/queue_history.py
 COPY supervisor_worker.py /usr/local/bin/supervisor_worker.py
 COPY conference_worker.py /usr/local/bin/conference_worker.py
+COPY live_call_worker.py /usr/local/bin/live_call_worker.py
 COPY voicemail_actions.py /usr/local/bin/voicemail_actions.py
 COPY voicemail_mail.py /usr/local/bin/pbx-voicemail-mail
 COPY recording_worker.py /usr/local/bin/pbx-recordings

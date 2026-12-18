@@ -6,6 +6,8 @@ project name. Never accepts arbitrary hosts, numbers, trunks or credentials.
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import ipaddress
+import json
+import urllib.request
 import os
 import re
 import secrets
@@ -302,6 +304,53 @@ def direct_call(host,password,second):
         print("Two authenticated extensions deregistered after internal direct call")
     finally:caller.close();callee.close()
 
+def management(path,body=None):
+    token=os.environ["PBX_ADMIN_TOKEN"]
+    data=json.dumps(body).encode() if body is not None else None
+    request=urllib.request.Request("http://127.0.0.1:8080"+path,data=data,
+        headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+    with urllib.request.urlopen(request,timeout=5) as response:return json.load(response)
+
+
+def managed_call(host,password,second):
+    config=management("/api/state")["config"]
+    if ({e["number"] for e in config["extensions"]}!={"101","102"} or
+        set(config["active_call_members"])!={"101","102"} or config["trunk"] is not None
+        or config["additional_trunks"] or config["inbound"] or config["outbound"]):
+        raise RuntimeError("Refusing control outside the disposable direct-call fixture")
+    caller=TestUA(host,password,"101");callee=TestUA(host,second,"102")
+    try:
+        caller.register();callee.register()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            answer=pool.submit(callee.answer)
+            caller.start_call("102")
+            dialog,tag=answer.result(timeout=14)
+            deadline=time.monotonic()+15
+            while time.monotonic()<deadline:
+                report=management("/api/live-calls")
+                if report["status"]=="ready" and len(report["calls"])==1:break
+                time.sleep(.5)
+            else:raise RuntimeError("Native direct-call observation did not become ready")
+            row=report["calls"][0]
+            if (row["from"],row["to"])!=("101","102"):
+                raise RuntimeError("Unexpected call in the isolated lab")
+            request=management("/api/live-calls/disconnect",{"revision":report["revision"],"call":row["id"]})
+            a=pool.submit(caller.answer_bye,caller.callid,caller.tag)
+            b=pool.submit(callee.answer_bye,dialog,tag)
+            a.result(timeout=10);b.result(timeout=10)
+            deadline=time.monotonic()+10
+            while time.monotonic()<deadline:
+                receipt=management("/api/live-calls/receipts/"+request["id"])
+                if receipt["status"]=="verified":break
+                if receipt["status"]!="submitted":raise RuntimeError("Native control receipt: "+receipt["status"])
+                time.sleep(.5)
+            else:raise RuntimeError("No verified native control receipt")
+            assert management("/api/live-calls")["calls"]==[]
+        caller.register(expires=0);callee.register(expires=0)
+        print("Native administrator disconnect verified; both synthetic SIP endpoints received BYE")
+    finally:caller.close();callee.close()
+
+
 def main():
     host,password,second=check_fixture()
     ua=TestUA(host,password)
@@ -313,6 +362,7 @@ def main():
         print("Internal synthetic session ended and registration removed")
     finally:ua.close()
     direct_call(host,password,second)
+    managed_call(host,password,second)
 
 
 if __name__=="__main__":main()

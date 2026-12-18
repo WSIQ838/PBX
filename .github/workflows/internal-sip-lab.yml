@@ -35,7 +35,7 @@ jobs:
               req=urllib.request.Request('http://127.0.0.1:8085'+path,data=json.dumps(data).encode(),method=method,
                       headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
               return json.load(urllib.request.urlopen(req,timeout=15))
-          state=call('/api/state','PUT',{'revision':0,'config':{'extensions':[{'number':'101','name':'Synthetic Lab','password':password},{'number':'102','name':'Synthetic Two','password':second}]}})
+          state=call('/api/state','PUT',{'revision':0,'config':{'active_call_members':['101','102'],'extensions':[{'number':'101','name':'Synthetic Lab','password':password},{'number':'102','name':'Synthetic Two','password':second}]}})
           state=call('/api/generate','POST',{'revision':state['revision']})
           assert state['generated_revision']==state['revision']
           config=state['config']
@@ -43,7 +43,7 @@ jobs:
           assert config['trunk'] is None and not config['additional_trunks'] and not config['inbound'] and not config['outbound']
           PY
           docker compose up -d --build --wait --wait-timeout 120 asterisk
-      - name: Verify isolated authenticated SIP echo and two-party synthetic RTP
+      - name: Verify isolated SIP echo, two-party RTP and administrator disconnect
         run: |
           docker compose exec -T asterisk asterisk -rx 'pjsip show registrations' | grep -F 'No objects found'
           docker compose exec -T asterisk asterisk -rx 'module show like app_echo.so' | grep -F 'Running'

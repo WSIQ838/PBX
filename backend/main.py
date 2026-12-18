@@ -18,6 +18,7 @@ from engine_status import engine_status, deployment_status
 from presence import coarse_presence
 from queue_report import queue_report
 from queue_history_report import report as queue_history_report
+from live_calls import Disconnect, available as live_calls_available, enqueue as live_calls_enqueue, receipt as live_calls_receipt
 from conference_control import ConferenceAction, available as conference_available, enqueue as conference_enqueue, receipt as conference_receipt
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
@@ -522,6 +523,20 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except FileNotFoundError:
             raise HTTPException(404,"Greeting not found")
         return {"prompts":store.prompt_list(),"file_removed":deleted}
+
+    @app.get("/api/live-calls")
+    def live_call_list(actor: Principal=Depends(monitor)):
+        return {**live_calls_available(store,telemetry_path.with_name("live-calls.json")),"can_control":actor.role=="admin"}
+
+    @app.post("/api/live-calls/disconnect")
+    def live_call_disconnect(body: Disconnect,actor: Principal=Depends(authorize)):
+        try:return live_calls_enqueue(store,telemetry_path.with_name("live-calls.json"),body,actor.username)
+        except (ValueError,OSError):raise HTTPException(422,"Live call operation unavailable or not permitted")
+
+    @app.get("/api/live-calls/receipts/{identifier}")
+    def live_call_receipt(identifier:str,actor: Principal=Depends(authorize)):
+        try:return live_calls_receipt(store,telemetry_path.with_name("live-calls.json"),identifier)
+        except FileNotFoundError:raise HTTPException(404,"Live call operation not available")
 
     @app.get("/api/conferences/live")
     def conference_state(actor: Principal=Depends(monitor)):

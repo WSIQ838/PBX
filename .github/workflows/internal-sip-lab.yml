@@ -63,12 +63,14 @@ jobs:
       - name: Verify isolated SIP echo, two-party RTP, disconnect, group and recording
         run: |
           docker compose exec -T asterisk asterisk -rx 'pjsip show registrations' | grep -F 'No objects found'
+          docker compose exec -T asterisk asterisk -rx 'core set verbose 5'
+          docker compose exec -T asterisk asterisk -rx 'module show like app_chanspy.so' | grep -F 'Running'
           docker compose exec -T asterisk asterisk -rx 'module show like app_echo.so' | grep -F 'Running'
           docker compose exec -T asterisk asterisk -rx 'pjsip show endpoint 101' | grep -E 'Endpoint:[[:space:]]+101'
           docker compose exec -T -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_SIP_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SUPERVISOR_PASSWORD="$(sed -n '3p' /tmp/pbx-ci-sip-password)" admin python - < tests/ci_sip.py
       - name: Logs on failure
         if: failure()
-        run: docker compose logs --tail 100 asterisk
+        run: docker compose logs --tail 250 asterisk
       - name: Remove isolated stack and synthetic secret
         if: always()
         run: |

@@ -2,19 +2,19 @@ import { Web } from "sip.js";
 import { Phone } from "./phone-core.js";
 const $=id=>document.getElementById(id);
 const audio=$("webphone-audio");
-let profile, view=0;
+let profile, profileLoader, view=0, connecting=false;
 const phone=new Phone((p,password,delegate)=>new Web.SimpleUser(p.wss_url,{
   aor:p.aor,delegate,reconnectionAttempts:0,
   sendDTMFUsingSessionDescriptionHandler:true,
   media:{constraints:{audio:true,video:false},remote:{audio}},
   userAgentOptions:{authorizationUsername:p.extension,authorizationPassword:password,
     logBuiltinEnabled:false,logConfiguration:false,logLevel:"error",
-    sessionDescriptionHandlerFactoryOptions:{peerConnectionConfiguration:{iceServers:[]},iceGatheringTimeout:5000}}
+    sessionDescriptionHandlerFactoryOptions:{peerConnectionConfiguration:{iceServers:p.ice_servers??[],iceTransportPolicy:p.ice_transport_policy??"all"},iceGatheringTimeout:p.ice_servers?.length?10000:5000}}
 }),render);
 function render(s){
   $("webphone-status").textContent=s.status;
   const registered=s.registration==="registered", idle=s.call==="idle", active=s.call==="active";
-  $("webphone-connect").disabled=!profile||s.registration!=="disconnected";
+  $("webphone-connect").disabled=!profile||connecting||s.registration!=="disconnected";
   $("webphone-disconnect").disabled=["disconnected","disconnecting"].includes(s.registration);
   $("webphone-password").disabled=s.registration!=="disconnected";
   $("webphone-call").disabled=!registered||!idle||s.busy;
@@ -30,10 +30,18 @@ function render(s){
   if(idle){audio.srcObject=null;}
 }
 $("webphone-signin").addEventListener("submit",async e=>{
-  e.preventDefault();if(!profile)return;
+  e.preventDefault();if(!profile||!profileLoader||connecting)return;
   const password=$("webphone-password").value;$("webphone-password").value="";
   if(!window.isSecureContext||!navigator.mediaDevices){$("webphone-status").textContent="A trusted HTTPS browser with microphone access is required.";return;}
-  await phone.connect(profile,password);
+  const current=view;let error;connecting=true;render(phone.state);
+  try{
+    const fresh=await profileLoader();
+    if(current!==view)return;
+    profile=fresh;
+    if(profile.turn_expires_at && profile.turn_expires_at*1000<=Date.now())throw Error("TURN credentials expired. Reopen the phone.");
+    await phone.connect(profile,password);
+  }catch(err){error=err.message;}
+  finally{connecting=false;render(phone.state);if(current===view&&error)$("webphone-status").textContent=error;}
 });
 $("webphone-dial").addEventListener("submit",e=>{e.preventDefault();void phone.action("call",$("webphone-number").value);});
 $("webphone-disconnect").addEventListener("click",()=>void phone.close());
@@ -44,12 +52,12 @@ for(const digit of "123456789*0#"){
   b.addEventListener("click",()=>void phone.action("dtmf",digit));$("webphone-keypad").append(b);
 }
 function close(){
-  ++view;profile=undefined;$("webphone-password").value="";$("webphone-number").value="";
+  ++view;profile=undefined;profileLoader=undefined;$("webphone-password").value="";$("webphone-number").value="";
   void phone.close();audio.srcObject=null;render(phone.state);
 }
 window.PBXWebphone={
   async open(load){
-    const id=++view;profile=undefined;render(phone.state);
+    const id=++view;profile=undefined;profileLoader=load;render(phone.state);
     $("webphone-status").textContent="Checking browser-phone availability…";
     try{
       const p=await load();if(id!==view)return;

@@ -869,6 +869,8 @@ class Network(StrictModel):
     allow_secure_carriers: bool = False
     ice_container_ip: str = ""
     ice_media_ip: str = ""
+    turn_url: str = ""
+    turn_relay_only: bool = False
     docker_subnet: str = "172.29.88.0/24"
 
     @field_validator("external_host")
@@ -888,11 +890,17 @@ class Network(StrictModel):
         if self.allow_secure_carriers and (self.sip_security!="tls-srtp" or not self.external_host):
             raise ValueError("Secure carrier mode requires explicit TLS/SRTP deployment and advertised host")
         if self.sip_security!="wss-dtls":
-            if self.ice_container_ip or self.ice_media_ip:
-                raise ValueError("ICE mapping is only available in the WebRTC lab")
+            if self.ice_container_ip or self.ice_media_ip or self.turn_url or self.turn_relay_only:
+                raise ValueError("ICE/TURN is only available in the WebRTC lab")
             return self
         if not self.external_host:
             raise ValueError("WebRTC requires an advertised host matching the WSS certificate")
+        if self.turn_url:
+            match=re.fullmatch(r"turns:([A-Za-z0-9.-]{1,253}):5349\?transport=tcp",self.turn_url)
+            if not match or not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z][A-Za-z0-9-]*",hostname(match[1])):
+                raise ValueError("TURN requires one approved TLS DNS hostname on TCP 5349")
+        elif self.turn_relay_only:
+            raise ValueError("Relay-only WebRTC requires an explicit TLS TURN endpoint")
         try:
             local=ipaddress.IPv4Address(self.ice_container_ip)
             media=ipaddress.IPv4Address(self.ice_media_ip)

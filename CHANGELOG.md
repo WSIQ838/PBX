@@ -5,6 +5,8 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Optional operator-managed private TURN TLS/TCP overlay: HTTPS assigned-extension scoped HMAC REST credentials with approximately one-hour expiry, fresh browser connection profiles, relay-only default and read-only secret file; documented restricted peer and firewall requirements. No coturn deployment or real media acceptance.
+- Correct Asterisk system data directory to Alpine’s package-installed sound directory, including the recording beep and supervisor announcement; fail image build if the packaged beep is absent. Extended SIP fixture diagnostics and prompt delay. Native secure-carrier TLS qualification passed ([CI](https://github.com/WSIQ838/PBX/actions/runs/50391761316)); physical/provider media acceptance remains open.
 - Consent-only per-queue listening, coaching and joining: explicit disjoint supervisor extensions, separate caller/agent supervision disclosure, exact authenticated *51/*52/*53 feature codes and opt-in ChanSpy group on only the approved consented agent leg, bounded sessions, scoped portal code disclosure and native three-endpoint synthetic fixture. No access to ordinary calls; no general AMI/ARI channel command interface.
 - Harden recorded queue dialing against SIP forwarding requests.
 - Native RFC4733 consent/decline queue recording lab passed at revision 79f05c7322 ([CI](https://github.com/WSIQ838/PBX/actions/runs/50390696977)).

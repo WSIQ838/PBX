@@ -27,6 +27,7 @@ from recordings import recordings as recording_list, audio as recording_audio
 from speech import SpeechPreview,SpeechBusy,SpeechUnavailable,synthesize
 from holiday_import import HolidayPreview, preview_calendar
 from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar
+from turn_access import ice_profile,read_secret as read_turn_secret,validate_secret as validate_turn_secret
 from recording_control import DeleteRecording, status as recording_control_status, enqueue as recording_delete, receipt as recording_delete_receipt
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
@@ -88,12 +89,16 @@ class Rollback(StrictModel):
 
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
-               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None):
+               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None, turn_secret:bytes|None=None):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
     if mfa_policy not in ("optional","privileged","all"):
         raise RuntimeError("PBX_MFA_POLICY must be optional, privileged or all")
+
+    if bool(network.turn_url)!=(turn_secret is not None):
+        raise RuntimeError("TURN URL and protected secret must be configured together")
+    if turn_secret is not None:validate_turn_secret(turn_secret)
 
     accounts = Accounts(store)
     enrollments = Enrollments(store)
@@ -477,9 +482,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             snapshot={}
         if snapshot.get("revision")!=rev or snapshot.get("network")!=network.model_dump():
             raise HTTPException(409,"Generate the current WebRTC configuration and restart the engine first")
+        ice=ice_profile(network.turn_url,turn_secret,actor.extension,network.turn_relay_only) if turn_secret is not None else {
+            "ice_servers":[],"ice_transport_policy":"all","turn_expires_at":None}
         return {"extension":actor.extension,"aor":f"sip:{actor.extension}@{network.external_host}",
                 "sip_domain":network.external_host,"wss_url":f"wss://{network.external_host}:{network.sip_port}/ws",
-                "media_security":"DTLS-SRTP","generated_revision":rev}
+                "media_security":"DTLS-SRTP","generated_revision":rev,**ice}
 
     def own_web_mailbox(actor):
         _,cfg=store.read()
@@ -778,13 +785,18 @@ def from_env():
     os.umask(0o077)
     store = Store(Path(os.environ.get("PBX_STATE_DIR", "/state")),
                   Path(os.environ.get("PBX_GENERATED_DIR", "/generated")))
+    relay_only=os.environ.get("PBX_TURN_RELAY_ONLY","0")
+    if relay_only not in ("0","1"):raise RuntimeError("PBX_TURN_RELAY_ONLY must be 0 or 1")
     net = Network(external_host=os.environ.get("PBX_EXTERNAL_HOST", ""),
                   sip_port=int(os.environ.get("PBX_SIP_PORT", "5060")),
                   sip_security=os.environ.get("PBX_SIP_SECURITY","udp"),
                   allow_secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")=="1",
                   docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"),
                   ice_container_ip=os.environ.get("PBX_ICE_CONTAINER_IP",""),
-                  ice_media_ip=os.environ.get("PBX_ICE_MEDIA_IP",""))
+                  ice_media_ip=os.environ.get("PBX_ICE_MEDIA_IP",""),
+                  turn_url=os.environ.get("PBX_TURN_URL",""),
+                  turn_relay_only=relay_only=="1")
+    turn_secret=read_turn_secret(Path("/run/pbx-turn/shared-secret")) if net.turn_url else None
     schedule=None
     if os.environ.get("PBX_SCHEDULED_BACKUP","")=="1":
         schedule=ScheduledBackup(Path("/scheduled-backups"),Path("/run/pbx-backup/passphrase"),
@@ -802,4 +814,4 @@ def from_env():
         archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
                             int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
-                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None)
+                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret)

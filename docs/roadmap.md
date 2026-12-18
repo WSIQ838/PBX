@@ -27,6 +27,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Voxtelesys-specific account setup guidance and optional local per-trunk outbound channel capacity limits, independent primary/failover admission. The disposable [native Asterisk admission lab](https://github.com/WSIQ838/PBX/actions/runs/50223060355) passed independent trunk-group limits and capacity release at revision `afb552a840`; no provider calls.
 - [x] Additional Twilio Elastic SIP Trunking and Telnyx account-guidance selectors, INVITE digest authentication without REGISTER and explicit provider destination validation.
 - [x] Separate explicit TLS/SRTP carrier lab overlay, trusted CA bundle, SIPS URI and mandatory SDES-SRTP trunk, uniform deployment security and startup snapshot opt-in matching.
+- [x] Isolated native TLS certificate verification, OPTIONS and contact qualification ([CI](https://github.com/WSIQ838/PBX/actions/runs/50391761316)).
 - [ ] Live additional-carrier and failover interoperability, secure trunk acceptance and provider-side spend controls.
 - [x] Exact per-extension outbound permission status, weekly timezone-aware schedules and bounded call duration; no wildcard dialing.
 - [x] Mandatory local exact-route admission guardrails: configurable global/per-extension concurrent channels, per-extension persisted daily admission and minimum gap, single engine.
@@ -93,7 +94,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 ## Milestone 4 — User communications
 - [x] Personal extension portal for own draft DND, ring duration, forwarding and searchable directory, per-account internal favorites and opt-in coarse phone presence.
 - [x] Private browser softphone source with WSS, DTLS-SRTP, internal dial and incoming controls, DTMF and scoped profile.
-- [ ] Browser registration and real media acceptance, mobile/background behavior, TURN and remote connectivity.
+- [x] Optional private TURN TLS/TCP browser configuration with HTTPS-scoped expiring REST credential issuance and restricted operator-managed relay guide.
+- [ ] Browser registration and real media acceptance, mobile/background behavior, actual restricted TURN relay and remote connectivity.
 - [x] Installable standalone HTTPS web application shell for supported desktop/mobile browsers (foreground only, no private caching).
 - [x] Windows foreground desktop web-phone shell, HTTPS origin restrictions, ephemeral session, microphone-only policy, unsigned installer workflow.
 - [ ] Verify installation and runtime on target platforms; independent native SIP/mobile and push/background ringing.

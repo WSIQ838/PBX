@@ -1,7 +1,7 @@
 // Browser phone controller. No credentials are written to storage or logged.
 export function dialTarget(value, domain) {
   const n = value.trim();
-  if (!/^(?:[1-9][0-9]{2,3}|\*(?:43|97|8|4[5-9][1-9][0-9]{2,3}))$/.test(n) ||
+  if (!/^(?:[1-9][0-9]{2,3}|\*(?:43|97|8|4[5-9][1-9][0-9]{2,3}|5[123][1-9][0-9]{2,3}\*[1-9][0-9]{2,3}))$/.test(n) ||
       /^(?:911|933|112|999|988)$/.test(n)) throw Error("Enter an internal extension or supported feature code.");
   return "sip:" + n + "@" + domain;
 }
@@ -48,6 +48,7 @@ export class Phone {
       this.closing=Promise.resolve().then(()=>ua.disconnect()).catch(()=>{});
       await this.closing;this.closing=null;
     }
+    this.profile=null;
     this.patch({registration:"disconnected",call:"idle",held:false,muted:false,busy:false,status:message});
   }
   async action(kind, value=""){

@@ -4,8 +4,8 @@ import {Phone,dialTarget} from "../src/phone-core.js";
 const profile={extension:"101",sip_domain:"pbx.test",aor:"sip:101@pbx.test",wss_url:"wss://pbx.test/ws"};
 test("internal targets only",()=>{
   assert.equal(dialTarget(" 102 ","pbx.test"),"sip:102@pbx.test");
-  for(const n of ["911","933","112","999","988","19095551212","sip:102@another.test","*123","1"])assert.throws(()=>dialTarget(n,"pbx.test"));
-  for(const n of ["*43","*97","*8","*45200","*49102"])assert.equal(dialTarget(n,"pbx.test"),"sip:"+n+"@pbx.test");
+  for(const n of ["911","933","112","999","988","19095551212","sip:102@another.test","*123","1","*51911","*54211*102","*51211*1029*101"])assert.throws(()=>dialTarget(n,"pbx.test"));
+  for(const n of ["*43","*97","*8","*45200","*49102","*51211*102","*52211*102","*53211*102"])assert.equal(dialTarget(n,"pbx.test"),"sip:"+n+"@pbx.test");
 });
 test("registration and calls follow observed callbacks; cleanup stops tracks",async()=>{
   let delegate,stopped=0,dialed="",muted=false,disconnected=0;
@@ -25,7 +25,7 @@ test("registration and calls follow observed callbacks; cleanup stops tracks",as
   delegate.onCallHangup();assert.equal(p.state.call,"idle");
   delegate.onCallReceived();assert.equal(p.state.call,"incoming");
   await p.action("decline");delegate.onCallHangup();
-  await p.close();assert.equal(p.state.registration,"disconnected");assert.equal(stopped,1);assert.equal(disconnected,1);
+  await p.close();assert.equal(p.state.registration,"disconnected");assert.equal(stopped,1);assert.equal(disconnected,1);assert.equal(p.profile,null);
   delegate.onRegistered();assert.equal(p.state.registration,"disconnected");
 });
 test("unacknowledged registration times out and releases connection",async()=>{

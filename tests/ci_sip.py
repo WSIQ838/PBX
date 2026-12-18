@@ -210,7 +210,7 @@ class TestUA:
         if digit not in (1,2) or self.event_pt is None or not 96<=self.event_pt<=127:
             raise ValueError("A negotiated synthetic consent digit is required")
         # Establish RTP sequence/source and let the short synthetic notice finish.
-        for _ in range(55):
+        for _ in range(110):
             self.pcm(bytes([0xff])*160);time.sleep(.02)
         event_ts=self.rtp_timestamp+160
         for i,duration in enumerate((160,320,480,640,800,960,960,960)):
@@ -424,7 +424,9 @@ def supervised_media(caller,callee,host,supervisor_password,consented):
                 for _ in range(100):
                     for ua in (caller,callee,supervisor):ua.pcm(silence)
                     time.sleep(.02)
-                    for ua in (caller,callee,supervisor):drain(ua,test_audio)
+                    for ua in (caller,callee,supervisor):
+                        try:drain(ua,test_audio)
+                        except ConnectionRefusedError as exc:raise RuntimeError(f"RTP ended while attaching {mode}: extension {ua.user}") from exc
                 if mode=="listen":
                     heard=transmit(caller,(callee,supervisor))
                     if min(heard)<3:raise RuntimeError(f"Supervisor listen did not receive queue RTP: {heard}")

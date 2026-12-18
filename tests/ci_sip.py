@@ -392,6 +392,40 @@ def managed_call(host,password,second):
     finally:caller.close();callee.close()
 
 
+# Distinct non-speech reference, with positive and negative values and an
+# aperiodic 16-sample pattern. ChanSpy mixes in signed-linear formats and
+# may re-encode/attenuate PCMU; exact payload equality is not appropriate.
+SPY_PATTERN=bytes([0xda,0x49,0xc5,0xaf,0x7b,0xce,0x38,0x9f,0xee,0x61,0xd2,0xa1,0x53,0xc0,0x2c,0xbc])*10
+
+
+def pcmu_sample(value):
+    v=255-value
+    magnitude=(((v&15)<<3)+132)<<((v>>4)&7)
+    return 132-magnitude if v&128 else magnitude-132
+
+
+def spy_signature(body,reference=SPY_PATTERN):
+    # Compare the decoded waveform, not the companded bytes, after DC removal.
+    # Require >90% positive correlation across an entire 20 ms frame and a
+    # nontrivial signal floor. All 16 possible phases are checked so packet
+    # alignment does not cause a false negative. Silence/tones cannot match.
+    if len(body)!=160:return False
+    samples=[pcmu_sample(x) for x in body]
+    mean=sum(samples)/160
+    samples=[x-mean for x in samples]
+    power=sum(x*x for x in samples)
+    if power<160*50**2:return False
+    ref=[pcmu_sample(x) for x in reference[:16]]
+    mean=sum(ref)/16
+    ref=[x-mean for x in ref]
+    refpower=10*sum(x*x for x in ref)
+    sums=[sum(samples[i::16]) for i in range(16)]
+    for shift in range(16):
+        dot=sum(sums[i]*ref[(i+shift)%16] for i in range(16))
+        if dot>0 and dot*dot>.90**2*power*refpower:return True
+    return False
+
+
 def supervised_media(caller,callee,host,supervisor_password,consented):
     supervisor=TestUA(host,supervisor_password,"103")
     supervisor.register()
@@ -402,13 +436,13 @@ def supervised_media(caller,callee,host,supervisor_password,consented):
             print("Supervisor could not attach to declined-consent queue call")
             return
         silence=bytes([0xff])*160
-        test_audio=bytes([0xde,0xce,0xbe,0xae])*40
+        test_audio=SPY_PATTERN
         def drain(ua,expected):
             matched=0
             while True:
                 try:f=ua.rtp.recv(4096)
                 except BlockingIOError:return matched
-                if len(f)>=12 and f[0]>>6==2 and f[1]&0x7f==0 and f[12:]==expected:matched+=1
+                if len(f)>=12 and f[0]>>6==2 and f[1]&0x7f==0 and spy_signature(f[12:],expected):matched+=1
         def transmit(talker,receivers):
             counts=[0]*len(receivers)
             for i in range(110):
@@ -421,7 +455,7 @@ def supervised_media(caller,callee,host,supervisor_password,consented):
             remote,to=supervisor.start_call(code)
             try:
                 # Let channel-announcement prompts finish and establish RTP sourcing.
-                for _ in range(100):
+                for _ in range(180):
                     for ua in (caller,callee,supervisor):ua.pcm(silence)
                     time.sleep(.02)
                     for ua in (caller,callee,supervisor):

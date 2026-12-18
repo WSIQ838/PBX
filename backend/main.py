@@ -1,8 +1,9 @@
 """Local administration API. No Docker socket and no unauthenticated config access."""
+import asyncio
 import hmac
 import json
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import date
 from pathlib import Path
 
@@ -153,12 +154,22 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(403,"Sign in with a named account")
         return actor
 
+    async def prune_message_history():
+        while True:
+            await asyncio.sleep(3600)
+            try:await asyncio.to_thread(messaging.prune_history)
+            except Exception:pass  # Startup, send and read also retry pruning; no message text logged.
+
     @asynccontextmanager
     async def lifespan(_app):
         if scheduled_backup: scheduled_backup.start(store)
         if call_archive: call_archive.start()
+        cleanup=asyncio.create_task(prune_message_history()) if messaging and messaging.history else None
         try: yield
         finally:
+            if cleanup:
+                cleanup.cancel()
+                with suppress(asyncio.CancelledError):await cleanup
             if call_archive: call_archive.stop()
             if scheduled_backup: scheduled_backup.stop()
 
@@ -254,6 +265,22 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             revision,_=store.current(c)
             store.audit_event(c,"messaging-inbox-read",revision,actor.username)
         return result
+
+    @app.get("/api/messaging/conversation")
+    def message_conversation(peer: str=Query(...,min_length=12,max_length=12),actor:Principal=Depends(authorize)):
+        if not messaging or not messaging.history:raise HTTPException(403,"Conversation history is disabled")
+        try:outbound,truncated=messaging.conversation(peer)
+        except ValueError:raise HTTPException(422,"Select an approved conversation peer")
+        inbound=inbox_listing(inbox_path,messaging.sender,peer) if inbox_path else {"enabled":False,"ready":False,"messages":[],"next_before":None}
+        rows=outbound+[{"at":m["received"],"direction":"inbound","mode":"inbound","status":"received",
+                        "body":m["body"],"media_count":m["media_count"]} for m in inbound["messages"]]
+        rows.sort(key=lambda x:(x["at"],x["direction"]))
+        with store.connect() as c:
+            revision,_=store.current(c)
+            store.audit_event(c,"messaging-conversation-read",revision,actor.username)
+        return {"sender":messaging.sender,"peer":peer,"messages":rows,
+                "outbound_truncated":truncated,"inbound_truncated":inbound["next_before"] is not None,
+                "inbound_enabled":inbound["enabled"],"inbound_ready":inbound["ready"]}
 
     @app.post("/api/messaging/send")
     def send_message(body: SendMessage, actor: Principal = Depends(authorize)):
@@ -804,11 +831,14 @@ def from_env():
                                  int(os.environ.get("PBX_BACKUP_RETAIN","14")))
     messages=None
     mode=os.environ.get("PBX_MESSAGING_MODE","disabled")
+    history=os.environ.get("PBX_MESSAGING_HISTORY","0")
+    if history not in ("0","1") or (history=="1" and mode=="disabled"):
+        raise RuntimeError("Messaging history requires enabled messaging and a 0 or 1 flag")
     if mode!="disabled":
         messages=Messaging(store,mode,os.environ.get("PBX_MESSAGING_SENDER",""),
                            os.environ.get("PBX_MESSAGING_RECIPIENTS","").split(","),
                            tuple(filter(None,os.environ.get("PBX_MESSAGING_MEDIA","").split("|"))),
-                           Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")))
+                           Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")),history=history=="1")
     archive=None
     if os.environ.get("PBX_CDR_ARCHIVE","")=="1":
         archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),

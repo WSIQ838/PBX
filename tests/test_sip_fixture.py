@@ -3,7 +3,7 @@ from pathlib import Path
 import sys,unittest,re,hashlib
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parent))
-from ci_sip import auth,parse,parse_request,negotiated_media,check_fixture
+from ci_sip import auth,parse,parse_request,negotiated_media,check_fixture,SPY_PATTERN,pcmu_sample,spy_signature
 
 class SIPFixtureTests(unittest.TestCase):
     def test_digest_response_matches_credential_challenge(self):
@@ -26,6 +26,20 @@ class SIPFixtureTests(unittest.TestCase):
         with self.assertRaises(ValueError):negotiated_media(sdp,"172.29.88.99")
         with self.assertRaises(ValueError):negotiated_media(sdp.replace("10002","40000"),"172.29.88.3")
         with self.assertRaises(ValueError):parse_request(message[:-1])
+
+    def test_supervisor_waveform_signature_rejects_silence_noise_and_wrong_direction(self):
+        import random
+        self.assertTrue(spy_signature(SPY_PATTERN))
+        self.assertTrue(spy_signature(SPY_PATTERN[3:]+SPY_PATTERN[:3]))
+        # A codec/mixer may rescale the waveform; re-encode by nearest PCMU sample.
+        choices=[pcmu_sample(x) for x in range(256)]
+        scaled=bytes(min(range(256),key=lambda i:abs(choices[i]-pcmu_sample(x)*.4)) for x in SPY_PATTERN)
+        self.assertTrue(spy_signature(scaled))
+        self.assertFalse(spy_signature(bytes([255])*160))
+        self.assertFalse(spy_signature(bytes([0xff,0xee,0xdd,0xcc])*40))
+        rng=random.Random(321)
+        self.assertFalse(spy_signature(bytes(rng.randrange(256) for _ in range(160))))
+        self.assertFalse(spy_signature(SPY_PATTERN[:-1]))
 
     def test_parser_and_fixture_refusal(self):
         packet=b"SIP/2.0 401 Unauthorized\r\nCSeq: 1 REGISTER\r\nWWW-Authenticate: Digest realm=\"test\"\r\nContent-Length: 0\r\n\r\n"

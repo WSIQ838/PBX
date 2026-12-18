@@ -353,7 +353,11 @@
       <div class="panel"><h2>Inbound test messages</h2><p id="inbox-status" role="status">Checking inbox…</p><p class="small">Only approved test numbers. Attachment counts only; no remote media is downloaded.</p>
         <form id="inbox-filter" class="fieldgrid" hidden><label>Sender (optional)<input name="sender" placeholder="+15551234567" maxlength="12"></label><label>Recipient (optional)<input name="recipient" placeholder="+15551234567" maxlength="12"></label><button type="submit">Filter / refresh</button></form>
         <div id="inbox-table"></div><div class="form-actions"><button id="inbox-next" type="button" hidden class="secondary">Older messages</button></div></div>
-      <div class="panel"><h2>Recent attempts</h2><p class="small">Message text is not retained here. Unknown or submitting status does not authorize a retry; verify delivery with the provider.</p><div id="messaging-table"></div></div>
+      <div class="panel" id="conversation-panel" hidden><h2>Conversation history</h2>
+        <p class="small">Opt-in test history: inbound messages and new outbound attempts, not a delivery guarantee. Up to 100 per direction from retained records; attachment counts only.</p>
+        <form id="conversation-filter" class="fieldgrid"><label>Approved peer<select name="peer" required></select></label><button type="submit">View / refresh</button></form>
+        <p id="conversation-status" role="status"></p><div id="conversation-table"></div></div>
+      <div class="panel"><h2>Recent attempts</h2><p class="small">Message text is not shown here. Unknown or submitting status does not authorize a retry; verify delivery with the provider.</p><div id="messaging-table"></div></div>
     </section>
     <section id="webphone" class="page" hidden>
       <div class="panel"><h2>Web phone</h2><p id="webphone-extension">Assigned extension</p>

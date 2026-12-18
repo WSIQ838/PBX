@@ -1258,6 +1258,7 @@ async function loadBackupSchedule(){
 
 let inboxSequence=0,inboxBefore=null;
 function clearInbox(){
+  clearConversation();
   inboxSequence++;inboxBefore=null;$("inbox-table").replaceChildren();$("inbox-next").hidden=true;
   $("inbox-filter").reset();$("inbox-filter").hidden=true;$("inbox-status").textContent="Checking inbox…";
 }
@@ -1278,11 +1279,36 @@ async function loadInbox(before=null){
 $("inbox-filter").addEventListener("submit",e=>{e.preventDefault();loadInbox();});
 $("inbox-next").addEventListener("click",()=>{if(inboxBefore)loadInbox(inboxBefore);});
 
+let conversationSequence=0;
+function clearConversation(){
+  conversationSequence++;$("conversation-table").replaceChildren();
+  $("conversation-status").textContent="";$("conversation-panel").hidden=true;
+}
+async function loadConversation(){
+  const seq=++conversationSequence, peer=$("conversation-filter").elements.peer.value;
+  $("conversation-table").replaceChildren();$("conversation-status").textContent="Loading history…";
+  try{
+    const c=await request("/api/messaging/conversation?peer="+encodeURIComponent(peer));
+    if(seq!==conversationSequence||$("messaging").hidden||!identity)return;
+    $("conversation-status").textContent="Approved pair: "+c.sender+" ↔ "+c.peer+
+      (c.inbound_ready?"":c.inbound_enabled?" · Inbound receiver not ready":" · Inbound receiver disabled")+
+      (c.inbound_truncated||c.outbound_truncated?" · Older retained records omitted":"");
+    table("conversation-table",["Time","Direction","Mode","Status","Message","Attachments"],c.messages.map(x=>[
+      new Date(x.at).toLocaleString(),x.direction,x.mode,x.status,x.body,String(x.media_count)]));
+  }catch(err){if(seq===conversationSequence&&!$("messaging").hidden){$("conversation-status").textContent=err.message;}}
+}
+$("conversation-filter").addEventListener("submit",e=>{e.preventDefault();void loadConversation();});
+$("conversation-filter").elements.peer.addEventListener("change",()=>{
+  conversationSequence++;$("conversation-table").replaceChildren();$("conversation-status").textContent="Select View / refresh.";
+});
+
 let messagingBusy=false,messagingMode="";
 async function loadMessaging(){
   void loadInbox();
   try{
-    const m=await request("/api/messaging");messagingMode=m.mode||"";
+    const m=await request("/api/messaging");if($("messaging").hidden||!identity)return;messagingMode=m.mode||"";
+    clearConversation();
+    if(m.history){const peer=$("conversation-filter").elements.peer,old=peer.value;peer.replaceChildren(...m.recipients.map(n=>new Option(n,n)));if(m.recipients.includes(old))peer.value=old;$("conversation-panel").hidden=false;$("conversation-status").textContent="Select View / refresh.";}
     $("messaging-status").textContent=m.enabled?(m.mode==="preview"?"Preview mode: no provider requests.":"Live test mode: carrier charges may apply.")+" · Sender "+m.sender+" · "+m.daily_limit+" maximum live attempts/day":"Messaging is disabled. Configure the explicit host overlay.";
     $("messaging-form").hidden=!m.enabled;
     if(m.enabled){const form=$("messaging-form");const to=form.elements.to, media=form.elements.media;

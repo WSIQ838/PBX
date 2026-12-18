@@ -104,3 +104,20 @@ stored or cached. Ordinary VEVENT calendars, recurrence rules, calendar
 subscriptions and vendor authentication/sync are outside this feature's scope.
 Use only the free/busy snapshot you intend to compare; a snapshot may be
 outdated or incomplete. Reference: [RFC 5545 VFREEBUSY and FREEBUSY](https://www.rfc-editor.org/rfc/rfc5545.html).
+
+### Finite weekly reservation series
+
+In the conference editor, enter the room timezone and use **Repeat a private
+booking**. Choose the first local start/end, 2–24 occurrences and an interval
+of one to four weeks. Preview shows the exact local and UTC dates, including
+offset changes over daylight saving. Nonexistent or ambiguous local endpoints,
+overlaps and more than 24 total merged bookings are rejected. Exact duplicates
+merge without adding another booking. The preview does not change the saved
+draft, existing room or Asterisk. Merge into the ordinary booking field,
+review every date, select members-only booking admission and save the room.
+Existing cross-room exclusive-booking checks continue to apply when the draft
+is saved. The series is materialized into finite one-off windows; there is no
+indefinite weekly reservation, external calendar sync, automatic extension
+of dates or live engine change.
+
+The Asterisk image explicitly sets the default music-on-hold class to the bundled Alpine `asterisk-sounds-moh` WAV directory outside the mounted data volume; CI checks the installed assets and loaded class. This does not establish custom hold-music upload or real endpoint/codec acceptance. Package/license review remains a release gate.

@@ -9,7 +9,7 @@ sys.path.insert(0,str(ROOT/"backend"))
 from config import Configuration,Network
 from main import create_app
 from store import Store
-from conference_calendar import upcoming,calendar
+from conference_calendar import upcoming,calendar,RepeatBookings,repeat_preview
 from fastapi.testclient import TestClient
 TOKEN="calendar-test-"+"x"*40
 H={"Authorization":"Bearer "+TOKEN}
@@ -47,6 +47,37 @@ class CalendarTests(unittest.TestCase):
         Configuration.model_validate(independent)
         bad=deepcopy(data);bad["conferences"][0].update(booking_only=False,bookings=[],exclusive_bookings=True)
         with self.assertRaises(ValidationError):Configuration.model_validate(bad)
+
+    def test_repeated_booking_preview_dst_overlap_and_bounds(self):
+        base={"first":{"start":"2027-03-07T09:00","end":"2027-03-07T10:00"},
+              "timezone":"America/Los_Angeles","count":3,"every_weeks":1}
+        result=repeat_preview(RepeatBookings.model_validate(base))
+        self.assertEqual(result["added"],3)
+        self.assertEqual([x["start"] for x in result["bookings"]],["2027-03-07T09:00","2027-03-14T09:00","2027-03-21T09:00"])
+        first,second,third=result["bookings"]
+        self.assertEqual(second["utc_start"]-first["utc_start"],7*86400-3600)
+        self.assertEqual(third["utc_start"]-second["utc_start"],7*86400)
+        existing=[{"start":first["start"],"end":first["end"]}]
+        self.assertEqual(repeat_preview(RepeatBookings.model_validate({**base,"existing":existing}))["added"],2)
+        for data in (
+            {**base,"first":{"start":"2027-03-07T02:30","end":"2027-03-07T03:30"}},
+            {**base,"first":{"start":"2027-10-31T01:30","end":"2027-10-31T03:00"}},
+            {**base,"existing":[{"start":"2027-03-14T09:30","end":"2027-03-14T10:30"}]},
+            {**base,"count":24,"existing":[{"start":"2027-03-01T09:00","end":"2027-03-01T10:00"}]},
+            {**base,"timezone":"Not/AZone"},
+            {**base,"first":{"start":"2099-12-28T09:00","end":"2099-12-28T10:00"}},
+        ):
+            with self.assertRaises(ValueError):repeat_preview(RepeatBookings.model_validate(data))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);store=Store(root/"state",root/"generated")
+            with TestClient(create_app(store,TOKEN,Network())) as client:
+                path="/api/conference-bookings/preview-repeat"
+                self.assertEqual(client.post(path,json=base).status_code,401)
+                response=client.post(path,headers=H,json=base)
+                self.assertEqual(response.status_code,200,response.text)
+                self.assertEqual(response.json(),result)
+                self.assertEqual(store.read()[0],0)
+                self.assertEqual(client.post(path,headers=H,json={**base,"count":25}).status_code,422)
 
     def test_scoped_utc_and_export(self):
         cfg={"extensions":[{"number":n,"name":n,"password":"synthetic-phone-password"} for n in ("101","102","103")],

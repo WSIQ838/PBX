@@ -65,6 +65,7 @@ jobs:
           docker compose exec -T asterisk asterisk -rx 'pjsip show registrations' | grep -F 'No objects found'
           docker compose exec -T asterisk asterisk -rx 'core set verbose 5'
           docker compose exec -T asterisk asterisk -rx 'module show like res_parking.so' | grep -F 'Running'
+          docker compose exec -T asterisk asterisk -rx 'moh show classes' | grep -F 'default'
           # Capture channel applications and parked slots only in this synthetic
           # no-trunk fixture, especially around the native timeout transition.
           (
@@ -72,6 +73,7 @@ jobs:
               date -u +%T
               docker compose exec -T asterisk asterisk -rx 'core show channels concise'
               docker compose exec -T asterisk asterisk -rx 'parking show'
+              docker compose exec -T asterisk asterisk -rx 'pjsip show contacts'
               sleep 1
             done
           ) >/tmp/pbx-call-features-diag.txt 2>&1 &

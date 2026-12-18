@@ -1,7 +1,9 @@
 """Scoped upcoming one-off room bookings, and tentative iCalendar export."""
-from datetime import datetime,timezone
+from datetime import datetime,timedelta,timezone
 import hashlib
 import time
+from pydantic import Field, field_validator
+from config import ConferenceBooking, StrictModel, validated_timezone
 
 
 def upcoming(config,extension,now=None):
@@ -50,3 +52,36 @@ def calendar(rows,namespace,now=None):
             "STATUS:TENTATIVE","CLASS:PRIVATE","END:VEVENT"])
     lines.append("END:VCALENDAR")
     return ("\r\n".join(fold(line) for line in lines)+"\r\n").encode("utf-8")
+
+
+class RepeatBookings(StrictModel):
+    first:ConferenceBooking
+    timezone:str
+    count:int=Field(ge=2,le=24)
+    every_weeks:int=Field(default=1,ge=1,le=4)
+    existing:list[ConferenceBooking]=Field(default_factory=list,max_length=24)
+    _timezone=field_validator("timezone")(validated_timezone)
+
+
+def repeat_preview(body:RepeatBookings):
+    # Materialize a finite reviewed set of ordinary bookings, rather than
+    # changing engine recurrence semantics or granting indefinite admission.
+    first=datetime.strptime(body.first.start,"%Y-%m-%dT%H:%M")
+    last=datetime.strptime(body.first.end,"%Y-%m-%dT%H:%M")
+    entries={(b.start,b.end):b for b in body.existing}
+    before=len(entries)
+    if len(entries)!=len(body.existing):raise ValueError("Existing bookings contain duplicates")
+    for i in range(body.count):
+        delta=timedelta(weeks=i*body.every_weeks)
+        b=ConferenceBooking(start=(first+delta).strftime("%Y-%m-%dT%H:%M"),
+                            end=(last+delta).strftime("%Y-%m-%dT%H:%M"))
+        entries[(b.start,b.end)]=b
+    if len(entries)>24:raise ValueError("At most 24 bookings per room")
+    rows=[]
+    for b in entries.values():
+        start,end=b.utc_interval(body.timezone)
+        rows.append({**b.model_dump(),"utc_start":start,"utc_end":end})
+    rows.sort(key=lambda r:(r["utc_start"],r["utc_end"]))
+    if any(a["utc_end"]>b["utc_start"] for a,b in zip(rows,rows[1:])):
+        raise ValueError("Bookings overlap")
+    return {"bookings":rows,"added":len(entries)-before,"timezone":body.timezone}

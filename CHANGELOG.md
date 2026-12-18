@@ -5,6 +5,8 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Explicit default music-on-hold class points at installed Alpine WAV assets outside the named data volume, with build-time asset check and runtime class validation; native check pending. Timeout diagnostics reached the configured fallback dialplan but found the test extension unreachable; corrected fixture now registers just before waiting.
+- Finite repeated private room booking preview and form merge: 2–24 weekly occurrences at 1–4 week cadence, strict local timezone conversion including DST, duplicate merging and overlap/24-booking guardrails; no automatic save or live apply.
 - Browser-only external calendar VFREEBUSY snapshot comparison against the assigned user’s saved upcoming one-off bookings, strict UTC periods and duration validation, half-open overlap warnings, busy/tentative distinctions and local-only file handling. No upload, event parsing, synchronization or admission changes. Node tests added.
 - Added dedicated synthetic attended transfer (consultation and transferor hangup) and bounded parking-timeout return to the configured member, requiring post-feature two-way RTP and clean teardown. Attended transfer passed; timeout requires investigation/retry with a distinct fallback and channel diagnostics.
 - Additional fixed-number synthetic SIP/RTP scenarios for native second-lot 721 retrieval and cross-lot denial, and ringing-call pickup with original caller to approved group member; both passed native CI. Later unassigned pickup denial returned 403 and required a test correction.

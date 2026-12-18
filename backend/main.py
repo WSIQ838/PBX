@@ -27,7 +27,7 @@ from voicemail_control import VoiceAction, ready as voice_manage_ready, enqueue 
 from recordings import recordings as recording_list, audio as recording_audio
 from speech import SpeechPreview,SpeechBusy,SpeechUnavailable,synthesize
 from holiday_import import HolidayPreview, preview_calendar
-from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar
+from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar, RepeatBookings, repeat_preview
 from turn_access import ice_profile,read_secret as read_turn_secret,validate_secret as validate_turn_secret
 from recording_control import DeleteRecording, status as recording_control_status, enqueue as recording_delete, receipt as recording_delete_receipt
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments, DeviceEntry, DeviceRemove
@@ -537,6 +537,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/portal")
     def get_portal(actor: Principal = Depends(personal)):
         return portal_state(actor)
+
+    @app.post("/api/conference-bookings/preview-repeat")
+    def preview_repeat_bookings(body:RepeatBookings,actor:Principal=Depends(authorize)):
+        try:return repeat_preview(body)
+        except ValueError:raise HTTPException(422,"Invalid, ambiguous, overlapping or over-capacity booking windows")
 
     @app.get("/api/portal/conference-bookings.ics")
     def export_conference_bookings(actor:Principal=Depends(personal)):

@@ -187,15 +187,17 @@ def pickup(host,passwords):
 def parking_timeout(host,passwords):
     a,b,fallback=(TestUA(host,passwords[n],n) for n in ("104","105","106"))
     try:
-        for u in (a,b,fallback):u.register()
+        for u in (a,b):u.register()
         with ThreadPoolExecutor(max_workers=2) as pool:
             remote,to,b_dialog,b_tag=connect(pool,a,b,"105")
             paired_media(a,b,[(a,a.callid,a.tag),(b,b_dialog,b_tag)])
             start=time.monotonic()
             a.feature_digits("#72")
             a.answer_bye(a.callid,a.tag)
-            # A distinct configured fallback is already registered. Poll its
-            # SIP socket through the entire bounded timeout, answering OPTIONS.
+            # Register the distinct fallback after parking, then immediately
+            # answer OPTIONS. The previous idle pre-registered fixture missed
+            # the initial qualify and Asterisk reported it unreachable.
+            fallback.register(expires=120)
             answering=pool.submit(fallback.answer,45)
             while not answering.done() and time.monotonic()<start+47:
                 b.pump_dialog(b_dialog,b_tag);time.sleep(.05)

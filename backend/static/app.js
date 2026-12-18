@@ -671,6 +671,55 @@ function attachCalendarImport(form){
   panel.append(heading,instructions,controls,buttons,status,dates);form.append(panel);
   return clear;
 }
+function attachRepeatedBookings(form){
+  const panel=document.createElement("div");panel.className="panel full";
+  const title=document.createElement("h3");title.textContent="Repeat a private booking";
+  const help=document.createElement("p");help.className="small";
+  help.textContent="Preview a finite weekly series in the room timezone. Up to 24 total windows; ambiguous daylight-saving times are rejected. Merge and review before saving.";
+  const fields=document.createElement("div");fields.className="fieldgrid";
+  function addField(label,type,min,max,value){
+    const holder=document.createElement("label");holder.textContent=label;const input=document.createElement("input");input.type=type;
+    if(min!==undefined)input.min=min;if(max!==undefined)input.max=max;if(value!==undefined)input.value=value;
+    holder.append(input);fields.append(holder);return input;
+  }
+  const start=addField("First local start","datetime-local"),end=addField("First local end","datetime-local");
+  const count=addField("Occurrences","number","2","24","4"),weeks=addField("Repeat every (weeks)","number","1","4","1");
+  const status=document.createElement("p");status.setAttribute("role","status");
+  const result=document.createElement("pre");result.className="small";
+  const source=()=>form.elements.namedItem("bookings").value;
+  const zone=()=>form.elements.namedItem("join_timezone").value;
+  let previewed=null,epoch=0;
+  function clear(){epoch++;previewed=null;merge.disabled=true;status.textContent="";result.textContent="";}
+  const merge=button("Merge into booking form",()=>{
+    if(!previewed||!form.isConnected||previewed.source!==source()||previewed.zone!==zone()){clear();return;}
+    form.elements.namedItem("bookings").value=previewed.rows.map(r=>r.start+","+r.end).join("\n");
+    clear();
+    status.textContent="Merged exact local dates. Enable booking-only members-only admission, review membership and save the room.";
+  });merge.disabled=true;
+  const preview=button("Preview weekly series",async()=>{
+    clear();const seq=epoch,session=token,original=source(),timezone=zone();
+    const existing=original.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(line=>line.split(","));
+    if(existing.some(x=>x.length!==2)){status.textContent="Correct the existing booking rows first.";return;}
+    if(!start.value||!end.value||!count.validity.valid||!weeks.validity.valid||!timezone){status.textContent="Enter both dates, occurrence count, cadence and room timezone.";return;}
+    preview.disabled=true;
+    try{
+      const r=await request("/api/conference-bookings/preview-repeat","POST",{
+        first:{start:start.value,end:end.value},timezone,count:Number(count.value),every_weeks:Number(weeks.value),
+        existing:existing.map(([a,b])=>({start:a.trim(),end:b.trim()}))
+      });
+      if(seq!==epoch||session!==token||!form.isConnected||original!==source()||timezone!==zone())return;
+      previewed={rows:r.bookings,source:original,zone:timezone};
+      result.textContent=r.bookings.map(b=>b.start+" – "+b.end+" ("+new Date(b.utc_start*1000).toISOString()+" UTC start)").join("\n");
+      merge.disabled=!r.added;
+      status.textContent=r.added+" new window(s), "+r.bookings.length+" total in "+timezone+". Review every date.";
+    }catch(err){if(seq===epoch&&session===token&&form.isConnected)status.textContent=err.message;}
+    finally{preview.disabled=false;}
+  });
+  for(const input of [start,end,count,weeks,form.elements.namedItem("bookings"),form.elements.namedItem("join_timezone")])
+    input.addEventListener("input",clear);
+  const actions=document.createElement("div");actions.className="form-actions";actions.append(preview,merge);
+  panel.append(title,help,fields,actions,status,result);form.append(panel);return clear;
+}
 function renderFeatures(c) {
   disposeGreetingMedia();
   for(const [key,spec] of Object.entries(featureSpecs)) {
@@ -716,7 +765,7 @@ function renderFeatures(c) {
       }
       input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email","optional-pin","shifts","bookings","custom-prompt"].includes(type)&&!(key==="conferences"&&["members","hosts"].includes(name))&&name!=="supervisors";holder.append(input);form.append(holder);
     }
-    const clearHolidayPreview=key==="business_hours"?attachCalendarImport(form):()=>{};
+    const clearHolidayPreview=key==="business_hours"?attachCalendarImport(form):key==="conferences"?attachRepeatedBookings(form):()=>{};
     const help=document.createElement("p");help.className="small full";help.textContent="PINs are not displayed after saving. Referenced services cannot be removed until their routes are updated.";
     const actions=document.createElement("div");actions.className="form-actions full";
     const commit=document.createElement("button");commit.type="submit";commit.textContent="Save "+spec.label;

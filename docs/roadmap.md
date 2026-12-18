@@ -39,6 +39,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
 - [x] Extension DND, configurable ring duration, cycle-checked internal forwarding and exclusion of DND group/queue members.
 - [x] Opt-in DTMF internal-only transfers for direct calls and echo test feature code.
+- [x] Explicit default music-on-hold class and installed asset path, initial native recheck pending.
 - [x] Optional answering-member ring-group and queue DTMF transfer to a dedicated phone-only context, all members explicitly permitted, no pickup groups, no caller transfer/redirect/parking/trunk authority; actual transfer acceptance pending.
 - [x] Overnight weekly schedule windows and explicit calendar-date holiday closure overrides.
 - [x] Optional standard US federal observed-date calendar (including weekend substitutions/year boundary); no automatic special/state holidays.
@@ -48,7 +49,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Opt-in dynamic queue login/logout for assigned agents, nonpersistent runtime membership and fallback routing.
 - [x] Internal parking, member-only spaces and bounded timeout; group-scoped ringing call pickup.
 - [x] Additional eight isolated static internal parking lots with disjoint ranges, exclusive phone membership, lot-specific timeout destination and cross-lot pickup rejection; native DTMF/retrieval acceptance pending.
-- [x] Dedicated isolated ring-group and queue answering-agent transfer scenarios [passed](https://github.com/WSIQ838/PBX/actions/runs/50398777257); attended transfer, second-lot retrieval and ordinary group pickup passed; negative pickup assertion and parking-timeout fallback require corrected runtime acceptance.
+- [x] Dedicated isolated ring-group and queue answering-agent transfer scenarios [passed](https://github.com/WSIQ838/PBX/actions/runs/50398777257); attended transfer, second-lot retrieval and ordinary group pickup passed; negative pickup also passed; timeout reached the configured fallback context but found the fixture endpoint unreachable, recheck pending.
 - [ ] Remaining advanced service behavior: other automatic/future regional holiday policies, native SIP REFER (not enabled), physical-phone group/queue transfer acceptance, external-call parking and remaining native multi-lot call acceptance.
 - [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
 - [x] Local text-to-speech greeting preview with explicit upload, basic English (US/UK) and Spanish synthetic voices, bounded PCM conversion and no script in audit.
@@ -124,8 +125,9 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] One-off members-only room admission booking windows, non-overlap and DST-safe exact UTC gates, exclusive end boundary, host/attendee scope.
 - [x] Assigned-user upcoming private conference bookings list and tentative private iCalendar export, per-installation event identity and no PINs.
 - [x] Optional cross-room exclusive one-off booking validation for shared members using half-open UTC intervals, and privacy-scoped overlap warnings in the personal portal and calendar export.
+- [x] Finite repeated private room booking preview/merge with exact local and UTC dates, DST ambiguity rejection, deduplication, overlap and capacity guards; standard exclusive one-off validation on save.
 - [x] Browser-local external VFREEBUSY snapshot overlap comparison against assigned-user one-off reservations; malformed/oversized input denied, external event metadata ignored and no upload or retention.
-- [ ] Real hosted conference PIN/media/waiting lifecycle and booking-boundary acceptance, external calendar invitations and live external-calendar synchronization, recurring weekly reservation clash and actual meeting-overrun handling, participant-specific controls and broader active-call control UX.
+- [ ] Real hosted conference PIN/media/waiting lifecycle and booking-boundary acceptance, external calendar invitations and live external-calendar synchronization, indefinite recurring admission/reservation policy and actual meeting-overrun handling, participant-specific controls and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.

@@ -91,7 +91,8 @@ v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.
 - [x] CI workflow for Python and npm dependency advisories, fail on audit errors or qualifying findings; JSON reports and release-security review checklist.
-- [ ] Image/OS/SBOM and custom source security review; additional isolated integration tests beyond the verified internal SIP echo.
+- [x] Image/OS and library advisory CI with checksum-pinned scanner, exact image IDs, build-specific CycloneDX SBOM and strict high/critical and evidence gate.
+- [ ] Review image scan results and resolve findings, custom source security review, packaged runtime/installer toolchain review and additional isolated integration tests beyond the verified internal SIP echo.
 - [x] Windows base-stack host port preflight with listener/PID, reserved port and local IPv4 diagnostics, including recognition of already-published project mappings.
 - [x] Windows preflight source/policy CI and earlier desktop package build.
 - [x] Direct NSIS Windows lab installer source, replacing vulnerable legacy packaging dependency tree; explicit file ownership and disposable installation/uninstallation CI.

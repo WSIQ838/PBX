@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Dedicated container image security CI for both runtime images, pinned upstream scanner binary SHA-256, exact build image ID and commit, CycloneDX SBOM, OS/library advisory report and fail-closed HIGH/CRITICAL/incomplete-evidence gate. Restrict backend image to required runtime files and exclude common local artifacts from build contexts. No PBX services or carrier traffic used.
 - Opt-in live conference moderation page with scoped room counts and admission state, administrator-only lock/unlock, read-only monitor role, revision/boot-bound expiring commands and native post-action verification. No participant identifiers, recording, audio access or arbitrary channel commands.
 - Grandstream GXP21xx account-1 XML one-time HTTPS enrollment lab template with exact lowercase MAC-oriented filename, TLS and compulsory SRTP; no trust, firmware or provisioning server settings modified. Source tests passed; physical phone acceptance pending.
 - Dedicated disposable internal SIP protocol and RTP echo CI, using one synthetic extension, digest challenges and non-speech PCMU payloads within the Compose bridge, no trunks or external routes; guarded fixture refuses non-CI execution.

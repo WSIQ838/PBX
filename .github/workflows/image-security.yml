@@ -1,0 +1,70 @@
+name: PBX container image security
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '45 10 * * 1'
+permissions:
+  contents: read
+jobs:
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: admin
+            context: backend
+            os: debian
+          - component: asterisk
+            context: asterisk
+            os: alpine
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build runtime image without starting services
+        env:
+          COMPONENT: ${{ matrix.component }}
+          CONTEXT: ${{ matrix.context }}
+        run: |
+          set -euo pipefail
+          image="pbx-image-scan-${COMPONENT}:${GITHUB_SHA}"
+          mkdir -p reports
+          docker build --pull --platform linux/amd64 --tag "$image" "$CONTEXT"
+          docker image inspect "$image" --format '{{.Id}}' > reports/image-id.txt
+          printf '%s\n' "$GITHUB_SHA" > reports/source-commit.txt
+          docker image save --output "$RUNNER_TEMP/pbx-scan.tar" "$image"
+      - name: Fetch checksum-pinned scanner from immutable upstream release
+        run: |
+          set -euo pipefail
+          asset=trivy_0.77.0_Linux-64bit.tar.gz
+          curl --fail --silent --show-error --location --retry 3 --proto '=https' --proto-redir '=https' \
+            "https://github.com/aquasecurity/trivy/releases/download/v0.77.0/$asset" -o "$RUNNER_TEMP/$asset"
+          printf '%s  %s\n' c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6 "$RUNNER_TEMP/$asset" | sha256sum --check
+          mkdir -p "$RUNNER_TEMP/trivy-bin"
+          tar -xzf "$RUNNER_TEMP/$asset" -C "$RUNNER_TEMP/trivy-bin" trivy
+          "$RUNNER_TEMP/trivy-bin/trivy" version
+      - name: Generate build-specific CycloneDX SBOM and report all OS/library advisories
+        run: |
+          set -euo pipefail
+          scanner="$RUNNER_TEMP/trivy-bin/trivy"
+          "$scanner" image --input "$RUNNER_TEMP/pbx-scan.tar" --format cyclonedx --output reports/sbom.cdx.json --timeout 5m
+          "$scanner" image --input "$RUNNER_TEMP/pbx-scan.tar" --scanners vuln --pkg-types os,library \
+            --list-all-pkgs --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --format json --output reports/vulnerabilities.json --timeout 5m
+          "$scanner" version --format json > reports/scanner-version.json
+      - name: Fail closed on incomplete reports, end-of-life OS or high/critical findings
+        env:
+          EXPECTED_OS: ${{ matrix.os }}
+        run: python3 tools/image_gate.py reports "$EXPECTED_OS"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: image-security-${{ matrix.component }}
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 14

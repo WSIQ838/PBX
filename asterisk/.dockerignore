@@ -1,0 +1,10 @@
+**/__pycache__
+**/*.py[cod]
+**/.env*
+**/*.key
+**/*.pem
+**/*.crt
+**/*.log
+**/*.sqlite*
+**/*.pbxbackup
+**/*.pbxvolume

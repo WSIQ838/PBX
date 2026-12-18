@@ -176,7 +176,7 @@ class TestUA:
                          "a=rtpmap:0 PCMU/8000","a=rtpmap:101 telephone-event/8000","a=fmtp:101 0-16","a=ptime:20","a=sendrecv",""])
 
     def start_call(self,target,expect_rejected=False):
-        if target not in ("*43","102","103","105","701","721","210","211","*49102","*51211*102","*52211*102","*53211*102"):raise ValueError("Fixture route only")
+        if target not in ("*43","*8","102","103","105","107","701","721","210","211","*49102","*51211*102","*52211*102","*53211*102"):raise ValueError("Fixture route only")
         self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8)
         uri=f"sip:{target}@{self.host}"
         destination=f"<{uri}>"
@@ -315,7 +315,7 @@ class TestUA:
         return packet
 
     def answer(self):
-        if self.user not in ("102","103","105"):raise ValueError("Only designated fixture extensions answer")
+        if self.user not in ("102","103","104","105","107"):raise ValueError("Only designated fixture extensions answer")
         deadline=time.monotonic()+12;dialog=None;tag=secrets.token_hex(8);reply=None
         while time.monotonic()<deadline:
             try:message=self.signal.recv(32768)
@@ -344,6 +344,27 @@ class TestUA:
             elif h["call-id"]==dialog and method=="ACK":
                 return dialog,tag
         raise RuntimeError("Synthetic callee did not receive dialog ACK")
+
+    def ring_until_cancel(self,ready):
+        """One fixed fixture phone rings but intentionally does not answer."""
+        if self.user!="102":raise ValueError("Only fixture 102 may ring unanswered")
+        deadline=time.monotonic()+15
+        dialog=None;invite=None;tag=secrets.token_hex(8)
+        while time.monotonic()<deadline:
+            try:message=self.signal.recv(32768)
+            except socket.timeout:continue
+            request=parse_request(message)
+            if not request:continue
+            method,uri,h,body=request
+            if method=="OPTIONS":self.response(200,"OK",h,secrets.token_hex(8));continue
+            if method=="INVITE" and uri.startswith("sip:102@") and (dialog is None or dialog==h["call-id"]):
+                dialog=h["call-id"];invite=h
+                self.response(180,"Ringing",h,tag);ready.set()
+            elif method=="CANCEL" and h["call-id"]==dialog:
+                self.response(200,"OK",h,tag)
+                self.response(487,"Request Terminated",invite,tag)
+                return
+        raise RuntimeError("Ringing fixture did not receive cancellation")
 
     def end_incoming(self):
         remote=self.incoming_remote

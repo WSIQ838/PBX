@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [transfer, parking, group-transfer, queue-transfer]
+        scenario: [transfer, parking, group-transfer, queue-transfer, second-lot, pickup]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -41,9 +41,10 @@ jobs:
                   headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
               return json.load(urllib.request.urlopen(req,timeout=15))
           scenario=os.environ['PBX_CI_FEATURE_SCENARIO']
-          direct=scenario in ('transfer','parking')
+          direct=scenario in ('transfer','parking','second-lot')
           cfg={'extensions':[{'number':str(n),'name':'Synthetic phone '+str(n),'password':passwords[n-101],
-                              'internal_transfer':n==(101 if direct else 102)} for n in range(101,108)]}
+                              'internal_transfer':n==(101 if direct else 102) and scenario!='pickup',
+                              'pickup_group':1 if scenario=='pickup' and n in (102,103) else 0} for n in range(101,108)]}
           if direct:
               cfg.update({'parking':{'members':['104','105','106'],'timeout':90,'fallback':'104'},
                           'additional_parking':[{'base':720,'members':['102','107'],'timeout':90,'fallback':'102'}]})
@@ -51,7 +52,7 @@ jobs:
               cfg['ring_groups']=[{'number':'210','name':'Synthetic group transfer','members':['102'],'agent_transfer':True}]
           elif scenario=='queue-transfer':
               cfg['queues']=[{'number':'211','name':'Synthetic queue transfer','members':['102'],'max_wait':25,'agent_transfer':True}]
-          else:raise ValueError('Unknown fixture')
+          elif scenario!='pickup':raise ValueError('Unknown fixture')
           state=call('/api/state','PUT',{'revision':0,'config':cfg})
           state=call('/api/generate','POST',{'revision':state['revision']})
           assert state['generated_revision']==state['revision']

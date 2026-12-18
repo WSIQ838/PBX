@@ -6,6 +6,7 @@ never dials or accepts a carrier, external number, or arbitrary SIP target.
 import os
 import re
 import time
+from threading import Event
 from concurrent.futures import ThreadPoolExecutor
 from ci_sip import TestUA, check_fixture, management, paired_media
 
@@ -24,7 +25,7 @@ def fixture():
        or state["generated_revision"]!=state["revision"]):
         raise RuntimeError("Unexpected disposable feature routing configuration")
     transfer_members={n for n,e in phones.items() if e["internal_transfer"]}
-    if scenario in ("transfer","parking"):
+    if scenario in ("transfer","parking","second-lot"):
         if (transfer_members!={"101"} or cfg["ring_groups"] or cfg["queues"] or
             cfg["parking"]["members"]!=["104","105","106"]
             or len(cfg["additional_parking"])!=1 or cfg["additional_parking"][0]["base"]!=720
@@ -37,6 +38,10 @@ def fixture():
             or len(routes)!=1 or routes[0]["number"]!=("210" if scenario=="group-transfer" else "211")
             or routes[0]["members"]!=["102"] or not routes[0]["agent_transfer"]):
             raise RuntimeError("Unexpected service transfer fixture")
+    elif scenario=="pickup":
+        if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
+            or {n:e["pickup_group"] for n,e in phones.items() if e["pickup_group"]}!={"102":1,"103":1}):
+            raise RuntimeError("Unexpected pickup fixture")
     else:raise RuntimeError("Unknown feature fixture")
     return host,{str(n):secret for n,secret in zip(range(101,108),secrets)}
 
@@ -129,6 +134,52 @@ def parking(host,passwords):
         for u in (a,b,c,outsider):u.close()
 
 
+def second_lot(host,passwords):
+    a,b,other=(TestUA(host,passwords[n],n) for n in ("102","107","104"))
+    retriever=None
+    try:
+        for u in (a,b,other):u.register()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            remote,to,b_dialog,b_tag=connect(pool,a,b,"107")
+            paired_media(a,b,[(a,a.callid,a.tag),(b,b_dialog,b_tag)])
+            a.feature_digits("#72")
+            a.answer_bye(a.callid,a.tag)
+            other.start_call("721",expect_rejected=True)
+            a.register(expires=0)
+            retriever=TestUA(host,passwords["102"],"102")
+            retriever.register()
+            remote,to=retriever.start_call("721")
+            paired_media(retriever,b,[(retriever,retriever.callid,retriever.tag),(b,b_dialog,b_tag)])
+            bye=pool.submit(b.answer_bye,b_dialog,b_tag)
+            retriever.end_call(remote,to);bye.result(timeout=10)
+            print("Native second lot 720 rejected cross-lot access and retrieved 721 with two-way RTP")
+        for u in (retriever,b,other):u.register(expires=0)
+    finally:
+        for u in (a,b,other,retriever):
+            if u:u.close()
+
+
+def pickup(host,passwords):
+    a,b,c=(TestUA(host,passwords[n],n) for n in ("101","102","103"))
+    try:
+        for u in (a,b,c):u.register()
+        ready=Event()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            ringing=pool.submit(b.ring_until_cancel,ready)
+            original=pool.submit(a.start_call,"102")
+            if not ready.wait(6):raise RuntimeError("Synthetic extension never rang")
+            remote,to=c.start_call("*8")
+            orig_remote,orig_to=original.result(timeout=9)
+            ringing.result(timeout=9)
+            paired_media(a,c,[(a,a.callid,a.tag),(c,c.callid,c.tag)])
+            bye=pool.submit(a.answer_bye,a.callid,a.tag)
+            c.end_call(remote,to);bye.result(timeout=10)
+            print("Native ringing-call pickup connected the original caller to its approved group member with two-way RTP")
+        for u in (a,b,c):u.register(expires=0)
+    finally:
+        for u in (a,b,c):u.close()
+
+
 if __name__=="__main__":
     host,passwords=fixture()
     scenario=os.environ.get("PBX_CI_FEATURE_SCENARIO")
@@ -136,4 +187,6 @@ if __name__=="__main__":
     elif scenario=="parking":parking(host,passwords)
     elif scenario=="group-transfer":service_transfer(host,passwords,"210")
     elif scenario=="queue-transfer":service_transfer(host,passwords,"211")
+    elif scenario=="second-lot":second_lot(host,passwords)
+    elif scenario=="pickup":pickup(host,passwords)
     else:raise SystemExit("Unknown synthetic scenario")

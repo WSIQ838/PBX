@@ -27,3 +27,31 @@ A rule repeats every year without needing a new snapshot; the final February wee
 Save, generate, and apply during a maintenance window. Schedule behavior is implemented in the generated Asterisk dialplan and must be verified against actual calls before use. Test open/closed behavior, a lunch closure, overnight rollover, fixed, recurring and exact closure precedence, empty custom mode and DST transitions. Inbound routes remain opt-in and provider validation is deferred.
 
 Reference: [GotoIfTime](https://docs.asterisk.org/Asterisk_24_Documentation/API_Documentation/Dialplan_Applications/GotoIfTime/) and [STRFTIME](https://docs.asterisk.org/Asterisk_21_Documentation/API_Documentation/Dialplan_Functions/STRFTIME/).
+
+## Import regional closure dates (offline)
+
+The operator can download the official [GOV.UK Bank Holidays JSON](https://www.gov.uk/bank-holidays.json) to a local file and select England and Wales, Scotland or Northern Ireland in the business-hours editor. The public API and region coverage are described in the [GOV.UK API catalogue](https://www.api.gov.uk/gds/bank-holidays/). This is a file-format importer, not a direct government data integration.
+
+For any region or organizational calendar, prepare a UTF-8 CSV with exactly
+one column, `date`, and ISO dates:
+
+```csv
+date
+2027-02-03
+2027-07-15
+```
+
+The CSV example uses synthetic dates, not an official holiday calendar.
+Choose a range of one to five years (2000–2099), select a local file no
+larger than 200 KB, then **Preview dates**. The importer rejects invalid
+dates, unexpected CSV columns, duplicate JSON fields and missing selected
+regional years. Duplicate dates merge; generic CSV previews report any
+years with no dates. It returns dates only, not third-party event titles
+or notes. It does not authenticate the file or infer completeness. Check
+the preview against the approved organization calendar. If appropriate,
+select **Merge preview into exact dates**, review the form and save. Existing
+dates are preserved; the schedule's total exact-date limit is 100. Dates
+take effect only after the usual reviewed generation and restart. Review
+and import new dates as calendar years change; there is no live download,
+automatic refresh, legal/employment determination, or modification of a
+running PBX. No third-party calendar dataset is bundled.

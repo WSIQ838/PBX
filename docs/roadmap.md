@@ -22,7 +22,7 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
-- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, other country/region-specific holiday calendars, live SMTP relay and native web voicemail acceptance, richer queue reporting and supervision and actual transfer/parking tests remain open.
+- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, other automatic/future regional holiday policies, live SMTP relay and native web voicemail acceptance, richer queue reporting and supervision and actual transfer/parking tests remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [x] Voxtelesys-specific account setup guidance and optional local per-trunk outbound channel capacity limits, independent primary/failover admission. The disposable [native Asterisk admission lab](https://github.com/WSIQ838/PBX/actions/runs/50223060355) passed independent trunk-group limits and capacity release at revision `afb552a840`; no provider calls.
 - [ ] Additional carrier templates, failover interoperability and provider-side spend controls.
@@ -37,12 +37,13 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Optional answering-member ring-group and queue DTMF transfer to a dedicated phone-only context, all members explicitly permitted, no pickup groups, no caller transfer/redirect/parking/trunk authority; actual transfer acceptance pending.
 - [x] Overnight weekly schedule windows and explicit calendar-date holiday closure overrides.
 - [x] Optional standard US federal observed-date calendar (including weekend substitutions/year boundary); no automatic special/state holidays.
+- [x] Offline region-specific GOV.UK holiday JSON import (England/Wales, Scotland, Northern Ireland) and any-region date CSV preview/explicit merge, with finite date window, duplicate merge and no automatic schedule changes.
 - [x] Custom daily/split weekly shifts, fixed annual month-day closures and configured recurring weekday-of-month closures, including leap-year handling.
 - [x] Queue priority, capacity, wrap-up, opt-in own-agent pause/resume codes, personal portal listing and bounded queue telemetry.
 - [x] Opt-in dynamic queue login/logout for assigned agents, nonpersistent runtime membership and fallback routing.
 - [x] Internal parking, member-only spaces and bounded timeout; group-scoped ringing call pickup.
 - [x] Additional eight isolated static internal parking lots with disjoint ranges, exclusive phone membership, lot-specific timeout destination and cross-lot pickup rejection; native DTMF/retrieval acceptance pending.
-- [ ] Remaining advanced service behavior: other country/region-specific holiday calendars, native SIP transfer, actual group/queue transfer acceptance, external-call parking and native multi-lot call acceptance.
+- [ ] Remaining advanced service behavior: other automatic/future regional holiday policies, native SIP transfer, actual group/queue transfer acceptance, external-call parking and native multi-lot call acceptance.
 - [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
 - [x] Local text-to-speech greeting preview with explicit upload, basic English (US/UK) and Spanish synthetic voices, bounded PCM conversion and no script in audit.
 - [ ] Browser microphone compatibility, synthetic voice pronunciation and live IVR playback verification.

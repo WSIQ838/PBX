@@ -86,6 +86,11 @@ jobs:
               wav.setparams((1,2,8000,0,"NONE","not compressed"))
               wav.writeframes(bytes(800))
           upload=call("/api/prompts","POST",{"label":"Lab greeting","data":base64.b64encode(greeting.getvalue()).decode()})
+          regional={r:{"division":r,"events":[{"date":"2027-02-03","title":"Synthetic closure"}]} for r in ("england-and-wales","scotland","northern-ireland")}
+          dates=call("/api/holidays/preview","POST",{"format":"scotland","first_year":2027,"last_year":2027,"source":json.dumps(regional)})
+          assert dates["dates"]==["2027-02-03"]
+          assert call("/api/state","GET")["revision"]==state["revision"]
+          config["business_hours"][1]["closed_dates"]=dates["dates"]
           config["auto_attendants"][0]["prompt"]=upload["identifier"]
           config["recording"]={"enabled":True,"allow_deletion":True,"members":["103","104"],"prompt":upload["identifier"],"retention_days":5,"max_connected_seconds":120}
           req=urllib.request.Request("http://127.0.0.1:8085/api/prompts/"+upload["identifier"],headers={"Authorization":"Bearer "+token})
@@ -279,7 +284,7 @@ jobs:
           docker compose exec -T asterisk asterisk -rx "dialplan show pbx-service-transfer" | tee /tmp/pbx-service-transfer.txt
           grep -F 'Dial(PJSIP/105,25,i)' /tmp/pbx-service-transfer.txt
           if grep -E "'(211|212)' =>" /tmp/pbx-service-transfer.txt; then exit 1; fi
-          for phrase in 'PJSIP/101&PJSIP/102' 'Queue(q-201' 'ConfBridge(202,bridge-202,user-202,menu-202)' 'Read(PBX_CHOICE' 'GotoIfTime(22:00-23:59,mon-fri' 'GotoIfTime(00:00-06:00,tue-sat' 'STRFTIME(' '2027-12-25' 'GotoIfTime(09:00-12:00,wed' 'GotoIfTime(00:00-06:00,mon' 'PBX_LOCAL_DATE:5' '12-25' 'GotoIfTime(*,mon,25-31,may' 'GotoIfTime(*,thu,22-28,nov' 'GotoIfTime(*,sun,23-29,feb' 'PBX_NON_LEAP' 'GotoIfTime(*,fri,31,dec' 'GotoIfTime(*,mon,5,jul' 'VoiceMail(101@pbx'; do
+          for phrase in 'PJSIP/101&PJSIP/102' 'Queue(q-201' 'ConfBridge(202,bridge-202,user-202,menu-202)' 'Read(PBX_CHOICE' 'GotoIfTime(22:00-23:59,mon-fri' 'GotoIfTime(00:00-06:00,tue-sat' 'STRFTIME(' '2027-12-25' '2027-02-03' 'GotoIfTime(09:00-12:00,wed' 'GotoIfTime(00:00-06:00,mon' 'PBX_LOCAL_DATE:5' '12-25' 'GotoIfTime(*,mon,25-31,may' 'GotoIfTime(*,thu,22-28,nov' 'GotoIfTime(*,sun,23-29,feb' 'PBX_NON_LEAP' 'GotoIfTime(*,fri,31,dec' 'GotoIfTime(*,mon,5,jul' 'VoiceMail(101@pbx'; do
             grep -F "$phrase" /tmp/pbx-services.txt
           done
           for module in app_queue.so app_voicemail.so app_confbridge.so cdr_csv.so res_parking.so app_directed_pickup.so app_mixmonitor.so; do

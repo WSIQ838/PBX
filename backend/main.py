@@ -25,6 +25,7 @@ from voicemail import mailbox as voice_mailbox, audio as voice_audio
 from voicemail_control import VoiceAction, ready as voice_manage_ready, enqueue as voice_manage_enqueue, receipt as voice_manage_receipt
 from recordings import recordings as recording_list, audio as recording_audio
 from speech import SpeechPreview,SpeechBusy,SpeechUnavailable,synthesize
+from holiday_import import HolidayPreview, preview_calendar
 from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar
 from recording_control import DeleteRecording, status as recording_control_status, enqueue as recording_delete, receipt as recording_delete_receipt
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
@@ -167,6 +168,13 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
+        if request.url.path == "/api/holidays/preview":
+            try:
+                size=int(request.headers.get("content-length","-1"))
+            except ValueError:
+                size=-1
+            if not 0 < size <= 512_000:
+                return JSONResponse({"detail":"Invalid or oversized holiday preview body"},413)
         if request.url.path == "/api/backup/restore":
             if not hmac.compare_digest(request.headers.get("authorization","").encode(),("Bearer "+token).encode()):
                 return JSONResponse({"detail":"Use the local recovery token"},403)
@@ -512,6 +520,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()
+
+    @app.post("/api/holidays/preview",dependencies=[Depends(authorize)])
+    def holiday_preview(body:HolidayPreview):
+        try:return preview_calendar(body)
+        except ValueError as e:raise HTTPException(422,str(e)) from None
 
     @app.post("/api/prompts")
     def add_prompt(body: GreetingUpload, actor: Principal = Depends(authorize)):

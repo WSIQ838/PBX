@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Offline administrator holiday import preview, GOV.UK three-region JSON and generic one-column date CSV, one-to-five-year selection, finite bounds and explicit merge into exact schedule dates; no live fetch, event text persistence or automatic schedule edit.
 - Optional ring-group/queue answering-agent feature-code transfer: all members must have internal-transfer permission and no pickup group, fixed phone-only transfer context, caller transfer disabled, redirect ignored, internal forwarding/DND honored and no external or service destinations.
 - Additional eight isolated static internal parking lots (up to nine total), non-overlapping fixed access/slot ranges, unique extension membership, separate timeout targets, authenticated-context retrieval and cross-lot pickup rejection. Existing lot 700 remains compatible.
 - Voxtelesys provider-guidance selector (account-specific settings only) and optional local per-trunk outbound channel limit, mutex-protected group reservation, separate primary/unavailable-only failover checks and no new carrier authorization.

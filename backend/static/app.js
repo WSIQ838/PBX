@@ -501,6 +501,65 @@ const featureSpecs = {
 function allDestinations(c) {
   return [...c.extensions,...c.ring_groups,...c.queues,...c.conferences.filter(r=>r.access_mode!=="members-only"),...c.auto_attendants,...c.business_hours];
 }
+function attachCalendarImport(form){
+  const panel=document.createElement("div");panel.className="full";
+  const heading=document.createElement("h3");heading.textContent="Import exact holiday dates";
+  const instructions=document.createElement("p");instructions.className="small";
+  instructions.textContent="Use a reviewed GOV.UK bank-holiday JSON file or a one-column CSV with header date. Preview selected years, merge dates into this schedule, then save normally. No automatic calendar updates.";
+  const controls=document.createElement("div");controls.className="fieldgrid";
+  function field(label,input){
+    const holder=document.createElement("label");holder.textContent=label;holder.append(input);controls.append(holder);
+  }
+  const format=document.createElement("select");
+  for(const [value,label] of [["date-csv","Date CSV (any region)"],["england-and-wales","UK — England and Wales"],["scotland","UK — Scotland"],["northern-ireland","UK — Northern Ireland"]]){
+    const opt=document.createElement("option");opt.value=value;opt.textContent=label;format.append(opt);
+  }
+  field("File format / region",format);
+  const file=document.createElement("input");file.type="file";file.accept=".csv,.json,text/csv,application/json";field("Local calendar file",file);
+  const start=document.createElement("input"),end=document.createElement("input");
+  for(const input of [start,end]){input.type="number";input.min="2000";input.max="2099";input.step="1";input.value=String(new Date().getFullYear());}
+  field("First year",start);field("Last year",end);
+  const status=document.createElement("p");status.className="small";status.setAttribute("role","status");
+  const dates=document.createElement("p");dates.className="small";
+  let selected=null,epoch=0;
+  const merge=button("Merge preview into exact dates",()=>{
+    if(!selected||!form.isConnected)return;
+    const field=form.elements.namedItem("closed_dates");
+    const previous=field.value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+    const merged=[...new Set([...previous,...selected])].sort();
+    if(merged.length>100){status.textContent="The merged schedule would exceed 100 dates. Remove old dates or select fewer years.";return;}
+    field.value=merged.join("\n");clear();
+    status.textContent="Dates merged into the editable form. Review and save the schedule to persist them.";
+  });
+  merge.disabled=true;
+  const preview=button("Preview dates",async()=>{
+    const current=++epoch;selected=null;merge.disabled=true;dates.textContent="";
+    const chosen=file.files?.[0],first=Number(start.value),last=Number(end.value),mode=format.value,session=token;
+    if(!chosen||chosen.size<1||chosen.size>200000){status.textContent="Choose a calendar file no larger than 200 KB.";return;}
+    if(!Number.isInteger(first)||!Number.isInteger(last)||first<2000||last>2099||last<first||last-first>4){status.textContent="Select one to five years between 2000 and 2099.";return;}
+    status.textContent="Checking closure dates…";preview.disabled=true;
+    try{
+      const source=await chosen.text();
+      if(current!==epoch||session!==token||!form.isConnected)return;
+      const result=await request("/api/holidays/preview","POST",{format:mode,first_year:first,last_year:last,source});
+      if(current!==epoch||session!==token||!form.isConnected)return;
+      selected=result.dates;dates.textContent=result.dates.join(", ");merge.disabled=false;
+      status.textContent=result.count+" unique dates found. Review against your source before merging."+(result.missing_years.length?" No dates for: "+result.missing_years.join(", ")+".":"");
+    }catch(err){if(current===epoch&&session===token&&form.isConnected)status.textContent=err.message;}
+    finally{if(current===epoch)preview.disabled=false;}
+  });
+  function clear(){
+    epoch++;selected=null;merge.disabled=true;preview.disabled=false;
+    dates.textContent="";status.textContent="";
+  }
+  for(const input of [format,file,start,end]){
+    input.addEventListener("change",clear);
+    input.addEventListener("keydown",event=>{if(event.key==="Enter")event.preventDefault();});
+  }
+  const buttons=document.createElement("div");buttons.className="form-actions";buttons.append(preview,merge);
+  panel.append(heading,instructions,controls,buttons,status,dates);form.append(panel);
+  return clear;
+}
 function renderFeatures(c) {
   disposeGreetingMedia();
   for(const [key,spec] of Object.entries(featureSpecs)) {
@@ -546,12 +605,14 @@ function renderFeatures(c) {
       }
       input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email","optional-pin","shifts","bookings"].includes(type)&&!(key==="conferences"&&["members","hosts"].includes(name));holder.append(input);form.append(holder);
     }
+    const clearHolidayPreview=key==="business_hours"?attachCalendarImport(form):()=>{};
     const help=document.createElement("p");help.className="small full";help.textContent="PINs are not displayed after saving. Referenced services cannot be removed until their routes are updated.";
     const actions=document.createElement("div");actions.className="form-actions full";
     const commit=document.createElement("button");commit.type="submit";commit.textContent="Save "+spec.label;
     const reset=button("Clear",()=>renderFeatures(c));actions.append(commit,reset);
     form.append(help,actions);editor.append(editorTitle,form);root.append(editor);
     function edit(item) {
+      clearHolidayPreview();
       editing=item[identity];editorTitle.textContent="Edit "+spec.label+" "+editing;
       for(const [name,label,type] of spec.fields) {
         const input=form.elements.namedItem(name), value=item[name];

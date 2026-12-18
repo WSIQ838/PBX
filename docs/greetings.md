@@ -4,7 +4,32 @@ Sign in locally as an administrator and open **Auto attendants**. Upload a mono 
 
 The server canonicalizes and content-addresses the uploaded WAV, with duplicate audio stored once. The library offers authenticated previews and audited removal. A greeting cannot be deleted if referenced by the saved draft or previous draft recovery point. Reassign the IVR to a different prompt, save, verify the recovery point and only then remove the unused greeting. Current/previous generated snapshots separately retain copied audio; deleting a library item does not modify those snapshots or change running calls. A rare filesystem cleanup error can leave an unregistered orphan; it is not returned as a playable library entry. Restored encrypted backups may reintroduce old greetings.
 
-No background capture, automatic upload, TTS, call recordings or voicemail recording access are included. Browser microphone support, audible quality and live IVR prompt playback require later interactive validation.
+No background capture, automatic upload, call recordings or voicemail recording access are included in the greeting library. Browser microphone support, audible quality and live IVR prompt playback require later interactive validation.
+
+## Text-to-speech preview
+
+In the greeting library, type a short plain-text script and choose a local
+English (US), English (UK), or Spanish synthetic voice. Select **Generate
+speech preview**, listen, give the greeting a name, and explicitly upload
+only when satisfied. Text is limited to 400 characters and 75 words; markup
+and synthesis command syntax are rejected. The local eSpeak NG process reads
+plain text via stdin, has fixed options and a bounded runtime; audio is
+converted to the same mono 8 kHz PCM format and rejected if longer than
+60 seconds. Only administrators can generate previews. The audit event
+records the actor and voice, not the script; the returned WAV is uncached and
+is not stored in the greeting library until uploaded. No cloud API, API key,
+voice cloning or external transmission is used. Voices are intentionally
+basic synthetic speech, not natural human voices. Verify pronunciation and
+especially any recording notice before deployment.
+
+The admin image includes Alpine's eSpeak NG package. Review its
+[upstream license and distribution materials](https://github.com/espeak-ng/espeak-ng)
+before redistributing built images; the implementation uses it as a separate
+local process. PCM conversion uses the pinned Python 3.12 standard library's
+audioop module; replace it before upgrading to Python 3.13+.
+Source/API checks and the isolated Docker voice-generation step test WAV
+format and nonempty samples without a live call. Browser preview and actual
+handset intelligibility remain acceptance items.
 
 ## Deferred tests
 - Deny microphone permission, retry and capture a short greeting. Check the browser microphone indicator turns off on stop/navigation.

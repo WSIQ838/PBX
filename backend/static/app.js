@@ -709,8 +709,8 @@ function uploadPanel(){
   const player=document.createElement("audio");player.controls=true;player.hidden=true;player.className="full";
   const status=document.createElement("p");status.className="small full";status.setAttribute("role","status");
   const submit=document.createElement("button");submit.type="submit";submit.textContent="Upload greeting";
-  const info=document.createElement("p");info.className="small full";info.textContent="Upload mono 8 kHz, 16-bit PCM WAV or record up to 60 seconds in your browser. Review before uploading. Unused greetings may be removed; current and recovery-point references are protected.";
-  let recording=null, recorded=null, previewUrl=null, generation=0;
+  const info=document.createElement("p");info.className="small full";info.textContent="Upload mono 8 kHz, 16-bit PCM WAV or record up to 60 seconds in your browser. Or generate a local synthetic voice preview from plain text. Review before uploading. Unused greetings may be removed; current and recovery-point references are protected.";
+  let recording=null, recorded=null, previewUrl=null, generation=0,speechBusy=false;
   function clearPreview(){
     player.pause();player.removeAttribute("src");player.load();player.hidden=true;
     if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=null;
@@ -722,7 +722,7 @@ function uploadPanel(){
     if(recording?.recorder.state==="recording")recording.recorder.stop();
   }
   const record=button("Record greeting",async()=>{
-    if(recording||busy)return;
+    if(recording||busy||speechBusy)return;
     if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder||!window.OfflineAudioContext||!window.AudioContext){
       status.textContent="Microphone recording is not available in this browser. Upload a WAV file instead.";return;
     }
@@ -763,13 +763,35 @@ function uploadPanel(){
   });
   const stopButton=button("Stop recording",stop);stopButton.disabled=true;
   greetingCleanup=()=>{
-    generation++;const old=recording;recording=null;recorded=null;
+    generation++;const old=recording;recording=null;recorded=null;speechBusy=false;generateSpeech.disabled=false;script.value="";
     if(old){clearTimeout(old.timer);if(old.recorder.state==="recording")old.recorder.stop();old.stream.getTracks().forEach(t=>t.stop());}
     clearPreview();record.disabled=false;submit.disabled=false;file.disabled=false;stopButton.disabled=true;status.textContent="";
   };
   file.addEventListener("change",()=>{recorded=null;clearPreview();if(file.files[0])preview(file.files[0]);});
   const actions=document.createElement("div");actions.className="form-actions full";actions.append(record,stopButton,submit);
-  form.append(nameLabel,fileLabel,info,actions,status,player);panel.append(title,form);
+  const scriptLabel=document.createElement("label");scriptLabel.className="full";scriptLabel.textContent="Text-to-speech greeting (up to 400 characters)";
+  const script=document.createElement("textarea");script.rows=3;script.maxLength=400;script.placeholder="Thank you for calling. Press one for administration.";scriptLabel.append(script);
+  const voiceLabel=document.createElement("label");voiceLabel.textContent="Synthetic voice";
+  const voice=document.createElement("select");
+  for(const [value,label] of [["en-us","English (US)"],["en-gb","English (UK)"],["es","Spanish"]]){
+    const opt=document.createElement("option");opt.value=value;opt.textContent=label;voice.append(opt);
+  }
+  voiceLabel.append(voice);
+  const generateSpeech=button("Generate speech preview",async()=>{
+    if(speechBusy||recording||busy)return;
+    if(!script.value.trim()){notice("Enter a greeting script first.",true);return;}
+    speechBusy=true;const attempt=++generation,session=token;recorded=null;file.value="";clearPreview();
+    generateSpeech.disabled=true;record.disabled=true;submit.disabled=true;file.disabled=true;status.textContent="Generating local voice preview…";
+    try{
+      const res=await fetch("/api/prompts/speech-preview",{method:"POST",headers:{Authorization:"Bearer "+session,"Content-Type":"application/json"},body:JSON.stringify({text:script.value,voice:voice.value})});
+      if(!res.ok)throw Error("Speech preview unavailable. Use short plain text without markup, or upload a WAV.");
+      const wav=await res.blob();
+      if(attempt!==generation||session!==token||$("auto_attendants").hidden)return;
+      recorded=wav;preview(wav);status.textContent="Speech ready. Listen, enter a greeting name and upload when ready.";
+    }catch(err){if(attempt===generation&&session===token)status.textContent=err.message;}
+    finally{if(attempt===generation){speechBusy=false;generateSpeech.disabled=false;record.disabled=false;submit.disabled=false;file.disabled=false;}}
+  });
+  form.append(nameLabel,fileLabel,info,scriptLabel,voiceLabel,generateSpeech,actions,status,player);panel.append(title,form);
   function addRow(prompt){
     const row=document.createElement("div");row.className="form-actions";
     const text=document.createElement("span");text.textContent=prompt.label+" · "+prompt.seconds.toFixed(1)+" s";
@@ -779,7 +801,7 @@ function uploadPanel(){
         const r=await fetch("/api/prompts/"+encodeURIComponent(prompt.id),{headers:{Authorization:"Bearer "+token}});
         if(!r.ok)throw Error("Greeting preview unavailable.");
         const wav=await r.blob();if(generation!==at||$("auto_attendants").hidden)return;
-        preview(wav);status.textContent="Preview: "+prompt.label;
+        recorded=null;file.value="";preview(wav);status.textContent="Preview: "+prompt.label;
       }catch(e){notice(e.message,true);}
     }),button("Remove",async()=>{
       if(busy||recording||!confirm("Remove "+prompt.label+"? References in the current or previous draft prevent deletion."))return;
@@ -794,8 +816,8 @@ function uploadPanel(){
   }
   for(const p of state.prompts)panel.append(addRow(p));
   form.addEventListener("submit",async event=>{
-    event.preventDefault();if(busy||recording)return;
-    const selected=recorded||file.files[0];if(!selected){notice("Record or select a WAV file first.",true);return;}
+    event.preventDefault();if(busy||recording||speechBusy)return;
+    const selected=recorded||file.files[0];if(!selected){notice("Generate, record or select a WAV file first.",true);return;}
     if(selected.size>1100000){notice("WAV file exceeds the maximum upload size.",true);return;}
     setBusy(true);
     try{
@@ -1033,12 +1055,28 @@ async function loadPortal(){
     set("portal-form",e);$("portal-form").elements.do_not_disturb.checked=e.do_not_disturb;$("portal-form").elements.share_presence.checked=e.share_presence;
     renderDirectory();
     table("portal-queues",["Queue","Log in","Log out","Pause","Resume"],portal.queue_controls.map(x=>[x.number+" — "+x.name,x.login_code||"—",x.logout_code||"—",x.pause_code||"—",x.resume_code||"—"]));
+    $("portal-bookings-panel").hidden=!portal.conference_bookings.length;
+    table("portal-bookings",["Room","Opens","Closes","My role"],portal.conference_bookings.slice(0,24).map(r=>[
+      r.number+" — "+r.name,new Date(r.start*1000).toLocaleString(),new Date(r.end*1000).toLocaleString(),r.role
+    ]));
     $("portal-recording-panel").hidden=!portal.recording_targets.length;
     table("portal-recording-codes",["Destination","Recording code"],portal.recording_targets.map(x=>[x.number+" — "+x.name,x.code]));
     table("portal-profile",["Setting","Value"],profileRows(portal.phone_profile));
     await loadVisualVoicemail(portal.web_voicemail);
   }catch(e){notice(e.message,true);}
 }
+$("download-bookings").addEventListener("click",async()=>{
+  const session=token;
+  try{
+    const r=await fetch("/api/portal/conference-bookings.ics",{headers:{Authorization:"Bearer "+session}});
+    if(!r.ok)throw Error("Calendar export unavailable. Refresh the portal.");
+    const blob=await r.blob();
+    if(session!==token||$("portal").hidden)return;
+    const url=URL.createObjectURL(blob),link=document.createElement("a");
+    link.href=url;link.download="pbx-conference-bookings.ics";document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(err){if(session===token&&!$("portal").hidden)notice(err.message,true);}
+});
 $("portal-form").addEventListener("submit",async ev=>{
   ev.preventDefault();if(!portal||busy)return;setBusy(true);
   try{

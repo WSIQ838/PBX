@@ -40,7 +40,8 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Internal single-lot call parking, member-only spaces and bounded timeout; group-scoped ringing call pickup.
 - [ ] Remaining advanced service behavior: other country/region-specific holiday calendars, native SIP transfer, group/queue transfer, multi-lot and external-call parking.
 - [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
-- [ ] Browser microphone compatibility/live playback verification and text-to-speech.
+- [x] Local text-to-speech greeting preview with explicit upload, basic English (US/UK) and Spanish synthetic voices, bounded PCM conversion and no script in audit.
+- [ ] Browser microphone compatibility, synthetic voice pronunciation and live IVR playback verification.
 - [x] Recent CDR source/destination/date/disposition filtering, record counts and audited CSV export for administrators/operators.
 - [x] Opt-in explicitly dialed internal recordings with notice, scoped approved endpoints, fixed archive quota, age retention and audited admin playback.
 - [x] Optional persisted bounded CDR archive with cursor/checkpoint, retention, daily UTC summary, filter pagination and audited export.
@@ -97,7 +98,8 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Optional members-only hosted meetings with separate redacted host PIN, marked host profile and attendee wait/end-marked lifecycle; optional timezone-aware weekly direct-admission windows.
 - [x] Opt-in two-party direct internal-call observation and administrator disconnect with scoped verified engine receipts; operator read-only access.
 - [x] One-off members-only room admission booking windows, non-overlap and DST-safe exact UTC gates, exclusive end boundary, host/attendee scope.
-- [ ] Real hosted conference PIN/media/waiting lifecycle and booking-boundary acceptance, calendar invitations and cross-room collision handling, participant-specific controls and broader active-call control UX.
+- [x] Assigned-user upcoming private conference bookings list and tentative private iCalendar export, per-installation event identity and no PINs.
+- [ ] Real hosted conference PIN/media/waiting lifecycle and booking-boundary acceptance, external calendar invitations and cross-room collision handling, participant-specific controls and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.

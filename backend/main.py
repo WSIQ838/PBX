@@ -24,6 +24,8 @@ from supervisor import QueueAction, available as supervisor_available, enqueue a
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
 from voicemail_control import VoiceAction, ready as voice_manage_ready, enqueue as voice_manage_enqueue, receipt as voice_manage_receipt
 from recordings import recordings as recording_list, audio as recording_audio
+from speech import SpeechPreview,SpeechBusy,SpeechUnavailable,synthesize
+from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar
 from recording_control import DeleteRecording, status as recording_control_status, enqueue as recording_delete, receipt as recording_delete_receipt
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
@@ -381,6 +383,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
                 "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone), "web_voicemail":any(m.extension==phone.number and m.web_access for m in config.mailboxes),
                 "directory":[{"number":e.number,"name":e.name,"favorite":e.number in favorites,
                               "presence":presence.get(e.number,"unknown") if e.share_presence else "private"} for e in config.extensions],
+                "conference_bookings":conference_bookings(config,phone.number),
                 "recording_targets":[{"number":e.number,"name":e.name,"code":"*49"+e.number}
                     for e in config.extensions if phone.number in config.recording_members() and e.number in config.recording_members()-{phone.number}],
                 "queue_controls":[{"number":q.number,"name":q.name,
@@ -391,6 +394,18 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/portal")
     def get_portal(actor: Principal = Depends(personal)):
         return portal_state(actor)
+
+    @app.get("/api/portal/conference-bookings.ics")
+    def export_conference_bookings(actor:Principal=Depends(personal)):
+        with store.connect() as conn:
+            rev,cfg=store.current(conn)
+            if not any(e.number==actor.extension for e in cfg.extensions):
+                raise HTTPException(404,"Assigned phone extension not found")
+            rows=conference_bookings(cfg,actor.extension)
+            namespace=conn.execute("SELECT namespace FROM calendar_identity WHERE id=1").fetchone()[0]
+            store.audit_event(conn,"conference-calendar-export",rev,actor.username)
+        return Response(bookings_calendar(rows,namespace),media_type="text/calendar",
+                        headers={"Content-Disposition":'attachment; filename="pbx-conference-bookings.ics"'})
 
     @app.put("/api/portal/favorites")
     def update_directory_favorite(body:FavoriteChange,actor:Principal=Depends(personal)):
@@ -505,6 +520,17 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except ValueError:
             raise HTTPException(422, "Invalid WAV (mono 8 kHz 16-bit PCM, max 60 seconds), or greeting library full")
         return {"identifier": identifier, "prompts": store.prompt_list()}
+
+    @app.post("/api/prompts/speech-preview")
+    def speech_preview(body:SpeechPreview,actor:Principal=Depends(authorize)):
+        try:wav=synthesize(body)
+        except SpeechBusy:raise HTTPException(429,"Speech generation is busy; retry shortly")
+        except SpeechUnavailable:raise HTTPException(503,"Local speech synthesizer unavailable")
+        except ValueError:raise HTTPException(422,"Speech preview must be valid and at most 60 seconds")
+        with store.connect() as conn:
+            rev,_=store.current(conn)
+            store.audit_event(conn,"greeting-speech-preview",rev,actor.username,body.voice)
+        return Response(wav,media_type="audio/wav")
 
     @app.get("/api/prompts/{identifier}")
     def preview_prompt(identifier: str, actor: Principal = Depends(authorize)):

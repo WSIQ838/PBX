@@ -39,6 +39,27 @@ jobs:
           rm -f "$relay_file"
       - name: Build and start
         run: docker compose up -d --build --wait --wait-timeout 120
+      - name: Verify local synthetic speech preview without saving a greeting
+        run: |
+          python3 - <<'PYTTS'
+          import io,json,urllib.request,wave
+          from pathlib import Path
+          token=next(x.split("=",1)[1] for x in Path(".env").read_text().splitlines() if x.startswith("PBX_ADMIN_TOKEN="))
+          base="http://127.0.0.1:8085"
+          headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
+          before=json.load(urllib.request.urlopen(urllib.request.Request(base+"/api/state",headers=headers),timeout=10))["prompts"]
+          for voice,text in (("en-us","Thank you for calling."),("en-gb","Welcome to our test."),("es","Gracias por llamar.")):
+              req=urllib.request.Request(base+"/api/prompts/speech-preview",data=json.dumps({"text":text,"voice":voice}).encode(),headers=headers)
+              with urllib.request.urlopen(req,timeout=15) as response:
+                  assert response.headers["Cache-Control"]=="no-store"
+                  with wave.open(io.BytesIO(response.read()),"rb") as audio:
+                      assert (audio.getnchannels(),audio.getsampwidth(),audio.getframerate(),audio.getcomptype())==(1,2,8000,"NONE")
+                      assert 1<=audio.getnframes()<=480000
+                      assert any(audio.readframes(audio.getnframes()))
+          after=json.load(urllib.request.urlopen(urllib.request.Request(base+"/api/state",headers=headers),timeout=10))["prompts"]
+          assert before==after
+          print("All three local synthetic voices generated bounded, nonempty WAV previews")
+          PYTTS
       - name: Save a lab configuration and generate snapshot
         run: |
           python3 - <<'PY'

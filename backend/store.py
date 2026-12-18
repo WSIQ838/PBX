@@ -40,6 +40,8 @@ class Store:
                 if column not in columns:
                     c.execute(f"ALTER TABLE audit ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
             c.execute("CREATE TABLE IF NOT EXISTS prompts (id TEXT PRIMARY KEY, label TEXT NOT NULL, seconds REAL NOT NULL)")
+            c.execute("CREATE TABLE IF NOT EXISTS calendar_identity (id INTEGER PRIMARY KEY CHECK(id=1), namespace TEXT NOT NULL)")
+            c.execute("INSERT OR IGNORE INTO calendar_identity VALUES (1,?)",(secrets.token_hex(16),))
         self.path.chmod(0o600)
 
     def connect(self):

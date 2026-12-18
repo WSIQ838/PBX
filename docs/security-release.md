@@ -32,7 +32,7 @@ Scan results identify a specific build, not all future rebuilds: base tags and t
 ## Release checklist
 
 - [ ] Review all dependency findings at the exact release commit, create a build-specific SBOM and scan container/OS images, packaged Electron and Asterisk.
-- [ ] Review the third-party component licenses, notices, redistribution obligations and project license before public binary distribution. No project license is selected by this document.
+- [ ] Review the third-party component licenses, notices, redistribution obligations and project license before public binary distribution. No project license is selected by this document. The admin image includes eSpeak NG (Alpine package, GPL-3.0-or-later); review its license, source and notices and all related redistribution obligations before publishing a binary/image.
 - [ ] Inspect actual deployment network exposure, firewall, certificates/renewal, credential storage, access roles, audit integrity, backup retention and recovery. The optional [signed audit checkpoint](audit-checkpoints.md) is a manual evidence measure, not a continuously anchored log.
 - [ ] Sign and verify Windows installers; verify hashes and installation on intended Windows targets.
 - [ ] Complete service and provider acceptance in an isolated environment before moving real DIDs or enabling outbound carrier routing; verify approved emergency calling separately with qualified provider and local administrators.

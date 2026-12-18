@@ -46,8 +46,8 @@ accurate and generate/apply after updating bookings or timezone rules. Removing
 all bookings requires explicitly disabling booking-only mode.
 
 The rule is room admission, not a calendaring service: no external invites,
-participant calendar synchronization, automatically generated PINs, or
-cross-room participant collision checks. Source tests cover timezone offsets,
+automatic calendar synchronization, automatically generated PINs, or
+cross-room participant collision checks. Assigned members can list upcoming saved bookings in their personal extension portal and download a private, tentative iCalendar file. Calendar events use UTC, stable per-installation room/window identities, and contain no PIN or other member identities. They are not proof that the engine has applied the draft. Downloaded files remain sensitive and imports are not automatically updated or cancelled. Source tests cover timezone offsets,
 DST refusal, overlaps, limits, host/attendee gates and common-context denial;
-the isolated Docker regression inspects the native loaded booking dialplan.
+the [isolated Docker regression](https://github.com/WSIQ838/PBX/actions/runs/50220773561) passed native loaded booking-dialplan checks.
 Live device time-boundary and PIN acceptance remain pending.

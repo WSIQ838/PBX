@@ -39,8 +39,7 @@ clock changes, restoring AstDB, another engine, disabling the rule or partial
 storage failure affect accounting. Start using it at the beginning of an
 approved test day rather than relying on historical calls. Provider-side
 limits, reconciliation and verified emergency routing remain separate.
-The disposable admission lab tests the reservation, quota refusal and
-malformed state without any provider account or external call.
+The [disposable admission lab](https://github.com/WSIQ838/PBX/actions/runs/50221178103) passed reservation, quota refusal and malformed-state checks without any provider account or external call.
 
 ## Acceptance (deferred)
 

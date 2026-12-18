@@ -27,5 +27,6 @@ checks that neither call appears in direct-call administration, and verifies
 that a completed native MixMonitor WAV appears in the authenticated recording
 mirror while normal and group calls remain unrecorded. No user audio, external
 trunk, actual telephone number, emergency service or carrier is contacted.
+The [initial expanded lab](https://github.com/WSIQ838/PBX/actions/runs/50221985843) passed the ring-group two-way RTP test; its recorded-call exact-byte test failed on one stream containing the PCMU negative-zero code, which can be normalized by the signed-linear recording hook. The corrected fixture avoids that ambiguous encoding while still requiring matching samples in both directions.
 The full notice/consent, real-phone media and hardware acceptance checklist
 remains separate.

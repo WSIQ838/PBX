@@ -116,7 +116,8 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [ ] Actual production signing and signed installer acceptance, target Windows runtime and browser/media verification.
 - [x] Read-only Windows JSON health probe for core/optional container readiness, deployment revision and channel count monitoring.
 - [x] Offline sanitized Prometheus textfile adapter for independent monitoring, bounded metrics, freshness and atomic publication.
-- [ ] Windows preflight and health-probe real host acceptance, upgrade testing, backups and restore, external collector setup/alert delivery and escalation.
+- [x] Controlled Windows base-service upgrade helper with exact commit, clean checkout, acknowledged backup and maintenance, preflight/idle recheck, no automatic source or draft mutation.
+- [ ] Windows preflight, health-probe and upgrade-helper real host acceptance, backup and restore, external collector setup/alert delivery and escalation.
 - [x] Generic new-extension CSV import with read-only preview, atomic revision-checked draft, one-response random credentials and previous-draft rollback.
 - [x] Offline explicit-header CSV conversion of approved extension inventories (3CX/FreePBX/other exports), with validation and no discarded credential output.
 - [x] 3CX/FreePBX migration and rollback runbook (inventory, isolated target, release gates and controlled cutover).

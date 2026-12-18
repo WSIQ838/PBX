@@ -274,7 +274,9 @@ class TestUA:
 def paired_media(caller,callee):
     # Two distinguishable non-speech PCMU payload streams; verify both directions.
     payload_a=bytes([0xff,0xee,0xdd,0xcc])*40
-    payload_b=bytes([0x7f,0x6e,0x5d,0x4c])*40
+    # Avoid the PCMU negative-zero code 0x7f: a signed-linear media hook
+    # may re-encode it as 0xff without changing the audio sample.
+    payload_b=bytes([0x7e,0x6e,0x5d,0x4c])*40
     ids=secrets.randbits(32),secrets.randbits(32)
     counts=[0,0]
     for seq in range(1,101):

@@ -27,8 +27,7 @@ The admin image includes Alpine's eSpeak NG package. Review its
 before redistributing built images; the implementation uses it as a separate
 local process. PCM conversion uses the pinned Python 3.12 standard library's
 audioop module; replace it before upgrading to Python 3.13+.
-Source/API checks and the isolated Docker voice-generation step test WAV
-format and nonempty samples without a live call. Browser preview and actual
+Source/API checks and the [isolated Docker voice-generation step](https://github.com/WSIQ838/PBX/actions/runs/50221780533) passed WAV format and nonempty-sample checks for all three voices without a live call. Browser preview and actual
 handset intelligibility remain acceptance items.
 
 ## Deferred tests

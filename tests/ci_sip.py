@@ -335,6 +335,8 @@ class TestUA:
                 self.incoming_dialog=dialog
                 self.incoming_tag=tag
                 self.rtp.connect(negotiated_media(body,self.host));self.rtp.setblocking(False)
+                event=re.search(r"(?mi)^a=rtpmap:([0-9]+) telephone-event/8000\r?$",body)
+                self.event_pt=int(event[1]) if event else None
                 self.response(180,"Ringing",h,tag)
                 reply=self.response(200,"OK",h,tag,self.offer())
             elif h["call-id"]==dialog and method=="INVITE" and reply:

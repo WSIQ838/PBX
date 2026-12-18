@@ -80,3 +80,5 @@ In an isolated lab, verify both transfer types against a consenting phone,
 transfer failure, forbidden caller-initiated transfer, nonexistent and
 external number refusal, a DND/forwarded target, and an unapproved member.
 A loaded dialplan is not evidence of an actual transfer.
+
+The native internal SIP feature CI matrix has separate synthetic ring-group and queue answering-agent transfer scenarios. They verify post-transfer PCMU RTP and disconnect using fixed internal dial targets; results are pending. External transfer, SIP REFER and live provider operations are not enabled or tested by these scenarios.

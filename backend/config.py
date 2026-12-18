@@ -314,6 +314,13 @@ class Conference(Service):
     moderator_controls: bool = False
     access_mode: Literal["pin", "members-only"] = "pin"
     members: list[str] = Field(default_factory=list, max_length=100)
+    hosts: list[str] = Field(default_factory=list, max_length=100)
+    host_pin: str = ""
+    join_window_enabled: bool = False
+    join_start: str = "09:00"
+    join_end: str = "17:00"
+    join_weekdays: Literal["mon-fri", "mon-sat", "sat-sun", "sun-sat"] = "mon-fri"
+    join_timezone: str = "America/Los_Angeles"
     join_muted: bool = False
     session_limit_minutes: int = Field(default=0, ge=0, le=240)
 
@@ -323,13 +330,31 @@ class Conference(Service):
             raise ValueError("Members-only conferences require at least one member; PIN-only conferences must not specify members")
         if len(set(self.members))!=len(self.members):
             raise ValueError("Conference members must be unique")
+        if len(set(self.hosts)) != len(self.hosts) or not set(self.hosts) <= set(self.members):
+            raise ValueError("Conference hosts must be unique approved members")
+        if self.host_pin and not self.hosts:
+            raise ValueError("Host PIN requires assigned conference hosts")
+        if self.pin and self.host_pin and self.pin == self.host_pin:
+            raise ValueError("Conference host and participant PINs must differ")
+        if self.join_window_enabled and self.access_mode != "members-only":
+            raise ValueError("Scheduled admission requires a members-only conference")
+        if self.join_start == self.join_end:
+            raise ValueError("Conference admission opening and closing times must differ")
         if self.join_muted and not self.participant_controls:
             raise ValueError("Joining muted requires participant controls to allow self-unmute")
         return self
 
-    @field_validator("pin")
+    @field_validator("pin", "host_pin")
     @classmethod
     def valid_pin(cls, v): return matches(v, r"[0-9]{6,12}", "numeric conference PIN (6-12 digits)") if v else v
+
+    @field_validator("join_start", "join_end")
+    @classmethod
+    def valid_join_time(cls, v): return validated_weekly_time(v)
+
+    @field_validator("join_timezone")
+    @classmethod
+    def valid_join_timezone(cls, v): return validated_timezone(v)
 
 
 class MenuChoice(StrictModel):
@@ -626,6 +651,14 @@ class Configuration(StrictModel):
                 item["pin"] = item["pin"] or old_pins.get(item[identity], "")
                 if not item["pin"]:
                     raise ValueError("new mailboxes and conferences require a PIN")
+        old_host_pins = {room.number: room.host_pin for room in previous.conferences if room.hosts}
+        for room in data["conferences"]:
+            if room["hosts"]:
+                room["host_pin"] = room["host_pin"] or old_host_pins.get(room["number"], "")
+                if not room["host_pin"]:
+                    raise ValueError("New conference host assignments require a separate host PIN")
+            else:
+                room["host_pin"] = ""
         old_trunks = previous.trunk_map()
         trunks = [("carrier", data["trunk"])] if data["trunk"] else []
         trunks += [(t["identifier"], t) for t in data["additional_trunks"]]
@@ -649,6 +682,8 @@ class Configuration(StrictModel):
         for key in ("mailboxes", "conferences"):
             for item in data[key]:
                 item["pin"] = ""
+        for room in data["conferences"]:
+            room["host_pin"] = ""
         return data
 
 
@@ -717,9 +752,15 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         p.extend([f"external_media_address={network.external_host}",
                   f"external_signaling_address={network.external_host}",
                   f"external_signaling_port={network.sip_port}"])
-    def conference_route(room):
+    def conference_route(room, host=False):
         menu=f",menu-{room.number}" if room.participant_controls else ""
-        return ["Answer()",f"ConfBridge({room.number},bridge-{room.number},user-{room.number}{menu})","Hangup()"]
+        profile=("host-" if host else "user-")+room.number
+        actions = ["Answer()",f"ConfBridge({room.number},bridge-{room.number},{profile}{menu})","Hangup()"]
+        if room.join_window_enabled:
+            checks=[f"GotoIfTime({start}-{end},{days},*,*,{room.join_timezone}?admit)"
+                    for start,end,days in weekly_windows(room.join_start,room.join_end,room.join_weekdays)]
+            return checks+["Hangup(21)","(admit)"+actions[0],*actions[1:]]
+        return actions
 
     for e in sorted(config.extensions, key=lambda e: e.number):
         n = e.number
@@ -847,7 +888,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                 # Scope admission to the authenticated endpoint's generated context,
                 # not Caller ID or a caller-controlled variable. No common route.
                 room=private_rooms[n]
-                append_route(n, conference_route(room) if e.number in room.members else ["Hangup(21)"])
+                append_route(n, conference_route(room, host=e.number in room.hosts) if e.number in room.members else ["Hangup(21)"])
             else:
                 append_route(n, [f"Goto(pbx-destinations,{n},1)"])
         # Exact codes scoped to the authenticated SIP endpoint, not caller ID.
@@ -979,6 +1020,12 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                      "admin=no", "marked=no", "dtmf_passthrough=no", "text_messaging=no",
                      f"startmuted={'yes' if room.join_muted else 'no'}",
                      f"timeout={room.session_limit_minutes * 60}"])
+        if room.hosts:
+            conf.extend(["wait_marked=yes", "end_marked=yes", "music_on_hold_when_empty=yes",
+                         "", f"[host-{room.number}]", "type=user", f"pin={room.host_pin}", "quiet=yes",
+                         "admin=no", "marked=yes", "wait_marked=no", "end_marked=no",
+                         "dtmf_passthrough=no", "text_messaging=no", "startmuted=no",
+                         f"timeout={room.session_limit_minutes * 60}"])
         if room.participant_controls:
             conf.extend(["", f"[menu-{room.number}]", "type=menu", "*1=toggle_mute",
                          "*2=participant_count", "*0=leave_conference"])

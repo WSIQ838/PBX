@@ -89,7 +89,8 @@ v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment 
 - [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
 - [x] Opt-in live conference moderation dashboard with room-level participant count and administrator lock/unlock, native verification, operator read-only status and scoped private startup policy.
 - [x] Direct-dial members-only conference ACL plus mandatory PIN; denies shared contexts, DIDs, IVRs, schedules and transfers.
-- [ ] Conference distinct host privileges, scheduling for members-only rooms, participant-specific controls and broader active-call control UX.
+- [x] Optional members-only hosted meetings with separate redacted host PIN, marked host profile and attendee wait/end-marked lifecycle; optional timezone-aware weekly direct-admission windows.
+- [ ] Real hosted conference PIN/media/waiting lifecycle acceptance, one-off calendar bookings, participant-specific controls and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.

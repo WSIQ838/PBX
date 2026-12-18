@@ -122,6 +122,44 @@ class ServiceTests(unittest.TestCase):
         altered=deepcopy(data);altered["conferences"][0]["access_mode"]="pin"
         with self.assertRaises(ValidationError):Configuration.model_validate(altered)
 
+    def test_hosted_conference_admission_lifecycle_and_redaction(self):
+        data=deepcopy(DATA)
+        room=data["conferences"][0]
+        room.update(access_mode="members-only", members=["100","101"], hosts=["100"],
+                    host_pin="976431", participant_controls=True, join_muted=True,
+                    join_window_enabled=True, join_start="22:00", join_end="06:00", session_limit_minutes=30)
+        cfg=Configuration.model_validate(data).with_secrets(Configuration())
+        files=render(cfg,Network())
+        dial,conf=files["extensions.conf"],files["confbridge.conf"]
+        def section(text,name):return text.split("["+name+"]\n",1)[1].split("\n[",1)[0]
+        for extension,role in (("100","host"),("101","user")):
+            phone=section(dial,"phone-"+extension)
+            self.assertIn("exten => 202,1,GotoIfTime(22:00-23:59,mon-fri,*,*,America/Los_Angeles?admit)",phone)
+            self.assertIn("GotoIfTime(00:00-06:00,tue-sat,*,*,America/Los_Angeles?admit)",phone)
+            self.assertIn("same => n,Hangup(21)\n same => n(admit),Answer()",phone)
+            self.assertIn(f"ConfBridge(202,bridge-202,{role}-202,menu-202)",phone)
+        self.assertIn("exten => 202,1,Hangup(21)",section(dial,"pbx-destinations"))
+        user=section(conf,"user-202");host=section(conf,"host-202")
+        for line in ("pin="+PIN,"marked=no","wait_marked=yes","end_marked=yes","startmuted=yes","timeout=1800"):
+            self.assertIn(line,user)
+        for line in ("pin=976431","marked=yes","wait_marked=no","end_marked=no","admin=no","startmuted=no","timeout=1800"):
+            self.assertIn(line,host)
+        self.assertNotIn("admin=yes",conf)
+        redacted=cfg.redacted()
+        self.assertNotIn("976431",str(redacted))
+        self.assertEqual(Configuration.model_validate(redacted).with_secrets(cfg).conferences[0].host_pin,"976431")
+        with self.assertRaises(ValueError):render(Configuration.model_validate(redacted),Network())
+        redacted["conferences"][0]["hosts"]=[]
+        self.assertEqual(Configuration.model_validate(redacted).with_secrets(cfg).conferences[0].host_pin,"")
+        redacted["conferences"][0]["hosts"]=["100"]
+        with self.assertRaises(ValueError):Configuration.model_validate(redacted).with_secrets(Configuration())
+        for field,value in (("hosts",["999"]),("hosts",["100","100"]),("host_pin",PIN),("host_pin","123456\n[evil]"),
+                            ("join_timezone","invalid/zone"),("join_start","24:00"),("join_end","22:00")):
+            bad=deepcopy(data);bad["conferences"][0][field]=value
+            with self.subTest(field=field,value=value),self.assertRaises(ValidationError):Configuration.model_validate(bad)
+        bad=deepcopy(DATA);bad["conferences"][0]["join_window_enabled"]=True
+        with self.assertRaises(ValidationError):Configuration.model_validate(bad)
+
     def test_private_conference_route_rejection(self):
         data=deepcopy(DATA);data["conferences"][0].update(access_mode="members-only",members=["100"])
         for target in ("choice","fallback","schedule","inbound"):

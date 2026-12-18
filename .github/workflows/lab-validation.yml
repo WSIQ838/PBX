@@ -55,7 +55,7 @@ jobs:
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
               "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"supervisor_controls":True,"agent_statistics":True,"historical_statistics":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}},{"number":"205","name":"Dynamic agents","members":["101"],"fallback":"102","dynamic_membership":True,"supervisor_controls":True,"member_penalties":{"101":3}}],
               "mailboxes":[{"extension":"101","pin":"836419","web_access":True,"web_manage":True,"email":"lab@example.invalid","email_attachment":True}],
-              "conferences":[{"number":"202","name":"Conference","pin":"294715","participant_controls":True,"moderator_controls":True,"join_muted":True,"session_limit_minutes":45},{"number":"207","name":"Private room","pin":"483619","access_mode":"members-only","members":["101"]}],
+              "conferences":[{"number":"202","name":"Conference","pin":"294715","participant_controls":True,"moderator_controls":True,"join_muted":True,"session_limit_minutes":45},{"number":"207","name":"Private room","pin":"483619","access_mode":"members-only","members":["101"]},{"number":"208","name":"Hosted meeting","pin":"926371","access_mode":"members-only","members":["101","102"],"hosts":["101"],"host_pin":"763241","join_window_enabled":True,"join_start":"22:00","join_end":"06:00","participant_controls":True}],
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
               "business_hours":[{"number":"204","name":"Hours","start":"22:00","end":"06:00","closed_dates":["2027-12-25"],"open_destination":"203","closed_destination":"102"},{"number":"206","name":"Custom hours","schedule_mode":"custom","shifts":[{"days":["mon","wed"],"start":"09:00","end":"12:00"},{"days":["sun"],"start":"22:00","end":"06:00"}],"annual_closures":["12-25"],"recurring_closures":["05 mon last","11 thu 4","02 sun last"],"holiday_calendar":"us-federal-observed","open_destination":"203","closed_destination":"102"}]
           })
@@ -77,6 +77,7 @@ jobs:
           assert all(not e["password"] for e in state["config"]["extensions"])
           assert not state["config"]["mailboxes"][0]["pin"]
           assert not state["config"]["conferences"][0]["pin"]
+          assert all(not room["host_pin"] for room in state["config"]["conferences"])
           profile=call("/api/provisioning/101","GET")
           assert profile["profile"]["auth_username"]=="101"
           assert "password" not in profile["profile"]
@@ -251,6 +252,23 @@ jobs:
           docker compose exec -T asterisk asterisk -rx "dialplan show 207@phone-101" | grep -F 'ConfBridge(207,bridge-207,user-207)'
           docker compose exec -T asterisk asterisk -rx "dialplan show 207@phone-102" | grep -F 'Hangup(21)'
           docker compose exec -T asterisk asterisk -rx "dialplan show 207@pbx-destinations" | grep -F 'Hangup(21)'
+          docker compose exec -T asterisk asterisk -rx "dialplan show 208@phone-101" > /tmp/pbx-host-room.txt
+          grep -F 'ConfBridge(208,bridge-208,host-208,menu-208)' /tmp/pbx-host-room.txt
+          grep -F 'GotoIfTime(22:00-23:59,mon-fri' /tmp/pbx-host-room.txt
+          grep -F 'GotoIfTime(00:00-06:00,tue-sat' /tmp/pbx-host-room.txt
+          docker compose exec -T asterisk asterisk -rx "dialplan show 208@phone-102" | grep -F 'ConfBridge(208,bridge-208,user-208,menu-208)'
+          docker compose exec -T asterisk asterisk -rx "dialplan show 208@phone-103" | grep -F 'Hangup(21)'
+          docker compose exec -T asterisk asterisk -rx "dialplan show 208@pbx-destinations" | grep -F 'Hangup(21)'
+          # CLI prints the PIN among other fields; never echo the entire profile.
+          for role in user host; do
+            docker compose exec -T asterisk asterisk -rx "confbridge show profile user $role-208" |
+              grep -Ei '^[[:space:]]*(Admin|Marked User|Wait Marked|END Marked)[[:space:]]*:' > "/tmp/pbx-$role-profile.txt"
+          done
+          grep -Ei 'Marked User:[[:space:]]+true' /tmp/pbx-host-profile.txt
+          grep -Ei 'Admin:[[:space:]]+false' /tmp/pbx-host-profile.txt
+          grep -Ei 'Marked User:[[:space:]]+false' /tmp/pbx-user-profile.txt
+          grep -Ei 'Wait Marked:[[:space:]]+enabled' /tmp/pbx-user-profile.txt
+          grep -Ei 'END Marked:[[:space:]]+enabled' /tmp/pbx-user-profile.txt
           docker compose exec -T asterisk sh -c 'test -r /var/lib/pbx-config/current/prompts/*.wav' 
           docker compose exec -T asterisk asterisk -rx "queue show q-201" | grep -F 'PJSIP/101'
           docker compose exec -T asterisk asterisk -rx "queue show q-205" | tee /tmp/pbx-dynamic-queue.txt

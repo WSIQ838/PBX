@@ -86,7 +86,8 @@ v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment 
 - [ ] Live SMTP relay interoperability, richer presence, shared contacts/CRM integration, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachments and conversation history.
 - [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
 - [x] Opt-in live conference moderation dashboard with room-level participant count and administrator lock/unlock, native verification, operator read-only status and scoped private startup policy.
-- [ ] Conference host privileges/participant ACL, scheduling, participant-specific controls and broader active-call control UX.
+- [x] Direct-dial members-only conference ACL plus mandatory PIN; denies shared contexts, DIDs, IVRs, schedules and transfers.
+- [ ] Conference distinct host privileges, scheduling for members-only rooms, participant-specific controls and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.

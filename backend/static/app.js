@@ -437,11 +437,11 @@ const featureSpecs = {
     fields:[["number","Schedule extension","code"],["name","Name","text"],["schedule_mode","Schedule mode","select",["standard","custom"]],["start","Standard opening time","time","09:00"],["end","Standard closing time","time","17:00"],["weekdays","Standard open days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["shifts","Custom shifts (days HH:MM-HH:MM, one per line; days use mon,tue,wed,thu,fri,sat,sun)","shifts"],["timezone","IANA time zone","text","America/Los_Angeles"],["closed_dates","Exact closure dates (YYYY-MM-DD, one per line)","dates"],["annual_closures","Annual closure dates (MM-DD, one per line)","dates","01-01\n12-25"],["recurring_closures","Repeating weekday closures (MM weekday 1-4 or last)","dates","01 mon 3\n05 mon last\n11 thu 4"],["holiday_calendar","Optional holiday calendar","select",["none","us-federal-observed"]],["open_destination","When open","routable"],["closed_destination","When closed","routable"]]},
   mailboxes: {label:"mailbox", detail:"Enable voicemail after an unanswered call. From the mailbox's own phone dial *97 and enter the PIN to listen.",
     fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"],["web_access","Allow assigned extension user to preview latest voicemail messages","checkbox"],["web_manage","Allow assigned user to mark messages read/unread and delete","checkbox"],["email","Approved voicemail email address (optional)","optional-email"],["email_attachment","Attach the voice message to email","checkbox"]]},
-  conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Optional participant controls: *1 toggles own mute, *2 hears the participant count, *0 leaves. The individual session limit is measured from joining, not room creation.",
-    fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50],["participant_controls","Enable private participant keypad controls","checkbox"],["moderator_controls","Allow administrators to lock and unlock active rooms","checkbox"],["join_muted","Join muted (requires keypad controls)","checkbox"],["session_limit_minutes","Participant session limit, minutes (0 = unlimited)","number",0,0,240]]}
+  conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Optional participant controls: *1 toggles own mute, *2 hears the participant count, *0 leaves. The individual session limit is measured from joining, not room creation. Members-only rooms require approved phone extensions and a PIN; only direct dialing is supported.",
+    fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50],["access_mode","Admission","select",["pin","members-only"]],["members","Approved extensions (members-only; empty for PIN-only)","members"],["participant_controls","Enable private participant keypad controls","checkbox"],["moderator_controls","Allow administrators to lock and unlock active rooms","checkbox"],["join_muted","Join muted (requires keypad controls)","checkbox"],["session_limit_minutes","Participant session limit, minutes (0 = unlimited)","number",0,0,240]]}
 };
 function allDestinations(c) {
-  return [...c.extensions,...c.ring_groups,...c.queues,...c.conferences,...c.auto_attendants,...c.business_hours];
+  return [...c.extensions,...c.ring_groups,...c.queues,...c.conferences.filter(r=>r.access_mode!=="members-only"),...c.auto_attendants,...c.business_hours];
 }
 function renderFeatures(c) {
   disposeGreetingMedia();
@@ -457,7 +457,7 @@ function renderFeatures(c) {
     const editorTitle=document.createElement("h2");editorTitle.textContent="Add "+spec.label;
     const form=document.createElement("form");form.className="fieldgrid";
     const identity=key==="mailboxes"?"extension":"number";
-    const direct=[...c.extensions,...c.ring_groups,...c.queues,...c.conferences];
+    const direct=[...c.extensions,...c.ring_groups,...c.queues,...c.conferences.filter(r=>r.access_mode!=="members-only")];
     const opts={extension:c.extensions,"optional-extension":c.extensions,members:c.extensions,direct,routable:[...direct,...c.auto_attendants]};
     let editing=null;
     for(const [name,label,type,init,min,max] of spec.fields) {
@@ -486,7 +486,7 @@ function renderFeatures(c) {
         if(type==="text")input.maxLength=64;
         if(init!==undefined)input.value=init;
       }
-      input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email","shifts"].includes(type);holder.append(input);form.append(holder);
+      input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email","shifts"].includes(type)&&!(key==="conferences"&&name==="members");holder.append(input);form.append(holder);
     }
     const help=document.createElement("p");help.className="small full";help.textContent="PINs are not displayed after saving. Referenced services cannot be removed until their routes are updated.";
     const actions=document.createElement("div");actions.className="form-actions full";

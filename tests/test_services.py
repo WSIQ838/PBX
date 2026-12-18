@@ -104,6 +104,36 @@ class ServiceTests(unittest.TestCase):
         self.assertNotIn("[menu-202]",files["confbridge.conf"])
         self.assertIn("timeout=0",files["confbridge.conf"])
 
+    def test_private_conference_scope(self):
+        data=deepcopy(DATA)
+        data["conferences"][0].update(access_mode="members-only",members=["100"],participant_controls=True)
+        cfg=Configuration.model_validate(data)
+        dial=render(cfg,Network())["extensions.conf"]
+        def section(name):return dial.split("["+name+"]\n",1)[1].split("\n[",1)[0]
+        self.assertIn("exten => 202,1,Answer()\n same => n,ConfBridge(202,bridge-202,user-202,menu-202)",section("phone-100"))
+        self.assertIn("exten => 202,1,Hangup(21)",section("phone-101"))
+        self.assertIn("exten => 202,1,Hangup(21)",section("pbx-destinations"))
+        self.assertNotIn("ConfBridge(202",section("pbx-destinations"))
+        self.assertIn("include => pbx-destinations",section("pbx-internal-transfer"))
+        self.assertEqual(dial.count("ConfBridge(202"),1)
+        for bad in ([],["999"],["100","100"]):
+            altered=deepcopy(data);altered["conferences"][0]["members"]=bad
+            with self.assertRaises(ValidationError):Configuration.model_validate(altered)
+        altered=deepcopy(data);altered["conferences"][0]["access_mode"]="pin"
+        with self.assertRaises(ValidationError):Configuration.model_validate(altered)
+
+    def test_private_conference_route_rejection(self):
+        data=deepcopy(DATA);data["conferences"][0].update(access_mode="members-only",members=["100"])
+        for target in ("choice","fallback","schedule","inbound"):
+            altered=deepcopy(data)
+            if target=="choice":altered["auto_attendants"][0]["choices"][0]["destination"]="202"
+            elif target=="fallback":altered["auto_attendants"][0]["fallback"]="202"
+            elif target=="schedule":altered["business_hours"][0]["open_destination"]="202"
+            else:
+                altered["trunk"]={"mode":"ip","host":"sip.example.invalid","source_ips":["8.8.8.8/32"],"caller_id":"+12025550101"}
+                altered["inbound"]=[{"did":"+12025550101","extension":"202"}]
+            with self.assertRaisesRegex(ValidationError,"Members-only conferences"):Configuration.model_validate(altered)
+
     def test_overnight_and_date_closure_precedence(self):
         data=deepcopy(DATA)
         hours=data["business_hours"][0]

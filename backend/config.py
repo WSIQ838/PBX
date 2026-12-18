@@ -312,11 +312,17 @@ class Conference(Service):
     max_members: int = Field(default=10, ge=2, le=50)
     participant_controls: bool = False
     moderator_controls: bool = False
+    access_mode: Literal["pin", "members-only"] = "pin"
+    members: list[str] = Field(default_factory=list, max_length=100)
     join_muted: bool = False
     session_limit_minutes: int = Field(default=0, ge=0, le=240)
 
     @model_validator(mode="after")
     def valid_participant_controls(self):
+        if (self.access_mode=="members-only") != bool(self.members):
+            raise ValueError("Members-only conferences require at least one member; PIN-only conferences must not specify members")
+        if len(set(self.members))!=len(self.members):
+            raise ValueError("Conference members must be unique")
         if self.join_muted and not self.participant_controls:
             raise ValueError("Joining muted requires participant controls to allow self-unmute")
         return self
@@ -553,6 +559,15 @@ class Configuration(StrictModel):
                     groups.setdefault(e.pickup_group, set()).add(e.number)
             if any(group & members and group - members for group in groups.values()):
                 raise ValueError("pickup group cannot mix parking members and nonmembers")
+        private_rooms={r.number for r in self.conferences if r.access_mode=="members-only"}
+        if any(not set(r.members)<=numbers for r in self.conferences):
+            raise ValueError("Conference members must be existing phone extensions")
+        if any(r.extension in private_rooms for r in self.inbound):
+            raise ValueError("Members-only conferences cannot be inbound DID destinations")
+        if any(m.fallback in private_rooms or any(c.destination in private_rooms for c in m.choices) for m in self.auto_attendants):
+            raise ValueError("Members-only conferences cannot be IVR destinations")
+        if any(h.open_destination in private_rooms or h.closed_destination in private_rooms for h in self.business_hours):
+            raise ValueError("Members-only conferences cannot be schedule destinations")
         direct = numbers | {s.number for s in self.ring_groups + self.queues + self.conferences}
         menu_targets = direct | {s.number for s in self.auto_attendants}
         if any(r.extension not in numbers | service_numbers for r in self.inbound):
@@ -702,6 +717,10 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         p.extend([f"external_media_address={network.external_host}",
                   f"external_signaling_address={network.external_host}",
                   f"external_signaling_port={network.sip_port}"])
+    def conference_route(room):
+        menu=f",menu-{room.number}" if room.participant_controls else ""
+        return ["Answer()",f"ConfBridge({room.number},bridge-{room.number},user-{room.number}{menu})","Hangup()"]
+
     for e in sorted(config.extensions, key=lambda e: e.number):
         n = e.number
         p.extend(["", f"[{n}]", "type=endpoint", f"transport={transport}",
@@ -750,6 +769,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
     service_numbers = sorted(s.number for s in config.ring_groups + config.queues +
                              config.conferences + config.auto_attendants + config.business_hours)
 
+    private_rooms={r.number:r for r in config.conferences if r.access_mode=="members-only"}
     phones = {e.number: e for e in config.extensions}
     parking = config.parking
     park_members = set(parking.members) if parking else set()
@@ -823,7 +843,13 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             for slot in PARK_SLOTS:
                 append_route(slot, [f"Goto(pbx-parked,{slot},1)"])
         for n in service_numbers:
-            append_route(n, [f"Goto(pbx-destinations,{n},1)"])
+            if n in private_rooms:
+                # Scope admission to the authenticated endpoint's generated context,
+                # not Caller ID or a caller-controlled variable. No common route.
+                room=private_rooms[n]
+                append_route(n, conference_route(room) if e.number in room.members else ["Hangup(21)"])
+            else:
+                append_route(n, [f"Goto(pbx-destinations,{n},1)"])
         # Exact codes scoped to the authenticated SIP endpoint, not caller ID.
         for queue in config.queues:
             if e.number not in queue.members or e.do_not_disturb:
@@ -953,12 +979,10 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                      "admin=no", "marked=no", "dtmf_passthrough=no", "text_messaging=no",
                      f"startmuted={'yes' if room.join_muted else 'no'}",
                      f"timeout={room.session_limit_minutes * 60}"])
-        menu = ""
         if room.participant_controls:
-            menu = f",menu-{room.number}"
             conf.extend(["", f"[menu-{room.number}]", "type=menu", "*1=toggle_mute",
                          "*2=participant_count", "*0=leave_conference"])
-        append_route(room.number, ["Answer()", f"ConfBridge({room.number},bridge-{room.number},user-{room.number}{menu})", "Hangup()"])
+        append_route(room.number, ["Hangup(21)"] if room.number in private_rooms else conference_route(room))
     for menu in config.auto_attendants:
         prompt = f"/var/lib/pbx-config/current/prompts/{menu.prompt}" if menu.prompt.startswith("custom-") else menu.prompt
         actions = ["Answer()", f"Read(PBX_CHOICE,{prompt},1,,1,{menu.timeout})"]

@@ -55,7 +55,7 @@ jobs:
               "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
               "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"supervisor_controls":True,"agent_statistics":True,"historical_statistics":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}},{"number":"205","name":"Dynamic agents","members":["101"],"fallback":"102","dynamic_membership":True,"supervisor_controls":True,"member_penalties":{"101":3}}],
               "mailboxes":[{"extension":"101","pin":"836419","web_access":True,"web_manage":True,"email":"lab@example.invalid","email_attachment":True}],
-              "conferences":[{"number":"202","name":"Conference","pin":"294715","participant_controls":True,"moderator_controls":True,"join_muted":True,"session_limit_minutes":45}],
+              "conferences":[{"number":"202","name":"Conference","pin":"294715","participant_controls":True,"moderator_controls":True,"join_muted":True,"session_limit_minutes":45},{"number":"207","name":"Private room","pin":"483619","access_mode":"members-only","members":["101"]}],
               "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
               "business_hours":[{"number":"204","name":"Hours","start":"22:00","end":"06:00","closed_dates":["2027-12-25"],"open_destination":"203","closed_destination":"102"},{"number":"206","name":"Custom hours","schedule_mode":"custom","shifts":[{"days":["mon","wed"],"start":"09:00","end":"12:00"},{"days":["sun"],"start":"22:00","end":"06:00"}],"annual_closures":["12-25"],"recurring_closures":["05 mon last","11 thu 4","02 sun last"],"holiday_calendar":"us-federal-observed","open_destination":"203","closed_destination":"102"}]
           })
@@ -214,6 +214,9 @@ jobs:
           done
           docker compose exec -T asterisk asterisk -rx "confbridge show menu menu-202" | tee /tmp/pbx-conference-menu.txt
           for action in toggle_mute participant_count leave_conference; do grep -F "$action" /tmp/pbx-conference-menu.txt; done
+          docker compose exec -T asterisk asterisk -rx "dialplan show 207@phone-101" | grep -F 'ConfBridge(207,bridge-207,user-207)'
+          docker compose exec -T asterisk asterisk -rx "dialplan show 207@phone-102" | grep -F 'Hangup(21)'
+          docker compose exec -T asterisk asterisk -rx "dialplan show 207@pbx-destinations" | grep -F 'Hangup(21)'
           docker compose exec -T asterisk sh -c 'test -r /var/lib/pbx-config/current/prompts/*.wav' 
           docker compose exec -T asterisk asterisk -rx "queue show q-201" | grep -F 'PJSIP/101'
           docker compose exec -T asterisk asterisk -rx "queue show q-205" | tee /tmp/pbx-dynamic-queue.txt

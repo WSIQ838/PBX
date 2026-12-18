@@ -48,8 +48,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Opt-in dynamic queue login/logout for assigned agents, nonpersistent runtime membership and fallback routing.
 - [x] Internal parking, member-only spaces and bounded timeout; group-scoped ringing call pickup.
 - [x] Additional eight isolated static internal parking lots with disjoint ranges, exclusive phone membership, lot-specific timeout destination and cross-lot pickup rejection; native DTMF/retrieval acceptance pending.
-- [x] Dedicated isolated ring-group and queue answering-agent transfer, second-lot retrieval and group pickup test scenarios implemented; native runtime results pending.
-- [ ] Remaining advanced service behavior: other automatic/future regional holiday policies, native SIP transfer, actual group/queue transfer acceptance, external-call parking and native multi-lot call acceptance.
+- [x] Dedicated isolated ring-group and queue answering-agent transfer scenarios [passed](https://github.com/WSIQ838/PBX/actions/runs/50398777257); attended transfer, second-lot retrieval, parking timeout and group pickup native scenarios implemented (results pending).
+- [ ] Remaining advanced service behavior: other automatic/future regional holiday policies, native SIP REFER (not enabled), physical-phone group/queue transfer acceptance, external-call parking and remaining native multi-lot call acceptance.
 - [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
 - [x] Local text-to-speech greeting preview with explicit upload, basic English (US/UK) and Spanish synthetic voices, bounded PCM conversion and no script in audit.
 - [ ] Browser microphone compatibility, synthetic voice pronunciation and live IVR playback verification.

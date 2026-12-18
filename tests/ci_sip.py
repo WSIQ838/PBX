@@ -191,7 +191,7 @@ class TestUA:
         p=self.send("INVITE",uri,2,branch,to=destination,authorization=digest,body=sdp)
         code,h,body=self.final(2,"INVITE",p)
         if expect_rejected:
-            if target not in ("701","721") or code!=404:
+            if target not in ("701","721","*8") or code!=404:
                 raise RuntimeError(f"Expected nonexistent private slot route, got {code}")
             self.send("ACK",uri,2,branch,to=h["to"])
             return
@@ -229,10 +229,10 @@ class TestUA:
             self.pcm(bytes([0xff])*160);time.sleep(.02)
 
     def feature_digits(self,digits):
-        if digits not in ("#1","103","#72") or self.event_pt is None or not 96<=self.event_pt<=127:
+        if digits not in ("#1","*2","103","#72") or self.event_pt is None or not 96<=self.event_pt<=127:
             raise ValueError("Only negotiated synthetic feature sequences are allowed")
         for index,digit in enumerate(digits):
-            event=11 if digit=="#" else int(digit)
+            event=11 if digit=="#" else 10 if digit=="*" else int(digit)
             for _ in range(5):
                 self.pcm(bytes([0xff])*160);time.sleep(.02)
             event_ts=(self.rtp_timestamp+160)%2**32

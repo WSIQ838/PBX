@@ -25,9 +25,9 @@ def fixture():
        or state["generated_revision"]!=state["revision"]):
         raise RuntimeError("Unexpected disposable feature routing configuration")
     transfer_members={n for n,e in phones.items() if e["internal_transfer"]}
-    if scenario in ("transfer","parking","second-lot"):
+    if scenario in ("transfer","attended-transfer","parking","second-lot","parking-timeout"):
         if (transfer_members!={"101"} or cfg["ring_groups"] or cfg["queues"] or
-            cfg["parking"]["members"]!=["104","105","106"]
+            cfg["parking"]["members"]!=["104","105","106"] or cfg["parking"]["timeout"]!=(30 if scenario=="parking-timeout" else 90)
             or len(cfg["additional_parking"])!=1 or cfg["additional_parking"][0]["base"]!=720
             or cfg["additional_parking"][0]["members"]!=["102","107"]):
             raise RuntimeError("Unexpected direct/parking fixture")
@@ -53,7 +53,7 @@ def connect(pool,caller,callee,target):
     return remote,to,dialog,tag
 
 
-def transfer(host,passwords):
+def transfer(host,passwords,attended=False):
     a,b,c=(TestUA(host,passwords[n],n) for n in ("101","102","103"))
     try:
         for u in (a,b,c):u.register()
@@ -61,7 +61,7 @@ def transfer(host,passwords):
             remote,to,b_dialog,b_tag=connect(pool,a,b,"102")
             paired_media(a,b,[(a,a.callid,a.tag),(b,b_dialog,b_tag)])
             incoming=pool.submit(c.answer)
-            a.feature_digits("#1")
+            a.feature_digits("*2" if attended else "#1")
             # Give the native feature prompt time to play before entering digits.
             deadline=time.monotonic()+2
             while time.monotonic()<deadline:
@@ -72,12 +72,15 @@ def transfer(host,passwords):
             while not incoming.done() and time.monotonic()<deadline:
                 b.pump_dialog(b_dialog,b_tag);time.sleep(.05)
             c_dialog,c_tag=incoming.result(timeout=1)
-            a.answer_bye(a.callid,a.tag)
+            if attended:
+                paired_media(a,c,[(a,a.callid,a.tag),(c,c_dialog,c_tag)])
+                a.end_call(remote,to)
+            else:a.answer_bye(a.callid,a.tag)
             paired_media(b,c,[(b,b_dialog,b_tag),(c,c_dialog,c_tag)])
             bye=pool.submit(b.answer_bye,b_dialog,b_tag)
             c.end_incoming()
             bye.result(timeout=10)
-            print("Native blind transfer reached extension 103 with two-way RTP to original callee")
+            print("Native "+("attended" if attended else "blind")+" transfer reached extension 103 with two-way RTP to original callee")
         for u in (a,b,c):u.register(expires=0)
     finally:
         for u in (a,b,c):u.close()
@@ -160,33 +163,69 @@ def second_lot(host,passwords):
 
 
 def pickup(host,passwords):
-    a,b,c=(TestUA(host,passwords[n],n) for n in ("101","102","103"))
+    a,b,c,outsider=(TestUA(host,passwords[n],n) for n in ("101","102","103","104"))
     try:
-        for u in (a,b,c):u.register()
+        for u in (a,b,c,outsider):u.register()
         ready=Event()
         with ThreadPoolExecutor(max_workers=2) as pool:
             ringing=pool.submit(b.ring_until_cancel,ready)
             original=pool.submit(a.start_call,"102")
             if not ready.wait(6):raise RuntimeError("Synthetic extension never rang")
+            outsider.start_call("*8",expect_rejected=True)
             remote,to=c.start_call("*8")
             orig_remote,orig_to=original.result(timeout=9)
             ringing.result(timeout=9)
             paired_media(a,c,[(a,a.callid,a.tag),(c,c.callid,c.tag)])
             bye=pool.submit(a.answer_bye,a.callid,a.tag)
             c.end_call(remote,to);bye.result(timeout=10)
-            print("Native ringing-call pickup connected the original caller to its approved group member with two-way RTP")
-        for u in (a,b,c):u.register(expires=0)
+            print("Native ringing-call pickup rejected unassigned phone and connected the original caller to its approved group member with two-way RTP")
+        for u in (a,b,c,outsider):u.register(expires=0)
     finally:
-        for u in (a,b,c):u.close()
+        for u in (a,b,c,outsider):u.close()
+
+
+def parking_timeout(host,passwords):
+    a,b=(TestUA(host,passwords[n],n) for n in ("104","105"))
+    fallback=None
+    try:
+        for u in (a,b):u.register()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            remote,to,b_dialog,b_tag=connect(pool,a,b,"105")
+            paired_media(a,b,[(a,a.callid,a.tag),(b,b_dialog,b_tag)])
+            start=time.monotonic()
+            a.feature_digits("#72")
+            a.answer_bye(a.callid,a.tag)
+            a.register(expires=0)
+            fallback=TestUA(host,passwords["104"],"104");fallback.register()
+            # The exact configured timeout is 30 seconds. Keep the fixture's
+            # hold dialog responsive, then start listening before expiry.
+            deadline=start+23
+            while time.monotonic()<deadline:
+                b.pump_dialog(b_dialog,b_tag);time.sleep(.05)
+            answering=pool.submit(fallback.answer)
+            while not answering.done() and time.monotonic()<start+44:
+                b.pump_dialog(b_dialog,b_tag);time.sleep(.05)
+            f_dialog,f_tag=answering.result(timeout=1)
+            if time.monotonic()<start+28:raise RuntimeError("Parking returned too early")
+            paired_media(fallback,b,[(fallback,f_dialog,f_tag),(b,b_dialog,b_tag)])
+            bye=pool.submit(b.answer_bye,b_dialog,b_tag)
+            fallback.end_incoming();bye.result(timeout=10)
+            print("Native parking timed out to configured member with matching two-way RTP and clean teardown")
+        for u in (fallback,b):u.register(expires=0)
+    finally:
+        for u in (a,b,fallback):
+            if u:u.close()
 
 
 if __name__=="__main__":
     host,passwords=fixture()
     scenario=os.environ.get("PBX_CI_FEATURE_SCENARIO")
     if scenario=="transfer":transfer(host,passwords)
+    elif scenario=="attended-transfer":transfer(host,passwords,attended=True)
     elif scenario=="parking":parking(host,passwords)
     elif scenario=="group-transfer":service_transfer(host,passwords,"210")
     elif scenario=="queue-transfer":service_transfer(host,passwords,"211")
     elif scenario=="second-lot":second_lot(host,passwords)
     elif scenario=="pickup":pickup(host,passwords)
+    elif scenario=="parking-timeout":parking_timeout(host,passwords)
     else:raise SystemExit("Unknown synthetic scenario")

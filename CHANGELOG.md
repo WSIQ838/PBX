@@ -5,8 +5,9 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Added dedicated synthetic attended transfer (consultation and transferor hangup) and bounded parking-timeout return to the configured member, requiring post-feature two-way RTP and clean teardown; runtime results pending.
 - Additional fixed-number synthetic SIP/RTP scenarios for native second-lot 721 retrieval and cross-lot denial, and ringing-call pickup with original caller to approved group member; runtime results pending.
-- Extended the isolated native SIP feature matrix to actual answering-agent blind transfer from ring group and queue to a third internal phone, with dialplan fixture validation, post-transfer RTP and call teardown; runtime acceptance pending.
+- Extended the isolated native SIP feature matrix to actual answering-agent blind transfer from ring group and queue to a third internal phone, with dialplan fixture validation, post-transfer RTP and call teardown; both scenarios passed native CI.
 - Dedicated disposable synthetic SIP/RTP CI matrix for direct blind-DTMF transfer and parking/retrieval with a separate-lot rejection check, fixed allowed numbers, distinct generated credentials and no trunks. Corrected matrix passed native blind transfer and parking with two-way RTP after each operation, cross-lot denial and clean teardown.
 - Administrator-only physical device inventory with versioned extension/asset/model/MAC/template records, unique MAC and asset tags, pending/claimed enrollment status, vendor-template matching and link invalidation on edits/removal. Explicitly not device authentication or registration proof.
 - Administrator-only CRM CSV directory import with bounded parsing, conflict and capacity preview, explicit add-only or name-update policy, one-transaction revision-bound application, no deletion and count-only audit metadata. No automated CRM synchronization or calling privileges.

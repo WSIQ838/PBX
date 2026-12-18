@@ -2,10 +2,10 @@ name: PBX inbound messaging lab
 on:
   push:
     branches: [main]
-    paths: ['backend/**','compose.inbox.yaml','tests/test_inbox.py','.github/workflows/inbox-lab.yml']
+    paths: ['backend/**','compose.inbox.yaml','compose.messaging.yaml','tests/test_inbox.py','tests/test_messaging.py','.github/workflows/inbox-lab.yml']
   pull_request:
     branches: [main]
-    paths: ['backend/**','compose.inbox.yaml','tests/test_inbox.py','.github/workflows/inbox-lab.yml']
+    paths: ['backend/**','compose.inbox.yaml','compose.messaging.yaml','tests/test_inbox.py','tests/test_messaging.py','.github/workflows/inbox-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -17,6 +17,10 @@ jobs:
       PBX_INBOX_RECIPIENTS: '+12025550102'
       PBX_INBOX_SENDERS: '+12025550101'
       PBX_INBOX_TOKEN_FILE: /tmp/pbx-inbox-ci-token
+      PBX_MESSAGING_SENDER: '+12025550102'
+      PBX_MESSAGING_RECIPIENTS: '+12025550101'
+      PBX_MESSAGING_MODE: preview
+      PBX_MESSAGING_HISTORY: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Disposable credentials and startup
@@ -28,8 +32,8 @@ jobs:
           Path(os.environ["PBX_INBOX_TOKEN_FILE"]).write_text(secrets.token_hex(32))
           PY
           chmod 644 "$PBX_INBOX_TOKEN_FILE"
-          docker compose -f compose.yaml -f compose.inbox.yaml config --quiet
-          docker compose -f compose.yaml -f compose.inbox.yaml up -d --build --wait --wait-timeout 180 admin inbox
+          docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml config --quiet
+          docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml up -d --build --wait --wait-timeout 180 admin inbox
       - name: Exercise synthetic MO notifications without provider requests
         run: |
           python3 - <<'PY'
@@ -59,10 +63,24 @@ jobs:
           assert result["ready"] and len(result["messages"])==1,result
           assert result["messages"][0]["body"]==message["body"] and result["messages"][0]["media_count"]==1
           assert "never-fetch" not in str(result)
+          settings=call(8085,"/api/messaging",admin)
+          assert settings["mode"]=="preview" and settings["history"] is True
+          attempt=call(8085,"/api/messaging/send",admin,{"request_id":"1"*32,"to":os.environ["PBX_MESSAGING_RECIPIENTS"],
+              "body":"Disposable synthetic outbound preview","confirmed":True})
+          assert attempt["status"]=="preview" and not attempt["provider_id"]
+          import urllib.parse
+          peer=urllib.parse.quote(os.environ["PBX_MESSAGING_RECIPIENTS"],safe="")
+          thread=call(8085,"/api/messaging/conversation?peer="+peer,admin)
+          assert thread["inbound_ready"] and len(thread["messages"])==2
+          assert {x["status"] for x in thread["messages"]}=={"preview","received"}
+          assert {x["body"] for x in thread["messages"]}=={message["body"],"Disposable synthetic outbound preview"}
+          assert "never-fetch" not in str(thread)
+          call(8085,"/api/messaging/conversation?peer=%2B12025550103",admin,status=422)
+          call(8085,"/api/messaging/conversation?peer="+peer,gateway,status=401)
           PY
           # BusyBox and other shell test -w implementations differ on read-only
           # mounts. Verify the kernel mount flags AND a real exclusive write probe.
-          docker compose -f compose.yaml -f compose.inbox.yaml exec -T admin python - <<'PYISOLATION'
+          docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml exec -T admin python - <<'PYISOLATION'
           import errno,os,secrets
           from pathlib import Path
           matches=[line.split() for line in Path("/proc/self/mountinfo").read_text().splitlines() if line.split()[4]=="/inbox"]
@@ -78,12 +96,12 @@ jobs:
           assert not os.path.lexists("/run/pbx-inbox/token")
           print("Admin inbox read-only mount and kernel write rejection verified")
           PYISOLATION
-          docker compose -f compose.yaml -f compose.inbox.yaml exec -T inbox python -c 'import os; assert not os.path.lexists("/state/pbx.sqlite3")'
+          docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml exec -T inbox python -c 'import os; assert not os.path.lexists("/state/pbx.sqlite3")'
       - name: Logs on failure
         if: failure()
-        run: docker compose -f compose.yaml -f compose.inbox.yaml logs --tail 50
+        run: docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml logs --tail 50
       - name: Remove disposable lab
         if: always()
         run: |
-          docker compose -f compose.yaml -f compose.inbox.yaml down -v
+          docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml down -v
           rm -f "$PBX_INBOX_TOKEN_FILE"

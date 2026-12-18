@@ -880,6 +880,9 @@ jobs:
     timeout-minutes: 20
     env:
       PBX_WEBRTC_MEDIA_IP: 127.0.0.1
+      PBX_TURN_URL: turns:relay.example.test:5349?transport=tcp
+      PBX_TURN_SECRET_FILE: /tmp/pbx-ci-turn-secret
+      PBX_TURN_RELAY_ONLY: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Prepare disposable WebRTC lab
@@ -892,8 +895,10 @@ jobs:
           python3 - <<'PYLAB'
           import secrets
           from pathlib import Path
+          Path("/tmp/pbx-ci-turn-secret").write_text(secrets.token_urlsafe(48))
           Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
           PYLAB
+          chmod 644 /tmp/pbx-ci-turn-secret # disposable, random fixture only
           docker compose -f compose.yaml -f compose.webrtc.yaml config --quiet
           docker compose -f compose.yaml -f compose.webrtc.yaml up -d --build --wait --wait-timeout 180 admin
       - name: Generate browser-only configuration
@@ -914,6 +919,7 @@ jobs:
           login=call("/api/session/login","POST",{"username":"web-user","password":password})
           profile=call("/api/portal/webphone",auth=login["token"])
           assert profile["wss_url"]=="wss://127.0.0.1:8089/ws"
+          assert profile["ice_servers"]==[] and profile["ice_transport_policy"]=="all"
           with urllib.request.urlopen("https://127.0.0.1:8445/static/webphone.js",context=ctx,timeout=10) as res: assert len(res.read())>10000
           PYWEB
       - name: Confirm secure WebSocket handshake and DTLS endpoint
@@ -939,9 +945,45 @@ jobs:
                   assert b" 101 " in response.split(b"\r\n")[0],response[:100]
                   assert b"sec-websocket-protocol: sip" in response.lower(),response[:100]
           PYWS
+      - name: Verify optional TURN credential overlay without contacting a relay
+        run: |
+          docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml config --quiet
+          docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml up -d --wait --wait-timeout 180 admin
+          python3 - <<'PYTURN'
+          import base64,hmac,json,os,secrets,ssl,time,urllib.request,urllib.error
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          ctx=ssl.create_default_context(cafile="tls/admin.crt")
+          def call(path,method="GET",body=None,auth=token):
+              rq=urllib.request.Request("https://127.0.0.1:8445"+path,method=method,headers={"Authorization":"Bearer "+auth,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(rq,context=ctx,timeout=10) as res:
+                  assert res.headers["Cache-Control"]=="no-store"
+                  return json.load(res)
+          state=call("/api/state")
+          call("/api/generate","POST",{"revision":state["revision"]})
+          pw=secrets.token_urlsafe(24)
+          call("/api/accounts","POST",{"create":True,"account":{"username":"turn-user","display_name":"TURN user","role":"user","extension":"102","password":pw}})
+          user=call("/api/session/login","POST",{"username":"turn-user","password":pw})["token"]
+          profile=call("/api/portal/webphone",auth=user)
+          ice=profile["ice_servers"][0]
+          secret=Path(os.environ["PBX_TURN_SECRET_FILE"]).read_bytes().strip()
+          expiry=profile["turn_expires_at"]
+          assert 3500<expiry-int(time.time())<=3600
+          assert ice["username"]==f"{expiry}:pbx-102"
+          assert ice["urls"]==[os.environ["PBX_TURN_URL"]] and profile["ice_transport_policy"]=="relay"
+          assert ice["credential"]==base64.b64encode(hmac.digest(secret,ice["username"].encode(),"sha1")).decode()
+          assert secret.decode() not in json.dumps(profile)
+          try:call("/api/portal/webphone")
+          except urllib.error.HTTPError as exc:assert exc.code==403
+          else:raise AssertionError("Recovery token received personal TURN credential")
+          PYTURN
+          docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml exec -T asterisk sh -c 'test ! -e /run/pbx-turn/shared-secret'
+          docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml exec -T admin python -c 'from pathlib import Path; p=Path("/run/pbx-turn/shared-secret"); assert p.is_file() and p.read_bytes().strip() not in Path("/generated/current/revision.json").read_bytes()'
       - name: Logs on failure
         if: failure()
-        run: docker compose -f compose.yaml -f compose.webrtc.yaml logs --tail 100
+        run: docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml logs --tail 100
       - name: Remove disposable WebRTC lab
         if: always()
-        run: docker compose -f compose.yaml -f compose.webrtc.yaml down -v
+        run: |
+          docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml down -v
+          rm -f /tmp/pbx-ci-turn-secret

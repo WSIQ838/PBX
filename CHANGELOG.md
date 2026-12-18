@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Container integration cases exercise a combined preview-only outbound/inbound conversation and the private WebRTC TURN credential overlay, including independent HMAC verification and secret-mount isolation. No carrier, relay or real phone is contacted.
 - Synthetic supervisor media test compares decoded PCMU waveform signatures rather than exact companded bytes after audio mixing, with positive correlation, signal-floor and negative-control tests. Repeat native acceptance pending.
 - Optional default-off administrator conversation history: exact approved sender/peer scope, bounded chronological merge of retained inbound messages and new outbound attempts including preview/status, attachment counts only, 30-day/1,000-row outbound text retention with periodic pruning and no carrier fetch; protected local plaintext content, no portable configuration export.
 - Optional operator-managed private TURN TLS/TCP overlay: HTTPS assigned-extension scoped HMAC REST credentials with approximately one-hour expiry, fresh browser connection profiles, relay-only default and read-only secret file; documented restricted peer and firewall requirements. No coturn deployment or real media acceptance.

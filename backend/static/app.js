@@ -1198,6 +1198,34 @@ async function changeVoicemail(message,action){
   }catch(err){notice(err.message,true);}
   finally{voiceActionBusy=false;if(!$("portal").hidden)await loadVisualVoicemail(true);}
 }
+function availabilityLabel(value){
+  if(!value||value.expires<=Date.now()/1000)return "—";
+  const label={available:"Available",away:"Away",busy:"Busy",meeting:"In a meeting"}[value.status];
+  return label?label+" until "+new Date(value.expires*1000).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):"—";
+}
+let availabilityBusy=false;
+function renderAvailability(){
+  $("availability-status").textContent=portal?.my_availability?availabilityLabel(portal.my_availability):"No declared status";
+  $("save-availability").disabled=availabilityBusy||!portal?.extension?.share_presence;
+}
+async function updateAvailability(body){
+  if(availabilityBusy||!portal)return;
+  availabilityBusy=true;const session=token;renderAvailability();
+  try{
+    const r=await request("/api/portal/availability","PUT",body);
+    if(session!==token||$("portal").hidden)return;
+    portal.my_availability=r.availability;
+    const mine=portal.directory.find(x=>x.number===portal.extension.number);
+    if(mine)mine.declared_availability=r.availability;
+    renderDirectory();
+  }catch(err){if(session===token&&!$("portal").hidden)notice(err.message,true);}
+  finally{availabilityBusy=false;if(session===token&&!$("portal").hidden)renderAvailability();}
+}
+$("availability-form").addEventListener("submit",e=>{
+  e.preventDefault();const fields=data("availability-form");
+  updateAvailability({status:fields.status,minutes:Number(fields.minutes)});
+});
+$("clear-availability").addEventListener("click",()=>updateAvailability({status:"clear"}));
 let favoriteBusy=false;
 function renderDirectory(){
   if(!portal)return;
@@ -1205,8 +1233,8 @@ function renderDirectory(){
   const labels={idle:"Idle",busy:"Busy",unavailable:"Unavailable",unknown:"Unknown",private:"Private"};
   const rows=portal.directory.filter(x=>(!only||x.favorite)&&(!query||(x.name+" "+x.number).toLowerCase().includes(query)))
     .sort((a,b)=>Number(b.favorite)-Number(a.favorite)||a.name.localeCompare(b.name));
-  table("portal-directory",["Extension","Name","Phone status","Favorites"],rows.map(x=>[
-    x.number,x.name,labels[x.presence]||"Unknown",x.number===portal.extension.number?[]:[button(x.favorite?"Remove favorite":"Add favorite",async()=>{
+  table("portal-directory",["Extension","Name","Phone status","Declared availability","Favorites"],rows.map(x=>[
+    x.number,x.name,labels[x.presence]||"Unknown",availabilityLabel(x.declared_availability),x.number===portal.extension.number?[]:[button(x.favorite?"Remove favorite":"Add favorite",async()=>{
       if(favoriteBusy)return;favoriteBusy=true;
       try{
         const result=await request("/api/portal/favorites","PUT",{number:x.number,favorite:!x.favorite});
@@ -1218,7 +1246,7 @@ function renderDirectory(){
 $("directory-search").addEventListener("input",renderDirectory);
 $("directory-favorites-only").addEventListener("change",renderDirectory);
 $("refresh-directory").addEventListener("click",async()=>{
-  try{const result=await request("/api/portal");if($("portal").hidden)return;portal.directory=result.directory;renderDirectory();}
+  try{const result=await request("/api/portal");if($("portal").hidden)return;portal.directory=result.directory;portal.my_availability=result.my_availability;renderDirectory();renderAvailability();}
   catch(err){notice(err.message,true);}
 });
 let contacts=[],contactEdit=null,contactsGeneration=0,contactsBusy=false;
@@ -1385,7 +1413,7 @@ async function loadPortal(){
     $("portal-status").textContent=portal.generated_revision===portal.revision?"Draft generated; engine application not verified.":"Preferences pending administrator deployment.";
     extensionSelect($("portal-form").elements.forward_to,portal.directory.filter(x=>x.number!==e.number),"No forwarding");
     set("portal-form",e);$("portal-form").elements.do_not_disturb.checked=e.do_not_disturb;$("portal-form").elements.share_presence.checked=e.share_presence;
-    renderDirectory();
+    renderDirectory();renderAvailability();
     $("portal-supervision-panel").hidden=!portal.supervision_codes.length;
     table("portal-supervision",["Queue","Agent","Listen","Whisper","Join"],portal.supervision_codes.map(x=>[x.queue+" — "+x.queue_name,x.agent+" — "+x.agent_name,x.listen_code,x.whisper_code||"—",x.barge_code||"—"]));
     table("portal-queues",["Queue","Log in","Log out","Pause","Resume"],portal.queue_controls.map(x=>[x.number+" — "+x.name,x.login_code||"—",x.logout_code||"—",x.pause_code||"—",x.resume_code||"—"]));

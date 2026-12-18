@@ -322,10 +322,17 @@
           <label>Forward direct calls<select name="forward_mode"><option value="off">Off</option><option value="always">Always</option><option value="unanswered">When unanswered / unavailable</option></select></label>
           <label>Forward to extension<select name="forward_to"></select></label>
           <label class="full toggle-field"><input name="do_not_disturb" type="checkbox"> Do not disturb</label>
-          <label class="full toggle-field"><input name="share_presence" type="checkbox"> Share my coarse phone status with internal directory users</label>
+          <label class="full toggle-field"><input name="share_presence" type="checkbox"> Share my phone state and optional declared availability with internal directory users</label>
           <div class="full"><button type="submit">Save draft preferences</button></div>
         </form><p class="small">An administrator must generate and apply the new revision. Audio, credentials and call routing permissions are not editable here.</p>
-      </div><div class="panel"><div class="panel-head"><h2>Internal phone directory</h2><button id="refresh-directory" class="secondary">Refresh</button></div><label>Search directory<input id="directory-search" type="search" placeholder="Name or extension" maxlength="60"></label><label class="toggle-field"><input id="directory-favorites-only" type="checkbox"> Favorites only</label><p class="small">Presence is opt-in and reflects periodic phone state, not the person’s availability. Private and unverified states are not shared.</p><div id="portal-directory"></div></div>
+      </div><div class="panel"><div class="panel-head"><h2>Internal phone directory</h2><button id="refresh-directory" class="secondary">Refresh</button></div><label>Search directory<input id="directory-search" type="search" placeholder="Name or extension" maxlength="60"></label><label class="toggle-field"><input id="directory-favorites-only" type="checkbox"> Favorites only</label><p class="small">Phone state is opt-in and reflects periodic endpoint status. A user may separately declare temporary availability; this is not verified phone reachability or call routing.</p><div id="portal-directory"></div>
+        <h3>My declared availability</h3><p class="small">Optional status shared only with internal directory users when presence sharing is enabled. It expires automatically and is cleared on configuration revision changes. It does not set DND or forward calls.</p>
+        <form id="availability-form" class="fieldgrid">
+          <label>Status<select name="status"><option value="available">Available</option><option value="away">Away</option><option value="busy">Busy</option><option value="meeting">In a meeting</option></select></label>
+          <label>Expires after (minutes)<input name="minutes" type="number" min="15" max="480" value="60" required></label>
+          <div class="form-actions full"><button type="submit" id="save-availability">Share status</button><button type="button" id="clear-availability" class="secondary">Clear status</button></div>
+        </form><p id="availability-status" role="status"></p>
+      </div>
       <div class="panel"><div class="panel-head"><h2>My external contacts</h2><button id="refresh-contacts" type="button" class="secondary">Refresh</button></div>
         <label>Search contacts<input id="contact-search" type="search" maxlength="60" placeholder="Name or number"></label>
         <p id="contacts-status" role="status"></p><div id="contacts-table"></div>

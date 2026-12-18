@@ -5,7 +5,8 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
-- Dedicated native hosted conference fixture with fixed synthetic member/host PINs, outsider rejection, waiting-room media isolation, host-attendee media and host-departure teardown checks; runtime validation pending.
+- Opt-in temporary user-declared availability (available/away/busy/in a meeting), 15–480 minute TTL, distinct from engine phone state; current revision and assignment bound, cleared on restore and revocation, no routing or long-term availability audit.
+- Dedicated native hosted conference fixture with fixed synthetic member/host PINs, outsider rejection, waiting-room media isolation, host-attendee media and host-departure teardown checks; all passed native CI.
 - Dedicated live UTC booking gate fixture for approved member access to an open room and denial of future/expired windows or unassigned phones; runtime results pending.
 - Explicit default music-on-hold class points at installed Alpine WAV assets outside the named data volume, with build-time asset check and runtime class validation. The corrected eight-scenario matrix passed, including native parking fallback with 100/99 matching RTP packets after the timeout.
 - Finite repeated private room booking preview and form merge: 2–24 weekly occurrences at 1–4 week cadence, strict local timezone conversion including DST, duplicate merging and overlap/24-booking guardrails; no automatic save or live apply.

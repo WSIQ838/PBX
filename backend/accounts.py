@@ -139,6 +139,11 @@ class PortalChange(StrictModel):
     share_presence: bool | None = None
 
 
+class AvailabilityChange(StrictModel):
+    status:Literal["clear","available","away","busy","meeting"]
+    minutes:int=Field(default=60,ge=15,le=480)
+
+
 class FavoriteChange(StrictModel):
     number: str
     favorite: bool
@@ -278,6 +283,10 @@ class Accounts:
                     username TEXT PRIMARY KEY, provider TEXT NOT NULL, subject TEXT NOT NULL,
                     UNIQUE(provider,subject)
                 );
+                CREATE TABLE IF NOT EXISTS declared_availability (
+                    username TEXT PRIMARY KEY, extension TEXT NOT NULL, revision INTEGER NOT NULL,
+                    status TEXT NOT NULL, expires INTEGER NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS login_attempts (
                     username TEXT NOT NULL, at INTEGER NOT NULL
                 );
@@ -346,10 +355,45 @@ class Accounts:
             if row and (row["role"]!=a.role or row["extension"]!=a.extension or not a.enabled):
                 c.execute("UPDATE accounts SET directory_favorites='[]',private_contacts='[]' WHERE username=?",(a.username,))
                 c.execute("DELETE FROM oidc_bindings WHERE username=?",(a.username,))
+                c.execute("DELETE FROM declared_availability WHERE username=?",(a.username,))
             # Prevent old sessions from inheriting new permissions, assignment or credentials.
             c.execute("DELETE FROM account_sessions WHERE username=?", (a.username,))
             self.store.audit_event(c, "account-create" if not row else "account-update",
                                    self.store.current(c)[0], actor.username, a.username)
+
+    def availability(self,actor,revision):
+        now=int(time.time())
+        with self.conn() as c:
+            c.execute("BEGIN")
+            if not c.execute("SELECT 1 FROM accounts WHERE username=? AND role='user' AND enabled=1 AND extension=?",
+                             (actor.username,actor.extension)).fetchone():raise ContactConflict("Account assignment changed")
+            rev,cfg=self.store.current(c)
+            if rev!=revision:raise ContactConflict("Configuration changed")
+            opted={e.number for e in cfg.extensions if e.share_presence}
+            if actor.extension not in {e.number for e in cfg.extensions}:raise ContactConflict("Phone assignment unavailable")
+            rows=c.execute("""SELECT p.extension,p.status,p.expires FROM declared_availability p JOIN accounts a
+                              ON p.username=a.username AND p.extension=a.extension
+                              WHERE a.enabled=1 AND a.role='user' AND p.revision=? AND p.expires>? AND p.expires<=?""",
+                           (rev,now,now+480*60)).fetchall()
+            return {r["extension"]:{"status":r["status"],"expires":r["expires"]} for r in rows
+                    if r["extension"] in opted and r["status"] in ("available","away","busy","meeting")}
+
+    def update_availability(self,actor,change):
+        now=int(time.time())
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if not c.execute("SELECT 1 FROM accounts WHERE username=? AND role='user' AND enabled=1 AND extension=?",
+                             (actor.username,actor.extension)).fetchone():raise ContactConflict("Account assignment changed")
+            rev,cfg=self.store.current(c)
+            phone=next((e for e in cfg.extensions if e.number==actor.extension),None)
+            if not phone:raise ContactConflict("Phone assignment unavailable")
+            if change.status!="clear" and not phone.share_presence:raise ValueError("Enable directory presence sharing first")
+            c.execute("DELETE FROM declared_availability WHERE expires<=? OR revision!=? OR username=?",(now,rev,actor.username))
+            if change.status!="clear":
+                c.execute("INSERT INTO declared_availability VALUES(?,?,?,?,?)",
+                          (actor.username,actor.extension,rev,change.status,now+change.minutes*60))
+            # No call-routing mutation and no long-term record of personal availability.
+        return self.availability(actor,rev).get(actor.extension)
 
     def own_favorites(self, actor):
         with self.conn() as c:

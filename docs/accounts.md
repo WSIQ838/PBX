@@ -75,3 +75,17 @@ This is a single-organization PBX, not a tenant-scoped CRM. Publish only informa
 The [private OIDC integration](oidc.md) allows explicitly mapped named accounts with an already enrolled local authenticator to authenticate via a reviewed identity provider, then verify a fresh PBX TOTP code. Local password and recovery-token access remain available; organization identity does not assign PBX roles or extensions.
 
 Administrators may also import an approved UTF-8 CSV snapshot from a CRM through the [directory import workflow](directory-import.md). Assigned users cannot import or modify shared contacts.
+
+### Temporary declared availability
+
+An assigned user who enables presence sharing in their saved extension
+preferences can separately publish Available, Away, Busy or In a meeting for
+15–480 minutes, or clear the status. This appears in the internal directory
+separately from the coarse reported SIP endpoint state and is self-declared,
+not evidence of attendance or reachability. No routing, queue, DND or forwarding
+state changes. It is immediately scoped to the saved current configuration and
+expires automatically with time or any new configuration revision; changing the
+account assignment, disabling the account or restoring backups also invalidates
+it. No user-provided status message, history or external distribution is
+implemented. Refresh the directory to see current values; availability expiry is
+also interpreted when the UI renders. Private presence settings remain private.

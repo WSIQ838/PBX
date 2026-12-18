@@ -23,7 +23,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
 - [x] Dedicated isolated CI matrix implemented for direct blind-DTMF transfer and native parking/retrieval, cross-lot denial and post-feature RTP ([both native checks passed](https://github.com/WSIQ838/PBX/actions/runs/50397916180)).
-- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, other automatic/future regional holiday policies, live SMTP relay and native web voicemail acceptance, richer queue reporting and supervision and actual transfer/parking tests remain open.
+- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, other automatic/future regional holiday policies, live SMTP relay and native web voicemail acceptance, richer queue reporting and supervision and physical-phone transfer/parking acceptance remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [x] Voxtelesys-specific account setup guidance and optional local per-trunk outbound channel capacity limits, independent primary/failover admission. The disposable [native Asterisk admission lab](https://github.com/WSIQ838/PBX/actions/runs/50223060355) passed independent trunk-group limits and capacity release at revision `afb552a840`; no provider calls.
 - [x] Additional Twilio Elastic SIP Trunking and Telnyx account-guidance selectors, INVITE digest authentication without REGISTER and explicit provider destination validation.
@@ -116,7 +116,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Organization-wide shared business directory with administrator-only editing, read-only assigned users, version checks, audit metadata and encrypted portable recovery.
 - [x] Default-off administrator message conversation history for exact current approved test-number pair, retained inbound and opted-in outbound text/status, bounded results and age/count pruning.
 - [x] Administrator-approved CRM CSV directory snapshot import with bounded strict input, dry-run conflicts and capacity, exact preview digest and atomic add/name-update, no deletion or call grants.
-- [ ] Live SMTP relay interoperability, richer presence, live vendor-specific CRM integrations and synchronization, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachment retrieval and full synchronized end-user messaging.
+- [x] Opt-in self-declared expiring user availability separate from engine endpoint state; account/revision and restore scoped, no routing changes.
+- [ ] Live SMTP relay interoperability, automated calendar/presence integration, live vendor-specific CRM integrations and synchronization, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachment retrieval and full synchronized end-user messaging.
 - [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
 - [x] Opt-in live conference moderation dashboard with room-level participant count and administrator lock/unlock, native verification, operator read-only status and scoped private startup policy.
 - [x] Direct-dial members-only conference ACL plus mandatory PIN; denies shared contexts, DIDs, IVRs, schedules and transfers.
@@ -127,8 +128,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Optional cross-room exclusive one-off booking validation for shared members using half-open UTC intervals, and privacy-scoped overlap warnings in the personal portal and calendar export.
 - [x] Finite repeated private room booking preview/merge with exact local and UTC dates, DST ambiguity rejection, deduplication, overlap and capacity guards; standard exclusive one-off validation on save.
 - [x] Browser-local external VFREEBUSY snapshot overlap comparison against assigned-user one-off reservations; malformed/oversized input denied, external event metadata ignored and no upload or retention.
-- [x] Isolated hosted conference native test scenario implemented for membership/PIN scope, waiting media isolation, joining host and attendee teardown, plus native open/expired/future booking gate and outsider rejection (runtime pending).
-- [ ] Real hosted conference PIN/media/waiting lifecycle and booking-boundary acceptance, external calendar invitations and live external-calendar synchronization, indefinite recurring admission/reservation policy and actual meeting-overrun handling, participant-specific controls and broader active-call control UX.
+- [x] Isolated hosted conference native test scenario implemented for membership/PIN scope, waiting media isolation, joining host and attendee teardown [passed native CI](https://github.com/WSIQ838/PBX/actions/runs/50400883084); native open/expired/future booking gate and outsider rejection scenario added (runtime pending).
+- [ ] Physical hosted conference PIN/media/waiting lifecycle and exact booking-boundary acceptance, external calendar invitations and live external-calendar synchronization, indefinite recurring admission/reservation policy and actual meeting-overrun handling, participant-specific controls and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.

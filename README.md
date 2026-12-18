@@ -175,7 +175,7 @@ Existing authorized exact-number routes now also use configurable global/per-ext
 
 **Managed phone inventory:** administrator-only asset tag, model, unique MAC and template per assigned extension, versioned edits, orphan indication, pending and claimed profile status. Edits revoke pending links; matching vendor enrollment is required for inventoried vendor phones. A claim is not registration or MAC authentication. No automatic discovery, firmware management or unattended reprovisioning. [Phone setup](docs/phone-setup.md).
 
-**Hosted conference native acceptance:** a dedicated synthetic SIP/RTP scenario now checks denial of an unassigned phone, separate participant and host PINs, waiting attendees isolated before host arrival, media after joining and automatic attendee disconnect at host departure. The matrix also tests native admission during an open saved UTC booking and denial of expired/future windows or unassigned phones; these conference runtime results are pending.
+**Hosted conference native acceptance:** a dedicated synthetic SIP/RTP scenario now checks denial of an unassigned phone, separate participant and host PINs, waiting attendees isolated before host arrival, media after joining and automatic attendee disconnect at host departure. This [native hosted conference test passed](https://github.com/WSIQ838/PBX/actions/runs/50400883084), including zero matching media between waiting attendees and 100/100 matching host/participant RTP payloads. The matrix also tests native admission during an open saved UTC booking and denial of expired/future windows or unassigned phones; booking-gate runtime results are pending.
 
 **Finite weekly conference reservations:** administrator preview of a repeated local-time booking series (2–24 occurrences, every 1–4 weeks), with DST-safe UTC conversion, deduplication, overlap and total-room-capacity checks. Merge exact dates into the normal booking editor and explicitly save; no indefinite recurrence or automatic engine changes.
 
@@ -185,7 +185,7 @@ Existing authorized exact-number routes now also use configurable global/per-ext
 
 Company directory administrators can import approved CRM-exported CSV contacts through a dry-run preview and an atomic, version-bound apply; add-only mode rejects conflicting names, optional name updates require explicit selection, and unrelated contacts are never deleted. CSV snapshots do not establish live vendor sync or grant dialing or messaging permission. See [directory import](docs/directory-import.md).
 
-The named extension portal includes searchable internal contacts and private favorites stored with the account. Extension presence sharing is opt-in; only coarse idle/busy/unavailable states from a fresh matching startup snapshot are shown. It exposes no call party, contact IP or device identifier. See [account and portal guide](docs/accounts.md).
+The named extension portal includes searchable internal contacts and private favorites stored with the account. Extension presence sharing is opt-in; coarse idle/busy/unavailable states come from a fresh matching startup snapshot. Assigned users can also declare a separate temporary available/away/busy/meeting status for 15–480 minutes. It expires on time or saved-configuration revision changes, is omitted when sharing is disabled, and never changes call routing. It exposes no call party, contact IP or device identifier. See [account and portal guide](docs/accounts.md).
 
 ## Controlled application of generated configuration
 

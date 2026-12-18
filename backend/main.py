@@ -37,7 +37,7 @@ from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
 from inbox import inbox_listing
 from oidc import OIDC, OIDCConfig, Binding, Complete, read_config as read_oidc_config, read_secret as read_oidc_secret, provider_json as oidc_transport_default, COOKIE_FLOW, COOKIE_PROOF, FLOW_TTL, PROOF_TTL
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
-                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, ContactWrite, ContactRemove, ContactConflict, DirectoryImport, DirectoryImportApply)
+                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, AvailabilityChange, ContactWrite, ContactRemove, ContactConflict, DirectoryImport, DirectoryImportApply)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -514,12 +514,16 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(404,"Assigned phone extension not found")
         opted={e.number for e in config.extensions if e.share_presence}
         presence=coarse_presence(telemetry_path,store.generated,rev,network.model_dump(),opted)
-        try:favorites=accounts.own_favorites(actor)
-        except ValueError:raise HTTPException(409,"Account assignment changed")
+        try:
+            favorites=accounts.own_favorites(actor)
+            declared=accounts.availability(actor,rev)
+        except (ValueError,ContactConflict):raise HTTPException(409,"Account or configuration changed; refresh")
         return {"revision":rev,"generated_revision":store.generated_revision(),
                 "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone), "web_voicemail":any(m.extension==phone.number and m.web_access for m in config.mailboxes),
                 "directory":[{"number":e.number,"name":e.name,"favorite":e.number in favorites,
-                              "presence":presence.get(e.number,"unknown") if e.share_presence else "private"} for e in config.extensions],
+                              "presence":presence.get(e.number,"unknown") if e.share_presence else "private",
+                              "declared_availability":declared.get(e.number)} for e in config.extensions],
+                "my_availability":declared.get(phone.number),
                 "conference_bookings":conference_bookings(config,phone.number),
                 "recording_targets":[{"number":e.number,"name":e.name,"code":"*49"+e.number}
                     for e in config.extensions if phone.number in config.recording_members() and e.number in config.recording_members()-{phone.number}],
@@ -559,6 +563,12 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def update_directory_favorite(body:FavoriteChange,actor:Principal=Depends(personal)):
         try:return {"favorites":accounts.update_favorite(actor,body)}
         except ValueError:raise HTTPException(422,"Choose an existing other internal extension")
+
+    @app.put("/api/portal/availability")
+    def set_availability(body:AvailabilityChange,actor:Principal=Depends(personal)):
+        try:return {"availability":accounts.update_availability(actor,body)}
+        except ContactConflict:raise HTTPException(409,"Account or configuration changed; refresh")
+        except ValueError:raise HTTPException(422,"Enable directory presence sharing before declaring availability")
 
     @app.get("/api/portal/contacts")
     def user_contacts(actor:Principal=Depends(personal)):

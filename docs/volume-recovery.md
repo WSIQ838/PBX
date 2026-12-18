@@ -29,3 +29,64 @@ The archive authentication is checked in a full first pass before extraction. A 
 Prepare a private env file for the new project with a fresh independent recovery token, compatible network/security mode and separate certificates if needed. Do not automatically register restored carrier trunks; start the admin only, review/restage routes and credentials, generate a fresh snapshot, and start Asterisk only in an approved isolated lab. Recovery of production DIDs, firewall rules, provider credentials and E911 requires the carrier and deployment acceptance plan.
 
 Local tests cover archive round-trip, symlink handling, wrong passphrase, tampering and fresh-target checks. CI attempts an offline recovery drill with disposable Docker volumes; real Windows ACL and volume restoration, scheduled retention and formal disaster recovery acceptance remain open.
+
+## Optional noninteractive, schedulable offline archives
+
+The manual interactive recovery commands above remain unchanged. A separate
+`scheduled-recovery.ps1` helper supports operator-scheduled **offline** full-volume
+archives. The operator must establish a reviewed maintenance procedure
+that stops all containers using the seven source volumes and keeps them
+offline throughout the backup. This script never stops, starts, updates,
+restores or removes any PBX container or volume.
+
+Prepare a dedicated existing protected archive directory on a local Windows
+drive, outside the repository. Separately prepare an ACL-protected text
+file containing a long unique archive passphrase (18–256 characters, UTF-8,
+one line). Store the passphrase outside both the repository and archive
+directory and retain an independent secure copy. The path is mounted read-only
+into a network-disabled one-shot container. No passphrase is passed in
+environment variables or command arguments.
+
+From the exact reviewed clean Git checkout, after independently stopping
+and verifying the source, use the following pattern (replace the commit SHA
+with the reviewed commit from Git):
+
+```powershell
+.\scheduled-recovery.ps1 -ExpectedCommit '<reviewed-40-character-commit>' -Project pbx -Directory 'C:\PBX-Volume-Archives' -PassphraseFile 'C:\PBX-Secrets\volume-passphrase.txt' -ConfirmOffline
+```
+
+The default retains every archive. Add `-Retain 14` only if the protected
+dedicated directory is intended for automated pruning. Retention supports
+0 (disabled) or 2–90. The helper checks source Compose volume labels,
+active mounts and reviewed revision before building and immediately before
+running the one-shot archive. It does not hold a Docker daemon lock across
+the archive, so operators and other automation must not start any source
+containers during the window. It refuses a remote Docker context. Do not
+use it as a live-volume snapshot.
+
+The encrypted archive is staged privately, fully authenticated and checked
+for the required seven volume entries and SQLite file, then published by an
+exclusive same-filesystem hard link. The archive filesystem must support
+hard links and file locking through Docker Desktop. If it does not, the
+helper fails without replacing an existing archive; use the original manual
+backup procedure. A crash may leave a hidden temporary staging directory.
+Review it manually while the worker is stopped. Retention preserves the
+newly verified archive and newest configured prior matching project archives,
+deletes only older matching regular archives that authenticate with the
+current passphrase and remain unchanged during verification, and retains
+corrupt, inaccessible, changed or differently encrypted archives. Keep an
+independent off-host backup. Authentication/readback is not a fresh-host
+restore drill.
+
+For scheduling, configure Windows Task Scheduler yourself under an account
+that can access the local Docker Desktop engine and protected files. Run
+the reviewed script with absolute file paths, a specific maintenance time,
+and the explicit `-ConfirmOffline` option. Do not use SYSTEM implicitly;
+Docker Desktop access and Windows ACLs depend on the actual host. Set the
+task to not start another instance, monitor nonzero exits, and ensure the
+approved manual or separately reviewed maintenance process keeps all
+source volumes offline. No Task Scheduler registration or live-host change
+has been performed. Windows runtime, protected-file ACLs, filesystem
+compatibility, duration and actual off-host restoration still need
+acceptance. Restore continues to use the existing interactive fresh-project
+procedure.

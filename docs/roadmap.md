@@ -64,10 +64,11 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
 - [x] Encrypted portable configuration/account/greeting backup and revision-checked draft restoration, with session revocation.
 - [x] Offline full-volume encrypted archive and fresh-project recovery helper with session/enrollment revocation.
+- [x] Schedulable noninteractive stopped-volume archive helper for reviewed clean Windows checkout, protected passphrase mount, full authentication/readback before exclusive publication, optional verified owned-archive retention and no automatic service stop/start.
 - [x] Optional automatic encrypted configuration/account/greeting archives with interval, retention and recovery administrator status.
 - [x] Private runtime snapshot staging, exact startup identity status and operator-run Windows apply helper with active-call refusal and explicit restart confirmation.
 - [x] Offline signed Ed25519 audit checkpoint and independent overlap comparison with protected operator-held signing key and read-only state mount.
-- [ ] Real Windows apply/rollback drills, live service checks, scheduled full-volume disaster recovery, continuously off-host anchored/append-only audit and independent centralized monitoring.
+- [ ] Real Windows apply/rollback drills, live service checks, real scheduled full-volume disaster recovery operation and fresh-host restoration, continuously off-host anchored/append-only audit and independent centralized monitoring.
 - [ ] PostgreSQL migration and schema migrations when appropriate.
 
 ## Milestone 3 — Endpoint administration

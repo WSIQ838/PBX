@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Schedulable Windows stopped-volume full archive helper for an exact reviewed checkout, local Docker named pipe and volume-label/active-container rechecks before archive. Protected read-only passphrase file, network-disabled archive, authenticated readback before exclusive publication, optional verified same-project retention and no automatic stop/start/restore.
 - Optional cross-room conference exclusive-booking policy rejects one-off admissions overlapping in UTC when either room opts in and approved members overlap; personal booking overlap flags in portal/calendar without revealing other members, touching windows allowed.
 - Recent and opted-in historical queue/agent connected-wait threshold metrics (within 30 and 60 seconds of sampled wait), explicit sample denominator, old-checkpoint partial coverage and validated monotonic counts; no caller IDs or claim of reconciled SLA.
 - Separate default-off global international test-route permission with exact leading-plus non-NANP string, identical provider destination, no dial aliases, scheduled-only admission, maximum 300 connected seconds, nonzero daily reserved-duration limit and required primary/failover trunk channel caps. No country-code validation or live carrier testing.

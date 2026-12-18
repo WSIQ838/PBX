@@ -1,0 +1,13 @@
+# Noninteractive offline backup only. Pair with compose.recovery.yaml, never restore.
+services:
+  recovery:
+    entrypoint: ["python", "/app/scheduled_volume_backup.py"]
+    stdin_open: false
+    tty: false
+    volumes:
+      - type: bind
+        source: ${PBX_RECOVERY_SECRET_FILE:?Provide a protected separate recovery passphrase file}
+        target: /run/pbx-recovery/passphrase
+        read_only: true
+        bind:
+          create_host_path: false

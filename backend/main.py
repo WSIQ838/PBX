@@ -413,6 +413,26 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except ContactConflict:raise HTTPException(409,"Contact was changed or removed; refresh first")
         except ValueError:raise HTTPException(422,"Contact storage unavailable")
 
+    @app.get("/api/shared-contacts")
+    def shared_contact_list(actor:Principal=Depends(authenticated)):
+        if actor.role not in ("admin","user"):
+            raise HTTPException(403,"Administrator or assigned extension account required")
+        try:return {"contacts":accounts.shared_contacts(actor)}
+        except ContactConflict:raise HTTPException(409,"Directory access changed")
+        except ValueError:raise HTTPException(422,"Shared directory unavailable")
+
+    @app.put("/api/shared-contacts")
+    def shared_contact_write(body:ContactWrite,actor:Principal=Depends(authorize)):
+        try:return {"contacts":accounts.write_shared_contact(actor,body)}
+        except ContactConflict:raise HTTPException(409,"Shared contact was changed or access changed; refresh first")
+        except ValueError:raise HTTPException(422,"Invalid, duplicate or unavailable shared contact; limit 500")
+
+    @app.post("/api/shared-contacts/remove")
+    def shared_contact_remove(body:ContactRemove,actor:Principal=Depends(authorize)):
+        try:return {"contacts":accounts.remove_shared_contact(actor,body)}
+        except ContactConflict:raise HTTPException(409,"Shared contact was changed or access changed; refresh first")
+        except ValueError:raise HTTPException(422,"Shared directory unavailable")
+
     @app.get("/api/portal/webphone")
     def webphone_profile(request: Request, actor: Principal = Depends(personal)):
         if request.url.scheme!="https" or network.sip_security!="wss-dtls":

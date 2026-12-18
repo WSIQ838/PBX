@@ -1021,9 +1021,9 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                      f"startmuted={'yes' if room.join_muted else 'no'}",
                      f"timeout={room.session_limit_minutes * 60}"])
         if room.hosts:
-            conf.extend(["wait_marked=yes", "end_marked=yes", "music_on_hold_when_empty=yes",
+            conf.extend(["wait_marked=yes", "end_marked=yes", "end_marked_any=no", "music_on_hold_when_empty=yes",
                          "", f"[host-{room.number}]", "type=user", f"pin={room.host_pin}", "quiet=yes",
-                         "admin=no", "marked=yes", "wait_marked=no", "end_marked=no",
+                         "admin=no", "marked=yes", "wait_marked=no", "end_marked=no", "end_marked_any=no",
                          "dtmf_passthrough=no", "text_messaging=no", "startmuted=no",
                          f"timeout={room.session_limit_minutes * 60}"])
         if room.participant_controls:

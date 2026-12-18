@@ -42,6 +42,7 @@ v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment 
 - [x] Recent CDR source/destination/date/disposition filtering, record counts and audited CSV export for administrators/operators.
 - [x] Opt-in explicitly dialed internal recordings with notice, scoped approved endpoints, fixed archive quota, age retention and audited admin playback.
 - [x] Optional persisted bounded CDR archive with cursor/checkpoint, retention, daily UTC summary, filter pagination and audited export.
+- [x] Offline conservative normalized PBX/carrier CDR comparison with mutual unique candidate matching, exact USD charge aggregation and discrepancy report; no provider integration.
 - [ ] Full carrier reconciliation and original log retention, production recording policy/consent review, external and queue recording, export/deletion workflows, and real recorded-call verification.
 - [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).
 - [x] Bounded aggregate queue event reporting for administrators/operators (counts, wait/talk averages, staleness; no caller IDs).
@@ -85,7 +86,8 @@ v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment 
 - [x] Voxtelesys outbound SMS/MMS preview and restricted API test adapter with persisted attempt controls and status lookup.
 - [x] Independent opt-in Voxtelesys inbound MO lab receiver with bounded authenticated notifications, test allowlists and audited administrator inbox.
 - [x] Named assigned-user private external address book with bounds, search, version-checked edits and deletion, no carrier authorization.
-- [ ] Live SMTP relay interoperability, richer presence, shared contacts/CRM integration, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachments and conversation history.
+- [x] Organization-wide shared business directory with administrator-only editing, read-only assigned users, version checks, audit metadata and encrypted portable recovery.
+- [ ] Live SMTP relay interoperability, richer presence, external CRM integration, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachments and conversation history.
 - [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
 - [x] Opt-in live conference moderation dashboard with room-level participant count and administrator lock/unlock, native verification, operator read-only status and scoped private startup policy.
 - [x] Direct-dial members-only conference ACL plus mandatory PIN; denies shared contexts, DIDs, IVRs, schedules and transfers.

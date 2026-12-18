@@ -15,7 +15,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import Field, field_validator, model_validator, ValidationError
 
-from accounts import Account, MAX_ACCOUNTS
+from accounts import Account, ContactWrite, MAX_ACCOUNTS
 from config import Configuration, StrictModel, matches
 from prompts import canonical_prompt, MAX_PROMPTS
 from store import Conflict
@@ -96,6 +96,7 @@ class Archive(StrictModel):
     config: Configuration
     accounts: list[AccountRecord] = Field(max_length=MAX_ACCOUNTS)
     prompts: list[PromptRecord] = Field(max_length=MAX_PROMPTS)
+    shared_contacts: list[ContactWrite] = Field(default_factory=list,max_length=500)
 
     @model_validator(mode="after")
     def valid_refs(self):
@@ -104,6 +105,8 @@ class Archive(StrictModel):
         prompt_ids=[p.identifier for p in self.prompts]
         if len(set(usernames))!=len(usernames) or len(set(enabled_extensions))!=len(enabled_extensions) or len(set(prompt_ids))!=len(prompt_ids):
             raise ValueError("duplicate backup account, assignment or greeting")
+        if any(not x.identifier for x in self.shared_contacts) or len({x.identifier for x in self.shared_contacts})!=len(self.shared_contacts) or len({x.number for x in self.shared_contacts})!=len(self.shared_contacts):
+            raise ValueError("invalid or duplicate shared contact")
         if set(enabled_extensions)-{e.number for e in self.config.extensions}:
             raise ValueError("missing account extension")
         if self.config.custom_prompts()-set(prompt_ids):
@@ -161,8 +164,10 @@ def capture(store):
             if actual!=identifier:
                 raise ValueError("stored greeting failed integrity validation")
             prompts.append(PromptRecord(identifier=identifier,label=label,data=data))
+        shared_contacts=[ContactWrite(identifier=identifier,version=version,name=name,number=number)
+                         for identifier,version,name,number in c.execute("SELECT identifier,version,name,number FROM shared_contacts ORDER BY identifier LIMIT 501")]
         return Archive(created_utc=datetime.now(timezone.utc).isoformat(),source_revision=rev,
-                       config=config.with_secrets(Configuration()),accounts=accounts,prompts=prompts)
+                       config=config.with_secrets(Configuration()),accounts=accounts,prompts=prompts,shared_contacts=shared_contacts)
 
 
 def restore(store,payload: Archive,expected: int,actor: str):
@@ -203,6 +208,12 @@ def restore(store,payload: Archive,expected: int,actor: str):
                          password_hash,mfa_secret,mfa_last_step) VALUES(?,?,?,?,?,?,?,?,?,?)""",
                       (p.username,p.display_name,p.department,p.role,p.extension,int(p.enabled),
                        bytes.fromhex(a.salt),bytes.fromhex(a.password_hash),a.mfa_secret,a.mfa_last_step))
+        # Replace, never merge, the organization-wide directory to avoid sharing
+        # prior deployment contacts with newly restored accounts. Legacy archives
+        # have an empty directory.
+        c.execute("DELETE FROM shared_contacts")
+        c.executemany("INSERT INTO shared_contacts(identifier,version,name,number) VALUES(?,?,?,?)",
+                      [(x.identifier,x.version,x.name,x.number) for x in payload.shared_contacts])
         store.validate_account_extensions(c,config)
         store.validate_prompts(c,config)
         c.execute("INSERT OR REPLACE INTO previous_settings VALUES(1,?,?)",(current,previous.model_dump_json()))

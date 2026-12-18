@@ -238,6 +238,10 @@ class Accounts:
                     issued INTEGER NOT NULL, last_seen INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS account_sessions_user ON account_sessions(username);
+                CREATE TABLE IF NOT EXISTS shared_contacts (
+                    identifier TEXT PRIMARY KEY, version INTEGER NOT NULL,
+                    name TEXT NOT NULL, number TEXT NOT NULL UNIQUE
+                );
                 CREATE TABLE IF NOT EXISTS login_attempts (
                     username TEXT NOT NULL, at INTEGER NOT NULL
                 );
@@ -377,6 +381,62 @@ class Accounts:
             result=self._contact_list([x for x in entries if x.identifier!=old.identifier])
             c.execute("UPDATE accounts SET private_contacts=? WHERE username=?",(json.dumps(result),actor.username))
             return result
+
+    def _shared_access(self,c,actor,write=False):
+        # Recheck enabled role and assignment inside the same transaction.
+        if actor.role not in ("admin","user") or (write and actor.role!="admin"):
+            raise ContactConflict("Directory access changed")
+        revision,cfg=self.store.current(c)
+        if not actor.recovery:
+            row=c.execute("SELECT role,extension,enabled FROM accounts WHERE username=?",(actor.username,)).fetchone()
+            if not row or not row["enabled"] or row["role"]!=actor.role or row["extension"]!=actor.extension:
+                raise ContactConflict("Directory access changed")
+        if actor.role=="user" and not any(e.number==actor.extension for e in cfg.extensions):
+            raise ContactConflict("Phone assignment unavailable")
+        return revision
+
+    def _shared_rows(self,c):
+        rows=c.execute("SELECT identifier,version,name,number FROM shared_contacts LIMIT 501").fetchall()
+        if len(rows)>500:raise ValueError("Shared contact storage unavailable")
+        entries=[ContactWrite.model_validate(dict(row)) for row in rows]
+        return self._contact_list(entries)
+
+    def shared_contacts(self,actor):
+        with self.conn() as c:
+            c.execute("BEGIN")
+            self._shared_access(c,actor)
+            return self._shared_rows(c)
+
+    def write_shared_contact(self,actor,change):
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            revision=self._shared_access(c,actor,write=True)
+            rows=self._shared_rows(c)
+            old=next((x for x in rows if x["identifier"]==change.identifier),None)
+            if change.identifier and (not old or old["version"]!=change.version):
+                raise ContactConflict("Shared contact was changed or removed")
+            if not change.identifier and len(rows)>=500:raise ValueError("Shared contact limit reached")
+            if any(x["number"]==change.number and x["identifier"]!=change.identifier for x in rows):
+                raise ValueError("Shared contact number already exists")
+            new=ContactWrite(identifier=change.identifier or secrets.token_hex(16), version=change.version+1,
+                             name=change.name,number=change.number)
+            if old:
+                c.execute("UPDATE shared_contacts SET version=?,name=?,number=? WHERE identifier=?",
+                          (new.version,new.name,new.number,new.identifier))
+            else:
+                c.execute("INSERT INTO shared_contacts(identifier,version,name,number) VALUES(?,?,?,?)",
+                          (new.identifier,new.version,new.name,new.number))
+            self.store.audit_event(c,"shared-contact-update" if old else "shared-contact-create",revision,actor.username,new.identifier)
+            return self._shared_rows(c)
+
+    def remove_shared_contact(self,actor,change):
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            revision=self._shared_access(c,actor,write=True)
+            result=c.execute("DELETE FROM shared_contacts WHERE identifier=? AND version=?",(change.identifier,change.version))
+            if result.rowcount!=1:raise ContactConflict("Shared contact was changed or removed")
+            self.store.audit_event(c,"shared-contact-remove",revision,actor.username,change.identifier)
+            return self._shared_rows(c)
 
     def reset_mfa(self, name, actor):
         with self.conn() as c:

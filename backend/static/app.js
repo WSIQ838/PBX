@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", conference_live:"Conference moderation", calls:"Call history", call_archive:"Historical reporting", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", portal:"My extension", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
+const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", conference_live:"Conference moderation", calls:"Call history", call_archive:"Historical reporting", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", shared_contacts:"Shared directory", portal:"My extension", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -21,6 +21,7 @@ function showPage(page) {
   if(importCommitting&&page!=="extensions"){notice("Wait for the extension import to finish.",true);return;}
   if(page!=="auto_attendants")disposeGreetingMedia();
   if(page!=="portal"){clearVoicePreview();clearContacts();}
+  if(page!=="shared_contacts")clearSharedContacts();
   if(page!=="webphone")window.PBXWebphone?.close();
   if(page!=="recordings")clearRecordingPlayback();
   if(page!=="messaging")clearInbox();
@@ -28,7 +29,7 @@ function showPage(page) {
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -103,7 +104,7 @@ async function save(change){
 }
 function openConsole(){
   const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&p!=="webphone"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
-    identity.role==="operator"?["engine","calls","call_archive","queue_report","conference_live","security"]:["portal","webphone","security"];
+    identity.role==="operator"?["engine","calls","call_archive","queue_report","conference_live","security"]:["portal","shared_contacts","webphone","security"];
   document.querySelectorAll("nav button").forEach(b=>b.hidden=!allowed.includes(b.dataset.page));
   $("identity-label").textContent=identity.username+" · "+identity.role;
   $("login").hidden=true;$("shell").hidden=false;
@@ -128,7 +129,7 @@ $("account-login").addEventListener("submit",async event=>{
   catch(err){token="";identity=null;$("login-error").textContent=err.message;}
   finally{setBusy(false);}
 });
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -141,6 +142,7 @@ $("refresh").addEventListener("click",async()=>{if(busy)return;const page=docume
   if(page==="messaging"){await loadMessaging();return;}
   if(page==="recordings"){await loadRecordings();return;}
   if(page==="portal"){await loadPortal();return;}
+  if(page==="shared_contacts"){await loadSharedContacts();return;}
   if(page==="webphone")return;
   if(page==="backup"){await loadBackupSchedule();return;}
   if(page==="accounts"){await loadAccounts();return;}
@@ -932,6 +934,55 @@ $("contact-form").addEventListener("submit",event=>{
   changeContact("/api/portal/contacts","PUT",{...data("contact-form"),identifier:contactEdit?.identifier||"",version:contactEdit?.version||0});
 });
 
+let sharedRows=[],sharedEdit=null,sharedSeq=0,sharedBusy=false;
+function resetSharedEdit(){
+  sharedEdit=null;$("shared-contact-form").reset();$("shared-contact-title").textContent="Add shared contact";
+}
+function clearSharedContacts(){
+  sharedSeq++;sharedRows=[];sharedBusy=false;resetSharedEdit();$("save-shared-contact").disabled=false;
+  $("shared-contact-search").value="";$("shared-contacts-table").replaceChildren();$("shared-contacts-status").textContent="";
+}
+function renderSharedContacts(){
+  const admin=identity?.role==="admin";
+  $("shared-contact-editor").hidden=!admin;
+  const q=$("shared-contact-search").value.trim().toLowerCase();
+  $("shared-contacts-status").textContent=sharedRows.length+" / 500 shared contacts";
+  const filtered=sharedRows.filter(x=>(x.name+" "+x.number).toLowerCase().includes(q));
+  table("shared-contacts-table",admin?["Name","Phone number","Actions"]:["Name","Phone number"],filtered.map(x=>{
+    const row=[x.name,x.number];
+    if(admin)row.push([button("Edit",()=>{sharedEdit=x;set("shared-contact-form",x);$("shared-contact-title").textContent="Edit shared contact";}),
+      button("Remove",()=>{if(confirm("Remove this contact for all users?"))writeSharedContact("/api/shared-contacts/remove","POST",{identifier:x.identifier,version:x.version});},"danger")]);
+    return row;
+  }));
+}
+async function loadSharedContacts(){
+  if(sharedBusy)return;
+  const seq=++sharedSeq,session=token;
+  try{
+    const result=await request("/api/shared-contacts");
+    if(seq!==sharedSeq||token!==session||$("shared_contacts").hidden)return;
+    sharedRows=result.contacts;renderSharedContacts();
+  }catch(err){if(seq===sharedSeq&&token===session&&!$("shared_contacts").hidden){sharedRows=[];$("shared-contacts-table").replaceChildren();$("shared-contacts-status").textContent=err.message;}}
+}
+async function writeSharedContact(path,method,body){
+  if(sharedBusy||identity?.role!=="admin")return;
+  sharedBusy=true;const seq=++sharedSeq,session=token;
+  $("save-shared-contact").disabled=true;
+  try{
+    const result=await request(path,method,body);
+    if(seq!==sharedSeq||token!==session||$("shared_contacts").hidden)return;
+    sharedRows=result.contacts;resetSharedEdit();renderSharedContacts();
+  }catch(err){if(seq===sharedSeq&&token===session&&!$("shared_contacts").hidden)notice(err.message,true);}
+  finally{if(seq===sharedSeq){sharedBusy=false;}$("save-shared-contact").disabled=sharedBusy;}
+}
+$("shared-contact-search").addEventListener("input",renderSharedContacts);
+$("refresh-shared-contacts").addEventListener("click",()=>{if(!sharedBusy){resetSharedEdit();loadSharedContacts();}});
+$("clear-shared-contact").addEventListener("click",resetSharedEdit);
+$("shared-contact-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  writeSharedContact("/api/shared-contacts","PUT",{...data("shared-contact-form"),identifier:sharedEdit?.identifier||"",version:sharedEdit?.version||0});
+});
+
 async function loadPortal(){
   void loadContacts();
   try{
@@ -991,7 +1042,7 @@ $("backup-export").addEventListener("submit",async ev=>{
 });
 $("backup-restore").addEventListener("submit",async ev=>{
   ev.preventDefault();if(busy)return;
-  if(!confirm("Restore the saved PBX configuration and named accounts from this backup? This does not apply the engine configuration."))return;
+  if(!confirm("Restore the saved PBX configuration, named accounts and shared directory from this backup? Older archives restore an empty shared directory. This does not apply the engine configuration."))return;
   const f=$("backup-restore").elements, file=f.archive.files[0];
   if(!file||file.size>82*1024*1024){notice("Backup is too large or missing.",true);return;}
   setBusy(true);
@@ -999,7 +1050,7 @@ $("backup-restore").addEventListener("submit",async ev=>{
     const bytes=new Uint8Array(await file.arrayBuffer());
     let binary="";for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
     await request("/api/backup/restore","POST",{revision:state.revision,passphrase:f.passphrase.value,archive:btoa(binary)});
-    state=await request("/api/state");render();$("backup-restore").reset();notice("Saved draft and named accounts recovered. Review credentials, generate and apply only when ready.");
+    state=await request("/api/state");render();$("backup-restore").reset();notice("Saved draft, named accounts and shared directory recovered. Review credentials, generate and apply only when ready.");
   }catch(e){notice(e.message,true);}finally{setBusy(false);}
 });
 

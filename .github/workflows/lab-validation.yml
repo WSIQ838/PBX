@@ -262,13 +262,14 @@ jobs:
           # CLI prints the PIN among other fields; never echo the entire profile.
           for role in user host; do
             docker compose exec -T asterisk asterisk -rx "confbridge show profile user $role-208" |
-              grep -Ei '^[[:space:]]*(Admin|Marked User|Wait Marked|END Marked)[[:space:]]*:' > "/tmp/pbx-$role-profile.txt"
+              grep -Ei '^[[:space:]]*(Admin|Marked User|Wait Marked|END Marked \(All\)|END Marked \(Any\))[[:space:]]*:' > "/tmp/pbx-$role-profile.txt"
           done
           grep -Ei 'Marked User:[[:space:]]+true' /tmp/pbx-host-profile.txt
           grep -Ei 'Admin:[[:space:]]+false' /tmp/pbx-host-profile.txt
           grep -Ei 'Marked User:[[:space:]]+false' /tmp/pbx-user-profile.txt
           grep -Ei 'Wait Marked:[[:space:]]+enabled' /tmp/pbx-user-profile.txt
-          grep -Ei 'END Marked:[[:space:]]+enabled' /tmp/pbx-user-profile.txt
+          grep -Ei 'END Marked \(All\):[[:space:]]+enabled' /tmp/pbx-user-profile.txt
+          grep -Ei 'END Marked \(Any\):[[:space:]]+disabled' /tmp/pbx-user-profile.txt
           docker compose exec -T asterisk sh -c 'test -r /var/lib/pbx-config/current/prompts/*.wav' 
           docker compose exec -T asterisk asterisk -rx "queue show q-201" | grep -F 'PJSIP/101'
           docker compose exec -T asterisk asterisk -rx "queue show q-205" | tee /tmp/pbx-dynamic-queue.txt
@@ -479,10 +480,10 @@ jobs:
               time.sleep(3)
           else:raise RuntimeError(result)
           PYSTAGE
-      - name: Verify private directory, favorites and external contacts without placing calls
+      - name: Verify private and shared directories, favorites and external contacts without placing calls
         run: |
           python3 - <<'PYDIR'
-          import json,urllib.request,time,secrets
+          import json,urllib.request,urllib.error,time,secrets
           from pathlib import Path
           def call(path,token="",body=None,method=None):
               req=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode(),method=method)
@@ -503,6 +504,13 @@ jobs:
           assert call("/api/portal/contacts",token)["contacts"]==[contact]
           assert contact["version"]==1
           assert call("/api/portal/contacts/remove",token,{"identifier":contact["identifier"],"version":1})["contacts"]==[]
+          shared=call("/api/shared-contacts",recovery,{"name":"Synthetic shared business contact","number":"+12025550102"},"PUT")["contacts"][0]
+          assert call("/api/shared-contacts",token)["contacts"]==[shared]
+          assert call("/api/portal/contacts",token)["contacts"]==[]
+          try: call("/api/shared-contacts/remove",token,{"identifier":shared["identifier"],"version":shared["version"]})
+          except urllib.error.HTTPError as e: assert e.code==403
+          else: raise RuntimeError("Extension account changed shared directory")
+          assert call("/api/shared-contacts/remove",recovery,{"identifier":shared["identifier"],"version":shared["version"]})["contacts"]==[]
           call("/api/session/logout",token,{})
           PYDIR
       - name: Verify aggregate queue telemetry with synthetic fixture

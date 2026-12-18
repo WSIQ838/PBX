@@ -69,6 +69,8 @@ class BackupTests(unittest.TestCase):
     def test_cross_install_restore_and_session_revocation(self):
         self.create_account(self.client,"reception")
         old = self.create_account(self.other,"old-user")
+        self.assertEqual(self.client.put("/api/shared-contacts",headers=HEADERS,json={"name":"New company directory","number":"+12025550101"}).status_code,200)
+        self.assertEqual(self.other.put("/api/shared-contacts",headers=HEADERS,json={"name":"Old directory","number":"+12025550102"}).status_code,200)
         greeting=io.BytesIO()
         with wave.open(greeting,"wb") as wav:
             wav.setparams((1,2,8000,0,"NONE","not compressed"))
@@ -91,6 +93,8 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(self.other.get("/api/session",headers=old).status_code,401)
         login=self.other.post("/api/session/login",json={"username":"reception","password":PASSWORD})
         self.assertEqual(login.status_code,200,login.text)
+        shared=self.other.get("/api/shared-contacts",headers={"Authorization":"Bearer "+login.json()["token"]}).json()["contacts"]
+        self.assertEqual([x["number"] for x in shared],["+12025550101"])
         state=self.other.get("/api/state",headers=HEADERS).json()
         self.assertNotEqual(state["generated_revision"],rev)
         self.assertEqual(self.other.post("/api/generate",headers=HEADERS,json={"revision":rev}).status_code,200)

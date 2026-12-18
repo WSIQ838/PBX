@@ -140,7 +140,7 @@ class ServiceTests(unittest.TestCase):
             self.assertIn(f"ConfBridge(202,bridge-202,{role}-202,menu-202)",phone)
         self.assertIn("exten => 202,1,Hangup(21)",section(dial,"pbx-destinations"))
         user=section(conf,"user-202");host=section(conf,"host-202")
-        for line in ("pin="+PIN,"marked=no","wait_marked=yes","end_marked=yes","startmuted=yes","timeout=1800"):
+        for line in ("pin="+PIN,"marked=no","wait_marked=yes","end_marked=yes","end_marked_any=no","startmuted=yes","timeout=1800"):
             self.assertIn(line,user)
         for line in ("pin=976431","marked=yes","wait_marked=no","end_marked=no","admin=no","startmuted=no","timeout=1800"):
             self.assertIn(line,host)

@@ -216,7 +216,7 @@
       <div class="panel"><h2>Queue event analytics</h2><p id="queue-report-status" role="status">Checking status…</p>
         <div id="queue-report-table"></div><p class="small">Counts refer to events in the latest 24 hours of the current engine log, limited to its most recent 512 KiB. Re-entry and calls crossing the sample window can cause counts to differ. For current member/queue status, see Engine status.</p>
       </div>
-      <div class="panel"><h2>Agent event analytics</h2><p id="agent-report-status" role="status">Checking agent analytics…</p><div id="agent-report-table"></div><p class="small">Opt-in aggregate activity for assigned internal agents in the same bounded 24-hour sample. Unanswered rings are ring attempts, not unique callers.</p></div>
+      <div class="panel"><h2>Agent event analytics</h2><p id="agent-report-status" role="status">Checking agent analytics…</p><div id="agent-report-table"></div><p class="small">Opt-in aggregate activity for assigned internal agents in the same bounded 24-hour sample. Unanswered rings are ring attempts, not unique callers. Connection percentages include only measured connected wait samples, not unanswered or abandoned calls.</p></div>
       <div class="panel"><h2>Daily queue and agent history</h2><p id="queue-history-status" role="status">Checking archive…</p>
         <form id="queue-history-filter" class="fieldgrid">
           <label>Queue number (optional)<input name="queue" maxlength="4" pattern="[1-9][0-9]{2,3}"></label>
@@ -224,7 +224,7 @@
           <label>To date (UTC)<input name="date_to" type="date"></label>
           <div class="form-actions"><button type="submit">Filter / refresh</button></div>
         </form>
-        <div id="queue-history-table"></div><p class="small">Opt-in daily event aggregates from the time the engine applies the policy. Queue totals include all its agents; separate agent rows require agent reporting. No individual callers. Retains 30 UTC calendar days. Missing series or discontinuities are not zero events or billing data.</p>
+        <div id="queue-history-table"></div><p class="small">Opt-in daily event aggregates from the time the engine applies the policy. Queue totals include all its agents; separate agent rows require agent reporting. No individual callers. Retains 30 UTC calendar days. Missing series or discontinuities are not zero events or billing data. Historical wait thresholds count new measured samples only; old daily buckets may be partial.</p>
       </div>
     </section>
     <section id="call_archive" class="page" hidden>

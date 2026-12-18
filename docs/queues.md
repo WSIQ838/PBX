@@ -38,3 +38,13 @@ CI verifies actual membership controls in the disposable Linux container, not li
 Enable **Report aggregate agent activity** for a queue only when appropriate for your organization's policy. Once generated and applied, the engine aggregates only assigned numeric PJSIP agents' connect, completed-call and unanswered-ring events within the existing 24-hour, 512 KiB queue-log sample. It reports count metrics and average sampled connected wait and completed talk, never raw caller names, numbers, call IDs, recordings or conversation content. The administrator and operations-monitor roles can see the results; extension users cannot. Disabling the flag or removing an agent in the saved draft suppresses their rows immediately, even before restart. At most 250 queue/agent pairs are reported and truncation is indicated.
 
 The report is an event sample, not unique-call counts or payroll/billing-grade performance data. It does not preserve a persistent agent history or evaluate service-level targets, and no call monitoring, whisper or barge is performed.
+
+## Measured connection thresholds
+
+Queue analytics now reports the percentage and count of valid CONNECT wait
+samples that were at most 30 seconds and at most 60 seconds, for queues and
+explicitly enabled assigned-agent rows. Each percentage uses the number of
+measured threshold samples, not entered calls, not unique callers, and not
+abandoned or unanswered calls. Invalid wait values do not enter either
+denominator. The current 24-hour sample remains size-bounded; partial
+samples are labeled. This is not a reconciled contractual service level.

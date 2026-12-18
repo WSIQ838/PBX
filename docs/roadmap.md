@@ -56,6 +56,7 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Audited completed-recording WAV export and opt-in individual deletion, applied-policy and digest checks, verified removal receipts, and invalidated recovery control state.
 - [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).
 - [x] Bounded aggregate queue event reporting for administrators/operators (counts, wait/talk averages, staleness; no caller IDs).
+- [x] Fixed 30/60-second connected wait threshold counts and measured-sample percentages in recent and opt-in daily queue/agent analytics, with old checkpoint partial-coverage handling; not reconciled SLA.
 - [x] Scoped opt-in administrator queue membership supervisor (pause/resume, dynamic login/logout, verified state, stale/boot checks).
 - [x] Opt-in per-agent event aggregates for assigned agents, operations/admin only, bounded sample with no caller identifiers.
 - [x] Opt-in persistent aggregate queue/agent history with 30-day UTC retention, atomic checkpoint, draft scope, date/queue filters and discontinuity indication.

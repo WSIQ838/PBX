@@ -1294,17 +1294,22 @@ $("messaging-form").addEventListener("submit",async e=>{
   finally{messagingBusy=false;$("messaging-submit").disabled=false;}
 });
 
+function waitThreshold(row,seconds){
+  const n=row.connected_threshold_samples,pct=row["connected_within_"+seconds+"_percent"],count=row["connected_within_"+seconds];
+  if(!n||pct===null||pct===undefined)return "—";
+  return pct.toFixed(1)+"% ("+count+"/"+n+" measured)"+(n<row.connected_wait_samples?" · partial history":"");
+}
 async function loadQueueReport(){
   void loadSupervisor();
   void loadQueueHistory();
   try{const r=await request("/api/queue-report");
     $("queue-report-status").textContent=r.status+(r.timestamp?" · "+new Date(r.timestamp*1000).toLocaleString():"")+(r.truncated?" · partial sample (size limit)":"");
-    table("queue-report-table",["Queue","Entered","Connected","Completed","Abandoned","Timed out","Empty / key exit","Unanswered rings","Avg connected wait (s)","Avg completed talk (s)"],r.queues.map(q=>[
+    table("queue-report-table",["Queue","Entered","Connected","Completed","Abandoned","Timed out","Empty / key exit","Unanswered rings","Avg connected wait (s)","Connected within 30s","Connected within 60s","Avg completed talk (s)"],r.queues.map(q=>[
       q.queue,q.entered,q.connected,q.completed,q.abandoned,q.timed_out,q.empty_exit+" / "+q.key_exit,q.ring_no_answer,
-      q.connected_wait_average??"—",q.completed_talk_average??"—"]));
+      q.connected_wait_average??"—",waitThreshold(q,30),waitThreshold(q,60),q.completed_talk_average??"—"]));
     $("agent-report-status").textContent=r.agents_truncated?"Agent sample is partial (250 queue-agent pairs maximum).":"Only queues with agent reporting enabled are shown.";
-    table("agent-report-table",["Queue","Agent","Connected","Completed","Unanswered rings","Avg connected wait (s)","Avg completed talk (s)"],r.agents.map(a=>[
-      a.queue,a.agent,a.connected,a.completed,a.ring_no_answer,a.connected_wait_average??"—",a.completed_talk_average??"—"]));
+    table("agent-report-table",["Queue","Agent","Connected","Completed","Unanswered rings","Avg connected wait (s)","Connected within 30s","Connected within 60s","Avg completed talk (s)"],r.agents.map(a=>[
+      a.queue,a.agent,a.connected,a.completed,a.ring_no_answer,a.connected_wait_average??"—",waitThreshold(a,30),waitThreshold(a,60),a.completed_talk_average??"—"]));
   }catch(err){$("queue-report-status").textContent=err.message;}
 }
 
@@ -1316,8 +1321,8 @@ async function loadQueueHistory(){
     if($("queue_report").hidden)return;
     $("queue-history-status").textContent=r.status+(r.timestamp?" · "+new Date(r.timestamp*1000).toLocaleString():"")+
       (r.gaps?" · "+r.gaps+" detected stream/policy discontinuities":"")+(r.truncated?" · showing 500 newest rows; narrow the filters":"");
-    table("queue-history-table",["UTC day","Queue","Agent","Entered","Connected","Completed","Abandoned","Timed out","Unanswered rings","Avg wait (s)","Avg talk (s)"],r.rows.map(x=>[
-      x.day,x.queue,x.agent||"All agents",x.entered??"—",x.connected,x.completed,x.abandoned??"—",x.timed_out??"—",x.ring_no_answer,x.connected_wait_average??"—",x.completed_talk_average??"—"]));
+    table("queue-history-table",["UTC day","Queue","Agent","Entered","Connected","Completed","Abandoned","Timed out","Unanswered rings","Avg wait (s)","Connected within 30s","Connected within 60s","Avg talk (s)"],r.rows.map(x=>[
+      x.day,x.queue,x.agent||"All agents",x.entered??"—",x.connected,x.completed,x.abandoned??"—",x.timed_out??"—",x.ring_no_answer,x.connected_wait_average??"—",waitThreshold(x,30),waitThreshold(x,60),x.completed_talk_average??"—"]));
   }catch(err){$("queue-history-status").textContent=err.message;$("queue-history-table").replaceChildren();}
 }
 $("queue-history-filter").addEventListener("submit",event=>{event.preventDefault();loadQueueHistory();});

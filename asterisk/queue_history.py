@@ -7,7 +7,7 @@ import re
 import tempfile
 import time
 from datetime import datetime, timezone, timedelta
-from queue_summary import EVENTS, AGENT_EVENTS, COUNTS, AGENT_FIELDS, read_policy
+from queue_summary import EVENTS, AGENT_EVENTS, COUNTS, AGENT_FIELDS, THRESHOLD_FIELDS, read_policy, record_threshold
 
 BATCH = 512 * 1024
 MAX_LINE = 8192
@@ -15,7 +15,7 @@ DAYS = 30
 MAX_ROWS = 9000  # 30 days * (50 queues + 250 queue/agent pairs)
 MAX_STATE = 8 * 1024 * 1024
 QUEUE_FIELDS = (*COUNTS, "connected_wait_seconds", "connected_wait_samples",
-                "completed_talk_seconds", "completed_talk_samples")
+                "completed_talk_seconds", "completed_talk_samples", *THRESHOLD_FIELDS)
 
 
 def atomic_json(path, value, mode):
@@ -141,6 +141,7 @@ def update(source, state_path, output, policy, now=None):
                                 metric="connected_wait" if event=="CONNECT" else "completed_talk"
                                 row[metric+"_seconds"]+=duration
                                 row[metric+"_samples"]+=1
+                                if event=="CONNECT":record_threshold(row,duration)
                 elif len(data)>MAX_LINE:
                     consumed+=len(data);skip=True
                 position=pos+consumed

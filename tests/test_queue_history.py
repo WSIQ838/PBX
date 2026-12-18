@@ -78,6 +78,29 @@ class QueueHistoryTests(unittest.TestCase):
         self.assertEqual(self.step({})["status"],"disabled")
         self.assertEqual(json.loads(self.state.read_text())["rows"],{})
 
+    def test_old_daily_bucket_counts_only_new_threshold_samples(self):
+        self.step()
+        self.add(f"{self.now}|id|q-201|PJSIP/101|CONNECT|5|bridge|500\n")
+        self.step()
+        state=json.loads(self.state.read_text())
+        # Simulate previous-version persisted rows, preserving cursor and old
+        # wait counters. No historical event replay should be attempted.
+        for row in state["rows"].values():
+            for key in ("connected_threshold_samples","connected_within_30","connected_within_60"):row.pop(key)
+        self.state.write_text(json.dumps(state))
+        legacy=self.step()
+        self.assertIsNone(legacy["rows"][0]["connected_within_30_percent"])
+        self.add(f"{self.now}|id|q-201|PJSIP/101|CONNECT|60|bridge|500\n")
+        rows=self.step()["rows"]
+        self.assertEqual(len(rows),2)
+        for row in rows:
+            self.assertEqual(row["connected"],2)
+            self.assertEqual(row["connected_wait_samples"],2)
+            self.assertEqual(row["connected_threshold_samples"],1)
+            self.assertEqual(row["connected_within_30_percent"],0)
+            self.assertEqual(row["connected_within_60_percent"],100)
+        self.assertEqual(rows,self.step()["rows"])
+
     def test_snapshot_and_api_scope(self):
         store=Store(self.root/"config",self.root/"generated")
         cfg=Configuration.model_validate({"extensions":[{"number":"101","name":"One","password":"x"*24}],

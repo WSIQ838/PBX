@@ -2,7 +2,7 @@
 import json
 import time
 from datetime import date, datetime, timezone, timedelta
-from queue_report import COUNT_FIELDS, AGENT_FIELDS
+from queue_report import COUNT_FIELDS, AGENT_FIELDS, threshold_metrics
 
 MAX=8*1024*1024
 DAYS=30
@@ -39,6 +39,7 @@ def report(path, policy, queue="", day_from=None, day_to=None, now=None):
             for p in ("connected_wait","completed_talk"):
                 n=entry[p+"_samples"]
                 entry[p+"_average"]=round(entry[p+"_seconds"]/n,1) if n else None
+            threshold_metrics(row,entry)
             clean.append(entry)
         return {**zero,"status":r["status"] if 0<=now-stamp<=60 else "stale","timestamp":stamp,
                 "gaps":gaps,"truncated":len(clean)>500,

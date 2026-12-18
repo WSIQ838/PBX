@@ -64,6 +64,32 @@ class QueueReportTests(unittest.TestCase):
             cfg.queues[0].agent_statistics=False;store.save(1,cfg)
             self.assertEqual(client.get("/api/queue-report",headers={"Authorization":"Bearer "+token}).json()["agents"],[])
             client.close()
+    def test_wait_threshold_boundaries_coverage_and_legacy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"queue_log";now=1700000000
+            p.write_text("".join(f"{now}|private-id|q-201|PJSIP/101|CONNECT|{seconds}|bridge|500\n" for seconds in ("0","30","31","60","61","invalid")))
+            raw=summarize(p,now,{"201":["101"]})
+            j=Path(tmp)/"queues.json";j.write_text(json.dumps(raw))
+            result=queue_report(j,now)
+            for row in (result["queues"][0],result["agents"][0]):
+                self.assertEqual(row["connected"],6)
+                self.assertEqual(row["connected_wait_samples"],5)
+                self.assertEqual(row["connected_threshold_samples"],5)
+                self.assertEqual(row["connected_within_30_percent"],40)
+                self.assertEqual(row["connected_within_60_percent"],80)
+            raw["queues"][0]["connected_within_30"]=6
+            j.write_text(json.dumps(raw))
+            self.assertEqual(queue_report(j,now)["status"],"unavailable")
+            for row in raw["queues"]+raw["agents"]:
+                for key in ("connected_threshold_samples","connected_within_30","connected_within_60"):row.pop(key)
+            j.write_text(json.dumps(raw))
+            legacy=queue_report(j,now)
+            self.assertEqual(legacy["status"],"ok")
+            self.assertIsNone(legacy["queues"][0]["connected_within_30_percent"])
+            raw["queues"][0]["connected_threshold_samples"]=5
+            j.write_text(json.dumps(raw))
+            self.assertEqual(queue_report(j,now)["status"],"unavailable")
+
     def test_api_auth_and_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             r=Path(tmp);store=Store(r/"state",r/"generated");token="test-"+"a"*40

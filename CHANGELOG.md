@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Recent and opted-in historical queue/agent connected-wait threshold metrics (within 30 and 60 seconds of sampled wait), explicit sample denominator, old-checkpoint partial coverage and validated monotonic counts; no caller IDs or claim of reconciled SLA.
 - Separate default-off global international test-route permission with exact leading-plus non-NANP string, identical provider destination, no dial aliases, scheduled-only admission, maximum 300 connected seconds, nonzero daily reserved-duration limit and required primary/failover trunk channel caps. No country-code validation or live carrier testing.
 - Offline administrator holiday import preview, GOV.UK three-region JSON and generic one-column date CSV, one-to-five-year selection, finite bounds and explicit merge into exact schedule dates; no live fetch, event text persistence or automatic schedule edit.
 - Optional ring-group/queue answering-agent feature-code transfer: all members must have internal-transfer permission and no pickup group, fixed phone-only transfer context, caller transfer disabled, redirect ignored, internal forwarding/DND honored and no external or service destinations.

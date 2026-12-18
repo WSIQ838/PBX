@@ -241,6 +241,51 @@ class ConfigTests(unittest.TestCase):
             with self.subTest(dial=dial), self.assertRaises(ValidationError):
                 Configuration.model_validate({**SAMPLE,"outbound":[{"extension":"101","dial":dial,"destination":"+12025550102"}]})
 
+    def test_invite_digest_trunk_without_registration(self):
+        from copy import deepcopy
+        sample=deepcopy(SAMPLE)
+        sample["trunk"].update(provider="twilio",mode="digest",contact_user="")
+        cfg=Configuration.model_validate(sample)
+        p=render(cfg,Network())["pjsip.conf"]
+        self.assertIn("outbound_auth=carrier-auth",p)
+        self.assertIn("[carrier-auth]\ntype=auth",p)
+        self.assertIn("password="+TRUNK_SECRET,p)
+        self.assertNotIn("type=registration",p)
+        self.assertNotIn("server_uri=",p)
+        self.assertNotIn("client_uri=",p)
+        self.assertEqual(cfg.redacted()["trunk"]["password"],"")
+        self.assertEqual(Configuration.model_validate(cfg.redacted()).with_secrets(cfg).trunk.password,TRUNK_SECRET)
+        for key,value in (("host","different.example.invalid"),("port",5070),("username","different"),("provider","generic"),("mode","registration")):
+            draft=cfg.redacted()
+            if key=="mode":draft["trunk"]["provider"]="generic"
+            draft["trunk"][key]=value
+            with self.subTest(key=key),self.assertRaises(ValueError):
+                Configuration.model_validate(draft).with_secrets(cfg)
+        for key,value in (("contact_user","contact"),("username",""),("mode","registration"),("caller_id","12025550101")):
+            candidate=deepcopy(sample);candidate["trunk"][key]=value
+            with self.subTest(key=key),self.assertRaises(ValidationError):
+                Configuration.model_validate(candidate)
+
+    def test_carrier_guidance_preserves_exact_routes_and_ip_mode(self):
+        from copy import deepcopy
+        sample=deepcopy(SAMPLE)
+        sample["additional_trunks"]=[{"identifier":"backup","provider":"twilio","mode":"ip",
+            "host":"backup.example.invalid","caller_id":"+12025550103","source_ips":["1.1.1.1/32"]}]
+        sample["outbound"][0]["failover"]="backup"
+        cfg=Configuration.model_validate(sample)
+        p=render(cfg,Network())["pjsip.conf"]
+        self.assertIn("[carrier-registration]",p)
+        self.assertNotIn("trunk-backup-auth",p)
+        self.assertNotIn("trunk-backup-registration",p)
+        self.assertIn("Dial(PJSIP/+12025550102@trunk-backup",render(cfg,Network())["extensions.conf"])
+        sample["outbound"][0]["destination"]="12025550102"
+        with self.assertRaises(ValidationError):Configuration.model_validate(sample)
+        sample["outbound"][0]["failover"]=""
+        sample["trunk"]["provider"]="telnyx"
+        self.assertEqual(Configuration.model_validate(sample).trunk.provider,"telnyx")
+        sample["trunk"].update(mode="digest",contact_user="")
+        self.assertNotIn("type=registration",render(Configuration.model_validate(sample),Network())["pjsip.conf"])
+
     def test_routes_require_trunk_and_existing_extensions(self):
         for data in [{**SAMPLE,"trunk":None},{**SAMPLE,"extensions":[]},{**SAMPLE,"extensions":[SAMPLE["extensions"][0]]*2}]:
             with self.assertRaises(ValidationError):

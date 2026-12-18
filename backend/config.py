@@ -97,8 +97,8 @@ class Extension(StrictModel):
 
 
 class Trunk(StrictModel):
-    provider: Literal["generic","voxtelesys"] = "generic"
-    mode: Literal["registration", "ip"] = "registration"
+    provider: Literal["generic","voxtelesys","twilio","telnyx"] = "generic"
+    mode: Literal["registration", "ip", "digest"] = "registration"
     host: str
     port: int = Field(default=5060, ge=1, le=65535)
     max_concurrent: int = Field(default=0,ge=0,le=10)
@@ -141,11 +141,17 @@ class Trunk(StrictModel):
         return result
 
     @model_validator(mode="after")
-    def require_registration_user(self):
-        if self.mode == "registration" and not self.username:
-            raise ValueError("registration requires a username")
+    def require_trunk_credentials(self):
+        if self.mode in ("registration","digest") and not self.username:
+            raise ValueError("credential authentication requires a username")
         if self.mode == "ip" and (self.password or self.username or self.contact_user):
-            raise ValueError("IP authentication must not contain registration credentials")
+            raise ValueError("IP authentication must not contain SIP credentials")
+        if self.mode != "registration" and self.contact_user:
+            raise ValueError("contact user is only used for registration")
+        if self.provider == "twilio":
+            if self.mode == "registration":
+                raise ValueError("Twilio Elastic SIP Trunking uses IP or INVITE digest authentication")
+            matches(self.caller_id,r"\+[1-9][0-9]{6,14}","Twilio leading-plus caller ID")
         return self
 
 
@@ -635,6 +641,9 @@ class Configuration(StrictModel):
             raise ValueError("external routes require an existing trunk")
         if any(r.failover and (r.failover not in trunks or r.failover == r.trunk) for r in self.outbound):
             raise ValueError("failover requires a different existing trunk")
+        for route in self.outbound:
+            if any(trunks[t].provider=="twilio" for t in (route.trunk,route.failover) if t):
+                matches(route.destination,r"\+[1-9][0-9]{6,14}","Twilio leading-plus destination")
         if self.outbound_admission.international_enabled:
             for route in self.outbound:
                 if route.number_format!="international-e164" or route.mode=="disabled":
@@ -783,12 +792,12 @@ class Configuration(StrictModel):
         trunks = [("carrier", data["trunk"])] if data["trunk"] else []
         trunks += [(t["identifier"], t) for t in data["additional_trunks"]]
         for identifier, t in trunks:
-            if t["mode"] == "registration":
+            if t["mode"] in ("registration","digest"):
                 p = old_trunks.get(identifier)
-                if not t["password"] and p and p.mode == "registration" and p.host == t["host"] and p.port == t["port"] and p.username == t["username"]:
+                if not t["password"] and p and p.mode == t["mode"] and p.provider == t["provider"] and p.host == t["host"] and p.port == t["port"] and p.username == t["username"]:
                     t["password"] = p.password
                 if not t["password"]:
-                    raise ValueError("registration requires a password")
+                    raise ValueError("credential authentication requires a password")
         return Configuration.model_validate(data)
 
     def redacted(self) -> dict:
@@ -913,16 +922,17 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                   f"context={trunk_context(identifier)}", "disallow=all", "allow=ulaw,alaw",
                   f"aors={ep}", "direct_media=no", "force_rport=yes", "rtp_symmetric=yes",
                   "rewrite_contact=yes", "allow_transfer=no", "identify_by=ip"])
-        if t.mode == "registration":
+        if t.mode in ("registration","digest"):
             p.append(f"outbound_auth={ep}-auth")
         p.extend(["", f"[{ep}]", "type=aor", f"contact=sip:{t.host}:{t.port}",
                   "qualify_frequency=60", "", f"[{ep}-identify]", "type=identify",
                   f"endpoint={ep}"])
         p.extend(f"match={ip}" for ip in t.source_ips)
-        if t.mode == "registration":
+        if t.mode in ("registration","digest"):
             p.extend(["", f"[{ep}-auth]", "type=auth", "auth_type=userpass",
-                      f"username={t.username}", f"password={t.password}",
-                      "", f"[{ep}-registration]", "type=registration", "transport=transport-udp",
+                      f"username={t.username}", f"password={t.password}"])
+        if t.mode == "registration":
+            p.extend(["", f"[{ep}-registration]", "type=registration", "transport=transport-udp",
                       f"outbound_auth={ep}-auth", f"server_uri=sip:{t.host}:{t.port}",
                       f"client_uri=sip:{t.username}@{t.host}:{t.port}",
                       f"contact_user={t.contact_user or t.username}", "retry_interval=60",

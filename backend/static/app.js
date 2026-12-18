@@ -64,9 +64,10 @@ function editExtension(e) {
   $("ext-title").textContent="Edit extension "+e.number;$("ext-help").textContent="Leave password blank to keep the current SIP password.";
 }
 function syncTrunkMode(){
-  const reg=$("trunk-form").elements.mode.value==="registration";
+  const mode=$("trunk-form").elements.mode.value,reg=mode==="registration",credential=mode!=="ip";
   document.querySelectorAll(".reg-field").forEach(x=>{x.hidden=!reg;x.querySelector("input").disabled=!reg;});
-  $("voxtelesys-setup").hidden=$("trunk-form").elements.provider.value!=="voxtelesys";
+  document.querySelectorAll(".credential-field").forEach(x=>{x.hidden=!credential;x.querySelector("input").disabled=!credential;});
+  for(const provider of ["voxtelesys","twilio","telnyx"])$(provider+"-setup").hidden=$("trunk-form").elements.provider.value!==provider;
 }
 function render() {
   const c=state.config;
@@ -165,7 +166,7 @@ $("trunk-form").elements.provider.addEventListener("change",syncTrunkMode);
 $("trunk-form").addEventListener("submit",event=>{
   event.preventDefault();const t=data("trunk-form");
   t.port=Number(t.port);t.max_concurrent=Number(t.max_concurrent);t.source_ips=t.source_ips.split(",").map(s=>s.trim()).filter(Boolean);
-  if(t.mode==="ip"){t.username="";t.password="";t.contact_user="";}
+  if(t.mode==="ip"){t.username="";t.password="";}if(t.mode!=="registration")t.contact_user="";
   if(t.identifier!==editingTrunk && trunkEntries(state.config).some(x=>x.identifier===t.identifier)){notice("Trunk ID is already configured.",true);return;}
   editingTrunk=t.identifier;
   save(d=>{

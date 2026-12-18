@@ -30,10 +30,13 @@ def check_fixture():
     second=os.environ.get("PBX_CI_SIP_SECOND_PASSWORD","")
     if not re.fullmatch(r"[a-f0-9]{48}",second) or second==password:
         raise SystemExit("Expected a separate ephemeral CI extension secret")
+    third=os.environ.get("PBX_CI_SIP_SUPERVISOR_PASSWORD","")
+    if not re.fullmatch(r"[a-f0-9]{48}",third) or third in (password,second):
+        raise SystemExit("Expected a distinct ephemeral CI supervisor secret")
     host=socket.gethostbyname("asterisk")
     if ipaddress.ip_address(host) not in LAB_NET:
         raise SystemExit("Engine is not in the isolated test subnet")
-    return host,password,second
+    return host,password,second,third
 
 
 def parse(message):
@@ -97,7 +100,7 @@ def auth(challenge,username,password,method,uri):
 
 class TestUA:
     def __init__(self,host,password,user="101"):
-        if user not in ("101","102"):raise ValueError("Fixture extensions only")
+        if user not in ("101","102","103"):raise ValueError("Fixture extensions only")
         self.host,self.password=host,password
         self.peer=(host,5060)
         self.signal=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
@@ -173,7 +176,7 @@ class TestUA:
                          "a=rtpmap:0 PCMU/8000","a=rtpmap:101 telephone-event/8000","a=fmtp:101 0-16","a=ptime:20","a=sendrecv",""])
 
     def start_call(self,target):
-        if target not in ("*43","102","210","211","*49102"):raise ValueError("Fixture route only")
+        if target not in ("*43","102","210","211","*49102","*51211*102","*52211*102","*53211*102"):raise ValueError("Fixture route only")
         self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8)
         uri=f"sip:{target}@{self.host}"
         destination=f"<{uri}>"
@@ -344,7 +347,7 @@ def management(path,body=None):
 
 def managed_call(host,password,second):
     config=management("/api/state")["config"]
-    if ({e["number"] for e in config["extensions"]}!={"101","102"} or
+    if ({e["number"] for e in config["extensions"]}!={"101","102","103"} or
         set(config["active_call_members"])!={"101","102"} or config["trunk"] is not None
         or config["additional_trunks"] or config["inbound"] or config["outbound"]):
         raise RuntimeError("Refusing control outside the disposable direct-call fixture")
@@ -389,7 +392,55 @@ def managed_call(host,password,second):
     finally:caller.close();callee.close()
 
 
-def service_call(host,password,second,target,consent=None):
+def supervised_media(caller,callee,host,supervisor_password,consented):
+    supervisor=TestUA(host,supervisor_password,"103")
+    supervisor.register()
+    try:
+        if not consented:
+            supervisor.start_call("*51211*102")
+            supervisor.answer_bye(supervisor.callid,supervisor.tag)
+            print("Supervisor could not attach to declined-consent queue call")
+            return
+        silence=bytes([0xff])*160
+        test_audio=bytes([0xde,0xce,0xbe,0xae])*40
+        def drain(ua,expected):
+            matched=0
+            while True:
+                try:f=ua.rtp.recv(4096)
+                except BlockingIOError:return matched
+                if len(f)>=12 and f[0]>>6==2 and f[1]&0x7f==0 and f[12:]==expected:matched+=1
+        def transmit(talker,receivers):
+            counts=[0]*len(receivers)
+            for i in range(110):
+                for ua in (caller,callee,supervisor):
+                    ua.pcm(test_audio if ua is talker else silence)
+                time.sleep(.02)
+                for i,ua in enumerate(receivers):counts[i]+=drain(ua,test_audio)
+            return counts
+        for code,mode in (("*51211*102","listen"),("*52211*102","whisper"),("*53211*102","barge")):
+            remote,to=supervisor.start_call(code)
+            try:
+                # Let channel-announcement prompts finish and establish RTP sourcing.
+                for _ in range(100):
+                    for ua in (caller,callee,supervisor):ua.pcm(silence)
+                    time.sleep(.02)
+                    for ua in (caller,callee,supervisor):drain(ua,test_audio)
+                if mode=="listen":
+                    heard=transmit(caller,(callee,supervisor))
+                    if min(heard)<3:raise RuntimeError(f"Supervisor listen did not receive queue RTP: {heard}")
+                    a,b=transmit(supervisor,(caller,callee))
+                    if a or b:raise RuntimeError("Listen-only injected test audio")
+                else:
+                    a,b=transmit(supervisor,(caller,callee))
+                    if b<3 or (mode=="whisper" and a) or (mode=="barge" and a<3):
+                        raise RuntimeError(f"Unexpected {mode} audio distribution: caller={a}, agent={b}")
+                print("Native consented queue "+mode+" audio isolation verified")
+            finally:supervisor.end_call(remote,to)
+    finally:
+        supervisor.register(expires=0);supervisor.close()
+
+
+def service_call(host,password,second,target,consent=None,supervisor_password=None):
     if target not in ("210","211","*49102") or (target=="211")!=(consent in (1,2)):raise ValueError("only isolated services")
     caller=TestUA(host,password,"101");callee=TestUA(host,second,"102")
     try:
@@ -401,6 +452,8 @@ def service_call(host,password,second,target,consent=None):
             dialog,tag=answer.result(timeout=14)
             try:
                 paired_media(caller,callee)
+                if supervisor_password is not None:
+                    supervised_media(caller,callee,host,supervisor_password,consent==1)
                 # Worker samples every three seconds. Both service calls must
                 # remain excluded from the opt-in direct-call monitor.
                 time.sleep(3.5)
@@ -414,15 +467,16 @@ def service_call(host,password,second,target,consent=None):
     finally:caller.close();callee.close()
 
 
-def service_validation(host,password,second):
+def service_validation(host,password,second,third):
     cfg=management("/api/state")["config"]
     if (cfg["trunk"] is not None or cfg["additional_trunks"] or cfg["inbound"] or cfg["outbound"]
-        or {e["number"] for e in cfg["extensions"]}!={"101","102"}
+        or {e["number"] for e in cfg["extensions"]}!={"101","102","103"}
         or len(cfg["ring_groups"])!=1 or cfg["ring_groups"][0]["number"]!="210"
         or cfg["ring_groups"][0]["members"]!=["102"]
         or not cfg["recording"]["enabled"] or set(cfg["recording"]["members"])!={"101","102"}
         or cfg["recording"]["queue_numbers"]!=["211"]
-        or len(cfg["queues"])!=1 or cfg["queues"][0]["number"]!="211" or cfg["queues"][0]["members"]!=["102"]):
+        or len(cfg["queues"])!=1 or cfg["queues"][0]["number"]!="211" or cfg["queues"][0]["members"]!=["102"]
+        or cfg["queues"][0]["supervisors"]!=["103"] or cfg["queues"][0]["supervision_mode"]!="barge"):
         raise RuntimeError("Synthetic service fixture not approved")
     assert management("/api/recordings")["recordings"]==[]
     service_call(host,password,second,"210")
@@ -447,10 +501,10 @@ def service_validation(host,password,second):
         assert (audio.getnchannels(),audio.getsampwidth(),audio.getframerate())==(1,2,8000)
         assert audio.getnframes()>=8000 and any(audio.readframes(audio.getnframes()))
     print("Native recorded internal call produced a nonempty mirrored PCM WAV; ordinary and group calls remained unrecorded")
-    service_call(host,password,second,"211",2)
+    service_call(host,password,second,"211",2,third)
     time.sleep(5)
     assert len(management("/api/recordings")["recordings"])==1,"Declined queue call must not record"
-    service_call(host,password,second,"211",1)
+    service_call(host,password,second,"211",1,third)
     deadline=time.monotonic()+45
     while time.monotonic()<deadline:
         listing=management("/api/recordings")
@@ -468,7 +522,7 @@ def service_validation(host,password,second):
 
 
 def main():
-    host,password,second=check_fixture()
+    host,password,second,third=check_fixture()
     ua=TestUA(host,password)
     try:
         ua.register()
@@ -479,7 +533,7 @@ def main():
     finally:ua.close()
     direct_call(host,password,second)
     managed_call(host,password,second)
-    service_validation(host,password,second)
+    service_validation(host,password,second,third)
 
 
 if __name__=="__main__":main()

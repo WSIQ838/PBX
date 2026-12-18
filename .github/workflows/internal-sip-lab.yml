@@ -16,7 +16,7 @@ jobs:
       PBX_DISPOSABLE_SIP: "1"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Initialize a disposable engine with two synthetic extensions
+      - name: Initialize a disposable engine with three synthetic extensions
         run: |
           python3 - <<'PY'
           import secrets
@@ -28,9 +28,9 @@ jobs:
           import base64,io,json,secrets,urllib.request,os,wave
           from pathlib import Path
           token=next(x.split('=',1)[1] for x in Path('.env').read_text().splitlines() if x.startswith('PBX_ADMIN_TOKEN='))
-          password=secrets.token_hex(24);second=secrets.token_hex(24)
+          password=secrets.token_hex(24);second=secrets.token_hex(24);third=secrets.token_hex(24)
           fd=os.open('/tmp/pbx-ci-sip-password',os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
-          with os.fdopen(fd,'w') as f:f.write(password+"\n"+second+"\n")
+          with os.fdopen(fd,'w') as f:f.write(password+"\n"+second+"\n"+third+"\n")
           def call(path,method,data):
               req=urllib.request.Request('http://127.0.0.1:8085'+path,data=json.dumps(data).encode(),method=method,
                       headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
@@ -44,16 +44,17 @@ jobs:
           internal=prompt('Synthetic recording notice',800)
           caller_notice=prompt('Synthetic queue consent notice',1600)
           agent_notice=prompt('Synthetic queue agent notice',2400)
+          supervision=prompt('Synthetic supervision notice',3200)
           state=call('/api/state','PUT',{'revision':0,'config':{'active_call_members':['101','102'],
-              'extensions':[{'number':'101','name':'Synthetic Lab','password':password},{'number':'102','name':'Synthetic Two','password':second}],
+              'extensions':[{'number':'101','name':'Synthetic Lab','password':password},{'number':'102','name':'Synthetic Two','password':second},{'number':'103','name':'Synthetic Supervisor','password':third}],
               'ring_groups':[{'number':'210','name':'Synthetic group','members':['102']}],
-              'queues':[{'number':'211','name':'Synthetic queue','members':['102'],'max_wait':25}],
+              'queues':[{'number':'211','name':'Synthetic queue','members':['102'],'max_wait':25,'supervision_mode':'barge','supervisors':['103'],'supervision_notice':supervision}],
               'recording':{'enabled':True,'members':['101','102'],'prompt':internal,'retention_days':1,'max_connected_seconds':60,
                            'queue_numbers':['211'],'queue_consent_prompt':caller_notice,'queue_agent_prompt':agent_notice,'queue_total_seconds':60}}})
           state=call('/api/generate','POST',{'revision':state['revision']})
           assert state['generated_revision']==state['revision']
           config=state['config']
-          assert {e['number'] for e in config['extensions']}=={'101','102'}
+          assert {e['number'] for e in config['extensions']}=={'101','102','103'}
           assert config['recording']['enabled'] and config['recording']['members']==['101','102']
           assert config['ring_groups'][0]['number']=='210'
           assert config['trunk'] is None and not config['additional_trunks'] and not config['inbound'] and not config['outbound']
@@ -64,7 +65,7 @@ jobs:
           docker compose exec -T asterisk asterisk -rx 'pjsip show registrations' | grep -F 'No objects found'
           docker compose exec -T asterisk asterisk -rx 'module show like app_echo.so' | grep -F 'Running'
           docker compose exec -T asterisk asterisk -rx 'pjsip show endpoint 101' | grep -E 'Endpoint:[[:space:]]+101'
-          docker compose exec -T -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_SIP_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-sip-password)" admin python - < tests/ci_sip.py
+          docker compose exec -T -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_SIP_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SUPERVISOR_PASSWORD="$(sed -n '3p' /tmp/pbx-ci-sip-password)" admin python - < tests/ci_sip.py
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail 100 asterisk

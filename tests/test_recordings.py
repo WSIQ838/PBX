@@ -96,9 +96,9 @@ class RecordingTests(unittest.TestCase):
         self.assertIn('GotoIf($["${READSTATUS}"="OK" & "${PBX_QUEUE_CONSENT}"="1"]?record:ordinary)',queue)
         self.assertIn("Set(PBX_REC_ID=queue-201-${FILTER(0-9.,${UNIQUEID})})",queue)
         self.assertIn("Set(TIMEOUT(absolute)=600)",queue)
-        self.assertIn("Queue(q-201,r,,/var/spool/asterisk/pbx-recordings/notice/custom-"+"a"*64+",90)",queue)
+        self.assertIn("Queue(q-201,ri,,/var/spool/asterisk/pbx-recordings/notice/custom-"+"a"*64+",90)",queue)
         self.assertIn("StopMixMonitor()",queue)
-        self.assertIn("n(ordinary),Queue(q-201,r,,,90)",queue)
+        self.assertIn("n(ordinary),Queue(q-201,ri,,,90)",queue)
         self.assertIn("n(fallback),Goto(pbx-destinations,102,1)",queue)
         self.assertNotIn("MixMonitor",dial.split("exten => 202,1,",1)[1])
         self.assertNotIn("*49101",render(cfg,Network())["extensions.conf"])
@@ -110,6 +110,62 @@ class RecordingTests(unittest.TestCase):
         sample=deepcopy(base);sample["queues"][0]["agent_transfer"]=True
         for e in sample["extensions"]:e["internal_transfer"]=True
         with self.assertRaises(ValidationError):Configuration.model_validate(sample)
+
+    def test_supervision_only_on_consented_queue_agent_leg(self):
+        from copy import deepcopy
+        base=deepcopy(self.config)
+        notice="custom-"+"b"*64
+        base["queues"]=[{"number":"201","name":"Help","members":["100","101"],"supervisors":["102"],
+                        "supervision_mode":"barge","supervision_notice":notice}]
+        base["recording"]={"members":["100","101"],"queue_numbers":["201"],"queue_consent_prompt":self.notice,
+                            "queue_agent_prompt":"custom-"+"a"*64}
+        cfg=Configuration.model_validate(base)
+        self.assertIn(notice,cfg.custom_prompts())
+        dial=render(cfg,Network())["extensions.conf"]
+        supervisor=dial.split("[phone-102]")[1].split("\n[",1)[0]
+        for code,flag in (("*51",""),("*52","w"),("*53","B")):
+            self.assertIn("exten => "+code+"201*100,1,Answer()",supervisor)
+            self.assertIn(f"ChanSpy(PJSIP/100-,bESg(pbxq201)x(0){flag})",supervisor)
+        self.assertNotIn("ChanSpy",dial.split("[phone-102]")[0])
+        self.assertNotIn("ChanSpy",dial.split("[phone-102]")[1].split("\n[",1)[1])
+        self.assertIn("Set(TIMEOUT(absolute)=120)",supervisor)
+        self.assertIn("Queue(q-201,rib(pbx-spy-201^s^1),,",dial)
+        self.assertIn("n(ordinary),Queue(q-201,ri,,,90)",dial)
+        self.assertIn("[pbx-spy-201]\nexten => s,1,Set(SPYGROUP=pbxq201)",dial)
+        self.assertEqual(dial.count("Set(SPYGROUP="),1)
+        self.assertIn("Playback(/var/lib/pbx-config/current/prompts/"+notice+"&/var/spool/asterisk/pbx-recordings/notice/"+self.notice+")",dial)
+        for mode,codes in (("listen",("*51",)),("whisper",("*51","*52"))):
+            sample=deepcopy(base);sample["queues"][0]["supervision_mode"]=mode
+            d=render(Configuration.model_validate(sample),Network())["extensions.conf"]
+            for code in ("*51","*52","*53"):
+                self.assertEqual(code+"201*100" in d,code in codes)
+        for key,value in (("supervisors",["101"]),("supervisors",["103"]),("supervision_notice",""),("supervision_notice",self.notice),("supervision_mode","disabled")):
+            sample=deepcopy(base);sample["queues"][0][key]=value
+            with self.subTest(key=key,value=value),self.assertRaises(ValidationError):Configuration.model_validate(sample)
+        sample=deepcopy(base);sample["recording"]["queue_numbers"]=[]
+        with self.assertRaises(ValidationError):Configuration.model_validate(sample)
+
+    def test_personal_supervision_code_disclosure_only_to_approved_supervisor(self):
+        store=Store(self.root/"state",self.root/"generated")
+        def prompt(label,delta):
+            wav=bytearray(self.wav);wav[-2:]=bytes([delta,0])
+            return store.upload_prompt(label,base64.b64encode(wav).decode())
+        caller=prompt("Caller notice",1);agent=prompt("Agent notice",2);supervision=prompt("Supervision notice",3)
+        cfg={**self.config,"queues":[{"number":"201","name":"Help","members":["100"],"supervisors":["102"],
+             "supervision_mode":"whisper","supervision_notice":supervision}],
+             "recording":{"members":["100"],"queue_numbers":["201"],"queue_consent_prompt":caller,"queue_agent_prompt":agent}}
+        with TestClient(create_app(store,TOKEN,Network())) as client:
+            response=client.put("/api/state",headers=AUTH,json={"revision":0,"config":cfg})
+            self.assertEqual(response.status_code,200,response.text)
+            for username,extension in (("approved","102"),("ordinary","101")):
+                result=client.post("/api/accounts",headers=AUTH,json={"create":True,"account":{
+                    "username":username,"display_name":username,"extension":extension,"role":"user","password":PASSWORD}})
+                self.assertEqual(result.status_code,200,result.text)
+                session=client.post("/api/session/login",json={"username":username,"password":PASSWORD}).json()["token"]
+                data=client.get("/api/portal",headers={"Authorization":"Bearer "+session}).json()["supervision_codes"]
+                if extension=="102":
+                    self.assertEqual(data,[{"queue":"201","queue_name":"Help","agent":"100","agent_name":"100","listen_code":"*51201*100","whisper_code":"*52201*100","barge_code":""}])
+                else:self.assertEqual(data,[])
 
     def test_queue_notice_integrity_and_recording_mirror(self):
         # Distinct valid PCM asset; no caller ID in queue recording names.

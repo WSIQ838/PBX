@@ -293,12 +293,26 @@ class CallQueue(Service):
     supervisor_controls: bool = False
     agent_statistics: bool = False
     historical_statistics: bool = False
+    supervision_mode: Literal["disabled","listen","whisper","barge"] = "disabled"
+    supervisors: list[str] = Field(default_factory=list,max_length=10)
+    supervision_notice: str = ""
     fallback: str = ""
+
+    @field_validator("supervision_notice")
+    @classmethod
+    def valid_supervision_notice(cls,v):
+        return matches(v,r"custom-[a-f0-9]{64}","uploaded supervision disclosure") if v else ""
 
     @model_validator(mode="after")
     def valid_member_penalties(self):
         if not set(self.member_penalties) <= set(self.members):
             raise ValueError("queue penalties must refer to assigned agent extensions")
+        if len(set(self.supervisors))!=len(self.supervisors) or set(self.supervisors)&set(self.members):
+            raise ValueError("queue supervisors must be unique and separate from agents")
+        if self.supervision_mode!="disabled" and (not self.supervisors or not self.supervision_notice):
+            raise ValueError("queue listening requires approved supervisors and a supervision disclosure")
+        if self.supervision_mode=="disabled" and (self.supervisors or self.supervision_notice):
+            raise ValueError("clear supervisor assignments and notice when disabling supervision")
         return self
 
 
@@ -739,6 +753,14 @@ class Configuration(StrictModel):
                 raise ValueError("group/queue fallback must be an existing phone extension")
             if item.agent_transfer and any(not phones_by_number[n].internal_transfer or phones_by_number[n].pickup_group for n in item.members):
                 raise ValueError("service transfer requires every member to enable internal transfer and disable pickup")
+        for q in self.queues:
+            if q.supervision_mode=="disabled":continue
+            if q.number not in self.recording.queue_numbers:
+                raise ValueError("supervision requires the queue to use explicit caller consent")
+            if not set(q.supervisors)<=numbers or any(phones_by_number[n].pickup_group for n in q.supervisors):
+                raise ValueError("supervisors must be existing authenticated phones with no pickup group")
+            if q.supervision_notice in (self.recording.queue_consent_prompt,self.recording.queue_agent_prompt):
+                raise ValueError("supervision disclosure must be a separate uploaded notice")
         if self.recording.queue_numbers:
             selected=set(self.recording.queue_numbers)
             if not selected<={q.number for q in self.queues}:
@@ -773,6 +795,7 @@ class Configuration(StrictModel):
     def custom_prompts(self):
         custom={a.prompt for a in self.auto_attendants if a.prompt.startswith("custom-")}
         custom.update(p for p in (self.recording.prompt,self.recording.queue_consent_prompt,self.recording.queue_agent_prompt) if p)
+        custom.update(q.supervision_notice for q in self.queues if q.supervision_notice)
         return custom
 
     def recording_members(self):
@@ -1080,6 +1103,19 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                 append_route(n, conference_route(room, host=e.number in room.hosts) if e.number in room.members else ["Hangup(21)"])
             else:
                 append_route(n, [f"Goto(pbx-destinations,{n},1)"])
+        # Supervision is possible only on the consent-marked agent leg, never
+        # arbitrary extensions, ordinary calls or a service/transfer context.
+        for queue in config.queues:
+            if e.number not in queue.supervisors or queue.supervision_mode=="disabled":continue
+            modes=[("*51","","listen")]
+            if queue.supervision_mode in ("whisper","barge"):modes.append(("*52","w","whisper"))
+            if queue.supervision_mode=="barge":modes.append(("*53","B","barge"))
+            for target in sorted(queue.members):
+                if phones[target].do_not_disturb:continue
+                for code,flag,action in modes:
+                    append_route(code+queue.number+"*"+target,["Answer()","Set(TIMEOUT(absolute)=120)",
+                        f"Log(NOTICE,PBX consented queue supervision request {e.number} {queue.number} {target} {action})",
+                        f"ChanSpy(PJSIP/{target}-,bESg(pbxq{queue.number})x(0){flag})","Hangup()"])
         # Exact codes scoped to the authenticated SIP endpoint, not caller ID.
         for queue in config.queues:
             if e.number not in queue.members or e.do_not_disturb:
@@ -1265,14 +1301,24 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             consent=f"/var/spool/asterisk/pbx-recordings/notice/{recording.queue_consent_prompt}"
             agent=f"/var/spool/asterisk/pbx-recordings/notice/{recording.queue_agent_prompt}"
             recording_id=f"queue-{queue.number}-${{FILTER(0-9.,${{UNIQUEID}})}}"
-            append_route(queue.number,["Answer()",f"GotoIf($[${{STAT(e,{consent}.wav)}}=1 & ${{STAT(e,{agent}.wav)}}=1]?consent:ordinary)",
-                f"(consent)Playback({consent})",'GotoIf($["${PLAYBACKSTATUS}"="SUCCESS"]?read:ordinary)',
+            required=[consent,agent]
+            queue_flags="ri"
+            caller_notice,agent_notice=consent,agent
+            if queue.supervision_mode!="disabled":
+                supervision=f"/var/lib/pbx-config/current/prompts/{queue.supervision_notice}"
+                required.append(supervision)
+                caller_notice=supervision+"&"+consent
+                agent_notice=agent+"&"+supervision
+                queue_flags+=f"b(pbx-spy-{queue.number}^s^1)"
+            notice_check=" & ".join(f"${{STAT(e,{p}.wav)}}=1" for p in required)
+            append_route(queue.number,["Answer()",f"GotoIf($[{notice_check}]?consent:ordinary)",
+                f"(consent)Playback({caller_notice})",'GotoIf($["${PLAYBACKSTATUS}"="SUCCESS"]?read:ordinary)',
                 "(read)Set(PBX_QUEUE_CONSENT=)", "Read(PBX_QUEUE_CONSENT,,1,,1,8)",
                 'GotoIf($["${READSTATUS}"="OK" & "${PBX_QUEUE_CONSENT}"="1"]?record:ordinary)',
                 f"(record)Set(PBX_REC_ID={recording_id})",f"Set(TIMEOUT(absolute)={recording.queue_total_seconds})",
                 "MixMonitor(/var/spool/asterisk/pbx-recordings/in-progress/${PBX_REC_ID}.wav,bB(15),/usr/local/bin/pbx-recordings finalize ${PBX_REC_ID})",
-                f"Queue({ident},r,,{agent},{queue.max_wait})","StopMixMonitor()","Set(TIMEOUT(absolute)=0)","Goto(fallback)",
-                f"(ordinary)Queue({ident},r,,,{queue.max_wait})", "(fallback)"+fallback])
+                f"Queue({ident},{queue_flags},,{agent_notice},{queue.max_wait})","StopMixMonitor()","Set(TIMEOUT(absolute)=0)","Goto(fallback)",
+                f"(ordinary)Queue({ident},ri,,,{queue.max_wait})", "(fallback)"+fallback])
         else:
             append_route(queue.number, ["Answer()", *transfer_setup, f"Queue({ident},{queue_flags},,,{queue.max_wait})",
                                        fallback] if active else [fallback])
@@ -1351,6 +1397,9 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
               "tlsenable=yes","tlsbindaddr=0.0.0.0:8089","tlscertfile=/run/pbx-tls/sip.crt",
               "tlsprivatekey=/run/pbx-tls/sip.key","enablestatic=no","sessionlimit=100"]
         ice=["[ice_host_candidates]",f"{network.ice_container_ip} => {network.ice_media_ip}"]
+    for queue in config.queues:
+        if queue.supervision_mode!="disabled":
+            d.extend(["",f"[pbx-spy-{queue.number}]",f"exten => s,1,Set(SPYGROUP=pbxq{queue.number})"," same => n,Return()"])
     return {name: "\n".join(lines) + "\n" for name, lines in {
         "pjsip.conf": p, "extensions.conf": d, "voicemail.conf": vm,
         "queues.conf": q, "confbridge.conf": conf, "res_parking.conf": park,

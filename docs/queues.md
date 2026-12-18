@@ -37,7 +37,7 @@ CI verifies actual membership controls in the disposable Linux container, not li
 
 Enable **Report aggregate agent activity** for a queue only when appropriate for your organization's policy. Once generated and applied, the engine aggregates only assigned numeric PJSIP agents' connect, completed-call and unanswered-ring events within the existing 24-hour, 512 KiB queue-log sample. It reports count metrics and average sampled connected wait and completed talk, never raw caller names, numbers, call IDs, recordings or conversation content. The administrator and operations-monitor roles can see the results; extension users cannot. Disabling the flag or removing an agent in the saved draft suppresses their rows immediately, even before restart. At most 250 queue/agent pairs are reported and truncation is indicated.
 
-The report is an event sample, not unique-call counts or payroll/billing-grade performance data. It does not preserve a persistent agent history or evaluate service-level targets, and no call monitoring, whisper or barge is performed.
+The report is an event sample, not unique-call counts or payroll/billing-grade performance data. It does not preserve a persistent agent history or evaluate service-level targets, and does not itself provide call monitoring. The separate consent-only supervision policy is described below.
 
 ## Measured connection thresholds
 
@@ -48,3 +48,46 @@ measured threshold samples, not entered calls, not unique callers, and not
 abandoned or unanswered calls. Invalid wait values do not enter either
 denominator. The current 24-hour sample remains size-bounded; partial
 samples are labeled. This is not a reconciled contractual service level.
+
+
+## Optional consent-only supervisor feature codes
+
+First configure [explicit caller-consented queue recording](recordings.md)
+for an approved queue and all its agents. Then edit that queue and choose
+the maximum approved supervisor mode (disabled, listen, whisper or
+barge), assign specific existing supervisor extensions separate from queue
+agents, and upload a separate supervision disclosure. This must clearly
+describe the particular approved listening/coaching/joining behavior to
+both parties. It plays before the caller consent instructions and again
+to the agent before bridging. Review the notice, organizational consent
+policy and access requirements before enabling it; no background or
+undisclosed monitoring feature is provided.
+
+The engine tags only the agent leg of an affirmative consented queue call.
+Ordinary or declined calls have no matching supervision tag, including
+other calls involving the same agent. Recorded queues disable transfers,
+pickup and SIP forwarding requests. The approved supervisor's own
+authenticated SIP context provides the exact following codes:
+
+- `*51<queue>*<agent>`: listen to a matched bridged call.
+- `*52<queue>*<agent>`: listen and speak to the agent if whisper (or barge)
+  was explicitly approved.
+- `*53<queue>*<agent>`: listen and speak to both parties if barge was approved.
+
+The assigned user's portal lists only the codes for their permission.
+For example `*51201*102` requests listening to approved agent 102's
+consented call in queue 201. No caller ID, arbitrary channel name, wildcard
+dialing or general Asterisk command is accepted. Hang up or press 0 to
+exit; the engine bounds the supervision call to 120 seconds. The generated
+dialplan writes a NOTICE for the attempt with fixed supervisor, queue,
+agent and mode; it is not proof that the supervisor heard audio.
+The supervisor must be approved to access confidential communications;
+the ordinary CDR/console log is not an immutable access audit. Do not use
+the feature without reviewed organizational authorization and notice
+requirements. If disabling recording, remove the supervision assignments
+and disclosure first, then remove the queue from recording policy.
+
+Native synthetic media tests are intended to verify listening, whisper,
+barge and refusal of declined calls. Real-device media, notice playback
+and actual operational acceptance remain necessary.
+Reference: [Asterisk ChanSpy](https://docs.asterisk.org/Latest_API/API_Documentation/Dialplan_Applications/ChanSpy/).

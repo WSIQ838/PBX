@@ -5,6 +5,9 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Consent-only per-queue listening, coaching and joining: explicit disjoint supervisor extensions, separate caller/agent supervision disclosure, exact authenticated *51/*52/*53 feature codes and opt-in ChanSpy group on only the approved consented agent leg, bounded sessions, scoped portal code disclosure and native three-endpoint synthetic fixture. No access to ordinary calls; no general AMI/ARI channel command interface.
+- Harden recorded queue dialing against SIP forwarding requests.
+- Native RFC4733 consent/decline queue recording lab passed at revision 79f05c7322 ([CI](https://github.com/WSIQ838/PBX/actions/runs/50390696977)).
 - Optional queue recording with separate caller/agent notice assets, explicit affirmative 1 after playback, unrecorded decline/timeout/missing notice path, approved agents and no pickup or service transfer, total queue+talk limit, bridge-only MixMonitor, and queue-only opaque recording IDs in the existing private archive. Added native synthetic DTMF consent and decline checks.
 - Secure-carrier lab fixture correction: keep the verified TLS peer connection alive during the Asterisk contact availability check. Initial fixture observed valid TLS handshake/OPTIONS but closed before availability was verified.
 - Explicit separate TLS/SRTP carrier lab overlay, approved CA bundle, SIPS signaling and mandatory SDES media, DNS identity requirement, unchanged-security credential reuse, all-trunk uniform security, and engine snapshot/host opt-in matching. Internal-only TLS and WSS modes remain carrier-disabled. Added isolated TLS OPTIONS peer fixture; no provider acceptance claim.

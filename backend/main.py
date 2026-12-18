@@ -394,6 +394,12 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
                 "conference_bookings":conference_bookings(config,phone.number),
                 "recording_targets":[{"number":e.number,"name":e.name,"code":"*49"+e.number}
                     for e in config.extensions if phone.number in config.recording_members() and e.number in config.recording_members()-{phone.number}],
+                "supervision_codes":[{"queue":q.number,"queue_name":q.name,"agent":e.number,"agent_name":e.name,
+                    "listen_code":"*51"+q.number+"*"+e.number,
+                    "whisper_code":"*52"+q.number+"*"+e.number if q.supervision_mode in ("whisper","barge") else "",
+                    "barge_code":"*53"+q.number+"*"+e.number if q.supervision_mode=="barge" else ""}
+                    for q in config.queues if phone.number in q.supervisors and q.supervision_mode!="disabled"
+                    for e in config.extensions if e.number in q.members and not e.do_not_disturb],
                 "queue_controls":[{"number":q.number,"name":q.name,
                                    **({"pause_code":"*45"+q.number,"resume_code":"*46"+q.number} if q.agent_controls else {}),
                                    **({"login_code":"*47"+q.number,"logout_code":"*48"+q.number} if q.dynamic_membership else {})}

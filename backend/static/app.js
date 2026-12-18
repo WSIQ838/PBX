@@ -520,7 +520,7 @@ const featureSpecs = {
   ring_groups: {label:"ring group", detail:"Ring several phone extensions together or in order, then optionally fall back to another extension.",
     fields:[["number","Group extension","code"],["name","Name","text"],["members","Member extensions","members"],["strategy","Ring strategy","select",["parallel","sequential"]],["timeout","Ring time per attempt (seconds)","number",25,5,60],["agent_transfer","Allow answering members to transfer internally (all members must enable internal transfer; no pickup group)","checkbox"],["fallback","Fallback extension","optional-extension"]]},
   queues: {label:"call queue", detail:"Route callers to assigned agents. Optional dynamic membership starts logged out; agents use *47 + queue number to log in or *48 to log out. Pause/resume is separate.",
-    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["agent_transfer","Allow answering agents to transfer internally (all agents must enable internal transfer; no pickup group)","checkbox"],["dynamic_membership","Require agents to log in after engine restart","checkbox"],["supervisor_controls","Allow administrators to control assigned queue agents","checkbox"],["agent_statistics","Report aggregate agent activity to operations monitors and administrators","checkbox"],["historical_statistics","Retain daily aggregate queue statistics for 30 UTC days (agents only if separately enabled)","checkbox"],["fallback","Fallback extension","optional-extension"]]},
+    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["agent_transfer","Allow answering agents to transfer internally (all agents must enable internal transfer; no pickup group)","checkbox"],["dynamic_membership","Require agents to log in after engine restart","checkbox"],["supervisor_controls","Allow administrators to control assigned queue agents","checkbox"],["agent_statistics","Report aggregate agent activity to operations monitors and administrators","checkbox"],["historical_statistics","Retain daily aggregate queue statistics for 30 UTC days (agents only if separately enabled)","checkbox"],["supervision_mode","Consent-only call supervision access","select",["disabled","listen","whisper","barge"]],["supervisors","Approved supervisor phones (separate from agents; optional)","members"],["supervision_notice","Separate caller and agent supervision disclosure (uploaded)","custom-prompt"],["fallback","Fallback extension","optional-extension"]]},
   auto_attendants: {label:"auto attendant", detail:"Route a caller's DTMF key to an extension or service. Select a bundled prompt or upload your own 8 kHz, mono, 16-bit PCM WAV greeting (60 seconds max).",
     fields:[["number","Menu extension","code"],["name","Name","text"],["prompt","Greeting","prompt"],["timeout","Time to choose (seconds)","number",8,3,30],["choices","Key destinations (one per line, e.g. 1=100)","choices"],["fallback","Invalid key / no input destination","direct"]]},
   business_hours: {label:"schedule", detail:"Route calls using standard weekly hours or custom daily shifts. Overnight shifts belong to their starting day. Exact-date, annual, recurring and optional US federal observed closures override hours. The US preset follows a standard Monday–Friday office calendar; special one-off closures must be added manually. Custom mode with no shifts is closed all week.",
@@ -612,13 +612,13 @@ function renderFeatures(c) {
     for(const [name,label,type,init,min,max] of spec.fields) {
       const holder=document.createElement("label");holder.textContent=label;
       let input;
-      if(type==="select" || type==="prompt" || opts[type]) {
+      if(type==="select" || type==="prompt" || type==="custom-prompt" || opts[type]) {
         input=document.createElement("select");
         if(type==="members"){input.multiple=true;input.size=Math.min(6,Math.max(2,c.extensions.length));}
         if(type!=="members"){
           const opt=document.createElement("option");opt.value="";opt.textContent=type==="optional-extension"?"No fallback":"Select an option";input.append(opt);
         }
-        const values=type==="select"?init.map(x=>[x,x]):type==="prompt"?
+        const values=type==="select"?init.map(x=>[x,x]):type==="custom-prompt"?state.prompts.map(x=>[x.id,x.label]):type==="prompt"?
           [["beep","Beep (lab)"],["vm-enter-num-to-call","Enter extension (bundled)"],["vm-extension","Extension (bundled)"],...state.prompts.map(x=>[x.id,x.label+" ("+x.seconds.toFixed(1)+" s)"])]:opts[type].map(x=>[x.number,x.number+" — "+x.name]);
         for(const [v,l] of values){const opt=document.createElement("option");opt.value=v;opt.textContent=l;input.append(opt);}
         if(type==="select") input.value=init[0];
@@ -635,7 +635,7 @@ function renderFeatures(c) {
         if(type==="text")input.maxLength=64;
         if(init!==undefined)input.value=init;
       }
-      input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email","optional-pin","shifts","bookings"].includes(type)&&!(key==="conferences"&&["members","hosts"].includes(name));holder.append(input);form.append(holder);
+      input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email","optional-pin","shifts","bookings","custom-prompt"].includes(type)&&!(key==="conferences"&&["members","hosts"].includes(name))&&name!=="supervisors";holder.append(input);form.append(holder);
     }
     const clearHolidayPreview=key==="business_hours"?attachCalendarImport(form):()=>{};
     const help=document.createElement("p");help.className="small full";help.textContent="PINs are not displayed after saving. Referenced services cannot be removed until their routes are updated.";
@@ -662,7 +662,7 @@ function renderFeatures(c) {
       editor.scrollIntoView({block:"nearest"});
     }
     const displayFields=spec.fields.filter(x=>!["pin","optional-pin"].includes(x[2]));
-    const summary=(item,name,type)=>(type==="members"||type==="dates")?item[name].join(", "):type==="shifts"?item[name].map(x=>x.days.join(",")+" "+x.start+"–"+x.end).join("; "):type==="penalties"?Object.entries(item[name]).map(([ext,p])=>ext+"="+p).join(", "):type==="checkbox"?(item[name]?"Enabled":"Disabled"):type==="choices"?item[name].map(x=>x.digit+" → "+x.destination).join(", "):type==="prompt"?(state.prompts.find(x=>x.id===item[name])?.label||item[name]):String(item[name]??"");
+    const summary=(item,name,type)=>(type==="members"||type==="dates")?item[name].join(", "):type==="shifts"?item[name].map(x=>x.days.join(",")+" "+x.start+"–"+x.end).join("; "):type==="penalties"?Object.entries(item[name]).map(([ext,p])=>ext+"="+p).join(", "):type==="checkbox"?(item[name]?"Enabled":"Disabled"):type==="choices"?item[name].map(x=>x.digit+" → "+x.destination).join(", "):(type==="prompt"||type==="custom-prompt")?(state.prompts.find(x=>x.id===item[name])?.label||item[name]):String(item[name]??"");
     table(list.id,[...displayFields.map(x=>x[1]),"Actions"],c[key].map(item=>[
       ...displayFields.map(([name,label,type])=>summary(item,name,type)),
       [button("Edit",()=>edit(item)),button("Remove",()=>{if(confirm("Remove "+spec.label+" "+item[identity]+"?"))save(d=>d[key]=d[key].filter(x=>x[identity]!==item[identity]));},"danger")]
@@ -1171,6 +1171,8 @@ async function loadPortal(){
     extensionSelect($("portal-form").elements.forward_to,portal.directory.filter(x=>x.number!==e.number),"No forwarding");
     set("portal-form",e);$("portal-form").elements.do_not_disturb.checked=e.do_not_disturb;$("portal-form").elements.share_presence.checked=e.share_presence;
     renderDirectory();
+    $("portal-supervision-panel").hidden=!portal.supervision_codes.length;
+    table("portal-supervision",["Queue","Agent","Listen","Whisper","Join"],portal.supervision_codes.map(x=>[x.queue+" — "+x.queue_name,x.agent+" — "+x.agent_name,x.listen_code,x.whisper_code||"—",x.barge_code||"—"]));
     table("portal-queues",["Queue","Log in","Log out","Pause","Resume"],portal.queue_controls.map(x=>[x.number+" — "+x.name,x.login_code||"—",x.logout_code||"—",x.pause_code||"—",x.resume_code||"—"]));
     $("portal-bookings-panel").hidden=!portal.conference_bookings.length;
     table("portal-bookings",["Room","Opens","Closes","My role","Schedule"],portal.conference_bookings.slice(0,24).map(r=>[

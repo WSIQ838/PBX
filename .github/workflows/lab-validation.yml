@@ -823,6 +823,7 @@ jobs:
                 - "carrier-fixture.test:127.0.0.1"
               environment:
                 PBX_TLS_FIXTURE: "1"
+                GITHUB_ACTIONS: "true"
               volumes:
                 - ./test-peer:/run/pbx-test:ro
           EOF
@@ -852,6 +853,7 @@ jobs:
           grep -E 'media_encryption_optimistic[[:space:]]*:.*false|media_encryption_optimistic[[:space:]]*:.*no' /tmp/pbx-secure-carrier.txt
           docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip show transports" | tee /tmp/pbx-secure-carrier-transports.txt
           ! grep -F 'transport-udp' /tmp/pbx-secure-carrier-transports.txt
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip set logger on"
           docker compose -f compose.yaml -f compose.secure.yaml exec -d asterisk python3 /run/pbx-test/fixture.py
           sleep 1
           for i in $(seq 1 15); do

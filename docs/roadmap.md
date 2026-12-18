@@ -64,7 +64,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Opt-in per-agent event aggregates for assigned agents, operations/admin only, bounded sample with no caller identifiers.
 - [x] Opt-in persistent aggregate queue/agent history with 30-day UTC retention, atomic checkpoint, draft scope, date/queue filters and discontinuity indication.
 - [x] Audited bounded daily queue/agent aggregate CSV export with explicit data freshness, discontinuity and unknown-value semantics; current-policy scope.
-- [ ] AMI/ARI live event and active-call control integration, complete reconciled contact-center reporting and monitor/whisper/barge.
+- [x] Explicit consent-only queue supervisor listen/whisper/barge exact feature-code rendering, separate uploaded disclosure, scoped agent-leg tag and supervisor portal code list.
+- [ ] Native/physical supervisor media acceptance, complete reconciled contact-center reporting, broader AMI/ARI live event and active-call controls.
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
 - [x] Encrypted portable configuration/account/greeting backup and revision-checked draft restoration, with session revocation.
 - [x] Offline full-volume encrypted archive and fresh-project recovery helper with session/enrollment revocation.

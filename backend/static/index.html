@@ -106,6 +106,18 @@
         <p class="small">Rotation creates a new saved draft revision and replaces the old password on the next engine apply. Save the new value privately. The current saved password cannot be retrieved.</p>
         <div id="setup-secret-panel" hidden><label>New SIP password (shown once)<input id="setup-secret" type="password" readonly autocomplete="off"></label><div class="form-actions"><button id="reveal-sip" type="button" class="secondary">Show password</button><button id="clear-sip" type="button" class="secondary">Clear password</button></div><p class="small">Cleared after 90 seconds or when leaving this page. Keep it in a password manager, not on a screenshot or shared clipboard.</p></div>
       </div>
+      <div class="panel"><div class="panel-head"><h2>Managed device inventory</h2><button id="refresh-devices" class="secondary" type="button">Refresh</button></div>
+        <p>Track one assigned physical device per extension. A claimed profile is not proof of registration or device identity. Inventory changes invalidate pending enrollment links but do not revoke a previously downloaded SIP password.</p>
+        <div id="device-inventory-table"></div><p id="device-inventory-status" role="status"></p>
+        <form id="device-inventory-form" class="fieldgrid">
+          <p class="full" id="device-selected"></p>
+          <label>Asset tag<input name="asset_tag" maxlength="40" required pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"></label>
+          <label>Device model<input name="model" maxlength="60" required></label>
+          <label>MAC address<input name="mac" maxlength="17" required placeholder="001122334455"></label>
+          <label>Setup template<select name="template"><option value="manual">Manual setup</option><option value="yealink-v73">Yealink V73</option><option value="grandstream-gxp21xx">Grandstream GXP21xx</option><option value="cisco-mpp">Cisco MPP</option></select></label>
+          <div class="form-actions full"><button type="submit" id="save-device">Save device record</button></div>
+        </form>
+      </div>
       <div id="enrollment-panel" class="panel" hidden><h2>HTTPS device enrollment</h2>
         <p>Create a one-time link after the current TLS-only draft is generated. A device or setup client can claim the selected extension profile once, for ten minutes. Do not share the link or embed it in public logs.</p>
         <form id="enrollment-form" class="fieldgrid">

@@ -338,12 +338,12 @@ $("enrollment-form").addEventListener("submit",async e=>{
     $("enrollment-url").value=location.origin+result.path;
     $("enrollment-url-label").hidden=false;$("show-enrollment").hidden=false;
     $("enrollment-status").textContent=fields.format==="cisco-mpp"?"Expires in ten minutes. Cisco MPP manual resync uses the complete HTTPS file URL. Remove the temporary Profile Rule after the claim.":"Expires in ten minutes. For phones that append the MAC filename, remove the last filename from the URL before entering it. Clear the phone's provisioning URL after enrollment.";
-    enrollmentTimer=setTimeout(clearEnrollment,600000);
+    enrollmentTimer=setTimeout(clearEnrollment,600000);void loadDevices();
   }catch(err){notice(err.message,true);}finally{setBusy(false);}
 });
 $("revoke-enrollment").addEventListener("click",async()=>{
   if(busy||!$("setup-extension").value)return;
-  try{await request("/api/enrollments/revoke","POST",{extension:$("setup-extension").value});clearEnrollment();$("enrollment-status").textContent="Pending link revoked.";}
+  try{await request("/api/enrollments/revoke","POST",{extension:$("setup-extension").value});clearEnrollment();$("enrollment-status").textContent="Pending link revoked.";void loadDevices();}
   catch(e){notice(e.message,true);}
 });
 
@@ -352,6 +352,55 @@ function clearSipSecret(){
   $("setup-secret").value="";$("setup-secret").type="password";
   $("setup-secret-panel").hidden=true;$("reveal-sip").textContent="Show password";
 }
+let deviceRows=[],deviceSeq=0,deviceBusy=false;
+function renderDeviceInventory(){
+  const selected=$("setup-extension").value;
+  const row=deviceRows.find(x=>x.extension===selected);
+  $("device-inventory-form").reset();
+  $("device-selected").textContent=selected?"Device for extension "+selected:"Select an extension before adding a device";
+  $("save-device").disabled=!selected||deviceBusy;
+  if(row)set("device-inventory-form",row);
+  table("device-inventory-table",["Extension","Asset","Model","MAC","Template","Enrollment","Actions"],deviceRows.map(x=>[
+    x.extension+(x.assigned?"":" (unassigned)"),x.asset_tag,x.model,x.mac,x.template,
+    x.pending?"Pending link":x.current_claim?"Profile claimed (unverified phone)":x.claimed_at?"Previous revision claim":"No current claim",
+    [button("Remove",()=>removeDevice(x),"danger")]
+  ]));
+  if(row&&row.template!=="manual")set("enrollment-form",{format:row.template,mac:row.mac});
+}
+async function loadDevices(){
+  if(deviceBusy)return;
+  const seq=++deviceSeq,session=token;
+  try{
+    const r=await request("/api/device-inventory");
+    if(seq!==deviceSeq||session!==token||$("provisioning").hidden)return;
+    deviceRows=r.devices;renderDeviceInventory();$("device-inventory-status").textContent=deviceRows.length+" inventoried devices";
+  }catch(e){if(seq===deviceSeq&&session===token&&!$("provisioning").hidden)$("device-inventory-status").textContent=e.message;}
+}
+async function writeDevice(path,method,body){
+  if(deviceBusy)return;
+  deviceBusy=true;const seq=++deviceSeq,session=token;
+  $("save-device").disabled=true;
+  try{
+    const r=await request(path,method,body);
+    if(seq!==deviceSeq||session!==token||$("provisioning").hidden)return;
+    clearEnrollment();deviceRows=r.devices;renderDeviceInventory();
+    $("device-inventory-status").textContent="Inventory updated. Any pending link for this extension was invalidated.";
+  }catch(e){if(seq===deviceSeq&&session===token&&!$("provisioning").hidden)$("device-inventory-status").textContent=e.message;}
+  finally{if(session===token){deviceBusy=false;$("save-device").disabled=!$("setup-extension").value;}}
+}
+function removeDevice(record){
+  if(!confirm("Remove this inventory record and invalidate its pending enrollment? This does not remove the SIP extension or revoke downloaded credentials."))return;
+  void writeDevice("/api/device-inventory/remove","POST",{extension:record.extension,version:record.version});
+}
+$("refresh-devices").addEventListener("click",()=>{if(!deviceBusy)loadDevices();});
+$("device-inventory-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  const extension=$("setup-extension").value,row=deviceRows.find(x=>x.extension===extension);
+  if(!extension||deviceBusy)return;
+  if(!confirm("Save device metadata and invalidate any pending enrollment for this extension?"))return;
+  void writeDevice("/api/device-inventory","PUT",{...data("device-inventory-form"),extension,version:row?.version||0});
+});
+
 function profileRows(p){return [["Extension",p.extension],["Display name",p.display_name],["Authentication username",p.auth_username],["Advertised host (verify reachability)",p.advertised_host||"Not configured"],["SIP port",String(p.port)],["Transport",p.transport],["Media encryption",p.media_security],["Codecs",p.codecs.join(", ")],["DTMF",p.dtmf],["Maximum registered contacts",String(p.max_contacts)]];}
 function renderSetupChoices(c){
   const select=$("setup-extension"), previous=select.value;
@@ -363,6 +412,7 @@ function renderSetupChoices(c){
 }
 async function loadPhoneSetup(){
   clearSipSecret();clearEnrollment();setupRevision=null;
+  void loadDevices();
   $("enrollment-panel").hidden=location.protocol!=="https:"||state.network.sip_security!=="tls-srtp";
   $("rotate-sip").disabled=true;
   const number=$("setup-extension").value;

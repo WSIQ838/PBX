@@ -53,3 +53,29 @@ not device authentication. No physical Cisco firmware has been tested.
 References: [Cisco MPP XML reference](https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/cuipph/MPP/common/xml_ref_guide/tpcc_b_xml-command-ref.html),
 [Cisco MPP provisioning guide](https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/cuipph/MPP/8800/english/provisioning/p881_b_mpp-8800-provisioning-guide/p881_b_mpp-8800-provisioning-guide_chapter_00.pdf),
 [Cisco MPP administration guide](https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/cuipph/MPP/common/ag_desk_mpp_6800_7800_8800/tpcc_b_cisco-ip-desk-phone-multiplatform.pdf).
+
+## Managed device inventory
+
+In **Phone setup**, select an extension and record its approved asset tag, model,
+unicast MAC address and setup template. One record per extension, one unique MAC
+and one case-insensitively unique asset tag; administrator-only access. A removed
+extension can leave an orphan inventory record, which is clearly flagged and may
+be removed by an administrator. This information is manually entered, not device
+discovery or MAC-based authentication.
+
+For a record using a vendor template, the one-time enrollment API requires the
+same template and normalized MAC. When the exact profile is downloaded, the
+inventory records the claim time and draft revision; a matching generated
+snapshot at the same revision can be reported as current. This is evidence of
+profile download only, not of installation, certificate verification, SIP
+registration or which device claimed the bearer link. Manual records have no
+verified claim. Refresh to see status; no live monitoring is implied.
+
+Saving or removing an inventory record invalidates that extension's outstanding
+one-time link and clears its prior claim status. It does not delete the SIP
+extension, modify routing or rotate its existing SIP password. To remove a
+device's access, rotate the SIP password and apply the new configuration during
+a controlled maintenance window. A full-volume backup preserves inventory
+metadata but clears claim state and pending enrollment during restoration;
+portable configuration archives omit inventory entirely and clear local inventory
+on restore. Re-inventory devices after a portable restore.

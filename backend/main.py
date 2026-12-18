@@ -30,7 +30,7 @@ from holiday_import import HolidayPreview, preview_calendar
 from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar
 from turn_access import ice_profile,read_secret as read_turn_secret,validate_secret as validate_turn_secret
 from recording_control import DeleteRecording, status as recording_control_status, enqueue as recording_delete, receipt as recording_delete_receipt
-from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
+from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments, DeviceEntry, DeviceRemove
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
 from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
@@ -453,6 +453,23 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
                 "advertised_host":network.external_host,"port":network.sip_port,"transport":{"tls-srtp":"TLS","wss-dtls":"WSS","udp":"UDP"}[network.sip_security],
                 "media_security":{"tls-srtp":"SRTP (SDES required)","wss-dtls":"DTLS-SRTP","udp":"Unencrypted RTP"}[network.sip_security],
                 "codecs":["PCMU","PCMA"],"dtmf":"RFC4733","max_contacts":1}
+
+    @app.get("/api/device-inventory")
+    def list_device_inventory(actor:Principal=Depends(authorize)):
+        try:return enrollments.inventory(network)
+        except ValueError:raise HTTPException(422,"Device inventory unavailable")
+
+    @app.put("/api/device-inventory")
+    def save_device_inventory(body:DeviceEntry,actor:Principal=Depends(authorize)):
+        try:
+            enrollments.save_device(body,actor.username)
+            return enrollments.inventory(network)
+        except ValueError:raise HTTPException(422,"Invalid extension, duplicate asset/MAC or inventory capacity reached")
+
+    @app.post("/api/device-inventory/remove")
+    def remove_device_inventory(body:DeviceRemove,actor:Principal=Depends(authorize)):
+        enrollments.remove_device(body,actor.username)
+        return enrollments.inventory(network)
 
     @app.post("/api/enrollments")
     def issue_enrollment(body: EnrollmentRequest, request: Request, actor: Principal=Depends(authorize)):

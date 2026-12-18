@@ -106,4 +106,61 @@ class EnrollmentTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/generate",headers=HEADERS,json={"revision":2}).status_code,200)
         self.assertEqual(self.client.get(self.issue(revision=2).json()["path"]).json()["password"],PASSWORD)
 
+
+    def test_versioned_device_inventory_and_enrollment_binding(self):
+        path="/api/device-inventory"
+        body={"extension":"100","asset_tag":"DESK-10","model":"Synthetic Yealink","mac":"00:11:22:33:44:55","template":"yealink-v73"}
+        self.assertEqual(self.client.get(path).status_code,401)
+        self.assertEqual(self.client.put(path,headers=HEADERS,json={**body,"extension":"999"}).status_code,422)
+        self.assertEqual(self.client.put(path,headers=HEADERS,json={**body,"mac":"ff:ff:ff:ff:ff:ff"}).status_code,422)
+        issued=self.issue().json()["path"]
+        res=self.client.put(path,headers=HEADERS,json=body)
+        self.assertEqual(res.status_code,200,res.text)
+        row=res.json()["devices"][0]
+        self.assertEqual(row["version"],1)
+        self.assertFalse(row["current_claim"])
+        self.assertEqual(self.client.get(issued).status_code,404)
+        self.assertEqual(self.client.put(path,headers=HEADERS,json=body).status_code,409)
+        self.assertEqual(self.issue().status_code,422)
+        self.assertEqual(self.issue("yealink-v73","001122334456").status_code,422)
+        issued=self.issue("yealink-v73","001122334455").json()["path"]
+        res=self.client.get(path,headers=HEADERS)
+        self.assertTrue(res.json()["devices"][0]["pending"])
+        self.assertNotIn(issued,res.text)
+        self.assertNotIn(PASSWORD,res.text)
+        self.assertEqual(self.client.get(issued).status_code,200)
+        row=self.client.get(path,headers=HEADERS).json()["devices"][0]
+        self.assertTrue(row["current_claim"])
+        self.assertFalse(row["pending"])
+        self.assertEqual(row["claimed_revision"],1)
+        # A saved configuration change invalidates the claim as current.
+        self.cfg["extensions"].append({"number":"101","name":"Other","password":PASSWORD})
+        self.assertEqual(self.client.put("/api/state",headers=HEADERS,json={"revision":1,"config":self.cfg}).status_code,200)
+        self.assertFalse(self.client.get(path,headers=HEADERS).json()["devices"][0]["current_claim"])
+        self.assertEqual(self.client.put(path,headers=HEADERS,json={**body,"extension":"101","asset_tag":"different"}).status_code,422)
+        self.assertEqual(self.client.put(path,headers=HEADERS,json={**body,"extension":"101","mac":"001122334457","asset_tag":"desk-10"}).status_code,422)
+        self.assertEqual(self.client.post("/api/generate",headers=HEADERS,json={"revision":2}).status_code,200)
+        issued=self.issue("yealink-v73","001122334455",revision=2).json()["path"]
+        self.assertEqual(self.client.put(path,headers=HEADERS,json={**body,"version":1,"model":"Updated model"}).status_code,200)
+        self.assertEqual(self.client.get(issued).status_code,404)
+        row=self.client.get(path,headers=HEADERS).json()["devices"][0]
+        self.assertEqual(row["version"],2)
+        self.assertIsNone(row["claimed_at"])
+        self.assertEqual(self.client.post(path+"/remove",headers=HEADERS,json={"extension":"100","version":1}).status_code,409)
+        self.assertEqual(self.client.post(path+"/remove",headers=HEADERS,json={"extension":"100","version":2}).status_code,200)
+        self.assertEqual(self.client.get(path,headers=HEADERS).json()["devices"],[])
+        self.assertEqual(self.store.read()[0],2)
+        self.assertNotIn("001122334455",str(self.store.audit_log()))
+
+    def test_device_inventory_not_available_to_non_admin(self):
+        account={"username":"desk","display_name":"Desk","role":"user","extension":"100","password":"synthetic-account-password"}
+        self.assertEqual(self.client.post("/api/accounts",headers=HEADERS,json={"create":True,"account":account}).status_code,200)
+        login=self.client.post("/api/session/login",json={"username":"desk","password":account["password"]})
+        self.assertEqual(login.status_code,200,login.text)
+        headers={"Authorization":"Bearer "+login.json()["token"]}
+        path="/api/device-inventory"
+        self.assertEqual(self.client.get(path,headers=headers).status_code,403)
+        self.assertEqual(self.client.put(path,headers=headers,json={"extension":"100","asset_tag":"A","model":"Phone","mac":"001122334455"}).status_code,403)
+        self.assertEqual(self.client.post(path+"/remove",headers=headers,json={"extension":"100","version":1}).status_code,403)
+
 if __name__=="__main__":unittest.main()

@@ -202,6 +202,7 @@ class Outbound(StrictModel):
     extension: str
     dial: str
     destination: str
+    accept_nanp_forms: bool = False
     trunk: str = "carrier"
     failover: str = ""
     mode: Literal["always", "scheduled", "disabled"] = "always"
@@ -233,6 +234,11 @@ class Outbound(StrictModel):
     @classmethod
     def valid_dial(cls, v):
         return matches(v, NANP, "explicit North American test number")
+
+    def dial_forms(self):
+        if not self.accept_nanp_forms:return (self.dial,)
+        digits=self.dial[-10:]
+        return (digits,"1"+digits,"+1"+digits)
 
 
 class Service(StrictModel):
@@ -662,8 +668,13 @@ class Configuration(StrictModel):
                 raise ValueError("business hours destinations cannot be other schedules")
         if len({(r.trunk, r.did) for r in self.inbound}) != len(self.inbound):
             raise ValueError("duplicate inbound DID")
-        if len({(r.extension, r.dial) for r in self.outbound}) != len(self.outbound):
-            raise ValueError("duplicate outbound route")
+        route_forms=set()
+        for route in self.outbound:
+            for dial in route.dial_forms():
+                key=(route.extension,dial)
+                if key in route_forms:
+                    raise ValueError("duplicate or overlapping outbound dial forms for extension")
+                route_forms.add(key)
         return self
 
     def custom_prompts(self):
@@ -964,7 +975,11 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         if e.number in mailboxes:
             append_route("*97", [f"VoiceMailMain({e.number}@pbx)", "Hangup()"])
         for r in sorted((r for r in config.outbound if r.extension == e.number), key=lambda r: r.dial):
-            # Explicit authorized destination only; never widen external permissions.
+            # Optional exact NANP aliases share one route and all its admission
+            # checks. No pattern matching or caller-controlled provider number.
+            for alias in r.dial_forms():
+                if alias!=r.dial:
+                    append_route(alias,[f"Goto(phone-{e.number},{r.dial},1)"])
             if r.mode == "disabled":
                 append_route(r.dial, ["Hangup(21)"])
                 continue

@@ -79,7 +79,7 @@ function render() {
   $("network-status").textContent="Advertised SIP host: "+(state.network.external_host||"not configured")+" · port "+state.network.sip_port+" · "+state.network.sip_security+". Lab only until network validation.";
   table("ext-table",["Extension","Name","DND","Forward","Internal transfer","Pickup group","Actions"],c.extensions.map(e=>[e.number,e.name,e.do_not_disturb?"On":"Off",e.forward_to||"Off",e.internal_transfer?"Enabled":"Disabled",e.pickup_group||"Off",[button("Edit",()=>editExtension(e)),button("Remove",()=>{if(confirm("Remove extension "+e.number+"?")) save(d=>d.extensions=d.extensions.filter(x=>x.number!==e.number));},"danger")]]));
   table("in-table",["Trunk","DID","Destination","Actions"],c.inbound.map(r=>[r.trunk,r.did,r.extension,[button("Remove",()=>save(d=>d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk)),"danger")]]));
-  table("out-table",["Extension","Dialed number","Provider destination","Trunk","Failover","Permission","Max duration","Actions"],c.outbound.map(r=>[r.extension,r.dial,r.destination,r.trunk,r.failover||"None",r.mode==="scheduled"?r.weekdays+" "+r.start+"–"+r.end+" "+r.timezone:r.mode, r.max_connected_seconds+" s",[button("Edit",()=>editOutbound(r)),button("Remove",()=>save(d=>d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial)),"danger")]]));
+  table("out-table",["Extension","Dialed number","Provider destination","Trunk","Failover","Permission","Max duration","Actions"],c.outbound.map(r=>[r.extension,r.dial+(r.accept_nanp_forms?" · all exact NANP forms":""),r.destination,r.trunk,r.failover||"None",r.mode==="scheduled"?r.weekdays+" "+r.start+"–"+r.end+" "+r.timezone:r.mode, r.max_connected_seconds+" s",[button("Edit",()=>editOutbound(r)),button("Remove",()=>save(d=>d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial)),"danger")]]));
   for(const id of ["in-form","out-form"]){
     const s=$(id).elements.extension;s.replaceChildren();
     if(!c.extensions.length){const opt=document.createElement("option");opt.value="";opt.textContent="Create an extension first";s.append(opt);}
@@ -180,7 +180,7 @@ function resetOutbound(){
   $("out-title").textContent="Allow a test call";
 }
 function editOutbound(route){
-  resetOutbound();set("out-form",route);const form=$("out-form");form.elements.extension.disabled=true;form.elements.dial.readOnly=true;
+  resetOutbound();set("out-form",route);const form=$("out-form");form.elements.extension.disabled=true;form.elements.dial.readOnly=true;form.elements.accept_nanp_forms.checked=route.accept_nanp_forms;
   $("out-title").textContent="Edit permission for "+route.extension+" → "+route.dial;
 }
 $("out-reset").addEventListener("click",resetOutbound);
@@ -190,7 +190,7 @@ $("outbound-admission-form").addEventListener("submit",event=>{
   save(d=>d.outbound_admission=values);
 });
 $("out-form").addEventListener("submit",event=>{
-  event.preventDefault();const form=$("out-form"),r=data("out-form");r.extension=form.elements.extension.value;r.max_connected_seconds=Number(r.max_connected_seconds);
+  event.preventDefault();const form=$("out-form"),r=data("out-form");r.extension=form.elements.extension.value;r.max_connected_seconds=Number(r.max_connected_seconds);r.accept_nanp_forms=form.elements.accept_nanp_forms.checked;
   if(!form.elements.extension.disabled && state.config.outbound.some(x=>x.extension===r.extension&&x.dial===r.dial)){
     notice("This permission already exists. Use Edit to change it.",true);return;
   }

@@ -119,6 +119,32 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("2025550102,1,Hangup(21)",dial)
         self.assertNotIn("Dial(PJSIP/+12025550102@",dial)
 
+    def test_exact_nanp_aliases_share_permission_and_no_overlap(self):
+        from copy import deepcopy
+        sample=deepcopy(SAMPLE)
+        r=sample["outbound"][0]
+        r.update(accept_nanp_forms=True,mode="scheduled")
+        cfg=Configuration.model_validate(sample)
+        dial=render(cfg,Network())["extensions.conf"]
+        phone=dial.split("[phone-101]")[1].split("[phone-102]")[0]
+        self.assertIn("exten => 12025550102,1,Goto(phone-101,2025550102,1)",phone)
+        self.assertIn("exten => +12025550102,1,Goto(phone-101,2025550102,1)",phone)
+        self.assertEqual(phone.count("Dial(PJSIP/+12025550102@carrier"),1)
+        self.assertEqual(phone.count("Gosub(pbx-paid-admission,s,1(101))"),1)
+        self.assertNotIn("2025550102",dial.split("[phone-102]")[1])
+        sample["outbound"].append({**r,"dial":"12025550102","accept_nanp_forms":False,"mode":"disabled"})
+        with self.assertRaises(ValidationError):Configuration.model_validate(sample)
+        sample["outbound"].pop()
+        r["mode"]="disabled"
+        dial=render(Configuration.model_validate(sample),Network())["extensions.conf"]
+        self.assertIn("exten => 2025550102,1,Hangup(21)",dial)
+        self.assertNotIn("Dial(PJSIP/+12025550102@carrier",dial)
+        r["dial"]="+12025550102";r["mode"]="always"
+        dial=render(Configuration.model_validate(sample),Network())["extensions.conf"]
+        self.assertIn("exten => 2025550102,1,Goto(phone-101,+12025550102,1)",dial)
+        r["accept_nanp_forms"]=False
+        self.assertNotIn("exten => 2025550102,1,Goto",render(Configuration.model_validate(sample),Network())["extensions.conf"])
+
     def test_outbound_admission_defaults_and_limits(self):
         from copy import deepcopy
         cfg=Configuration.model_validate(SAMPLE)

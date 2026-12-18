@@ -164,14 +164,16 @@
       </div>
     </section>
     <section id="parking" class="page" hidden>
-      <div class="panel"><h2>Shared parking lot</h2><p>Enable parking for trusted phone extensions. During a direct internal call between members, press #72 to park the other party. An authorized phone dials the announced space (701–710). Transfers must be disabled for the call to support parking.</p>
+      <div class="panel"><h2>Internal parking lots</h2><p>Assign trusted phone extensions to separate parking lots. During a direct internal call between members of the same lot, press #72 to park the other party. A member dials the announced space. Transfers must be disabled for that call.</p>
+        <div id="parking-lots-table"></div>
         <p id="parking-status" role="status"></p>
         <form id="parking-form" class="fieldgrid">
+          <label class="full">Parking lot<select id="parking-lot" name="base"><option value="700">700 — spaces 701–710</option><option value="720">720 — spaces 721–730</option><option value="740">740 — spaces 741–750</option><option value="760">760 — spaces 761–770</option><option value="780">780 — spaces 781–790</option><option value="800">800 — spaces 801–810</option><option value="820">820 — spaces 821–830</option><option value="840">840 — spaces 841–850</option><option value="860">860 — spaces 861–870</option></select></label>
           <label class="full">Authorized phone extensions<select name="members" multiple size="6" required></select></label>
           <label>Parking timeout (seconds)<input name="timeout" type="number" min="30" max="300" value="90" required></label>
           <label>Timeout destination (member phone)<select name="fallback" required></select></label>
-          <p class="full small">Any member can retrieve a parked call in this lot. A timeout rings the selected phone directly for 25 seconds and then disconnects. Pickup groups cannot mix members and nonmembers. Slots 700–710 must not be in use by phones/services.</p>
-          <div class="form-actions full"><button type="submit">Save parking lot</button><button type="button" id="disable-parking" class="danger">Disable parking</button></div>
+          <p class="full small">Each phone can belong to one lot only. Pickup groups cannot cross lot or nonmember boundaries. Any member can retrieve calls in that lot. A timeout rings the selected phone directly for 25 seconds and then disconnects. The selected lot's access and retrieval numbers must not be in use by phones or services.</p>
+          <div class="form-actions full"><button type="submit">Save parking lot</button><button type="button" id="disable-parking" class="danger">Remove selected lot</button></div>
         </form>
       </div>
       <div class="panel"><h2>Call pickup</h2><p>Assign the same nonzero pickup group in Extensions to phones that may answer each other's ringing calls. Dial *8 from an assigned phone. Group 0 disables pickup. No arbitrary directed pickup is enabled.</p></div>

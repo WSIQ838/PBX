@@ -16,8 +16,6 @@ NANP = r"(?:\+1|1)?[2-9][0-9]{2}[2-9][0-9]{6}"
 HOST = r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?"
 USER = r"[A-Za-z0-9_.+\-]{1,80}"
 RESERVED = {"911", "933", "112", "999", "988"}
-PARK_SLOTS = tuple(str(n) for n in range(701, 711))
-PARK_NUMBERS = {"700", *PARK_SLOTS}
 DAYS = ("mon","tue","wed","thu","fri","sat","sun")
 MONTHS = ("jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec")
 
@@ -528,6 +526,10 @@ class ParkingLot(StrictModel):
     fallback: str
 
 
+class AdditionalParkingLot(ParkingLot):
+    base: Literal[720, 740, 760, 780, 800, 820, 840, 860]
+
+
 class RecordingPolicy(StrictModel):
     enabled: bool = False
     allow_deletion: bool = False
@@ -578,6 +580,7 @@ class Configuration(StrictModel):
     auto_attendants: list[AutoAttendant] = Field(default_factory=list, max_length=50)
     business_hours: list[BusinessHours] = Field(default_factory=list, max_length=50)
     parking: ParkingLot | None = None
+    additional_parking: list[AdditionalParkingLot] = Field(default_factory=list,max_length=8)
     recording: RecordingPolicy = Field(default_factory=RecordingPolicy)
     active_call_members: list[str] = Field(default_factory=list,max_length=100)
 
@@ -622,21 +625,29 @@ class Configuration(StrictModel):
         service_numbers = {item.number for item in services}
         if len(service_numbers) != len(services) or numbers & service_numbers:
             raise ValueError("extension and service numbers must be unique")
-        if self.parking:
-            members = set(self.parking.members)
-            if len(members) != len(self.parking.members) or not members <= numbers:
+        lots = self.parking_map()
+        if len(lots) != int(self.parking is not None) + len(self.additional_parking):
+            raise ValueError("duplicate parking lot number")
+        assigned = {}
+        for base, lot in lots.items():
+            members = set(lot.members)
+            if len(members) != len(lot.members) or not members <= numbers:
                 raise ValueError("parking members must be unique existing phone extensions")
-            if self.parking.fallback not in members:
+            if lot.fallback not in members:
                 raise ValueError("parking timeout destination must be a parking member")
-            if PARK_NUMBERS & (numbers | service_numbers):
-                raise ValueError("parking requires numbers 700–710 to be unused")
-            # Pickup can replace a ringing channel. A pickup group must not cross the parking boundary.
-            groups = {}
-            for e in self.extensions:
-                if e.pickup_group:
-                    groups.setdefault(e.pickup_group, set()).add(e.number)
-            if any(group & members and group - members for group in groups.values()):
-                raise ValueError("pickup group cannot mix parking members and nonmembers")
+            if members & assigned.keys():
+                raise ValueError("a phone may belong to only one parking lot")
+            if {str(n) for n in range(base,base+11)} & (numbers | service_numbers):
+                raise ValueError(f"parking requires numbers {base}–{base+10} to be unused")
+            assigned.update({member:base for member in members})
+        # A pickup group can replace a ringing channel, so all its phones
+        # must have the same parking assignment, including unassigned.
+        groups = {}
+        for e in self.extensions:
+            if e.pickup_group:
+                groups.setdefault(e.pickup_group,set()).add(assigned.get(e.number))
+        if any(len(group)>1 for group in groups.values()):
+            raise ValueError("pickup group cannot span different parking lots or unassigned phones")
         private_rooms={r.number for r in self.conferences if r.access_mode=="members-only"}
         if any(not set(r.members)<=numbers for r in self.conferences):
             raise ValueError("Conference members must be existing phone extensions")
@@ -691,6 +702,11 @@ class Configuration(StrictModel):
             return set()
         return {e.number for e in self.extensions if e.number in self.recording.members
                 and not e.do_not_disturb and not e.pickup_group}
+
+    def parking_map(self):
+        lots = {700:self.parking} if self.parking else {}
+        lots.update({lot.base:lot for lot in self.additional_parking})
+        return dict(sorted(lots.items()))
 
     def trunk_map(self) -> dict[str, Trunk]:
         return {**({"carrier": self.trunk} if self.trunk else {}),
@@ -876,13 +892,17 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
 
     private_rooms={r.number:r for r in config.conferences if r.access_mode=="members-only"}
     phones = {e.number: e for e in config.extensions}
-    parking = config.parking
-    park_members = set(parking.members) if parking else set()
+    lots = config.parking_map()
+    park_members = {member:base for base,lot in lots.items() for member in lot.members}
     park = ["; Generated by PBX.", "[general]", "parkeddynamic=no"]
-    if parking:
-        park += ["", "[default]", "context=pbx-parked", "parkext=700", "parkext_exclusive=yes",
-                 "parkpos=701-710", f"parkingtime={parking.timeout}", "comebacktoorigin=no",
-                 "comebackcontext=pbx-parking-timeout", "parkedcalltransfers=no", "parkedcallreparking=no",
+
+    def lot_name(base): return "default" if base==700 else f"pbx-lot-{base}"
+    def lot_context(base): return "pbx-parked" if base==700 else f"pbx-parked-{base}"
+    def lot_timeout(base): return "pbx-parking-timeout" if base==700 else f"pbx-parking-timeout-{base}"
+    for base,lot in lots.items():
+        park += ["", f"[{lot_name(base)}]", f"context={lot_context(base)}", f"parkext={base}", "parkext_exclusive=yes",
+                 f"parkpos={base+1}-{base+10}", f"parkingtime={lot.timeout}", "comebacktoorigin=no",
+                 f"comebackcontext={lot_timeout(base)}", "parkedcalltransfers=no", "parkedcallreparking=no",
                  "parkedcallrecording=no", "parkedcallhangup=no"]
 
     def direct_dial(n, caller=None):
@@ -895,9 +915,14 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             return ([f"VoiceMail({n}@pbx,u)", "Hangup()"] if n in mailboxes else ["Hangup(17)"])
         # DTMF transfer only: no native SIP REFER and no external route contexts.
         flags = ("t" if phone.internal_transfer else "") + ("T" if caller and phones[caller].internal_transfer else "")
-        # Do not combine transfer and parking bridge permissions. Both parties must be parking members.
-        parking_flags = "kK" if not flags and caller in park_members and n in park_members else ""
+        # Only both members of the same lot receive parking bridge permissions.
+        # __PARKINGLOT is inherited by the freshly dialed channel. Both parties
+        # thus select the same fixed lot whichever presses the parking code.
+        base = park_members.get(caller)
+        parking_flags = "kK" if not flags and base is not None and park_members.get(n)==base else ""
         lines = ["Set(__TRANSFER_CONTEXT=pbx-internal-transfer)"] if flags else []
+        if parking_flags:
+            lines.append(f"Set(__PARKINGLOT={lot_name(base)})")
         dial_flags = flags or parking_flags
         lines += [f"Dial(PJSIP/{n},{phone.ring_timeout},{dial_flags})" if dial_flags else f"Dial(PJSIP/{n},{phone.ring_timeout})"]
         if phone.forward_mode == "unanswered":
@@ -946,8 +971,9 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         if e.pickup_group:
             append_route("*8", ["Pickup()", "Hangup()"])
         if e.number in park_members:
-            for slot in PARK_SLOTS:
-                append_route(slot, [f"Goto(pbx-parked,{slot},1)"])
+            base=park_members[e.number]
+            for slot in range(base+1,base+11):
+                append_route(str(slot), [f"Goto({lot_context(base)},{slot},1)"])
         for n in service_numbers:
             if n in private_rooms:
                 # Scope admission to the authenticated endpoint's generated context,
@@ -1190,9 +1216,9 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             actions.append(f"GotoIfTime({start}-{end},{days},*,*,{hours.timezone}?pbx-destinations,{hours.open_destination},1)")
         append_route(hours.number, actions + [fallback_action(hours.closed_destination)])
     d.append("exten => s,1,Hangup(21)")
-    if parking:
-        # A timed-out call may only ring the explicitly chosen internal phone, never its forwarding or trunk routes.
-        d.extend(["", "[pbx-parking-timeout]", f"exten => s,1,Dial(PJSIP/{parking.fallback},25)", " same => n,Hangup()"])
+    for base,lot in lots.items():
+        # A timed-out call may only ring its lot's chosen internal phone.
+        d.extend(["", f"[{lot_timeout(base)}]", f"exten => s,1,Dial(PJSIP/{lot.fallback},25)", " same => n,Hangup()"])
     d.extend(["", "[pbx-internal-transfer]", "include => pbx-destinations", "exten => s,1,Hangup(21)"])
     http=["[general]","enabled=no","tlsenable=no"]
     ice=["; No WebRTC ICE host override in this mode."]

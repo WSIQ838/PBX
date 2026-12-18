@@ -350,27 +350,48 @@ $("rotate-sip").addEventListener("click",async()=>{
   finally{setBusy(false);$("rotate-sip").disabled=setupRevision===null;$("setup-extension").disabled=false;}
 });
 
+function savedParkingLots(c){
+  return [...(c.parking?[{...c.parking,base:700}]:[]),...(c.additional_parking??[])].sort((a,b)=>a.base-b.base);
+}
 function renderParking(c){
-  const form=$("parking-form"), park=c.parking;
+  const form=$("parking-form"),base=Number(form.elements.base.value),lots=savedParkingLots(c);
+  const park=lots.find(x=>x.base===base),otherMembers=new Set(lots.filter(x=>x.base!==base).flatMap(x=>x.members));
   for(const name of ["members","fallback"]){
     const select=form.elements.namedItem(name);select.replaceChildren();
+    if(name==="fallback"){
+      const opt=document.createElement("option");opt.value="";opt.textContent="Select a member";select.append(opt);
+    }
     for(const ext of c.extensions){
-      const opt=document.createElement("option");opt.value=ext.number;opt.textContent=ext.number+" — "+ext.name;
+      const opt=document.createElement("option");opt.value=ext.number;
+      opt.textContent=ext.number+" — "+ext.name+(otherMembers.has(ext.number)?" (another lot)":"");
+      opt.disabled=otherMembers.has(ext.number);
       if(name==="members")opt.selected=!!park?.members.includes(ext.number);
       select.append(opt);
     }
   }
   form.elements.timeout.value=park?.timeout??90;
   form.elements.fallback.value=park?.fallback??"";
-  $("parking-status").textContent=park?"Saved parking lot: "+park.members.length+" authorized phones · "+park.timeout+" s":"Parking is disabled in the saved configuration.";
+  $("parking-status").textContent=park?"Lot "+base+" saved: "+park.members.length+" authorized phones · "+park.timeout+" s":"Lot "+base+" is not enabled.";
   $("disable-parking").disabled=!park;
+  table("parking-lots-table",["Lot","Spaces","Members","Timeout","Fallback"],lots.map(l=>[
+    String(l.base),(l.base+1)+"–"+(l.base+10),l.members.join(", "),l.timeout+" s",l.fallback
+  ]));
 }
+$("parking-lot").addEventListener("change",()=>{if(state)renderParking(state.config);});
 $("parking-form").addEventListener("submit",e=>{
-  e.preventDefault();const form=$("parking-form"),members=[...form.elements.members.selectedOptions].map(x=>x.value);
-  if(members.length<2||!members.includes(form.elements.fallback.value)){notice("Select two or more members and a timeout destination in that group.",true);return;}
-  save(c=>c.parking={members,timeout:Number(form.elements.timeout.value),fallback:form.elements.fallback.value});
+  e.preventDefault();const form=$("parking-form"),base=Number(form.elements.base.value),members=[...form.elements.members.selectedOptions].map(x=>x.value);
+  if(members.length<2||!members.includes(form.elements.fallback.value)){notice("Select two or more members and a timeout destination in that lot.",true);return;}
+  const lot={members,timeout:Number(form.elements.timeout.value),fallback:form.elements.fallback.value};
+  save(c=>{
+    if(base===700)c.parking=lot;
+    else c.additional_parking=[...(c.additional_parking??[]).filter(x=>x.base!==base),{...lot,base}].sort((a,b)=>a.base-b.base);
+  });
 });
-$("disable-parking").addEventListener("click",()=>{if(confirm("Disable the saved parking lot? Apply this change only when no calls are parked."))save(c=>c.parking=null);});
+$("disable-parking").addEventListener("click",()=>{
+  const base=Number($("parking-lot").value);
+  if(confirm("Remove saved parking lot "+base+"? Apply this change only when no calls are parked."))
+    save(c=>{if(base===700)c.parking=null;else c.additional_parking=(c.additional_parking??[]).filter(x=>x.base!==base);});
+});
 
 function renderRecordingPolicy(c){
   const form=$("recording-form"),policy=c.recording;

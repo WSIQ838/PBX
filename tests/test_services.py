@@ -343,6 +343,55 @@ class ServiceTests(unittest.TestCase):
         data["parking"]=None
         self.assertNotIn("Goto(pbx-parked,",render(Configuration.model_validate(data),Network())["extensions.conf"])
 
+    def test_multiple_parking_lots_are_scoped(self):
+        data=deepcopy(DATA)
+        data["extensions"] += [{"number":n,"name":"Phone "+n,"password":PASSWORD} for n in ("102","103","104")]
+        data["parking"]={"members":["100","101"],"timeout":60,"fallback":"100"}
+        data["additional_parking"]=[{"base":720,"members":["102","103"],"timeout":75,"fallback":"103"}]
+        cfg=Configuration.model_validate(data)
+        self.assertEqual(sorted(cfg.parking_map()),[700,720])
+        f=render(cfg,Network())
+        d=f["extensions.conf"]
+        def section(n):
+            return d.split(f"[{n}]",1)[1].split("\n[",1)[0]
+        for phone,own,other,target in (("100",701,721,"101"),("101",701,721,"100"),("102",721,701,"103"),("103",721,701,"102")):
+            scoped=section("phone-"+phone)
+            self.assertIn(f"exten => {own},1,Goto(",scoped)
+            self.assertNotIn(f"exten => {other},",scoped)
+            self.assertIn(f"Dial(PJSIP/{target},25,kK)",scoped)
+            lot="default" if own==701 else "pbx-lot-720"
+            self.assertIn(f"Set(__PARKINGLOT={lot})",scoped)
+        for n in ("phone-104","pbx-destinations","pbx-internal-transfer"):
+            self.assertNotIn("PARKINGLOT",section(n))
+            self.assertNotIn("exten => 721,",section(n))
+            self.assertNotIn(",kK)",section(n))
+        self.assertIn("Dial(PJSIP/102,25)",section("phone-100"))
+        self.assertNotIn("Dial(PJSIP/102,25,kK)",section("phone-100"))
+        self.assertIn("[pbx-lot-720]\ncontext=pbx-parked-720\nparkext=720",f["res_parking.conf"])
+        self.assertIn("parkpos=721-730\nparkingtime=75",f["res_parking.conf"])
+        self.assertIn("comebackcontext=pbx-parking-timeout-720",f["res_parking.conf"])
+        self.assertIn("Dial(PJSIP/103,25)",section("pbx-parking-timeout-720"))
+        data["parking"]=None
+        self.assertNotIn("Goto(pbx-parked,701",render(Configuration.model_validate(data),Network())["extensions.conf"])
+
+    def test_parking_lots_reject_cross_scope_and_collision(self):
+        data=deepcopy(DATA)
+        data["extensions"] += [{"number":n,"name":"Phone "+n,"password":PASSWORD} for n in ("102","103","104")]
+        data["parking"]={"members":["100","101"],"timeout":60,"fallback":"100"}
+        data["additional_parking"]=[{"base":720,"members":["102","103"],"fallback":"102"}]
+        for change in ("duplicate","cross-member","outside-fallback","unsupported-base","slot-conflict","pickup-cross","pickup-unassigned"):
+            bad=deepcopy(data)
+            lot=bad["additional_parking"][0]
+            if change=="duplicate":bad["additional_parking"].append(deepcopy(lot))
+            elif change=="cross-member":lot["members"]=["100","102"]
+            elif change=="outside-fallback":lot["fallback"]="100"
+            elif change=="unsupported-base":lot["base"]=721
+            elif change=="slot-conflict":bad["extensions"].append({"number":"730","name":"Collision","password":PASSWORD})
+            elif change=="pickup-cross":bad["extensions"][0]["pickup_group"]=5;bad["extensions"][2]["pickup_group"]=5
+            elif change=="pickup-unassigned":bad["extensions"][4]["pickup_group"]=5;bad["extensions"][2]["pickup_group"]=5
+            with self.subTest(change=change),self.assertRaises(ValidationError):
+                Configuration.model_validate(bad)
+
     def test_queue_controls_scoped_to_active_members(self):
         data=deepcopy(DATA)
         data["queues"][0].update(agent_controls=True,max_callers=12,wrapup_seconds=15,member_penalties={"101":3})

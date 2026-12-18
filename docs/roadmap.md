@@ -39,8 +39,9 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Custom daily/split weekly shifts, fixed annual month-day closures and configured recurring weekday-of-month closures, including leap-year handling.
 - [x] Queue priority, capacity, wrap-up, opt-in own-agent pause/resume codes, personal portal listing and bounded queue telemetry.
 - [x] Opt-in dynamic queue login/logout for assigned agents, nonpersistent runtime membership and fallback routing.
-- [x] Internal single-lot call parking, member-only spaces and bounded timeout; group-scoped ringing call pickup.
-- [ ] Remaining advanced service behavior: other country/region-specific holiday calendars, native SIP transfer, group/queue transfer, multi-lot and external-call parking.
+- [x] Internal parking, member-only spaces and bounded timeout; group-scoped ringing call pickup.
+- [x] Additional eight isolated static internal parking lots with disjoint ranges, exclusive phone membership, lot-specific timeout destination and cross-lot pickup rejection; native DTMF/retrieval acceptance pending.
+- [ ] Remaining advanced service behavior: other country/region-specific holiday calendars, native SIP transfer, group/queue transfer, external-call parking and native multi-lot call acceptance.
 - [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
 - [x] Local text-to-speech greeting preview with explicit upload, basic English (US/UK) and Spanish synthetic voices, bounded PCM conversion and no script in audit.
 - [ ] Browser microphone compatibility, synthetic voice pronunciation and live IVR playback verification.

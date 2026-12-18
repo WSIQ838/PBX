@@ -176,8 +176,8 @@ class TestUA:
                          "a=rtpmap:0 PCMU/8000","a=rtpmap:101 telephone-event/8000","a=fmtp:101 0-16","a=ptime:20","a=sendrecv",""])
 
     def start_call(self,target,expect_rejected=False):
-        if target not in ("*43","*8","102","103","105","107","701","721","210","211","*49102","*51211*102","*52211*102","*53211*102"):raise ValueError("Fixture route only")
-        self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8)
+        if target not in ("*43","*8","102","103","105","107","701","721","201","210","211","*49102","*51211*102","*52211*102","*53211*102"):raise ValueError("Fixture route only")
+        self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8);self.active_target=target
         uri=f"sip:{target}@{self.host}"
         destination=f"<{uri}>"
         sdp=self.offer()
@@ -191,7 +191,7 @@ class TestUA:
         p=self.send("INVITE",uri,2,branch,to=destination,authorization=digest,body=sdp)
         code,h,body=self.final(2,"INVITE",p)
         if expect_rejected:
-            if target not in ("701","721","*8") or code!=(403 if target=="*8" else 404):
+            if target not in ("701","721","*8","201") or code!=(403 if target in ("*8","201") else 404):
                 raise RuntimeError(f"Expected denied fixture feature route, got {code}")
             self.send("ACK",uri,2,branch,to=h["to"])
             return
@@ -229,7 +229,7 @@ class TestUA:
             self.pcm(bytes([0xff])*160);time.sleep(.02)
 
     def feature_digits(self,digits):
-        if digits not in ("#1","*2","103","#72") or self.event_pt is None or not 96<=self.event_pt<=127:
+        if (digits not in ("#1","*2","103","#72") and not (digits in ("135790#","246810#") and getattr(self,"active_target",None)=="201" and self.user in ("101","102","104"))) or self.event_pt is None or not 96<=self.event_pt<=127:
             raise ValueError("Only negotiated synthetic feature sequences are allowed")
         for index,digit in enumerate(digits):
             event=11 if digit=="#" else 10 if digit=="*" else int(digit)
@@ -395,7 +395,7 @@ class TestUA:
         self.signal.close();self.rtp.close()
 
 
-def paired_media(caller,callee,dialogs=None):
+def paired_media(caller,callee,dialogs=None,expect_isolated=False):
     # Two distinguishable non-speech PCMU payload streams; verify both directions.
     payload_a=bytes([0xff,0xee,0xdd,0xcc])*40
     # Avoid the PCMU negative-zero code 0x7f: a signed-linear media hook
@@ -413,6 +413,10 @@ def paired_media(caller,callee,dialogs=None):
                 try:frame=ua.rtp.recv(4096)
                 except BlockingIOError:break
                 if len(frame)>=12 and frame[0]>>6==2 and frame[1]&0x7f==0 and frame[12:]==expected:counts[i]+=1
+    if expect_isolated:
+        if any(counts):raise RuntimeError(f"Waiting participants exchanged matching RTP: {counts}")
+        print("Waiting conference participants exchanged no matching synthetic media")
+        return
     if min(counts)<10:raise RuntimeError(f"Insufficient matching two-way synthetic RTP frames: {counts}")
     print(f"Direct internal call returned matching PCMU payloads: caller={counts[0]}, callee={counts[1]}")
 

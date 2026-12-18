@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup]
+        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -43,7 +43,7 @@ jobs:
           scenario=os.environ['PBX_CI_FEATURE_SCENARIO']
           direct=scenario in ('transfer','attended-transfer','parking','second-lot','parking-timeout')
           cfg={'extensions':[{'number':str(n),'name':'Synthetic phone '+str(n),'password':passwords[n-101],
-                              'internal_transfer':n==(101 if direct else 102) and scenario!='pickup',
+                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference'),
                               'pickup_group':1 if scenario=='pickup' and n in (102,103) else 0} for n in range(101,108)]}
           if direct:
               cfg.update({'parking':{'members':['104','105','106'],'timeout':30 if scenario=='parking-timeout' else 90,'fallback':'106' if scenario=='parking-timeout' else '104'},
@@ -52,6 +52,10 @@ jobs:
               cfg['ring_groups']=[{'number':'210','name':'Synthetic group transfer','members':['102'],'agent_transfer':True}]
           elif scenario=='queue-transfer':
               cfg['queues']=[{'number':'211','name':'Synthetic queue transfer','members':['102'],'max_wait':25,'agent_transfer':True}]
+          elif scenario=='hosted-conference':
+              cfg['conferences']=[{'number':'201','name':'Synthetic hosted room','pin':'135790','host_pin':'246810',
+                   'access_mode':'members-only','members':['101','102','104'],'hosts':['101'],
+                   'moderator_controls':True,'participant_controls':True}]
           elif scenario!='pickup':raise ValueError('Unknown fixture')
           state=call('/api/state','PUT',{'revision':0,'config':cfg})
           state=call('/api/generate','POST',{'revision':state['revision']})
@@ -74,6 +78,7 @@ jobs:
               docker compose exec -T asterisk asterisk -rx 'core show channels concise'
               docker compose exec -T asterisk asterisk -rx 'parking show'
               docker compose exec -T asterisk asterisk -rx 'pjsip show contacts'
+              docker compose exec -T asterisk asterisk -rx 'confbridge list'
               sleep 1
             done
           ) >/tmp/pbx-call-features-diag.txt 2>&1 &

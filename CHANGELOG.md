@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Dedicated native hosted conference fixture with fixed synthetic member/host PINs, outsider rejection, waiting-room media isolation, host-attendee media and host-departure teardown checks; runtime validation pending.
 - Explicit default music-on-hold class points at installed Alpine WAV assets outside the named data volume, with build-time asset check and runtime class validation; native check pending. Timeout diagnostics reached the configured fallback dialplan but found the test extension unreachable; corrected fixture now registers just before waiting.
 - Finite repeated private room booking preview and form merge: 2–24 weekly occurrences at 1–4 week cadence, strict local timezone conversion including DST, duplicate merging and overlap/24-booking guardrails; no automatic save or live apply.
 - Browser-only external calendar VFREEBUSY snapshot comparison against the assigned user’s saved upcoming one-off bookings, strict UTC periods and duration validation, half-open overlap warnings, busy/tentative distinctions and local-only file handling. No upload, event parsing, synchronization or admission changes. Node tests added.

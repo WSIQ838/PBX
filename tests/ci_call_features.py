@@ -42,6 +42,14 @@ def fixture():
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
             or {n:e["pickup_group"] for n,e in phones.items() if e["pickup_group"]}!={"102":1,"103":1}):
             raise RuntimeError("Unexpected pickup fixture")
+    elif scenario=="hosted-conference":
+        rooms=cfg["conferences"]
+        if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
+            or len(rooms)!=1 or rooms[0]["number"]!="201" or rooms[0]["access_mode"]!="members-only"
+            or rooms[0]["members"]!=["101","102","104"] or rooms[0]["hosts"]!=["101"]
+            or not rooms[0]["moderator_controls"] or not rooms[0]["participant_controls"]
+            or rooms[0]["booking_only"] or rooms[0]["join_window_enabled"] or rooms[0]["join_muted"]):
+            raise RuntimeError("Unexpected hosted conference fixture")
     else:raise RuntimeError("Unknown feature fixture")
     return host,{str(n):secret for n,secret in zip(range(101,108),secrets)}
 
@@ -212,6 +220,60 @@ def parking_timeout(host,passwords):
         for u in (a,b,fallback):u.close()
 
 
+def wait_room(count,phones,minimum=0):
+    started=time.monotonic();deadline=started+12
+    while time.monotonic()<deadline:
+        for ua in phones:
+            ua.pump_dialog(ua.callid,ua.tag);ua.pcm(bytes([0xff])*160)
+        state=management("/api/conferences/live")
+        if state["status"]=="ready":
+            rooms=state["rooms"]
+            if len(rooms)==1 and rooms[0]["room"]=="201" and rooms[0]["participants"]==count and time.monotonic()-started>=minimum:
+                return
+        time.sleep(.2)
+    raise RuntimeError(f"Expected {count} conference participants")
+
+
+def conference_pin(ua,pin,others=()):
+    # Feed silence during the native PIN prompt and respond to OPTIONS.
+    deadline=time.monotonic()+2
+    while time.monotonic()<deadline:
+        for phone in (ua,*others):
+            phone.pump_dialog(phone.callid,phone.tag);phone.pcm(bytes([0xff])*160)
+        time.sleep(.02)
+    ua.feature_digits(pin)
+
+
+def hosted_conference(host,passwords):
+    h,a,b,outside=(TestUA(host,passwords[n],n) for n in ("101","102","104","103"))
+    try:
+        for ua in (h,a,b,outside):ua.register()
+        outside.start_call("201",expect_rejected=True)
+        a_remote,a_to=a.start_call("201")
+        conference_pin(a,"246810#")  # Host PIN must not admit an attendee.
+        wait_room(0,[a],minimum=3)
+        conference_pin(a,"135790#")
+        wait_room(1,[a])
+        b_remote,b_to=b.start_call("201")
+        conference_pin(b,"135790#",others=(a,))
+        wait_room(2,[a,b])
+        paired_media(a,b,[(a,a.callid,a.tag),(b,b.callid,b.tag)],expect_isolated=True)
+        h_remote,h_to=h.start_call("201")
+        conference_pin(h,"246810#",others=(a,b))
+        wait_room(3,[h,a,b])
+        paired_media(h,a,[(h,h.callid,h.tag),(a,a.callid,a.tag),(b,b.callid,b.tag)])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            bye_a=pool.submit(a.answer_bye,a.callid,a.tag)
+            bye_b=pool.submit(b.answer_bye,b.callid,b.tag)
+            h.end_call(h_remote,h_to)
+            bye_a.result(timeout=12);bye_b.result(timeout=12)
+        wait_room(0,[])
+        print("Native hosted conference denied outsider and host PIN for attendee, isolated waiting attendees, joined host RTP, and ended both attendees on host departure")
+        for ua in (h,a,b,outside):ua.register(expires=0)
+    finally:
+        for ua in (h,a,b,outside):ua.close()
+
+
 if __name__=="__main__":
     host,passwords=fixture()
     scenario=os.environ.get("PBX_CI_FEATURE_SCENARIO")
@@ -223,4 +285,5 @@ if __name__=="__main__":
     elif scenario=="second-lot":second_lot(host,passwords)
     elif scenario=="pickup":pickup(host,passwords)
     elif scenario=="parking-timeout":parking_timeout(host,passwords)
+    elif scenario=="hosted-conference":hosted_conference(host,passwords)
     else:raise SystemExit("Unknown synthetic scenario")

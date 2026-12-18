@@ -175,6 +175,8 @@ Existing authorized exact-number routes now also use configurable global/per-ext
 
 **Managed phone inventory:** administrator-only asset tag, model, unique MAC and template per assigned extension, versioned edits, orphan indication, pending and claimed profile status. Edits revoke pending links; matching vendor enrollment is required for inventoried vendor phones. A claim is not registration or MAC authentication. No automatic discovery, firmware management or unattended reprovisioning. [Phone setup](docs/phone-setup.md).
 
+**Hosted conference native acceptance:** a dedicated synthetic SIP/RTP scenario now checks denial of an unassigned phone, separate participant and host PINs, waiting attendees isolated before host arrival, media after joining and automatic attendee disconnect at host departure. Runtime verification is pending.
+
 **Finite weekly conference reservations:** administrator preview of a repeated local-time booking series (2–24 occurrences, every 1–4 weeks), with DST-safe UTC conversion, deduplication, overlap and total-room-capacity checks. Merge exact dates into the normal booking editor and explicitly save; no indefinite recurrence or automatic engine changes.
 
 **Private calendar conflict check:** assigned extension users can open a bounded external iCalendar VFREEBUSY snapshot in their browser to compare against their saved one-off meeting bookings. No event names, calendar file or busy periods are uploaded, stored or synchronized. Busy and tentative periods are distinguished. No calendar invitation or live calendar provider integration. [Conference services](docs/core-services.md).

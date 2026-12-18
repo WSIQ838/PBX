@@ -30,6 +30,7 @@
       <button data-page="business_hours">Business hours</button>
       <button data-page="mailboxes">Voicemail</button>
       <button data-page="conferences">Conferences</button>
+      <button data-page="conference_live">Conference moderation</button>
       <button data-page="inbound">Inbound routes</button>
       <button data-page="outbound">Outbound routes</button>
       <button data-page="engine">Engine status</button>
@@ -151,6 +152,12 @@
     <section id="business_hours" class="page feature-page" hidden></section>
     <section id="mailboxes" class="page feature-page" hidden></section>
     <section id="conferences" class="page feature-page" hidden></section>
+    <section id="conference_live" class="page" hidden>
+      <div class="panel"><h2>Live conference rooms</h2><p id="conference-status" role="status">Checking engine…</p>
+        <button id="refresh-conferences" type="button" class="secondary">Refresh rooms</button><div id="conference-table"></div>
+        <p class="small">Only opted-in rooms appear. Locking an active room blocks new participants without disconnecting current callers. Locks expire when the room ends. No participant identities or audio are displayed.</p>
+      </div>
+    </section>
     <section id="parking" class="page" hidden>
       <div class="panel"><h2>Shared parking lot</h2><p>Enable parking for trusted phone extensions. During a direct internal call between members, press #72 to park the other party. An authorized phone dials the announced space (701–710). Transfers must be disabled for the call to support parking.</p>
         <p id="parking-status" role="status"></p>

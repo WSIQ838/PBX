@@ -18,6 +18,7 @@ from engine_status import engine_status, deployment_status
 from presence import coarse_presence
 from queue_report import queue_report
 from queue_history_report import report as queue_history_report
+from conference_control import ConferenceAction, available as conference_available, enqueue as conference_enqueue, receipt as conference_receipt
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
 from voicemail_control import VoiceAction, ready as voice_manage_ready, enqueue as voice_manage_enqueue, receipt as voice_manage_receipt
@@ -501,6 +502,20 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except FileNotFoundError:
             raise HTTPException(404,"Greeting not found")
         return {"prompts":store.prompt_list(),"file_removed":deleted}
+
+    @app.get("/api/conferences/live")
+    def conference_state(actor: Principal=Depends(monitor)):
+        return {**conference_available(store,telemetry_path.with_name("conferences.json")),"can_control":actor.role=="admin"}
+
+    @app.post("/api/conferences/actions")
+    def conference_action(body: ConferenceAction,actor: Principal=Depends(authorize)):
+        try:return conference_enqueue(store,telemetry_path.with_name("conferences.json"),body,actor.username)
+        except (ValueError,OSError):raise HTTPException(422,"Conference operation unavailable or not permitted")
+
+    @app.get("/api/conferences/actions/{identifier}")
+    def conference_action_status(identifier:str,actor: Principal=Depends(authorize)):
+        try:return conference_receipt(store,telemetry_path.with_name("conferences.json"),identifier)
+        except FileNotFoundError:raise HTTPException(404,"Conference operation not available")
 
     @app.get("/api/supervisor")
     def supervisor_state(actor: Principal=Depends(monitor)):

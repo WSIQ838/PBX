@@ -28,7 +28,7 @@ function showPage(page) {
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -103,7 +103,7 @@ async function save(change){
 }
 function openConsole(){
   const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&p!=="webphone"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
-    identity.role==="operator"?["engine","calls","call_archive","queue_report","security"]:["portal","webphone","security"];
+    identity.role==="operator"?["engine","calls","call_archive","queue_report","conference_live","security"]:["portal","webphone","security"];
   document.querySelectorAll("nav button").forEach(b=>b.hidden=!allowed.includes(b.dataset.page));
   $("identity-label").textContent=identity.username+" · "+identity.role;
   $("login").hidden=true;$("shell").hidden=false;
@@ -137,6 +137,7 @@ $("refresh").addEventListener("click",async()=>{if(busy)return;const page=docume
   if(page==="calls"){await loadCalls();return;}
   if(page==="call_archive"){await loadCallArchive();return;}
   if(page==="queue_report"){await loadQueueReport();return;}
+  if(page==="conference_live"){await loadConferenceRooms();return;}
   if(page==="messaging"){await loadMessaging();return;}
   if(page==="recordings"){await loadRecordings();return;}
   if(page==="portal"){await loadPortal();return;}
@@ -437,7 +438,7 @@ const featureSpecs = {
   mailboxes: {label:"mailbox", detail:"Enable voicemail after an unanswered call. From the mailbox's own phone dial *97 and enter the PIN to listen.",
     fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"],["web_access","Allow assigned extension user to preview latest voicemail messages","checkbox"],["web_manage","Allow assigned user to mark messages read/unread and delete","checkbox"],["email","Approved voicemail email address (optional)","optional-email"],["email_attachment","Attach the voice message to email","checkbox"]]},
   conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Optional participant controls: *1 toggles own mute, *2 hears the participant count, *0 leaves. The individual session limit is measured from joining, not room creation.",
-    fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50],["participant_controls","Enable private participant keypad controls","checkbox"],["join_muted","Join muted (requires keypad controls)","checkbox"],["session_limit_minutes","Participant session limit, minutes (0 = unlimited)","number",0,0,240]]}
+    fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50],["participant_controls","Enable private participant keypad controls","checkbox"],["moderator_controls","Allow administrators to lock and unlock active rooms","checkbox"],["join_muted","Join muted (requires keypad controls)","checkbox"],["session_limit_minutes","Participant session limit, minutes (0 = unlimited)","number",0,0,240]]}
 };
 function allDestinations(c) {
   return [...c.extensions,...c.ring_groups,...c.queues,...c.conferences,...c.auto_attendants,...c.business_hours];
@@ -1090,6 +1091,41 @@ async function loadQueueHistory(){
   }catch(err){$("queue-history-status").textContent=err.message;$("queue-history-table").replaceChildren();}
 }
 $("queue-history-filter").addEventListener("submit",event=>{event.preventDefault();loadQueueHistory();});
+
+let conferenceBusy=false,conferenceSequence=0;
+async function loadConferenceRooms(){
+  const sequence=++conferenceSequence;
+  try{
+    const r=await request("/api/conferences/live");
+    if(sequence!==conferenceSequence||$("conference_live").hidden)return;
+    $("conference-status").textContent=r.status==="ready"?"Current engine room status · Refresh to update":"Not ready. Enable room moderation, generate the current configuration and apply it.";
+    table("conference-table",["Room","Participants","Admission","Actions"],r.rooms.map(row=>{
+      const actions=[];
+      if(r.can_control&&r.status==="ready"&&row.status==="active"&&!conferenceBusy){
+        const action=row.locked?"unlock":"lock";
+        actions.push(button(row.locked?"Unlock room":"Lock room",()=>moderateConference(r.revision,row,action)));
+      }
+      return [row.name+" ("+row.room+")",row.participants??"—",row.status==="active"?(row.locked?"Locked":"Open"):row.status,actions];
+    }));
+  }catch(err){if(sequence===conferenceSequence&&!$("conference_live").hidden){$("conference-status").textContent=err.message;$("conference-table").replaceChildren();}}
+}
+async function moderateConference(revision,row,action){
+  if(conferenceBusy||!confirm("Confirm "+action+" for room "+row.room+"? This changes admission for the active room."))return;
+  conferenceBusy=true;await loadConferenceRooms();
+  try{
+    const result=await request("/api/conferences/actions","POST",{revision,room:row.room,action,expected_participants:row.participants,expected_locked:row.locked});
+    $("conference-status").textContent="Operation submitted. Waiting for engine verification…";
+    let status="submitted";
+    for(let i=0;i<8;i++){
+      await new Promise(r=>setTimeout(r,2000));
+      status=(await request("/api/conferences/actions/"+result.id)).status;
+      if(status!=="submitted")break;
+    }
+    notice("Conference operation: "+status+". Refresh before retrying.",status!=="verified");
+  }catch(err){notice(err.message,true);}
+  finally{conferenceBusy=false;await loadConferenceRooms();}
+}
+$("refresh-conferences").addEventListener("click",loadConferenceRooms);
 
 let supervisorBusy=false;
 async function loadSupervisor(){

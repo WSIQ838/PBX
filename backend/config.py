@@ -311,6 +311,7 @@ class Conference(Service):
     pin: str = ""
     max_members: int = Field(default=10, ge=2, le=50)
     participant_controls: bool = False
+    moderator_controls: bool = False
     join_muted: bool = False
     session_limit_minutes: int = Field(default=0, ge=0, le=240)
 

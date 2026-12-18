@@ -16,7 +16,7 @@ Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; the
 - [ ] Validate physical SIP clients, provider authentication, external calls and real two-way media.
 
 ## Milestone 2 — Core PBX
-v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs passed; latest branch CI and live calls outstanding):
+v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment revision; subsequent changes and live calls still require acceptance):
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
@@ -85,7 +85,8 @@ v0.2.0 implementation (source checks and intermediate Linux Docker smoke runs pa
 - [x] Named assigned-user private external address book with bounds, search, version-checked edits and deletion, no carrier authorization.
 - [ ] Live SMTP relay interoperability, richer presence, shared contacts/CRM integration, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachments and conversation history.
 - [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
-- [ ] Conference moderation dashboard, host privileges/participant ACL, scheduling, and broader active-call control UX.
+- [x] Opt-in live conference moderation dashboard with room-level participant count and administrator lock/unlock, native verification, operator read-only status and scoped private startup policy.
+- [ ] Conference host privileges/participant ACL, scheduling, participant-specific controls and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.

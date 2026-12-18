@@ -32,7 +32,10 @@ class SnapshotStageTests(unittest.TestCase):
 
     def test_runtime_frozen_across_generate_and_prune(self):
         source=self.snapshot("revision-one",1,prompt=b"synthetic")
+        (source/"conference-policy.json").write_text('{"revision":1,"rooms":["202"]}')
         self.assertEqual(stage(self.generated,self.runtime),str(source))
+        (source/"conference-policy.json").write_text('{"revision":1,"rooms":["203"]}')
+        self.assertEqual(json.loads((self.runtime/"conference-policy.json").read_text())["rooms"],["202"])
         self.assertIn(str(self.runtime/"prompts"),(self.runtime/"extensions.conf").read_text())
         self.assertEqual((self.runtime/"pjsip.conf").stat().st_mode&0o777,0o600)
         self.snapshot("revision-two",2)

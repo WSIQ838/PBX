@@ -106,7 +106,8 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Opt-in two-party direct internal-call observation and administrator disconnect with scoped verified engine receipts; operator read-only access.
 - [x] One-off members-only room admission booking windows, non-overlap and DST-safe exact UTC gates, exclusive end boundary, host/attendee scope.
 - [x] Assigned-user upcoming private conference bookings list and tentative private iCalendar export, per-installation event identity and no PINs.
-- [ ] Real hosted conference PIN/media/waiting lifecycle and booking-boundary acceptance, external calendar invitations and cross-room collision handling, participant-specific controls and broader active-call control UX.
+- [x] Optional cross-room exclusive one-off booking validation for shared members using half-open UTC intervals, and privacy-scoped overlap warnings in the personal portal and calendar export.
+- [ ] Real hosted conference PIN/media/waiting lifecycle and booking-boundary acceptance, external calendar invitations and weekly/external-calendar clash or actual meeting-overrun handling, participant-specific controls and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.

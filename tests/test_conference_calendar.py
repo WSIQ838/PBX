@@ -17,6 +17,37 @@ PASSWORD="calendar-test-account-password"
 
 
 class CalendarTests(unittest.TestCase):
+    def test_cross_room_conflict_flags_and_optional_exclusive_booking(self):
+        from copy import deepcopy
+        from pydantic import ValidationError
+        data={"extensions":[{"number":n,"name":n,"password":"synthetic-phone-password"} for n in ("101","102","103")],
+              "conferences":[
+                 {"number":"201","name":"First","pin":"987654","access_mode":"members-only","members":["101","102"],"booking_only":True,
+                  "join_timezone":"UTC","bookings":[{"start":"2090-02-15T09:00","end":"2090-02-15T11:00"}]},
+                 {"number":"202","name":"Second","pin":"987655","access_mode":"members-only","members":["101","103"],"booking_only":True,
+                  "join_timezone":"America/Los_Angeles","bookings":[{"start":"2090-02-15T02:00","end":"2090-02-15T04:00"}]},
+              ]}
+        cfg=Configuration.model_validate(data)
+        rows=upcoming(cfg,"101",now=0)
+        self.assertEqual([x["conflict"] for x in rows],[True,True])
+        self.assertEqual([x["conflict"] for x in upcoming(cfg,"102",now=0)],[False])
+        self.assertEqual([x["conflict"] for x in upcoming(cfg,"103",now=0)],[False])
+        exported=calendar(rows,"fixture-namespace",now=0)
+        self.assertIn(b"overlaps another",exported.replace(b"\r\n ",b""))
+        self.assertNotIn(b"987654",exported)
+        for i in (0,1):
+            bad=deepcopy(data);bad["conferences"][i]["exclusive_bookings"]=True
+            with self.assertRaises(ValidationError):Configuration.model_validate(bad)
+        boundary=deepcopy(data);boundary["conferences"][0]["exclusive_bookings"]=True
+        boundary["conferences"][1]["bookings"]=[{"start":"2090-02-15T03:00","end":"2090-02-15T04:00"}]
+        valid=Configuration.model_validate(boundary)
+        self.assertEqual([x["conflict"] for x in upcoming(valid,"101",now=0)],[False,False])
+        independent=deepcopy(data);independent["conferences"][0]["exclusive_bookings"]=True
+        independent["conferences"][1]["members"]=["103"]
+        Configuration.model_validate(independent)
+        bad=deepcopy(data);bad["conferences"][0].update(booking_only=False,bookings=[],exclusive_bookings=True)
+        with self.assertRaises(ValidationError):Configuration.model_validate(bad)
+
     def test_scoped_utc_and_export(self):
         cfg={"extensions":[{"number":n,"name":n,"password":"synthetic-phone-password"} for n in ("101","102","103")],
              "conferences":[{"number":"201","name":"Private booked meeting","pin":"987654","access_mode":"members-only",

@@ -14,7 +14,14 @@ def upcoming(config,extension,now=None):
             if end<=now:continue
             rows.append({"number":room.number,"name":room.name,"start":start,"end":end,
                          "role":"host" if extension in room.hosts else "participant"})
-    return sorted(rows,key=lambda r:(r["start"],r["end"],r["number"]))
+    rows.sort(key=lambda r:(r["start"],r["end"],r["number"]))
+    latest_end=0
+    for i,row in enumerate(rows):
+        # Per-room intervals are already nonoverlapping. Touching half-open
+        # windows are not conflicts. Only the assigned user's own rows appear.
+        row["conflict"]=latest_end>row["start"] or (i+1<len(rows) and rows[i+1]["start"]<row["end"])
+        latest_end=max(latest_end,row["end"])
+    return rows
 
 
 def date(epoch):return datetime.fromtimestamp(epoch,timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -38,7 +45,8 @@ def calendar(rows,namespace,now=None):
         lines.extend(["BEGIN:VEVENT",f"UID:{key}@pbx.invalid","DTSTAMP:"+stamp,
             "DTSTART:"+date(row["start"]),"DTEND:"+date(row["end"]),
             "SUMMARY:"+escape("PBX "+row["name"]+" — extension "+row["number"]).replace("—","-"),
-            "DESCRIPTION:"+escape("Saved PBX booking; engine application not verified. Dial from your approved extension. Ask administrator for PIN separately."),
+            "DESCRIPTION:"+escape("Saved PBX booking; engine application not verified. Dial from your approved extension. Ask administrator for PIN separately."+
+                (" This window overlaps another of your saved bookings." if row.get("conflict") else "")),
             "STATUS:TENTATIVE","CLASS:PRIVATE","END:VEVENT"])
     lines.append("END:VCALENDAR")
     return ("\r\n".join(fold(line) for line in lines)+"\r\n").encode("utf-8")

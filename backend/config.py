@@ -362,6 +362,7 @@ class Conference(Service):
     host_pin: str = ""
     join_window_enabled: bool = False
     booking_only: bool = False
+    exclusive_bookings: bool = False
     bookings: list[ConferenceBooking] = Field(default_factory=list,max_length=24)
     join_start: str = "09:00"
     join_end: str = "17:00"
@@ -388,6 +389,8 @@ class Conference(Service):
             raise ValueError("Booking-only admission requires at least one booking; clear bookings when disabled")
         if self.booking_only and self.join_window_enabled:
             raise ValueError("Weekly and booking-only admission cannot be combined")
+        if self.exclusive_bookings and not self.booking_only:
+            raise ValueError("Exclusive booking membership requires one-off booking-only admission")
         windows=sorted(w.utc_interval(self.join_timezone) for w in self.bookings)
         if any(left[1]>right[0] for left,right in zip(windows,windows[1:])):
             raise ValueError("Conference bookings must not overlap")
@@ -671,6 +674,26 @@ class Configuration(StrictModel):
         private_rooms={r.number for r in self.conferences if r.access_mode=="members-only"}
         if any(not set(r.members)<=numbers for r in self.conferences):
             raise ValueError("Conference members must be existing phone extensions")
+        # Existing drafts are compatible by default. When either room opts in,
+        # reject UTC-overlapping one-off bookings sharing a member. Weekly
+        # windows and PIN-only rooms are not reservations.
+        if any(room.exclusive_bookings for room in self.conferences):
+            by_member = {}
+            for room in self.conferences:
+                if not room.booking_only:continue
+                windows=[(*b.utc_interval(room.join_timezone),room.number,room.exclusive_bookings) for b in room.bookings]
+                for member in room.members:
+                    by_member.setdefault(member,[]).extend(windows)
+            for windows in by_member.values():
+                latest_any=(0,"")
+                latest_exclusive=(0,"")
+                for start,end,number,exclusive in sorted(windows):
+                    prior=latest_any if exclusive else latest_exclusive
+                    if prior[0]>start:
+                        raise ValueError(f"Exclusive conference booking conflicts between rooms {prior[1]} and {number}")
+                    if end>latest_any[0]:latest_any=(end,number)
+                    if exclusive and end>latest_exclusive[0]:latest_exclusive=(end,number)
+
         if any(r.extension in private_rooms for r in self.inbound):
             raise ValueError("Members-only conferences cannot be inbound DID destinations")
         if any(m.fallback in private_rooms or any(c.destination in private_rooms for c in m.choices) for m in self.auto_attendants):

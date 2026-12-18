@@ -47,7 +47,21 @@ all bookings requires explicitly disabling booking-only mode.
 
 The rule is room admission, not a calendaring service: no external invites,
 automatic calendar synchronization, automatically generated PINs, or
-cross-room participant collision checks. Assigned members can list upcoming saved bookings in their personal extension portal and download a private, tentative iCalendar file. Calendar events use UTC, stable per-installation room/window identities, and contain no PIN or other member identities. They are not proof that the engine has applied the draft. Downloaded files remain sensitive and imports are not automatically updated or cancelled. Source tests cover timezone offsets,
+automatic external-calendar or weekly-window collision checks. Assigned members can list upcoming saved bookings in their personal extension portal and download a private, tentative iCalendar file. Calendar events use UTC, stable per-installation room/window identities, and contain no PIN or other member identities. They are not proof that the engine has applied the draft. Downloaded files remain sensitive and imports are not automatically updated or cancelled. Source tests cover timezone offsets,
 DST refusal, overlaps, limits, host/attendee gates and common-context denial;
 the [isolated Docker regression](https://github.com/WSIQ838/PBX/actions/runs/50220773561) passed native loaded booking-dialplan checks.
 Live device time-boundary and PIN acceptance remain pending.
+
+### Cross-room booking conflicts
+
+Select **Reject overlap with other one-off rooms sharing a member** on any
+booking-only room to prevent an overlapping one-off booking in another room
+where at least one phone member belongs to both. Either room selecting this
+policy is enough. Comparisons use the validated UTC intervals; one booking
+ending at exactly the next booking's start is allowed. This policy is off
+by default to preserve existing draft compatibility. Resolve any conflicts
+before enabling it. The personal portal and private iCalendar export flag
+overlaps among that user's own upcoming one-off windows, even when neither
+room opted into exclusive booking. No other room members or PINs are exposed.
+Weekly admission, events in third-party calendars, actual room occupancy,
+and meetings running beyond a booked window are not conflict-checked.

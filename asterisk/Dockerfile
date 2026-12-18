@@ -1,5 +1,5 @@
 FROM alpine:3.24
-RUN apk add --no-cache asterisk asterisk-srtp asterisk-sounds-en asterisk-sounds-moh tzdata python3 ca-certificates \
+RUN apk upgrade --no-cache && apk add --no-cache asterisk asterisk-srtp asterisk-sounds-en asterisk-sounds-moh tzdata python3 ca-certificates \
     && mkdir -p /run/asterisk /var/spool/asterisk /var/log/asterisk /var/lib/asterisk /var/lib/pbx-config \
     && chown -R asterisk:asterisk /run/asterisk /var/spool/asterisk /var/log/asterisk /var/lib/asterisk \
     && chown 10001:10001 /var/lib/pbx-config \

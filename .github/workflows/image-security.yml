@@ -19,7 +19,7 @@ jobs:
         include:
           - component: admin
             context: backend
-            os: debian
+            os: alpine
           - component: asterisk
             context: asterisk
             os: alpine

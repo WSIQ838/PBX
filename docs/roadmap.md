@@ -66,7 +66,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Opt-in persistent aggregate queue/agent history with 30-day UTC retention, atomic checkpoint, draft scope, date/queue filters and discontinuity indication.
 - [x] Audited bounded daily queue/agent aggregate CSV export with explicit data freshness, discontinuity and unknown-value semantics; current-policy scope.
 - [x] Explicit consent-only queue supervisor listen/whisper/barge exact feature-code rendering, separate uploaded disclosure, scoped agent-leg tag and supervisor portal code list.
-- [ ] Native/physical supervisor media acceptance, complete reconciled contact-center reporting, broader AMI/ARI live event and active-call controls.
+- [x] Native synthetic consented queue listen, whisper and barge isolation, declined-call refusal and recording verification ([CI](https://github.com/WSIQ838/PBX/actions/runs/50394304129)).
+- [ ] Physical supervisor media and actual disclosure/policy acceptance, complete reconciled contact-center reporting, broader AMI/ARI live event and active-call controls.
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
 - [x] Encrypted portable configuration/account/greeting backup and revision-checked draft restoration, with session revocation.
 - [x] Offline full-volume encrypted archive and fresh-project recovery helper with session/enrollment revocation.
@@ -96,6 +97,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Personal extension portal for own draft DND, ring duration, forwarding and searchable directory, per-account internal favorites and opt-in coarse phone presence.
 - [x] Private browser softphone source with WSS, DTLS-SRTP, internal dial and incoming controls, DTMF and scoped profile.
 - [x] Optional private TURN TLS/TCP browser configuration with HTTPS-scoped expiring REST credential issuance and restricted operator-managed relay guide.
+- [x] Disposable WebRTC/TURN credential-overlay contract and mount isolation, plus combined preview/inbound message conversation ([WebRTC CI](https://github.com/WSIQ838/PBX/actions/runs/50393982387), [messaging CI](https://github.com/WSIQ838/PBX/actions/runs/50393982170)).
 - [ ] Browser registration and real media acceptance, mobile/background behavior, actual restricted TURN relay and remote connectivity.
 - [x] Installable standalone HTTPS web application shell for supported desktop/mobile browsers (foreground only, no private caching).
 - [x] Windows foreground desktop web-phone shell, HTTPS origin restrictions, ephemeral session, microphone-only policy, unsigned installer workflow.

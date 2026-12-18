@@ -87,7 +87,6 @@ the feature without reviewed organizational authorization and notice
 requirements. If disabling recording, remove the supervision assignments
 and disclosure first, then remove the queue from recording policy.
 
-Native synthetic media tests are intended to verify listening, whisper,
-barge and refusal of declined calls. Real-device media, notice playback
+[Native synthetic media tests](https://github.com/WSIQ838/PBX/actions/runs/50394304129) passed listening without injection, agent-only whisper, two-party barge and refusal of declined calls. Real-device media, notice playback
 and actual operational acceptance remain necessary.
 Reference: [Asterisk ChanSpy](https://docs.asterisk.org/Latest_API/API_Documentation/Dialplan_Applications/ChanSpy/).

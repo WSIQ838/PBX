@@ -1,0 +1,19 @@
+# Optional encrypted scheduled configuration backup. No new ports.
+services:
+  admin:
+    environment:
+      PBX_SCHEDULED_BACKUP: "1"
+      PBX_BACKUP_INTERVAL_HOURS: ${PBX_BACKUP_INTERVAL_HOURS:-24}
+      PBX_BACKUP_RETAIN: ${PBX_BACKUP_RETAIN:-14}
+    volumes:
+      - type: bind
+        source: ${PBX_BACKUP_DIR:?Set a protected dedicated archive directory}
+        target: /scheduled-backups
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_BACKUP_PASSPHRASE_FILE:?Provide a separate protected passphrase file}
+        target: /run/pbx-backup/passphrase
+        read_only: true
+        bind:
+          create_host_path: false

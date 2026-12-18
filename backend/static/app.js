@@ -1,8 +1,8 @@
 "use strict";
 const $ = id => document.getElementById(id);
-let token = "", state = null, busy = false;
+let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", trunk:"SIP trunk", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment"};
+const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", conference_live:"Conference moderation", calls:"Call history", call_archive:"Historical reporting", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", accounts:"User accounts", shared_contacts:"Shared directory", portal:"My extension", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -17,9 +17,19 @@ async function request(path, method="GET", data) {
   return body;
 }
 function showPage(page) {
+  if(identity?.mfa_required && page!=="security")return;
+  if(importCommitting&&page!=="extensions"){notice("Wait for the extension import to finish.",true);return;}
+  if(page!=="auto_attendants")disposeGreetingMedia();
+  if(page!=="portal"){clearVoicePreview();clearContacts();}
+  if(page!=="shared_contacts")clearSharedContacts();
+  if(page!=="webphone")window.PBXWebphone?.close();
+  if(page!=="recordings")clearRecordingPlayback();
+  if(page!=="messaging")clearInbox();
+  if(page!=="extensions"){clearImportSecrets();clearImportPreview();}
+  if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true;
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -47,7 +57,10 @@ function resetExtension() {
   $("ext-title").textContent="Add extension";$("ext-help").textContent="Save the password to your own password manager before saving. It will not be shown again.";
 }
 function editExtension(e) {
-  set("extension-form",{number:e.number,name:e.name,password:""});$("extension-form").elements.number.readOnly=true;
+  set("extension-form",{number:e.number,name:e.name,password:"",ring_timeout:e.ring_timeout,pickup_group:e.pickup_group,forward_mode:e.forward_mode,forward_to:e.forward_to});$("extension-form").elements.number.readOnly=true;
+  $("extension-form").elements.internal_transfer.checked=e.internal_transfer;
+  $("extension-form").elements.share_presence.checked=e.share_presence;
+  $("extension-form").elements.do_not_disturb.checked=e.do_not_disturb;
   $("ext-title").textContent="Edit extension "+e.number;$("ext-help").textContent="Leave password blank to keep the current SIP password.";
 }
 function syncTrunkMode(){
@@ -56,40 +69,87 @@ function syncTrunkMode(){
 }
 function render() {
   const c=state.config;
-  $("ext-count").textContent=c.extensions.length;$("trunk-count").textContent=c.trunk?1:0;$("in-count").textContent=c.inbound.length;$("out-count").textContent=c.outbound.length;
+  set("outbound-admission-form",c.outbound_admission);
+  $("ext-count").textContent=c.extensions.length;$("trunk-count").textContent=trunkEntries(c).length;$("in-count").textContent=c.inbound.length;$("out-count").textContent=c.outbound.length;
   const msg=state.generated_revision===state.revision?"Current revision "+state.revision+" generated. Engine application not verified.":"Revision "+state.revision+" has not been generated.";
   $("config-status").textContent=msg;$("deploy-status").textContent=msg;
-  $("network-status").textContent="Advertised SIP host: "+(state.network.external_host||"not configured")+" · port "+state.network.sip_port+". Internal lab only until network validation.";
-  table("ext-table",["Extension","Name","Actions"],c.extensions.map(e=>[e.number,e.name,[button("Edit",()=>editExtension(e)),button("Remove",()=>{if(confirm("Remove extension "+e.number+"?")) save(d=>d.extensions=d.extensions.filter(x=>x.number!==e.number));},"danger")]]));
-  table("in-table",["DID","Extension","Actions"],c.inbound.map(r=>[r.did,r.extension,[button("Remove",()=>save(d=>d.inbound=d.inbound.filter(x=>x.did!==r.did)),"danger")]]));
-  table("out-table",["Extension","Dialed number","Provider destination","Actions"],c.outbound.map(r=>[r.extension,r.dial,r.destination,[button("Remove",()=>save(d=>d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial)),"danger")]]));
+  if(!$("deploy").hidden)loadDeployment();
+  $("rollback-status").textContent=state.previous_revision===null?"No recovery point yet.":"Previous saved revision: "+state.previous_revision;
+  $("rollback").disabled=state.previous_revision===null || busy;
+  $("network-status").textContent="Advertised SIP host: "+(state.network.external_host||"not configured")+" · port "+state.network.sip_port+" · "+state.network.sip_security+". Lab only until network validation.";
+  table("ext-table",["Extension","Name","DND","Forward","Internal transfer","Pickup group","Actions"],c.extensions.map(e=>[e.number,e.name,e.do_not_disturb?"On":"Off",e.forward_to||"Off",e.internal_transfer?"Enabled":"Disabled",e.pickup_group||"Off",[button("Edit",()=>editExtension(e)),button("Remove",()=>{if(confirm("Remove extension "+e.number+"?")) save(d=>d.extensions=d.extensions.filter(x=>x.number!==e.number));},"danger")]]));
+  table("in-table",["Trunk","DID","Destination","Actions"],c.inbound.map(r=>[r.trunk,r.did,r.extension,[button("Remove",()=>save(d=>d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk)),"danger")]]));
+  table("out-table",["Extension","Dialed number","Provider destination","Trunk","Failover","Permission","Max duration","Actions"],c.outbound.map(r=>[r.extension,r.dial,r.destination,r.trunk,r.failover||"None",r.mode==="scheduled"?r.weekdays+" "+r.start+"–"+r.end+" "+r.timezone:r.mode, r.max_connected_seconds+" s",[button("Edit",()=>editOutbound(r)),button("Remove",()=>save(d=>d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial)),"danger")]]));
   for(const id of ["in-form","out-form"]){
     const s=$(id).elements.extension;s.replaceChildren();
     if(!c.extensions.length){const opt=document.createElement("option");opt.value="";opt.textContent="Create an extension first";s.append(opt);}
-    c.extensions.forEach(e=>{const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name;s.append(opt);});
+    const destinations = id==="in-form" ? allDestinations(c) : c.extensions;
+    if(destinations.length && !c.extensions.length) s.replaceChildren();
+    destinations.forEach(e=>{const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name;s.append(opt);});
   }
-  $("trunk-form").reset();
-  if(c.trunk)set("trunk-form",{...c.trunk,source_ips:c.trunk.source_ips.join(", "),password:""});
-  $("trunk-status").textContent=c.trunk?"Configured":"Not configured";syncTrunkMode();resetExtension();
+  renderTrunks(c);resetOutbound();
+  const fwd=$("extension-form").elements.forward_to;fwd.replaceChildren();
+  const none=document.createElement("option");none.value="";none.textContent="No forwarding";fwd.append(none);
+  for(const e of c.extensions){const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name;fwd.append(opt);}
+  resetExtension();renderFeatures(c);renderParking(c);renderSetupChoices(c);renderRecordingPolicy(c);
 }
 function setBusy(value){
   busy=value; document.querySelectorAll("form button[type=submit], #refresh, #generate").forEach(b=>b.disabled=value);
+  $("rollback").disabled=value || state?.previous_revision===null;
 }
 async function save(change){
   if(busy)return;setBusy(true);
   try{const config=structuredClone(state.config);change(config);state=await request("/api/state","PUT",{revision:state.revision,config});render();notice("Saved. Generate a snapshot in Deployment, then restart Asterisk to apply.");}
   catch(err){notice(err.message,true);}finally{setBusy(false);}
 }
+function openConsole(){
+  const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&p!=="webphone"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
+    identity.role==="operator"?["engine","calls","call_archive","queue_report","conference_live","security"]:["portal","shared_contacts","webphone","security"];
+  document.querySelectorAll("nav button").forEach(b=>b.hidden=!allowed.includes(b.dataset.page));
+  $("identity-label").textContent=identity.username+" · "+identity.role;
+  $("login").hidden=true;$("shell").hidden=false;
+  if(identity.mfa_required){showPage("security");}
+  else if(identity.role==="admin"){render();showPage("overview");}
+  else showPage(identity.role==="operator"?"engine":"portal");
+}
+async function signIn(raw){
+  token=raw;
+  identity=await request("/api/session");
+  if(identity.role==="admin"&&!identity.mfa_required)state=await request("/api/state");
+  $("token").value="";$("account-login").reset();openConsole();
+}
 $("login-form").addEventListener("submit",async event=>{
-  event.preventDefault();token=$("token").value;
-  try{state=await request("/api/state");$("token").value="";$("login").hidden=true;$("shell").hidden=false;render();showPage("overview");}
-  catch(err){token="";$("login-error").textContent=err.message;}
+  event.preventDefault();
+  try{await signIn($("token").value);}
+  catch(err){token="";identity=null;$("login-error").textContent=err.message;}
 });
-$("logout").addEventListener("click",()=>location.reload());
+$("account-login").addEventListener("submit",async event=>{
+  event.preventDefault();if(busy)return;setBusy(true);
+  try{token="";const result=await request("/api/session/login","POST",data("account-login"));await signIn(result.token);}
+  catch(err){token="";identity=null;$("login-error").textContent=err.message;}
+  finally{setBusy(false);}
+});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
-$("refresh").addEventListener("click",async()=>{if(busy)return;setBusy(true);try{state=await request("/api/state");render();notice("Refreshed.");}catch(err){notice(err.message,true);}finally{setBusy(false);}});
-$("extension-form").addEventListener("submit",event=>{event.preventDefault();const fields=data("extension-form");save(d=>{const i=d.extensions.findIndex(x=>x.number===fields.number);if(i<0)d.extensions.push(fields);else d.extensions[i]=fields;});});
+$("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
+  if(page==="engine"){await loadEngine();return;}
+  if(page==="provisioning"){clearSipSecret();await loadPhoneSetup();return;}
+  if(page==="calls"){await loadCalls();return;}
+  if(page==="call_archive"){await loadCallArchive();return;}
+  if(page==="queue_report"){await loadQueueReport();return;}
+  if(page==="conference_live"){await loadConferenceRooms();return;}
+  if(page==="messaging"){await loadMessaging();return;}
+  if(page==="recordings"){await loadRecordings();return;}
+  if(page==="portal"){await loadPortal();return;}
+  if(page==="shared_contacts"){await loadSharedContacts();return;}
+  if(page==="webphone")return;
+  if(page==="backup"){await loadBackupSchedule();return;}
+  if(page==="accounts"){await loadAccounts();return;}
+  if(page==="security"||identity.role!=="admin")return;
+  setBusy(true);try{state=await request("/api/state");render();notice("Refreshed.");}catch(err){notice(err.message,true);}finally{setBusy(false);}
+});
+$("extension-form").addEventListener("submit",event=>{event.preventDefault();const fields=data("extension-form");fields.internal_transfer=$("extension-form").elements.internal_transfer.checked;fields.share_presence=$("extension-form").elements.share_presence.checked;fields.do_not_disturb=$("extension-form").elements.do_not_disturb.checked;fields.ring_timeout=Number(fields.ring_timeout);fields.pickup_group=Number(fields.pickup_group);if(fields.forward_mode==="off")fields.forward_to="";save(d=>{const i=d.extensions.findIndex(x=>x.number===fields.number);if(i<0)d.extensions.push(fields);else d.extensions[i]=fields;});});
 $("ext-reset").addEventListener("click",resetExtension);
 $("make-password").addEventListener("click",()=>{
   const bytes=crypto.getRandomValues(new Uint8Array(24));
@@ -98,8 +158,1100 @@ $("make-password").addEventListener("click",()=>{
 });
 $("show-password").addEventListener("click",()=>{const f=$("extension-form").elements.password;f.type=f.type==="password"?"text":"password";$("show-password").textContent=f.type==="password"?"Show password":"Hide password";});
 $("trunk-form").elements.mode.addEventListener("change",syncTrunkMode);
-$("trunk-form").addEventListener("submit",event=>{event.preventDefault();const t=data("trunk-form");t.port=Number(t.port);t.source_ips=t.source_ips.split(",").map(s=>s.trim()).filter(Boolean);if(t.mode==="ip"){t.username="";t.password="";t.contact_user="";}save(d=>d.trunk=t);});
-$("remove-trunk").addEventListener("click",()=>{if(confirm("Remove trunk? Remove dependent inbound and outbound routes first."))save(d=>d.trunk=null);});
-$("in-form").addEventListener("submit",event=>{event.preventDefault();const r=data("in-form");save(d=>{d.inbound=d.inbound.filter(x=>x.did!==r.did);d.inbound.push(r);});});
-$("out-form").addEventListener("submit",event=>{event.preventDefault();const r=data("out-form");save(d=>{d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial);d.outbound.push(r);});});
+$("trunk-form").addEventListener("submit",event=>{
+  event.preventDefault();const t=data("trunk-form");
+  t.port=Number(t.port);t.source_ips=t.source_ips.split(",").map(s=>s.trim()).filter(Boolean);
+  if(t.mode==="ip"){t.username="";t.password="";t.contact_user="";}
+  if(t.identifier!==editingTrunk && trunkEntries(state.config).some(x=>x.identifier===t.identifier)){notice("Trunk ID is already configured.",true);return;}
+  editingTrunk=t.identifier;
+  save(d=>{
+    if(t.identifier==="carrier"){const {identifier,...primary}=t;d.trunk=primary;}
+    else{d.additional_trunks=d.additional_trunks.filter(x=>x.identifier!==t.identifier);d.additional_trunks.push(t);}
+  });
+});
+$("remove-trunk").addEventListener("click",()=>{if(editingTrunk && confirm("Remove this trunk? Remove dependent inbound and outbound routes first."))save(d=>{
+  if(editingTrunk==="carrier")d.trunk=null;else d.additional_trunks=d.additional_trunks.filter(x=>x.identifier!==editingTrunk);
+});});
+$("new-trunk").addEventListener("click",()=>{editingTrunk="";editTrunk(state.config);});
+$("in-form").addEventListener("submit",event=>{event.preventDefault();const r=data("in-form");save(d=>{d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk);d.inbound.push(r);});});
+function resetOutbound(){
+  const form=$("out-form");form.reset();form.elements.extension.disabled=false;form.elements.dial.readOnly=false;
+  $("out-title").textContent="Allow a test call";
+}
+function editOutbound(route){
+  resetOutbound();set("out-form",route);const form=$("out-form");form.elements.extension.disabled=true;form.elements.dial.readOnly=true;
+  $("out-title").textContent="Edit permission for "+route.extension+" → "+route.dial;
+}
+$("out-reset").addEventListener("click",resetOutbound);
+$("outbound-admission-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  const values=Object.fromEntries(Object.entries(data("outbound-admission-form")).map(([key,value])=>[key,Number(value)]));
+  save(d=>d.outbound_admission=values);
+});
+$("out-form").addEventListener("submit",event=>{
+  event.preventDefault();const form=$("out-form"),r=data("out-form");r.extension=form.elements.extension.value;r.max_connected_seconds=Number(r.max_connected_seconds);
+  if(!form.elements.extension.disabled && state.config.outbound.some(x=>x.extension===r.extension&&x.dial===r.dial)){
+    notice("This permission already exists. Use Edit to change it.",true);return;
+  }
+  save(d=>{d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial);d.outbound.push(r);});
+});
 $("generate").addEventListener("click",async()=>{if(busy)return;setBusy(true);try{state=await request("/api/generate","POST",{revision:state.revision});render();notice("Snapshot generated. Restart Asterisk manually when safe.");}catch(err){notice(err.message,true);}finally{setBusy(false);}});
+
+let importPreview=null,importCredentials=[],importSecretTimer=null,importReveal=false,importCommitting=false;
+function clearImportPreview(){
+  importPreview=null;$("commit-extension-import").disabled=true;$("extension-import-preview").replaceChildren();
+}
+function clearImportSecrets(){
+  if(importSecretTimer)clearTimeout(importSecretTimer);importSecretTimer=null;
+  importCredentials=[];importReveal=false;$("extension-credential-table").replaceChildren();
+  $("extension-import-secrets").hidden=true;
+}
+function renderImportedCredentials(){
+  table("extension-credential-table",["Extension","Name","New SIP password"],importCredentials.map(x=>[x.number,x.name,importReveal?x.password:"••••••••••••"]));
+  $("reveal-imported-credentials").textContent=importReveal?"Hide passwords":"Reveal passwords";
+}
+$("extension-import-text").addEventListener("input",clearImportPreview);
+$("extension-import-file").addEventListener("change",async ()=>{
+  clearImportPreview();
+  const file=$("extension-import-file").files[0];
+  if(!file)return;
+  if(file.size>64000){notice("CSV file too large.",true);return;}
+  try{
+    const contents=await file.text();
+    if(contents.length>16000)throw Error("CSV must be at most 16,000 characters.");
+    $("extension-import-text").value=contents;
+  }catch(err){notice(err.message,true);}
+  finally{$("extension-import-file").value="";}
+});
+$("preview-extension-import").addEventListener("click",async ()=>{
+  if(busy)return;
+  clearImportPreview();const contents=$("extension-import-text").value,revision=state.revision;
+  if(!contents.trim()){notice("Enter or choose the extension CSV.",true);return;}
+  setBusy(true);$("preview-extension-import").disabled=true;
+  try{
+    const result=await request("/api/extensions/import/preview","POST",{revision,csv:contents});
+    if($("extensions").hidden||$("extension-import-text").value!==contents)return;
+    importPreview={revision,contents,count:result.extensions.length};
+    table("extension-import-preview",["New extension","Name"],result.extensions.map(x=>[x.number,x.name]));
+    $("commit-extension-import").disabled=false;
+    notice(result.extensions.length+" new extension(s) validated. No changes saved yet.");
+  }catch(err){notice(err.message,true);}
+  finally{setBusy(false);$("preview-extension-import").disabled=false;}
+});
+$("commit-extension-import").addEventListener("click",async ()=>{
+  if(busy||!importPreview)return;
+  if(importCredentials.length){notice("Save or clear the existing one-time credentials before importing again.",true);return;}
+  const preview=importPreview;
+  if(!confirm("Create "+preview.count+" new extensions in the saved draft? Each will receive a new random SIP password."))return;
+  setBusy(true);importCommitting=true;$("commit-extension-import").disabled=true;
+  try{
+    const result=await request("/api/extensions/import","POST",{revision:preview.revision,csv:preview.contents});
+    clearImportPreview();$("extension-import-text").value="";
+    if(!$("extensions").hidden&&identity.role==="admin"){
+      importCredentials=result.credentials;importReveal=false;renderImportedCredentials();$("extension-import-secrets").hidden=false;
+      importSecretTimer=setTimeout(clearImportSecrets,90000);
+    }
+    try{state=await request("/api/state");render();notice(result.credentials.length+" extensions saved. Generate and apply later.");}
+    catch(err){notice("Import saved. Refresh configuration before further edits. Secure the credentials now.",true);}
+  }catch(err){clearImportPreview();notice(err.message,true);}
+  finally{importCommitting=false;setBusy(false);}
+});
+$("reveal-imported-credentials").addEventListener("click",()=>{importReveal=!importReveal;renderImportedCredentials();});
+$("clear-imported-credentials").addEventListener("click",clearImportSecrets);
+$("download-imported-credentials").addEventListener("click",()=>{
+  if(!importCredentials.length)return;
+  if(!confirm("Download plaintext SIP credentials to protected local storage? Delete unneeded copies after provisioning."))return;
+  function cell(value){let v=String(value);if(/^[=+\-@]/.test(v))v="'"+v;return '"'+v.replaceAll('"','""')+'"';}
+  const csv=["extension,name,sip_password",...importCredentials.map(x=>[x.number,x.name,x.password].map(cell).join(","))].join("\r\n")+"\r\n";
+  const url=URL.createObjectURL(new Blob([csv],{type:"text/csv"}));
+  const anchor=document.createElement("a");anchor.href=url;anchor.download="pbx-new-extension-credentials.csv";document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+
+let setupRevision=null, setupTimer=null, enrollmentTimer=null;
+function clearEnrollment(){
+  clearTimeout(enrollmentTimer);enrollmentTimer=null;
+  $("enrollment-url").value="";$("enrollment-url").type="password";
+  $("enrollment-url-label").hidden=true;$("show-enrollment").hidden=true;$("show-enrollment").textContent="Show URL";
+}
+$("show-enrollment").addEventListener("click",()=>{
+  const input=$("enrollment-url");input.type=input.type==="password"?"text":"password";$("show-enrollment").textContent=input.type==="password"?"Show URL":"Hide URL";
+});
+$("enrollment-form").addEventListener("submit",async e=>{
+  e.preventDefault();if(busy||setupRevision===null)return;
+  if(!confirm("Issue a one-time link containing the SIP credential for the selected extension? The previous link will be revoked."))return;
+  clearEnrollment();setBusy(true);
+  try{
+    const fields=data("enrollment-form");
+    const result=await request("/api/enrollments","POST",{...fields,extension:$("setup-extension").value,revision:setupRevision});
+    if($("provisioning").hidden)return;
+    $("enrollment-url").value=location.origin+result.path;
+    $("enrollment-url-label").hidden=false;$("show-enrollment").hidden=false;
+    $("enrollment-status").textContent="Expires in ten minutes. For phones that append the MAC filename, remove the last filename from the URL before entering it. Clear the phone's provisioning URL after enrollment.";
+    enrollmentTimer=setTimeout(clearEnrollment,600000);
+  }catch(err){notice(err.message,true);}finally{setBusy(false);}
+});
+$("revoke-enrollment").addEventListener("click",async()=>{
+  if(busy||!$("setup-extension").value)return;
+  try{await request("/api/enrollments/revoke","POST",{extension:$("setup-extension").value});clearEnrollment();$("enrollment-status").textContent="Pending link revoked.";}
+  catch(e){notice(e.message,true);}
+});
+
+function clearSipSecret(){
+  clearTimeout(setupTimer);setupTimer=null;
+  $("setup-secret").value="";$("setup-secret").type="password";
+  $("setup-secret-panel").hidden=true;$("reveal-sip").textContent="Show password";
+}
+function profileRows(p){return [["Extension",p.extension],["Display name",p.display_name],["Authentication username",p.auth_username],["Advertised host (verify reachability)",p.advertised_host||"Not configured"],["SIP port",String(p.port)],["Transport",p.transport],["Media encryption",p.media_security],["Codecs",p.codecs.join(", ")],["DTMF",p.dtmf],["Maximum registered contacts",String(p.max_contacts)]];}
+function renderSetupChoices(c){
+  const select=$("setup-extension"), previous=select.value;
+  select.replaceChildren();
+  for(const e of c.extensions){
+    const o=document.createElement("option");o.value=e.number;o.textContent=e.number+" — "+e.name;select.append(o);
+  }
+  if(c.extensions.some(e=>e.number===previous))select.value=previous;
+}
+async function loadPhoneSetup(){
+  clearSipSecret();clearEnrollment();setupRevision=null;
+  $("enrollment-panel").hidden=location.protocol!=="https:"||state.network.sip_security!=="tls-srtp";
+  $("rotate-sip").disabled=true;
+  const number=$("setup-extension").value;
+  if(!number){$("setup-status").textContent="Create an extension first.";table("setup-table",["Setting","Value"],[]);return;}
+  try{
+    const result=await request("/api/provisioning/"+encodeURIComponent(number));
+    if($("setup-extension").value!==number||$("provisioning").hidden)return;
+    setupRevision=result.revision;
+    $("setup-status").textContent=result.revision===result.generated_revision?"Draft snapshot generated; engine application not verified.":"Saved draft pending deployment.";
+    table("setup-table",["Setting","Value"],profileRows(result.profile));
+    $("rotate-sip").disabled=false;
+  }catch(e){$("setup-status").textContent=e.message;table("setup-table",["Setting","Value"],[]);}
+}
+$("setup-extension").addEventListener("change",loadPhoneSetup);
+$("clear-sip").addEventListener("click",clearSipSecret);
+$("reveal-sip").addEventListener("click",()=>{
+  const f=$("setup-secret");f.type=f.type==="password"?"text":"password";$("reveal-sip").textContent=f.type==="password"?"Show password":"Hide password";
+});
+$("rotate-sip").addEventListener("click",async()=>{
+  if(busy||setupRevision===null)return;
+  const number=$("setup-extension").value;
+  if(!confirm("Replace the SIP password for extension "+number+" in the saved draft? The existing phone will need the new password after deployment."))return;
+  clearSipSecret();setBusy(true);$("rotate-sip").disabled=true;$("setup-extension").disabled=true;
+  try{
+    const result=await request("/api/provisioning/rotate","POST",{revision:setupRevision,extension:number});
+    state=await request("/api/state");render();
+    if($("provisioning").hidden){notice("A new password was saved but is no longer visible. Rotate again from Phone setup if needed.",true);return;}
+    setupRevision=result.revision;$("setup-status").textContent="New SIP password saved in draft revision "+result.revision+". Apply only when ready.";
+    $("setup-secret").value=result.password;$("setup-secret-panel").hidden=false;
+    setupTimer=setTimeout(clearSipSecret,90000);
+    notice("New SIP password generated. Save it privately before leaving this page.");
+  }catch(e){notice(e.message,true);setupRevision=null;}
+  finally{setBusy(false);$("rotate-sip").disabled=setupRevision===null;$("setup-extension").disabled=false;}
+});
+
+function renderParking(c){
+  const form=$("parking-form"), park=c.parking;
+  for(const name of ["members","fallback"]){
+    const select=form.elements.namedItem(name);select.replaceChildren();
+    for(const ext of c.extensions){
+      const opt=document.createElement("option");opt.value=ext.number;opt.textContent=ext.number+" — "+ext.name;
+      if(name==="members")opt.selected=!!park?.members.includes(ext.number);
+      select.append(opt);
+    }
+  }
+  form.elements.timeout.value=park?.timeout??90;
+  form.elements.fallback.value=park?.fallback??"";
+  $("parking-status").textContent=park?"Saved parking lot: "+park.members.length+" authorized phones · "+park.timeout+" s":"Parking is disabled in the saved configuration.";
+  $("disable-parking").disabled=!park;
+}
+$("parking-form").addEventListener("submit",e=>{
+  e.preventDefault();const form=$("parking-form"),members=[...form.elements.members.selectedOptions].map(x=>x.value);
+  if(members.length<2||!members.includes(form.elements.fallback.value)){notice("Select two or more members and a timeout destination in that group.",true);return;}
+  save(c=>c.parking={members,timeout:Number(form.elements.timeout.value),fallback:form.elements.fallback.value});
+});
+$("disable-parking").addEventListener("click",()=>{if(confirm("Disable the saved parking lot? Apply this change only when no calls are parked."))save(c=>c.parking=null);});
+
+function renderRecordingPolicy(c){
+  const form=$("recording-form"),policy=c.recording;
+  form.elements.enabled.checked=policy.enabled;
+  const members=form.elements.members;members.replaceChildren();
+  for(const e of c.extensions){
+    const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name+(e.pickup_group?" (pickup group enabled)":"");
+    opt.selected=policy.members.includes(e.number);members.append(opt);
+  }
+  const prompts=form.elements.prompt;prompts.replaceChildren();
+  const empty=document.createElement("option");empty.value="";empty.textContent="Select an uploaded notice";prompts.append(empty);
+  for(const p of state.prompts){
+    const opt=document.createElement("option");opt.value=p.id;opt.textContent=p.label;prompts.append(opt);
+  }
+  prompts.value=policy.prompt;
+  form.elements.retention_days.value=policy.retention_days;
+  form.elements.max_connected_seconds.value=policy.max_connected_seconds;
+}
+$("recording-form").addEventListener("submit",ev=>{
+  ev.preventDefault();const f=$("recording-form"), value={
+    enabled:f.elements.enabled.checked,members:[...f.elements.members.selectedOptions].map(x=>x.value),
+    prompt:f.elements.prompt.value,retention_days:Number(f.elements.retention_days.value),
+    max_connected_seconds:Number(f.elements.max_connected_seconds.value)
+  };
+  if(value.enabled && (value.members.length<2||!value.prompt)){notice("Select at least two approved phones and an uploaded spoken recording notice.",true);return;}
+  if(value.enabled && !confirm("Enable recorded call codes for these approved phones? Verify the notice and participant agreement before making recorded calls."))return;
+  save(c=>c.recording=value);
+});
+let recordingUrl=null,recordingSequence=0;
+function clearRecordingPlayback(){
+  recordingSequence++;
+  const player=$("recording-player");player.pause();player.removeAttribute("src");player.load();
+  if(recordingUrl)URL.revokeObjectURL(recordingUrl);recordingUrl=null;$("recording-preview").hidden=true;
+}
+async function playRecording(row){
+  clearRecordingPlayback();const generation=recordingSequence,session=token;
+  try{
+    const response=await fetch("/api/recordings/"+encodeURIComponent(row.id),{headers:{Authorization:"Bearer "+session}});
+    if(!response.ok)throw Error("Recording no longer available. Refresh the list.");
+    const blob=await response.blob();
+    if(generation!==recordingSequence||token!==session||$("recordings").hidden)return;
+    recordingUrl=URL.createObjectURL(blob);$("recording-player").src=recordingUrl;
+    $("recording-preview-label").textContent=row.source+" → "+row.destination+" · "+new Date(row.completed*1000).toLocaleString();
+    $("recording-preview").hidden=false;
+  }catch(err){if(generation===recordingSequence)notice(err.message,true);}
+}
+async function loadRecordings(){
+  clearRecordingPlayback();$("recording-status").textContent="Loading recordings…";
+  try{
+    const result=await request("/api/recordings");
+    if($("recordings").hidden)return;
+    $("recording-status").textContent=result.status==="recent"?result.recordings.length+" retained recordings · "+result.retention_days+" day retention":"Recording mirror "+result.status+". Refresh after the engine has synchronized.";
+    table("recording-table",["Completed","From","To","Duration","Size","Actions"],result.recordings.map(r=>[
+      new Date(r.completed*1000).toLocaleString(),r.source,r.destination,r.duration+" s",(r.bytes/1048576).toFixed(2)+" MiB",[button("Playback",()=>playRecording(r))]
+    ]));
+  }catch(err){$("recording-status").textContent=err.message;$("recording-table").replaceChildren();}
+}
+$("refresh-recordings").addEventListener("click",loadRecordings);
+$("close-recording").addEventListener("click",clearRecordingPlayback);
+
+const featureSpecs = {
+  ring_groups: {label:"ring group", detail:"Ring several phone extensions together or in order, then optionally fall back to another extension.",
+    fields:[["number","Group extension","code"],["name","Name","text"],["members","Member extensions","members"],["strategy","Ring strategy","select",["parallel","sequential"]],["timeout","Ring time per attempt (seconds)","number",25,5,60],["fallback","Fallback extension","optional-extension"]]},
+  queues: {label:"call queue", detail:"Route callers to assigned agents. Optional dynamic membership starts logged out; agents use *47 + queue number to log in or *48 to log out. Pause/resume is separate.",
+    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["dynamic_membership","Require agents to log in after engine restart","checkbox"],["supervisor_controls","Allow administrators to control assigned queue agents","checkbox"],["agent_statistics","Report aggregate agent activity to operations monitors and administrators","checkbox"],["historical_statistics","Retain daily aggregate queue statistics for 30 UTC days (agents only if separately enabled)","checkbox"],["fallback","Fallback extension","optional-extension"]]},
+  auto_attendants: {label:"auto attendant", detail:"Route a caller's DTMF key to an extension or service. Select a bundled prompt or upload your own 8 kHz, mono, 16-bit PCM WAV greeting (60 seconds max).",
+    fields:[["number","Menu extension","code"],["name","Name","text"],["prompt","Greeting","prompt"],["timeout","Time to choose (seconds)","number",8,3,30],["choices","Key destinations (one per line, e.g. 1=100)","choices"],["fallback","Invalid key / no input destination","direct"]]},
+  business_hours: {label:"schedule", detail:"Route calls using standard weekly hours or custom daily shifts. Overnight shifts belong to their starting day. Exact-date, annual, recurring and optional US federal observed closures override hours. The US preset follows a standard Monday–Friday office calendar; special one-off closures must be added manually. Custom mode with no shifts is closed all week.",
+    fields:[["number","Schedule extension","code"],["name","Name","text"],["schedule_mode","Schedule mode","select",["standard","custom"]],["start","Standard opening time","time","09:00"],["end","Standard closing time","time","17:00"],["weekdays","Standard open days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["shifts","Custom shifts (days HH:MM-HH:MM, one per line; days use mon,tue,wed,thu,fri,sat,sun)","shifts"],["timezone","IANA time zone","text","America/Los_Angeles"],["closed_dates","Exact closure dates (YYYY-MM-DD, one per line)","dates"],["annual_closures","Annual closure dates (MM-DD, one per line)","dates","01-01\n12-25"],["recurring_closures","Repeating weekday closures (MM weekday 1-4 or last)","dates","01 mon 3\n05 mon last\n11 thu 4"],["holiday_calendar","Optional holiday calendar","select",["none","us-federal-observed"]],["open_destination","When open","routable"],["closed_destination","When closed","routable"]]},
+  mailboxes: {label:"mailbox", detail:"Enable voicemail after an unanswered call. From the mailbox's own phone dial *97 and enter the PIN to listen.",
+    fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"],["web_access","Allow assigned extension user to preview latest voicemail messages","checkbox"],["web_manage","Allow assigned user to mark messages read/unread and delete","checkbox"],["email","Approved voicemail email address (optional)","optional-email"],["email_attachment","Attach the voice message to email","checkbox"]]},
+  conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Optional participant controls: *1 toggles own mute, *2 hears the participant count, *0 leaves. The individual session limit is measured from joining, not room creation. Members-only rooms require approved extensions and a PIN; direct dialing only. Optional hosts use a separate PIN, admit waiting participants on entry and end the meeting when the last host leaves. Weekly admission windows apply to new joins only.",
+    fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50],["access_mode","Admission","select",["pin","members-only"]],["members","Approved extensions (members-only; empty for PIN-only)","members"],["hosts","Meeting hosts (subset of approved members; optional)","members"],["host_pin","Separate host PIN (6–12 digits; required when enabling hosts)","optional-pin"],["join_window_enabled","Limit new joins to a weekly time window (members-only)","checkbox"],["join_start","Admission opens","time","09:00"],["join_end","Admission closes","time","17:00"],["join_weekdays","Admission days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["join_timezone","Admission time zone (IANA)","text","America/Los_Angeles"],["participant_controls","Enable private participant keypad controls","checkbox"],["moderator_controls","Allow administrators to lock and unlock active rooms","checkbox"],["join_muted","Join muted (requires keypad controls)","checkbox"],["session_limit_minutes","Participant session limit, minutes (0 = unlimited)","number",0,0,240]]}
+};
+function allDestinations(c) {
+  return [...c.extensions,...c.ring_groups,...c.queues,...c.conferences.filter(r=>r.access_mode!=="members-only"),...c.auto_attendants,...c.business_hours];
+}
+function renderFeatures(c) {
+  disposeGreetingMedia();
+  for(const [key,spec] of Object.entries(featureSpecs)) {
+    const root=$(key); root.replaceChildren();
+    const panel=document.createElement("div"); panel.className="panel";
+    const heading=document.createElement("h2");heading.textContent=titles[key];
+    const detail=document.createElement("p");detail.textContent=spec.detail;
+    const list=document.createElement("div");list.id=key+"-table";
+    panel.append(heading,detail,list);root.append(panel);
+    if(key==="auto_attendants")root.append(uploadPanel());
+    const editor=document.createElement("div");editor.className="panel";
+    const editorTitle=document.createElement("h2");editorTitle.textContent="Add "+spec.label;
+    const form=document.createElement("form");form.className="fieldgrid";
+    const identity=key==="mailboxes"?"extension":"number";
+    const direct=[...c.extensions,...c.ring_groups,...c.queues,...c.conferences.filter(r=>r.access_mode!=="members-only")];
+    const opts={extension:c.extensions,"optional-extension":c.extensions,members:c.extensions,direct,routable:[...direct,...c.auto_attendants]};
+    let editing=null;
+    for(const [name,label,type,init,min,max] of spec.fields) {
+      const holder=document.createElement("label");holder.textContent=label;
+      let input;
+      if(type==="select" || type==="prompt" || opts[type]) {
+        input=document.createElement("select");
+        if(type==="members"){input.multiple=true;input.size=Math.min(6,Math.max(2,c.extensions.length));}
+        if(type!=="members"){
+          const opt=document.createElement("option");opt.value="";opt.textContent=type==="optional-extension"?"No fallback":"Select an option";input.append(opt);
+        }
+        const values=type==="select"?init.map(x=>[x,x]):type==="prompt"?
+          [["beep","Beep (lab)"],["vm-enter-num-to-call","Enter extension (bundled)"],["vm-extension","Extension (bundled)"],...state.prompts.map(x=>[x.id,x.label+" ("+x.seconds.toFixed(1)+" s)"])]:opts[type].map(x=>[x.number,x.number+" — "+x.name]);
+        for(const [v,l] of values){const opt=document.createElement("option");opt.value=v;opt.textContent=l;input.append(opt);}
+        if(type==="select") input.value=init[0];
+        if(type==="prompt") input.value="beep";
+        if(type==="members")holder.classList.add("full");
+      } else if(type==="choices" || type==="dates" || type==="penalties" || type==="shifts") {
+        input=document.createElement("textarea");input.rows=4;input.placeholder=type==="choices"?"1=100\n2=200":type==="penalties"?"100=0\n101=2":type==="shifts"?"mon,tue,wed,thu,fri 09:00-12:00\nmon,tue,wed,thu,fri 13:00-17:00\nsat 10:00-14:00":init||"2027-01-01\n2027-12-25";holder.classList.add("full");
+      } else {
+        input=document.createElement("input");input.type=type==="code"?"text":(type==="pin"||type==="optional-pin")?"password":type==="optional-email"?"email":type;
+        if(type==="checkbox")holder.classList.add("full","toggle-field");
+        if(type==="code"){input.pattern="[1-9][0-9]{2,3}";input.inputMode="numeric";}
+        if(type==="pin"||type==="optional-pin"){input.pattern="[0-9]{6,12}";input.inputMode="numeric";input.autocomplete="new-password";}
+        if(type==="number"){input.min=min;input.max=max;}
+        if(type==="text")input.maxLength=64;
+        if(init!==undefined)input.value=init;
+      }
+      input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email","optional-pin","shifts"].includes(type)&&!(key==="conferences"&&["members","hosts"].includes(name));holder.append(input);form.append(holder);
+    }
+    const help=document.createElement("p");help.className="small full";help.textContent="PINs are not displayed after saving. Referenced services cannot be removed until their routes are updated.";
+    const actions=document.createElement("div");actions.className="form-actions full";
+    const commit=document.createElement("button");commit.type="submit";commit.textContent="Save "+spec.label;
+    const reset=button("Clear",()=>renderFeatures(c));actions.append(commit,reset);
+    form.append(help,actions);editor.append(editorTitle,form);root.append(editor);
+    function edit(item) {
+      editing=item[identity];editorTitle.textContent="Edit "+spec.label+" "+editing;
+      for(const [name,label,type] of spec.fields) {
+        const input=form.elements.namedItem(name), value=item[name];
+        if(type==="members") for(const opt of input.options)opt.selected=value.includes(opt.value);
+        else if(type==="dates") input.value=value.join("\n");
+        else if(type==="shifts") input.value=value.map(x=>x.days.join(",")+" "+x.start+"-"+x.end).join("\n");
+        else if(type==="penalties") input.value=Object.entries(value).map(([ext,penalty])=>ext+"="+penalty).join("\n");
+        else if(type==="checkbox")input.checked=value;
+        else if(type==="choices") input.value=value.map(x=>x.digit+"="+x.destination).join("\n");
+        else input.value=value;
+        if(type==="pin"||type==="optional-pin"){input.value="";input.required=false;input.placeholder="Leave blank to retain PIN";}
+        if(name===identity){if(input.tagName==="SELECT")input.disabled=true;else input.readOnly=true;}
+      }
+      editor.scrollIntoView({block:"nearest"});
+    }
+    const displayFields=spec.fields.filter(x=>!["pin","optional-pin"].includes(x[2]));
+    const summary=(item,name,type)=>(type==="members"||type==="dates")?item[name].join(", "):type==="shifts"?item[name].map(x=>x.days.join(",")+" "+x.start+"–"+x.end).join("; "):type==="penalties"?Object.entries(item[name]).map(([ext,p])=>ext+"="+p).join(", "):type==="checkbox"?(item[name]?"Enabled":"Disabled"):type==="choices"?item[name].map(x=>x.digit+" → "+x.destination).join(", "):type==="prompt"?(state.prompts.find(x=>x.id===item[name])?.label||item[name]):String(item[name]??"");
+    table(list.id,[...displayFields.map(x=>x[1]),"Actions"],c[key].map(item=>[
+      ...displayFields.map(([name,label,type])=>summary(item,name,type)),
+      [button("Edit",()=>edit(item)),button("Remove",()=>{if(confirm("Remove "+spec.label+" "+item[identity]+"?"))save(d=>d[key]=d[key].filter(x=>x[identity]!==item[identity]));},"danger")]
+    ]));
+    form.addEventListener("submit",event=>{
+      event.preventDefault();
+      try {
+        const item={};
+        for(const [name,label,type] of spec.fields) {
+          const input=form.elements.namedItem(name);
+          let value=input.value;
+          if(type==="members")value=[...input.selectedOptions].map(x=>x.value);
+          if(type==="number")value=Number(value);
+          if(type==="checkbox")value=input.checked;
+          if(type==="penalties"){
+            const pairs=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(x=>{
+              const m=x.match(/^([1-9][0-9]{2,3})\s*=\s*([0-9]|1[0-9]|20)$/);
+              if(!m)throw Error("Each member priority must use extension=penalty (0–20).");
+              return [m[1],Number(m[2])];
+            });
+            if(new Set(pairs.map(x=>x[0])).size!==pairs.length)throw Error("Duplicate member priority.");
+            value=Object.fromEntries(pairs);
+          }
+          if(type==="dates")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+          if(type==="shifts")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(line=>{
+            const m=line.match(/^([a-z,]+)\s+([0-9]{2}:[0-9]{2})-([0-9]{2}:[0-9]{2})$/);
+            if(!m)throw Error("Each custom shift must look like mon,tue 09:00-17:00.");
+            return {days:m[1].split(","),start:m[2],end:m[3]};
+          });
+          if(type==="choices")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(x=>{
+            const match=x.match(/^([0-9])\s*=\s*([1-9][0-9]{2,3})$/);
+            if(!match)throw Error("Each IVR key must use digit=destination (example: 1=100).");
+            return {digit:match[1],destination:match[2]};
+          });
+          item[name]=value;
+        }
+        save(d=>{d[key]=d[key].filter(x=>x[identity]!==item[identity]);d[key].push(item);});
+      } catch(err){notice(err.message,true);}
+    });
+  }
+}
+
+function callFilters(){
+  const query=new URLSearchParams();
+  for(const [key,value] of Object.entries(data("calls-filter")))if(value)query.set(key,value);
+  return "?"+query.toString();
+}
+$("calls-filter").addEventListener("submit",e=>{e.preventDefault();loadCalls();});
+$("clear-calls").addEventListener("click",()=>{$("calls-filter").reset();loadCalls();});
+$("export-calls").addEventListener("click",async()=>{
+  const b=$("export-calls");b.disabled=true;
+  try{
+    const response=await fetch("/api/calls/export"+callFilters(),{headers:{Authorization:"Bearer "+token}});
+    if(!response.ok)throw Error("Call history export failed. Check access and date filters.");
+    const url=URL.createObjectURL(await response.blob());
+    const anchor=document.createElement("a");anchor.href=url;anchor.download="pbx-recent-calls.csv";document.body.append(anchor);anchor.click();anchor.remove();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    notice("Filtered call report downloaded. Store it securely.");
+  }catch(err){notice(err.message,true);}finally{b.disabled=false;}
+});
+async function loadCalls(){
+  $("calls-status").textContent="Loading call records…";
+  $("refresh-calls").disabled=true;
+  try {
+    const result=await request("/api/calls"+callFilters());
+    $("calls-status").textContent=result.status==="unavailable"?"Call history could not be read. Check engine log access.":result.status==="no_data"?"No call history file yet; place a test call after deployment.":result.records.length+" matching records from "+result.sample_size+" recent CDR entries";
+    $("calls-summary").textContent=result.summary.answered+" answered · "+result.summary.other+" other · "+result.summary.answered_seconds+" answered seconds";
+    table("calls-table",["Started (UTC)","Source","Destination","Context","Duration (s)","Answered (s)","Disposition"],result.records.map(x=>[x.start_utc,x.source,x.destination,x.context,x.duration_seconds,x.answered_seconds,x.disposition]));
+  }catch(err){$("calls-status").textContent=err.message;$("calls-summary").textContent="";$("calls-table").replaceChildren();}
+  finally{$("refresh-calls").disabled=false;}
+}
+$("refresh-calls").addEventListener("click",loadCalls);
+
+function trunkEntries(c){return [...(c.trunk?[{...c.trunk,identifier:"carrier"}]:[]),...c.additional_trunks];}
+function editTrunk(c){
+  $("trunk-form").reset();
+  const t=trunkEntries(c).find(x=>x.identifier===editingTrunk);
+  const id=$("trunk-form").elements.identifier;
+  id.readOnly=!!t;
+  id.value=t?.identifier || (c.trunk?"":"carrier");
+  if(t)set("trunk-form",{...t,source_ips:t.source_ips.join(", "),password:""});
+  $("trunk-title").textContent=t?"Edit trunk "+t.identifier:"Add SIP trunk";
+  $("trunk-status").textContent=t?"Configured":"Not configured";
+  $("remove-trunk").disabled=!t;
+  syncTrunkMode();
+}
+function renderTrunks(c){
+  const trunks=trunkEntries(c);
+  table("trunk-table",["Trunk ID","Mode","Host","Port","Caller ID","Actions"],trunks.map(t=>[t.identifier,t.mode,t.host,t.port,t.caller_id,[button("Edit",()=>{editingTrunk=t.identifier;editTrunk(c);})]]));
+  editTrunk(c);
+  for(const [form,field,optional] of [["in-form","trunk",false],["out-form","trunk",false],["out-form","failover",true]]){
+    const select=$(form).elements[field];select.replaceChildren();
+    if(optional||!trunks.length){const opt=document.createElement("option");opt.value="";opt.textContent=optional?"None":"Create a trunk first";select.append(opt);}
+    for(const t of trunks){const opt=document.createElement("option");opt.value=t.identifier;opt.textContent=t.identifier+" — "+t.host;select.append(opt);}
+  }
+}
+
+$("rollback").addEventListener("click",async()=>{
+  if(busy||state.previous_revision===null)return;
+  if(!confirm("Restore previous draft? This can bring back old credentials and routes. Review them before generating."))return;
+  setBusy(true);
+  try{
+    state=await request("/api/rollback","POST",{revision:state.revision,previous_revision:state.previous_revision});
+    render();notice("Previous configuration restored as a new revision. No change to the live engine.");
+  }catch(err){notice(err.message,true);}
+  finally{setBusy(false);}
+});
+async function loadAudit(){
+  $("refresh-audit").disabled=true;
+  $("audit-status").textContent="Loading activity…";
+  try{
+    const result=await request("/api/audit");
+    table("audit-table",["Time (UTC)","Action","Revision","Actor","Subject"],result.events.map(x=>[x.at,x.action,x.revision,x.actor,x.subject||"—"]));
+    $("audit-status").textContent=result.events.length+" records";
+  }catch(err){$("audit-status").textContent=err.message;}
+  finally{$("refresh-audit").disabled=false;}
+}
+$("refresh-audit").addEventListener("click",loadAudit);
+
+let deploymentSequence=0;
+async function loadDeployment(){
+  const seq=++deploymentSequence;
+  $("running-snapshot").textContent="Checking engine…";
+  try{
+    const result=await request("/api/deployment");
+    if(seq!==deploymentSequence||$("deploy").hidden)return;
+    const labels={"not-generated":"No generated snapshot.","generated-unavailable":"Generated snapshot unavailable.","engine-waiting":"Waiting for engine telemetry.","engine-stale":"Engine telemetry is stale.","engine-unavailable":"Engine telemetry unavailable.","startup-unconfirmed":"Engine startup identity not confirmed.","network-changed":"Network settings changed; regenerate before restart.","restart-required":"Generated snapshot differs from running snapshot; restart when safe.","draft-pending":"Engine startup matches the generated snapshot; newer draft is not generated.","startup-matched":"Engine startup identity matches the current generated draft."};
+    $("running-snapshot").textContent=(labels[result.status]||"Unknown deployment status.")+" Draft "+result.draft_revision+" · generated "+(result.generated_revision??"—")+" · engine "+(result.engine_revision??"—");
+  }catch(err){if(seq===deploymentSequence)$("running-snapshot").textContent=err.message;}
+}
+$("refresh-deployment").addEventListener("click",loadDeployment);
+
+async function loadEngine(){
+  $("refresh-engine").disabled=true;
+  $("engine-status").textContent="Reading engine report…";
+  try{
+    const result=await request("/api/engine");
+    const names={recent:"Recent report",stale:"Stale report — engine status not confirmed",waiting:"Waiting for first report",unavailable:"Report unavailable"};
+    $("engine-status").textContent=(names[result.status]||"Unknown status")+(result.timestamp?" · "+new Date(result.timestamp*1000).toISOString():"");
+    $("engine-report").textContent=result.report||"No report received.";
+  }catch(err){$("engine-status").textContent=err.message;}
+  finally{$("refresh-engine").disabled=false;}
+}
+$("refresh-engine").addEventListener("click",loadEngine);
+
+let greetingCleanup=null;
+function disposeGreetingMedia(){if(greetingCleanup)greetingCleanup();}
+function uploadPanel(){
+  const panel=document.createElement("div");panel.className="panel";
+  const title=document.createElement("h2");title.textContent="Greeting library ("+state.prompts.length+"/60)";
+  const form=document.createElement("form");form.className="fieldgrid";
+  const nameLabel=document.createElement("label");nameLabel.textContent="Greeting name";
+  const name=document.createElement("input");name.required=true;name.maxLength=60;nameLabel.append(name);
+  const fileLabel=document.createElement("label");fileLabel.textContent="PCM WAV file";
+  const file=document.createElement("input");file.type="file";file.accept=".wav,audio/wav,audio/x-wav";fileLabel.append(file);
+  const player=document.createElement("audio");player.controls=true;player.hidden=true;player.className="full";
+  const status=document.createElement("p");status.className="small full";status.setAttribute("role","status");
+  const submit=document.createElement("button");submit.type="submit";submit.textContent="Upload greeting";
+  const info=document.createElement("p");info.className="small full";info.textContent="Upload mono 8 kHz, 16-bit PCM WAV or record up to 60 seconds in your browser. Review before uploading. Unused greetings may be removed; current and recovery-point references are protected.";
+  let recording=null, recorded=null, previewUrl=null, generation=0;
+  function clearPreview(){
+    player.pause();player.removeAttribute("src");player.load();player.hidden=true;
+    if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=null;
+  }
+  function preview(blob){
+    clearPreview();previewUrl=URL.createObjectURL(blob);player.src=previewUrl;player.hidden=false;
+  }
+  function stop(){
+    if(recording?.recorder.state==="recording")recording.recorder.stop();
+  }
+  const record=button("Record greeting",async()=>{
+    if(recording||busy)return;
+    if(!navigator.mediaDevices?.getUserMedia||!window.MediaRecorder||!window.OfflineAudioContext||!window.AudioContext){
+      status.textContent="Microphone recording is not available in this browser. Upload a WAV file instead.";return;
+    }
+    const attempt=++generation;
+    record.disabled=true;submit.disabled=true;file.disabled=true;status.textContent="Waiting for microphone permission…";
+    let stream;
+    try{
+      stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1},video:false});
+      if(attempt!==generation){stream.getTracks().forEach(t=>t.stop());return;}
+      const recorder=new MediaRecorder(stream), chunks=[];
+      const session={recorder,stream,timer:null,total:0};
+      recording=session;recorded=null;file.value="";clearPreview();
+      recorder.ondataavailable=e=>{
+        session.total+=e.data.size;
+        if(session.total>8*1024*1024){session.failed=true;stop();return;}
+        if(e.data.size)chunks.push(e.data);
+      };
+      recorder.onerror=()=>{session.failed=true;stop();};
+      recorder.onstop=async()=>{
+        clearTimeout(session.timer);stream.getTracks().forEach(t=>t.stop());
+        if(recording!==session||attempt!==generation)return;
+        stopButton.disabled=true;status.textContent="Converting recording to 8 kHz mono WAV…";
+        try{
+          if(session.failed||!chunks.length)throw Error("Recording unavailable or too large.");
+          const blob=new Blob(chunks,{type:recorder.mimeType});
+          const wav=await recordingToGreetingWav(blob);
+          if(recording!==session||attempt!==generation)return;
+          recorded=wav;preview(wav);status.textContent="Recording ready. Listen, enter a name and upload when ready.";
+        }catch(e){if(attempt===generation)status.textContent="Could not convert microphone audio. Upload a compatible WAV instead.";}
+        finally{if(recording===session){recording=null;record.disabled=false;submit.disabled=false;file.disabled=false;}}
+      };
+      recorder.start(1000);stopButton.disabled=false;
+      session.timer=setTimeout(stop,59000);status.textContent="Recording… stops automatically after 59 seconds.";
+    }catch(e){
+      stream?.getTracks().forEach(t=>t.stop());
+      if(attempt===generation){recording=null;record.disabled=false;submit.disabled=false;file.disabled=false;stopButton.disabled=true;status.textContent="Microphone unavailable or permission denied.";}
+    }
+  });
+  const stopButton=button("Stop recording",stop);stopButton.disabled=true;
+  greetingCleanup=()=>{
+    generation++;const old=recording;recording=null;recorded=null;
+    if(old){clearTimeout(old.timer);if(old.recorder.state==="recording")old.recorder.stop();old.stream.getTracks().forEach(t=>t.stop());}
+    clearPreview();record.disabled=false;submit.disabled=false;file.disabled=false;stopButton.disabled=true;status.textContent="";
+  };
+  file.addEventListener("change",()=>{recorded=null;clearPreview();if(file.files[0])preview(file.files[0]);});
+  const actions=document.createElement("div");actions.className="form-actions full";actions.append(record,stopButton,submit);
+  form.append(nameLabel,fileLabel,info,actions,status,player);panel.append(title,form);
+  function addRow(prompt){
+    const row=document.createElement("div");row.className="form-actions";
+    const text=document.createElement("span");text.textContent=prompt.label+" · "+prompt.seconds.toFixed(1)+" s";
+    row.append(text,button("Preview",async()=>{
+      const at=generation;
+      try{
+        const r=await fetch("/api/prompts/"+encodeURIComponent(prompt.id),{headers:{Authorization:"Bearer "+token}});
+        if(!r.ok)throw Error("Greeting preview unavailable.");
+        const wav=await r.blob();if(generation!==at||$("auto_attendants").hidden)return;
+        preview(wav);status.textContent="Preview: "+prompt.label;
+      }catch(e){notice(e.message,true);}
+    }),button("Remove",async()=>{
+      if(busy||recording||!confirm("Remove "+prompt.label+"? References in the current or previous draft prevent deletion."))return;
+      setBusy(true);
+      try{
+        const result=await request("/api/prompts/remove","POST",{identifier:prompt.id,revision:state.revision});
+        state.prompts=result.prompts;renderFeatures(state.config);
+        notice(result.file_removed?"Greeting removed from the library.":"Greeting removed from the library; file cleanup was not confirmed.");
+      }catch(e){notice(e.message,true);}finally{setBusy(false);}
+    },"danger"));
+    return row;
+  }
+  for(const p of state.prompts)panel.append(addRow(p));
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();if(busy||recording)return;
+    const selected=recorded||file.files[0];if(!selected){notice("Record or select a WAV file first.",true);return;}
+    if(selected.size>1100000){notice("WAV file exceeds the maximum upload size.",true);return;}
+    setBusy(true);
+    try{
+      const bytes=new Uint8Array(await selected.arrayBuffer());
+      let binary="";for(let at=0;at<bytes.length;at+=8192)binary+=String.fromCharCode(...bytes.subarray(at,at+8192));
+      const result=await request("/api/prompts","POST",{label:name.value,data:btoa(binary)});
+      state.prompts=result.prompts;renderFeatures(state.config);
+      notice("Greeting uploaded. Select it in your auto attendant, save and generate a snapshot.");
+    }catch(err){notice(err.message,true);}finally{setBusy(false);}
+  });
+  return panel;
+}
+
+function syncAccountRole(){
+  const f=$("account-form").elements;
+  const user=f.role.value==="user";
+  $("account-extension-label").hidden=!user;f.extension.required=user;f.extension.disabled=!user;
+}
+function extensionSelect(select,extensions,placeholder){
+  select.replaceChildren();
+  const none=document.createElement("option");none.value="";none.textContent=placeholder;select.append(none);
+  for(const e of extensions){const option=document.createElement("option");option.value=e.number;option.textContent=e.number+" — "+e.name;select.append(option);}
+}
+function resetAccount(){
+  editingAccount=null;$("account-form").reset();
+  $("account-form").elements.username.readOnly=false;
+  $("account-form").elements.password.required=true;
+  $("account-title").textContent="Create account";syncAccountRole();
+}
+function editAccount(account){
+  editingAccount=account.username;
+  set("account-form",{...account,password:""});
+  const f=$("account-form").elements;f.enabled.checked=!!account.enabled;f.username.readOnly=true;f.password.required=false;
+  $("account-title").textContent="Edit "+account.username+" (leave password blank to keep it)";syncAccountRole();
+}
+async function loadAccounts(){
+  try{
+    state=await request("/api/state");
+    const result=await request("/api/accounts");
+    extensionSelect($("account-form").elements.extension,state.config.extensions,"Select extension");
+    table("accounts-table",["Username","Name","Department","Role","Extension","Enabled","MFA","Actions"],result.accounts.map(a=>{
+      const actions=[button("Edit",()=>editAccount(a))];
+      if(identity.recovery&&a.mfa)actions.push(button("Reset MFA",async()=>{if(!confirm("Reset the authenticator and revoke sessions for "+a.username+"?"))return;try{await request("/api/accounts/reset-mfa","POST",{username:a.username});await loadAccounts();notice("MFA reset.");}catch(e){notice(e.message,true);}},"danger"));
+      return [a.username,a.display_name,a.department||"—",a.role,a.extension||"—",a.enabled?"Yes":"No",a.mfa?"Enabled":"Off",actions];
+    }));
+    resetAccount();
+  }catch(e){notice(e.message,true);}
+}
+$("refresh-accounts").addEventListener("click",loadAccounts);
+$("account-clear").addEventListener("click",resetAccount);
+$("account-form").elements.role.addEventListener("change",syncAccountRole);
+$("account-form").addEventListener("submit",async ev=>{
+  ev.preventDefault();if(busy)return;setBusy(true);
+  try{
+    const a=data("account-form");
+    a.enabled=$("account-form").elements.enabled.checked;if(a.role!=="user")a.extension="";
+    if(!a.password&&!editingAccount)throw Error("A new account requires a password.");
+    if(editingAccount&&!confirm("Save changes and revoke this account’s existing sessions?"))return;
+    await request("/api/accounts","POST",{account:a,create:!editingAccount});
+    if(a.username===identity.username){alert("Account updated. Sign in again.");location.reload();return;}
+    await loadAccounts();notice("Account saved.");
+  }catch(e){notice(e.message,true);}finally{setBusy(false);}
+});
+let voicePreviewUrl=null, voiceRequest=0;
+function clearVoicePreview(){
+  voiceRequest++;
+  const player=$("visual-voicemail-audio");player.pause();player.removeAttribute("src");player.load();player.hidden=true;
+  if(voicePreviewUrl)URL.revokeObjectURL(voicePreviewUrl);voicePreviewUrl=null;
+}
+async function loadVisualVoicemail(enabled){
+  clearVoicePreview();const status=$("visual-voicemail-status");
+  table("visual-voicemail-list",["Received","Caller","Duration","Folder","Actions"],[]);
+  if(!enabled){status.textContent="Web voicemail is disabled for this extension.";return;}
+  const attempt=voiceRequest;
+  try{
+    const data=await request("/api/portal/voicemail");
+    if(attempt!==voiceRequest||$("portal").hidden)return;
+    status.textContent=data.status==="recent"?data.messages.length+" recent messages · "+(data.can_manage?"message management enabled":"read-only"):data.status==="stale"?"Voicemail preview is stale. Refresh later.":"Waiting for voicemail preview sync.";
+    table("visual-voicemail-list",["Received","Caller","Duration","Folder","Actions"],data.messages.map(m=>[
+      new Date(m.received*1000).toLocaleString(),m.caller,m.duration+" s",m.folder,[button("Listen",async()=>{
+        clearVoicePreview();const at=voiceRequest;
+        try{
+          const r=await fetch("/api/portal/voicemail/"+encodeURIComponent(m.id),{headers:{Authorization:"Bearer "+token}});
+          if(!r.ok)throw Error("Voicemail preview no longer available.");
+          const blob=await r.blob();if(at!==voiceRequest||$("portal").hidden)return;
+          voicePreviewUrl=URL.createObjectURL(blob);const player=$("visual-voicemail-audio");player.src=voicePreviewUrl;player.hidden=false;status.textContent="Message from "+m.caller+" · press play";
+        }catch(e){notice(e.message,true);}
+      }),...(data.can_manage&&m.manageable&&!voiceActionBusy?[
+        button(m.folder==="INBOX"?"Mark read":"Mark unread",()=>changeVoicemail(m,m.folder==="INBOX"?"read":"unread")),
+        button("Delete",()=>changeVoicemail(m,"delete"),"danger")]:[])]
+    ]));
+  }catch(e){status.textContent=e.message;}
+}
+let voiceActionBusy=false;
+async function changeVoicemail(message,action){
+  if(voiceActionBusy)return;
+  if(action==="delete"&&!confirm("Permanently delete this voicemail from the original mailbox?"))return;
+  voiceActionBusy=true;clearVoicePreview();
+  try{
+    await loadVisualVoicemail(true);
+    const change=await request("/api/portal/voicemail/actions","POST",{identifier:message.id,action});
+    let result="submitted";
+    for(let i=0;i<12;i++){
+      await new Promise(r=>setTimeout(r,2500));
+      result=(await request("/api/portal/voicemail/actions/"+change.id)).status;
+      if(!["submitted","processing"].includes(result))break;
+    }
+    notice("Mailbox operation: "+result+". The preview may take up to 20 seconds to refresh. Verify before retrying.",result!=="verified");
+  }catch(err){notice(err.message,true);}
+  finally{voiceActionBusy=false;if(!$("portal").hidden)await loadVisualVoicemail(true);}
+}
+let favoriteBusy=false;
+function renderDirectory(){
+  if(!portal)return;
+  const query=$("directory-search").value.trim().toLowerCase(),only=$("directory-favorites-only").checked;
+  const labels={idle:"Idle",busy:"Busy",unavailable:"Unavailable",unknown:"Unknown",private:"Private"};
+  const rows=portal.directory.filter(x=>(!only||x.favorite)&&(!query||(x.name+" "+x.number).toLowerCase().includes(query)))
+    .sort((a,b)=>Number(b.favorite)-Number(a.favorite)||a.name.localeCompare(b.name));
+  table("portal-directory",["Extension","Name","Phone status","Favorites"],rows.map(x=>[
+    x.number,x.name,labels[x.presence]||"Unknown",x.number===portal.extension.number?[]:[button(x.favorite?"Remove favorite":"Add favorite",async()=>{
+      if(favoriteBusy)return;favoriteBusy=true;
+      try{
+        const result=await request("/api/portal/favorites","PUT",{number:x.number,favorite:!x.favorite});
+        for(const row of portal.directory)row.favorite=result.favorites.includes(row.number);
+        renderDirectory();
+      }catch(err){notice(err.message,true);}finally{favoriteBusy=false;}
+    })]]));
+}
+$("directory-search").addEventListener("input",renderDirectory);
+$("directory-favorites-only").addEventListener("change",renderDirectory);
+$("refresh-directory").addEventListener("click",async()=>{
+  try{const result=await request("/api/portal");if($("portal").hidden)return;portal.directory=result.directory;renderDirectory();}
+  catch(err){notice(err.message,true);}
+});
+let contacts=[],contactEdit=null,contactsGeneration=0,contactsBusy=false;
+function clearContactEdit(){
+  contactEdit=null;$("contact-form").reset();$("save-contact").textContent="Add contact";
+}
+function clearContacts(){
+  contactsGeneration++;contacts=[];contactsBusy=false;clearContactEdit();
+  $("contact-search").value="";$("contacts-status").textContent="";$("contacts-table").replaceChildren();
+}
+function renderContacts(){
+  const q=$("contact-search").value.trim().toLowerCase();
+  const filtered=contacts.filter(x=>(x.name+" "+x.number).toLowerCase().includes(q));
+  $("contacts-status").textContent=contacts.length+" / 100 private contacts";
+  table("contacts-table",["Name","Phone number","Actions"],filtered.map(x=>[
+    x.name,x.number,[button("Edit",()=>{contactEdit=x;set("contact-form",x);$("save-contact").textContent="Save changes";}),
+      button("Remove",()=>{if(confirm("Remove this contact?"))changeContact("/api/portal/contacts/remove","POST",{identifier:x.identifier,version:x.version});},"danger")]
+  ]));
+}
+async function loadContacts(){
+  const generation=++contactsGeneration,session=token;
+  try{
+    const r=await request("/api/portal/contacts");
+    if(generation!==contactsGeneration||session!==token||$("portal").hidden)return;
+    contacts=r.contacts;renderContacts();
+  }catch(err){if(generation===contactsGeneration&&session===token&&!$("portal").hidden){contacts=[];$("contacts-table").replaceChildren();$("contacts-status").textContent=err.message;}}
+}
+async function changeContact(path,method,body){
+  if(contactsBusy)return;
+  contactsBusy=true;const generation=++contactsGeneration,session=token;
+  try{
+    const r=await request(path,method,body);
+    if(generation!==contactsGeneration||session!==token||$("portal").hidden)return;
+    contacts=r.contacts;clearContactEdit();renderContacts();
+  }catch(err){if(generation===contactsGeneration&&session===token&&!$("portal").hidden)notice(err.message,true);}
+  finally{contactsBusy=false;}
+}
+$("contact-search").addEventListener("input",renderContacts);
+$("refresh-contacts").addEventListener("click",()=>{if(!contactsBusy){clearContactEdit();loadContacts();}});
+$("clear-contact").addEventListener("click",clearContactEdit);
+$("contact-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  changeContact("/api/portal/contacts","PUT",{...data("contact-form"),identifier:contactEdit?.identifier||"",version:contactEdit?.version||0});
+});
+
+let sharedRows=[],sharedEdit=null,sharedSeq=0,sharedBusy=false;
+function resetSharedEdit(){
+  sharedEdit=null;$("shared-contact-form").reset();$("shared-contact-title").textContent="Add shared contact";
+}
+function clearSharedContacts(){
+  sharedSeq++;sharedRows=[];sharedBusy=false;resetSharedEdit();$("save-shared-contact").disabled=false;
+  $("shared-contact-search").value="";$("shared-contacts-table").replaceChildren();$("shared-contacts-status").textContent="";
+}
+function renderSharedContacts(){
+  const admin=identity?.role==="admin";
+  $("shared-contact-editor").hidden=!admin;
+  const q=$("shared-contact-search").value.trim().toLowerCase();
+  $("shared-contacts-status").textContent=sharedRows.length+" / 500 shared contacts";
+  const filtered=sharedRows.filter(x=>(x.name+" "+x.number).toLowerCase().includes(q));
+  table("shared-contacts-table",admin?["Name","Phone number","Actions"]:["Name","Phone number"],filtered.map(x=>{
+    const row=[x.name,x.number];
+    if(admin)row.push([button("Edit",()=>{sharedEdit=x;set("shared-contact-form",x);$("shared-contact-title").textContent="Edit shared contact";}),
+      button("Remove",()=>{if(confirm("Remove this contact for all users?"))writeSharedContact("/api/shared-contacts/remove","POST",{identifier:x.identifier,version:x.version});},"danger")]);
+    return row;
+  }));
+}
+async function loadSharedContacts(){
+  if(sharedBusy)return;
+  const seq=++sharedSeq,session=token;
+  try{
+    const result=await request("/api/shared-contacts");
+    if(seq!==sharedSeq||token!==session||$("shared_contacts").hidden)return;
+    sharedRows=result.contacts;renderSharedContacts();
+  }catch(err){if(seq===sharedSeq&&token===session&&!$("shared_contacts").hidden){sharedRows=[];$("shared-contacts-table").replaceChildren();$("shared-contacts-status").textContent=err.message;}}
+}
+async function writeSharedContact(path,method,body){
+  if(sharedBusy||identity?.role!=="admin")return;
+  sharedBusy=true;const seq=++sharedSeq,session=token;
+  $("save-shared-contact").disabled=true;
+  try{
+    const result=await request(path,method,body);
+    if(seq!==sharedSeq||token!==session||$("shared_contacts").hidden)return;
+    sharedRows=result.contacts;resetSharedEdit();renderSharedContacts();
+  }catch(err){if(seq===sharedSeq&&token===session&&!$("shared_contacts").hidden)notice(err.message,true);}
+  finally{if(seq===sharedSeq){sharedBusy=false;}$("save-shared-contact").disabled=sharedBusy;}
+}
+$("shared-contact-search").addEventListener("input",renderSharedContacts);
+$("refresh-shared-contacts").addEventListener("click",()=>{if(!sharedBusy){resetSharedEdit();loadSharedContacts();}});
+$("clear-shared-contact").addEventListener("click",resetSharedEdit);
+$("shared-contact-form").addEventListener("submit",event=>{
+  event.preventDefault();
+  writeSharedContact("/api/shared-contacts","PUT",{...data("shared-contact-form"),identifier:sharedEdit?.identifier||"",version:sharedEdit?.version||0});
+});
+
+async function loadPortal(){
+  void loadContacts();
+  try{
+    portal=await request("/api/portal");
+    const e=portal.extension;
+    $("portal-title").textContent=e.name+" · Extension "+e.number;
+    $("portal-status").textContent=portal.generated_revision===portal.revision?"Draft generated; engine application not verified.":"Preferences pending administrator deployment.";
+    extensionSelect($("portal-form").elements.forward_to,portal.directory.filter(x=>x.number!==e.number),"No forwarding");
+    set("portal-form",e);$("portal-form").elements.do_not_disturb.checked=e.do_not_disturb;$("portal-form").elements.share_presence.checked=e.share_presence;
+    renderDirectory();
+    table("portal-queues",["Queue","Log in","Log out","Pause","Resume"],portal.queue_controls.map(x=>[x.number+" — "+x.name,x.login_code||"—",x.logout_code||"—",x.pause_code||"—",x.resume_code||"—"]));
+    $("portal-recording-panel").hidden=!portal.recording_targets.length;
+    table("portal-recording-codes",["Destination","Recording code"],portal.recording_targets.map(x=>[x.number+" — "+x.name,x.code]));
+    table("portal-profile",["Setting","Value"],profileRows(portal.phone_profile));
+    await loadVisualVoicemail(portal.web_voicemail);
+  }catch(e){notice(e.message,true);}
+}
+$("portal-form").addEventListener("submit",async ev=>{
+  ev.preventDefault();if(!portal||busy)return;setBusy(true);
+  try{
+    const dataValue=data("portal-form");
+    dataValue.revision=portal.revision;dataValue.ring_timeout=Number(dataValue.ring_timeout);
+    dataValue.do_not_disturb=$("portal-form").elements.do_not_disturb.checked;dataValue.share_presence=$("portal-form").elements.share_presence.checked;
+    if(dataValue.forward_mode==="off")dataValue.forward_to="";
+    await request("/api/portal","PUT",dataValue);await loadPortal();notice("Preferences saved to draft; administrator deployment is required.");
+  }catch(e){notice(e.message,true);}finally{setBusy(false);}
+});
+function renderSecurity(){
+  $("mfa-status").textContent=identity.mfa_required?"Your account must enroll an authenticator before accessing the PBX. Confirm your password to start.":identity.mfa?"Authenticator MFA enabled.":"Authenticator MFA is not enabled.";
+  $("password-panel").hidden=!!identity.mfa_required;
+  $("mfa-start").hidden=identity.mfa;$("mfa-pending").hidden=true;$("mfa-key").textContent="";
+  $("mfa-start").reset();$("mfa-confirm").reset();$("password-form").reset();
+}
+async function securityAction(path,body,message){
+  if(busy)return;setBusy(true);
+  try{await request(path,"POST",body);alert(message);token="";location.reload();}
+  catch(e){notice(e.message,true);}finally{setBusy(false);}
+}
+$("password-form").addEventListener("submit",e=>{e.preventDefault();securityAction("/api/session/password",data("password-form"),"Password changed. Sign in again.");});
+$("mfa-start").addEventListener("submit",async e=>{
+  e.preventDefault();if(busy)return;setBusy(true);
+  try{const setup=await request("/api/session/mfa/start","POST",data("mfa-start"));$("mfa-start").reset();$("mfa-key").textContent=setup.secret;$("mfa-pending").hidden=false;}
+  catch(err){notice(err.message,true);}finally{setBusy(false);}
+});
+$("mfa-confirm").addEventListener("submit",e=>{e.preventDefault();securityAction("/api/session/mfa/confirm",data("mfa-confirm"),"MFA enabled. Sign in again with your next authenticator code.");});
+
+$("backup-export").addEventListener("submit",async ev=>{
+  ev.preventDefault();if(busy)return;setBusy(true);
+  try{
+    const response=await fetch("/api/backup/export",{method:"POST",headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},body:JSON.stringify(data("backup-export"))});
+    if(!response.ok){const error=await response.json();throw Error(typeof error.detail==="string"?error.detail:"Backup failed");}
+    const url=URL.createObjectURL(await response.blob());
+    const anchor=document.createElement("a");anchor.href=url;anchor.download="pbx-configuration-"+new Date().toISOString().slice(0,10)+".pbxbackup";document.body.append(anchor);anchor.click();anchor.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    $("backup-export").reset();notice("Encrypted backup downloaded. Keep its passphrase separate.");
+  }catch(e){notice(e.message,true);}finally{setBusy(false);}
+});
+$("backup-restore").addEventListener("submit",async ev=>{
+  ev.preventDefault();if(busy)return;
+  if(!confirm("Restore the saved PBX configuration, named accounts and shared directory from this backup? Older archives restore an empty shared directory. This does not apply the engine configuration."))return;
+  const f=$("backup-restore").elements, file=f.archive.files[0];
+  if(!file||file.size>82*1024*1024){notice("Backup is too large or missing.",true);return;}
+  setBusy(true);
+  try{
+    const bytes=new Uint8Array(await file.arrayBuffer());
+    let binary="";for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
+    await request("/api/backup/restore","POST",{revision:state.revision,passphrase:f.passphrase.value,archive:btoa(binary)});
+    state=await request("/api/state");render();$("backup-restore").reset();notice("Saved draft, named accounts and shared directory recovered. Review credentials, generate and apply only when ready.");
+  }catch(e){notice(e.message,true);}finally{setBusy(false);}
+});
+
+async function loadBackupSchedule(){
+  try{const s=await request("/api/backup/schedule");
+    $("backup-schedule-status").textContent=s.enabled?"Status: "+s.status+" · every "+s.interval_hours+" hours · retain "+s.retain+" archives"+(s.last_success?" · last successful archive: "+s.last_success:" · no successful archive yet"):"Disabled";
+  }catch(err){$("backup-schedule-status").textContent=err.message;}
+}
+
+let inboxSequence=0,inboxBefore=null;
+function clearInbox(){
+  inboxSequence++;inboxBefore=null;$("inbox-table").replaceChildren();$("inbox-next").hidden=true;
+  $("inbox-filter").reset();$("inbox-filter").hidden=true;$("inbox-status").textContent="Checking inbox…";
+}
+async function loadInbox(before=null){
+  const seq=++inboxSequence,query=new URLSearchParams();
+  for(const [key,value] of Object.entries(data("inbox-filter")))if(value.trim())query.set(key,value.trim());
+  if(before!==null)query.set("before",String(before));
+  try{
+    const result=await request("/api/messaging/inbox?"+query);
+    if(seq!==inboxSequence||$("messaging").hidden||!identity)return;
+    $("inbox-status").textContent=!result.enabled?"Inbound receiver is disabled.":result.ready?"Approved test messages · last 30 days, up to 5,000 retained.":"Inbox receiver is not ready.";
+    $("inbox-filter").hidden=!result.enabled;
+    table("inbox-table",["Received","From","To","Message","Attachments"],result.messages.map(x=>[
+      new Date(x.received).toLocaleString(),x.sender,x.recipient,x.body,String(x.media_count)]));
+    inboxBefore=result.next_before;$("inbox-next").hidden=!inboxBefore;
+  }catch(err){if(seq===inboxSequence){$("inbox-status").textContent=err.message;$("inbox-table").replaceChildren();$("inbox-next").hidden=true;}}
+}
+$("inbox-filter").addEventListener("submit",e=>{e.preventDefault();loadInbox();});
+$("inbox-next").addEventListener("click",()=>{if(inboxBefore)loadInbox(inboxBefore);});
+
+let messagingBusy=false,messagingMode="";
+async function loadMessaging(){
+  void loadInbox();
+  try{
+    const m=await request("/api/messaging");messagingMode=m.mode||"";
+    $("messaging-status").textContent=m.enabled?(m.mode==="preview"?"Preview mode: no provider requests.":"Live test mode: carrier charges may apply.")+" · Sender "+m.sender+" · "+m.daily_limit+" maximum live attempts/day":"Messaging is disabled. Configure the explicit host overlay.";
+    $("messaging-form").hidden=!m.enabled;
+    if(m.enabled){const form=$("messaging-form");const to=form.elements.to, media=form.elements.media;
+      const oldTo=to.value,oldMedia=media.value;
+      to.replaceChildren(...m.recipients.map(n=>new Option(n,n)));if(m.recipients.includes(oldTo))to.value=oldTo;
+      media.replaceChildren(new Option("No attachment",""),...m.media.map((url,i)=>new Option("Approved attachment "+(i+1),url)));if(m.media.includes(oldMedia))media.value=oldMedia;
+      $("messaging-submit").textContent=m.mode==="preview"?"Preview message":"Send authorized test";
+    }
+    table("messaging-table",["Time","Recipient","Type","Mode","Status","Actions"],m.messages.map(x=>[
+      new Date(x.timestamp*1000).toLocaleString(),x.recipient,x.kind,x.mode,x.status,
+      m.mode==="live"&&x.provider_id?[button("Check status",async()=>{try{await request("/api/messaging/"+x.request_id+"/refresh","POST",{});await loadMessaging();}catch(err){notice(err.message,true);}})]:[]]));
+  }catch(err){$("messaging-status").textContent=err.message;}
+}
+$("messaging-form").addEventListener("submit",async e=>{
+  e.preventDefault();if(messagingBusy||!messagingMode)return;
+  if(messagingMode==="live"&&!confirm("Send one authorized test message? Carrier charges may apply. Do not resend after an ambiguous result."))return;
+  messagingBusy=true;$("messaging-submit").disabled=true;
+  const f=$("messaging-form"),values=data("messaging-form");
+  const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
+  try{
+    const result=await request("/api/messaging/send","POST",{request_id:requestId,to:values.to,body:values.body,media:values.media,confirmed:f.elements.confirmed.checked});
+    f.elements.body.value="";f.elements.confirmed.checked=false;
+    notice("Message attempt: "+result.status+". Check provider status before considering another attempt.");
+    await loadMessaging();
+  }catch(err){notice(err.message+" If the result is ambiguous, verify with your provider before trying again.",true);}
+  finally{messagingBusy=false;$("messaging-submit").disabled=false;}
+});
+
+async function loadQueueReport(){
+  void loadSupervisor();
+  void loadQueueHistory();
+  try{const r=await request("/api/queue-report");
+    $("queue-report-status").textContent=r.status+(r.timestamp?" · "+new Date(r.timestamp*1000).toLocaleString():"")+(r.truncated?" · partial sample (size limit)":"");
+    table("queue-report-table",["Queue","Entered","Connected","Completed","Abandoned","Timed out","Empty / key exit","Unanswered rings","Avg connected wait (s)","Avg completed talk (s)"],r.queues.map(q=>[
+      q.queue,q.entered,q.connected,q.completed,q.abandoned,q.timed_out,q.empty_exit+" / "+q.key_exit,q.ring_no_answer,
+      q.connected_wait_average??"—",q.completed_talk_average??"—"]));
+    $("agent-report-status").textContent=r.agents_truncated?"Agent sample is partial (250 queue-agent pairs maximum).":"Only queues with agent reporting enabled are shown.";
+    table("agent-report-table",["Queue","Agent","Connected","Completed","Unanswered rings","Avg connected wait (s)","Avg completed talk (s)"],r.agents.map(a=>[
+      a.queue,a.agent,a.connected,a.completed,a.ring_no_answer,a.connected_wait_average??"—",a.completed_talk_average??"—"]));
+  }catch(err){$("queue-report-status").textContent=err.message;}
+}
+
+async function loadQueueHistory(){
+  const params=new URLSearchParams();
+  for(const [name,value] of new FormData($("queue-history-filter")))if(value)params.set(name,value);
+  try{
+    const r=await request("/api/queue-history?"+params.toString());
+    if($("queue_report").hidden)return;
+    $("queue-history-status").textContent=r.status+(r.timestamp?" · "+new Date(r.timestamp*1000).toLocaleString():"")+
+      (r.gaps?" · "+r.gaps+" detected stream/policy discontinuities":"")+(r.truncated?" · showing 500 newest rows; narrow the filters":"");
+    table("queue-history-table",["UTC day","Queue","Agent","Entered","Connected","Completed","Abandoned","Timed out","Unanswered rings","Avg wait (s)","Avg talk (s)"],r.rows.map(x=>[
+      x.day,x.queue,x.agent||"All agents",x.entered??"—",x.connected,x.completed,x.abandoned??"—",x.timed_out??"—",x.ring_no_answer,x.connected_wait_average??"—",x.completed_talk_average??"—"]));
+  }catch(err){$("queue-history-status").textContent=err.message;$("queue-history-table").replaceChildren();}
+}
+$("queue-history-filter").addEventListener("submit",event=>{event.preventDefault();loadQueueHistory();});
+
+let conferenceBusy=false,conferenceSequence=0;
+async function loadConferenceRooms(){
+  const sequence=++conferenceSequence;
+  try{
+    const r=await request("/api/conferences/live");
+    if(sequence!==conferenceSequence||$("conference_live").hidden)return;
+    $("conference-status").textContent=r.status==="ready"?"Current engine room status · Refresh to update":"Not ready. Enable room moderation, generate the current configuration and apply it.";
+    table("conference-table",["Room","Participants","Admission","Actions"],r.rooms.map(row=>{
+      const actions=[];
+      if(r.can_control&&r.status==="ready"&&row.status==="active"&&!conferenceBusy){
+        const action=row.locked?"unlock":"lock";
+        actions.push(button(row.locked?"Unlock room":"Lock room",()=>moderateConference(r.revision,row,action)));
+      }
+      return [row.name+" ("+row.room+")",row.participants??"—",row.status==="active"?(row.locked?"Locked":"Open"):row.status,actions];
+    }));
+  }catch(err){if(sequence===conferenceSequence&&!$("conference_live").hidden){$("conference-status").textContent=err.message;$("conference-table").replaceChildren();}}
+}
+async function moderateConference(revision,row,action){
+  if(conferenceBusy||!confirm("Confirm "+action+" for room "+row.room+"? This changes admission for the active room."))return;
+  conferenceBusy=true;await loadConferenceRooms();
+  try{
+    const result=await request("/api/conferences/actions","POST",{revision,room:row.room,action,expected_participants:row.participants,expected_locked:row.locked});
+    $("conference-status").textContent="Operation submitted. Waiting for engine verification…";
+    let status="submitted";
+    for(let i=0;i<8;i++){
+      await new Promise(r=>setTimeout(r,2000));
+      status=(await request("/api/conferences/actions/"+result.id)).status;
+      if(status!=="submitted")break;
+    }
+    notice("Conference operation: "+status+". Refresh before retrying.",status!=="verified");
+  }catch(err){notice(err.message,true);}
+  finally{conferenceBusy=false;await loadConferenceRooms();}
+}
+$("refresh-conferences").addEventListener("click",loadConferenceRooms);
+
+let supervisorBusy=false;
+async function loadSupervisor(){
+  try{
+    const r=await request("/api/supervisor");
+    if($("queue_report").hidden)return;
+    $("supervisor-status").textContent=r.status==="ready"?"Current engine membership · Refresh to update":"Not ready. Enable administrator controls on a queue, generate the current configuration and apply it.";
+    table("supervisor-table",["Queue","Agent","Membership","Actions"],r.agents.map(a=>{
+      const actions=[];
+      if(r.can_control&&r.status==="ready"&&!supervisorBusy){
+        if(a.membership==="logged-in")actions.push(button("Pause",()=>supervisorAction(r.revision,a,"pause")));
+        if(a.membership==="paused")actions.push(button("Resume",()=>supervisorAction(r.revision,a,"resume")));
+        if(a.dynamic&&a.membership==="logged-out")actions.push(button("Log in",()=>supervisorAction(r.revision,a,"login")));
+        if(a.dynamic&&["logged-in","paused"].includes(a.membership))actions.push(button("Log out",()=>supervisorAction(r.revision,a,"logout")));
+      }
+      return [a.queue_name+" ("+a.queue+")",a.name+" ("+a.extension+")",a.membership,actions];
+    }));
+  }catch(err){$("supervisor-status").textContent=err.message;}
+}
+async function supervisorAction(revision,agent,action){
+  if(supervisorBusy||!confirm("Confirm "+action+" for agent "+agent.extension+" in queue "+agent.queue+"? This changes current queue membership."))return;
+  supervisorBusy=true;await loadSupervisor();
+  try{
+    const result=await request("/api/supervisor/actions","POST",{revision,queue:agent.queue,extension:agent.extension,action});
+    $("supervisor-status").textContent="Operation submitted. Waiting for engine verification…";
+    let status="submitted";
+    for(let i=0;i<12;i++){
+      await new Promise(r=>setTimeout(r,2500));
+      const receipt=await request("/api/supervisor/actions/"+result.id);
+      status=receipt.status;if(!["submitted","processing"].includes(status))break;
+    }
+    notice("Queue operation: "+status+". Refresh before retrying.",status!=="verified");
+  }catch(err){notice(err.message,true);}
+  finally{supervisorBusy=false;await loadSupervisor();}
+}
+$("refresh-supervisor").addEventListener("click",loadSupervisor);
+
+let archiveBefore=null,archiveNext=null,archiveSequence=0;
+function archiveFilters(before=null){
+  const q=new URLSearchParams();
+  for(const [k,v] of Object.entries(data("archive-filter")))if(v)q.set(k,v);
+  if(before!==null)q.set("before",String(before));
+  return q.size?"?"+q.toString():"";
+}
+async function loadCallArchive(before=null){
+  const sequence=++archiveSequence;$("archive-status").textContent="Loading archive…";
+  $("archive-first").disabled=true;$("archive-next").disabled=true;$("archive-export").disabled=true;
+  try{
+    const r=await request("/api/call-archive"+archiveFilters(before));
+    if(sequence!==archiveSequence||$("call_archive").hidden)return;
+    archiveBefore=before;archiveNext=r.next_before??null;
+    if(!r.enabled){
+      $("archive-status").textContent="Historical archive is disabled. Enable the optional host configuration.";
+      $("archive-summary").textContent="";$("archive-table").replaceChildren();$("archive-daily").replaceChildren();return;
+    }
+    $("archive-status").textContent=r.status+" · "+r.retention_days+" day retention · at most "+r.max_records.toLocaleString()+" records"+
+      (r.ingest.initial_truncated?" · Initial import was limited to the recent file tail.":"")+
+      (r.ingest.rotations?" · CDR rotation/reset observed: "+r.ingest.rotations:"")+
+      (r.ingest.invalid?" · Rejected records: "+r.ingest.invalid:"");
+    $("archive-summary").textContent=r.summary.records.toLocaleString()+" CDR entries · "+r.summary.answered+" answered · "+r.summary.other+" other · "+r.summary.answered_seconds+" answered seconds";
+    table("archive-table",["Started (UTC)","Source","Destination","Context","Duration (s)","Answered (s)","Disposition"],r.records.map(x=>[x.start_utc,x.source,x.destination,x.context,x.duration_seconds,x.answered_seconds,x.disposition]));
+    table("archive-daily",["Date","Records","Answered","Answered seconds"],r.daily.map(d=>[d.day,d.records,d.answered,d.answered_seconds]));
+    $("archive-export").disabled=false;$("archive-first").disabled=before===null;$("archive-next").disabled=archiveNext===null;
+  }catch(err){if(sequence===archiveSequence)$("archive-status").textContent=err.message;}
+}
+$("archive-filter").addEventListener("submit",e=>{e.preventDefault();loadCallArchive();});
+$("archive-clear").addEventListener("click",()=>{$("archive-filter").reset();loadCallArchive();});
+$("archive-first").addEventListener("click",()=>loadCallArchive());
+$("archive-next").addEventListener("click",()=>{if(archiveNext!==null)loadCallArchive(archiveNext);});
+$("archive-export").addEventListener("click",async()=>{
+  const b=$("archive-export");b.disabled=true;
+  try{
+    const r=await fetch("/api/call-archive/export"+archiveFilters(),{headers:{Authorization:"Bearer "+token}});
+    if(!r.ok)throw Error("Historical export failed");
+    const url=URL.createObjectURL(await r.blob()),a=document.createElement("a");a.href=url;a.download="pbx-call-archive.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    notice(r.headers.get("X-PBX-Truncated")==="1"?"Export limited to 5,000 records. Narrow your date filter for the remaining entries.":"Historical report downloaded. Store securely.");
+  }catch(err){notice(err.message,true);}finally{b.disabled=false;}
+});

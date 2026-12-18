@@ -1,0 +1,59 @@
+name: PBX dependency audit
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '25 10 * * 1'
+permissions:
+  contents: read
+jobs:
+  python:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Resolve and audit backend requirements
+        run: |
+          python3 -m venv .audit-venv
+          .audit-venv/bin/pip install --disable-pip-version-check 'pip-audit==2.10.1'
+          .audit-venv/bin/pip-audit --strict --progress-spinner off --format json --output python-audit.json -r backend/requirements.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: python-dependency-audit
+          path: python-audit.json
+          if-no-files-found: warn
+          retention-days: 14
+  javascript:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - component: webphone
+            directory: backend/webphone
+          - component: desktop
+            directory: desktop
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Audit complete locked dependency tree without running package scripts
+        working-directory: ${{ matrix.directory }}
+        run: npm audit --package-lock-only --include=dev --audit-level=moderate --json > npm-audit.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: npm-audit-${{ matrix.component }}
+          path: ${{ matrix.directory }}/npm-audit.json
+          if-no-files-found: warn
+          retention-days: 14

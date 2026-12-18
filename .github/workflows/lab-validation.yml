@@ -19,6 +19,12 @@ jobs:
           .test-venv/bin/pip install -r backend/requirements.txt httpx==0.28.1
           .test-venv/bin/python -m unittest discover -s tests -v
           node --check backend/static/app.js
+          node --check backend/static/greeting-audio.js
+          node --check backend/static/sw.js
+          node --check backend/static/install-app.js
+          python3 backend/make_icons.py
+          node tests/test_greeting_audio.js
+          (cd backend/webphone && npm ci --ignore-scripts && npm test && npm run build)
       - name: Initialize disposable lab credentials
         run: |
           python3 - <<'PY'
@@ -27,24 +33,194 @@ jobs:
           Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret", secrets.token_hex(32)))
           PY
           docker compose config --quiet
+          relay_file=$(mktemp)
+          chmod 600 "$relay_file"
+          PBX_SMTP_HOST=smtp.example.invalid PBX_SMTP_USERNAME=lab PBX_SMTP_FROM=pbx@example.invalid PBX_SMTP_PASSWORD_FILE="$relay_file" docker compose -f compose.yaml -f compose.smtp.yaml config --quiet
+          rm -f "$relay_file"
       - name: Build and start
         run: docker compose up -d --build --wait --wait-timeout 120
       - name: Save a lab configuration and generate snapshot
         run: |
           python3 - <<'PY'
-          import json, secrets, urllib.request
+          import base64, io, json, secrets, urllib.request, urllib.error, wave
           from pathlib import Path
           token = next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
           def call(path, method, data=None):
               headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
               return json.load(urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8085"+path, data=json.dumps(data).encode() if data is not None else None, method=method, headers=headers),timeout=10))
           state=call("/api/state","GET")
-          config={"extensions":[{"number":"101","name":"Lab One","password":secrets.token_hex(24)},{"number":"102","name":"Lab Two","password":secrets.token_hex(24)}],"trunk":None,"inbound":[],"outbound":[]}
+          config={"extensions":[{"number":"101","name":"Lab One","password":secrets.token_hex(24),"pickup_group":3},{"number":"102","name":"Lab Two","password":secrets.token_hex(24),"pickup_group":3,"share_presence":True},{"number":"103","name":"Recording One","password":secrets.token_hex(24)},{"number":"104","name":"Recording Two","password":secrets.token_hex(24)}],"trunk":None,"inbound":[],"outbound":[]}
+          config.update({
+              "parking":{"members":["101","102"],"timeout":60,"fallback":"101"},
+              "ring_groups":[{"number":"200","name":"Group","members":["101","102"]}],
+              "queues":[{"number":"201","name":"Queue","members":["101"],"fallback":"102","agent_controls":True,"supervisor_controls":True,"agent_statistics":True,"historical_statistics":True,"max_callers":12,"wrapup_seconds":5,"member_penalties":{"101":2}},{"number":"205","name":"Dynamic agents","members":["101"],"fallback":"102","dynamic_membership":True,"supervisor_controls":True,"member_penalties":{"101":3}}],
+              "mailboxes":[{"extension":"101","pin":"836419","web_access":True,"web_manage":True,"email":"lab@example.invalid","email_attachment":True}],
+              "conferences":[{"number":"202","name":"Conference","pin":"294715","participant_controls":True,"moderator_controls":True,"join_muted":True,"session_limit_minutes":45},{"number":"207","name":"Private room","pin":"483619","access_mode":"members-only","members":["101"]},{"number":"208","name":"Hosted meeting","pin":"926371","access_mode":"members-only","members":["101","102"],"hosts":["101"],"host_pin":"763241","join_window_enabled":True,"join_start":"22:00","join_end":"06:00","participant_controls":True}],
+              "auto_attendants":[{"number":"203","name":"Menu","choices":[{"digit":"1","destination":"200"}],"fallback":"102"}],
+              "business_hours":[{"number":"204","name":"Hours","start":"22:00","end":"06:00","closed_dates":["2027-12-25"],"open_destination":"203","closed_destination":"102"},{"number":"206","name":"Custom hours","schedule_mode":"custom","shifts":[{"days":["mon","wed"],"start":"09:00","end":"12:00"},{"days":["sun"],"start":"22:00","end":"06:00"}],"annual_closures":["12-25"],"recurring_closures":["05 mon last","11 thu 4","02 sun last"],"holiday_calendar":"us-federal-observed","open_destination":"203","closed_destination":"102"}]
+          })
+          greeting=io.BytesIO()
+          with wave.open(greeting,"wb") as wav:
+              wav.setparams((1,2,8000,0,"NONE","not compressed"))
+              wav.writeframes(bytes(800))
+          upload=call("/api/prompts","POST",{"label":"Lab greeting","data":base64.b64encode(greeting.getvalue()).decode()})
+          config["auto_attendants"][0]["prompt"]=upload["identifier"]
+          config["recording"]={"enabled":True,"members":["103","104"],"prompt":upload["identifier"],"retention_days":5,"max_connected_seconds":120}
+          req=urllib.request.Request("http://127.0.0.1:8085/api/prompts/"+upload["identifier"],headers={"Authorization":"Bearer "+token})
+          assert urllib.request.urlopen(req,timeout=10).read()==greeting.getvalue()
           state=call("/api/state","PUT",{"revision":state["revision"],"config":config})
+          try: call("/api/prompts/remove","POST",{"revision":state["revision"],"identifier":upload["identifier"]})
+          except urllib.error.HTTPError as e: assert e.code==409
+          else: raise RuntimeError("Referenced greeting was removed")
           state=call("/api/generate","POST",{"revision":state["revision"]})
           assert state["generated_revision"]==state["revision"]
           assert all(not e["password"] for e in state["config"]["extensions"])
+          assert not state["config"]["mailboxes"][0]["pin"]
+          assert not state["config"]["conferences"][0]["pin"]
+          assert all(not room["host_pin"] for room in state["config"]["conferences"])
+          profile=call("/api/provisioning/101","GET")
+          assert profile["profile"]["auth_username"]=="101"
+          assert "password" not in profile["profile"]
+          rotated=call("/api/provisioning/rotate","POST",{"revision":state["revision"],"extension":"101"})
+          assert len(rotated["password"])==48
+          state=call("/api/state","GET")
+          assert state["revision"]==rotated["revision"]
+          assert not state["config"]["extensions"][0]["password"]
+          state=call("/api/generate","POST",{"revision":state["revision"]})
+          payload={"revision":state["revision"],"csv":"extension,name\n105,Imported lab phone\n"}
+          preview=call("/api/extensions/import/preview","POST",payload)
+          assert preview["extensions"]==[{"number":"105","name":"Imported lab phone"}]
+          imported=call("/api/extensions/import","POST",payload)
+          assert len(imported["credentials"])==1 and len(imported["credentials"][0]["password"])==48
+          state=call("/api/state","GET")
+          assert state["revision"]==imported["revision"] and state["generated_revision"]!=state["revision"]
+          assert all(not e["password"] for e in state["config"]["extensions"])
+          state=call("/api/generate","POST",{"revision":state["revision"]})
+          assert call("/api/calls","GET")["status"] in ("ok","no_data")
+          assert call("/api/calls?date_from=2027-01-01","GET")["summary"]["records"]==0
+          req=urllib.request.Request("http://127.0.0.1:8085/api/calls/export",headers={"Authorization":"Bearer "+token})
+          assert urllib.request.urlopen(req,timeout=10).read().startswith(b"start_utc,source,destination")
           PY
+      - name: Verify notification configuration without SMTP
+        run: |
+          docker compose exec -T asterisk python3 - <<'PYMAIL'
+          import json,os
+          from pathlib import Path
+          assert not os.environ.get("PBX_SMTP_HOST")
+          assert os.access("/usr/local/bin/pbx-voicemail-mail", os.X_OK)
+          config=Path("/var/lib/pbx-config/current")
+          assert "mailcmd=/usr/local/bin/pbx-voicemail-mail" in (config/"voicemail.conf").read_text()
+          assert json.loads((config/"voicemail-email.json").read_text())=={"recipients":{"lab@example.invalid":True}}
+          PYMAIL
+      - name: Seed synthetic voicemail file for read-only mirror validation
+        run: |
+          docker compose restart asterisk
+          docker compose exec -T asterisk python3 - <<'PYVOICE'
+          from pathlib import Path
+          import time,wave
+          p=Path("/var/spool/asterisk/voicemail/pbx/101/INBOX")
+          p.mkdir(parents=True,exist_ok=True)
+          (p/"msg0000.txt").write_text(f"[message]\norigtime={int(time.time())}\ncallerid=Lab fixture\nduration=1\n")
+          with wave.open(str(p/"msg0000.wav"),"wb") as w:
+              w.setparams((1,2,8000,0,"NONE","not compressed"))
+              w.writeframes(bytes(16000))
+          PYVOICE
+      - name: Verify named account authorization
+        run: |
+          python3 - <<'PYAUTH'
+          import json,secrets,time,urllib.request,urllib.error
+          from pathlib import Path
+          recovery=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          password=secrets.token_urlsafe(24)
+          secret=Path("/tmp/pbx-ci-user-password");secret.write_text(password);secret.chmod(0o600)
+          def call(path,token="",body=None):
+              headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,data=None if body is None else json.dumps(body).encode(),headers=headers)
+              return json.load(urllib.request.urlopen(req,timeout=15))
+          call("/api/accounts",recovery,{"create":True,"account":{"username":"lab-user","display_name":"Lab User","role":"user","extension":"101","password":password}})
+          session=call("/api/session/login",body={"username":"lab-user","password":password})["token"]
+          assert call("/api/portal",session)["extension"]["number"]=="101"
+          controls=call("/api/portal",session)["queue_controls"]
+          assert controls[0]["pause_code"]=="*45201"
+          assert controls[1]["login_code"]=="*47205" and controls[1]["logout_code"]=="*48205"
+          assert call("/api/portal",session)["phone_profile"]["auth_username"]=="101"
+          for attempt in range(20):
+              messages=call("/api/portal/voicemail",session)
+              if messages["status"]=="recent" and messages["messages"]:
+                  break
+              time.sleep(3)
+          else: raise RuntimeError("No synthetic voicemail mirrored")
+          assert messages["messages"][0]["caller"]=="Lab fixture"
+          identifier=messages["messages"][0]["id"]
+          req=urllib.request.Request("http://127.0.0.1:8085/api/portal/voicemail/"+identifier,headers={"Authorization":"Bearer "+session})
+          assert urllib.request.urlopen(req,timeout=10).read().startswith(b"RIFF")
+          for path in ("/api/state","/api/accounts","/api/calls","/api/calls/export","/api/provisioning/101"):
+              try: call(path,session)
+              except urllib.error.HTTPError as e: assert e.code==403
+              else: raise RuntimeError("User accessed a protected admin endpoint")
+          call("/api/session/logout",session,{})
+          try: call("/api/portal",session)
+          except urllib.error.HTTPError as e: assert e.code==401
+          else: raise RuntimeError("Revoked session was accepted")
+          PYAUTH
+      - name: Verify offline signed audit checkpoints using disposable key
+        run: |
+          set -euo pipefail
+          audit_dir=$(mktemp -d)
+          trap 'rm -rf "$audit_dir"' EXIT
+          export PBX_AUDIT_INSTANCE=pbx-ci
+          export PBX_AUDIT_KEY_FILE="$audit_dir/signing.pem"
+          .test-venv/bin/python backend/audit_checkpoint.py keygen --private "$PBX_AUDIT_KEY_FILE" --public "$audit_dir/public.pem"
+          # Only the disposable CI key is made readable to the container UID;
+          # its parent stays mode 0700 on the ephemeral runner.
+          chmod 0444 "$PBX_AUDIT_KEY_FILE"
+          docker compose -f compose.yaml -f compose.audit.yaml --profile audit config --format json | python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]["audit-checkpoint"]; assert s["network_mode"]=="none" and s["read_only"] and all(v["read_only"] for v in s["volumes"])'
+          docker compose -f compose.yaml -f compose.audit.yaml --profile audit build audit-checkpoint
+          docker compose -f compose.yaml -f compose.audit.yaml --profile audit run --rm --no-deps -T audit-checkpoint > "$audit_dir/first.json"
+          .test-venv/bin/python backend/audit_checkpoint.py verify --checkpoint "$audit_dir/first.json" --public "$audit_dir/public.pem" --instance pbx-ci
+          python3 - <<'PYEVENT'
+          import json,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          req=urllib.request.Request("http://127.0.0.1:8085/api/enrollments/revoke",data=json.dumps({"extension":"101"}).encode(),headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+          assert urllib.request.urlopen(req,timeout=10).status==200
+          PYEVENT
+          docker compose -f compose.yaml -f compose.audit.yaml --profile audit run --rm --no-deps -T audit-checkpoint > "$audit_dir/second.json"
+          .test-venv/bin/python backend/audit_checkpoint.py compare --previous "$audit_dir/first.json" --current "$audit_dir/second.json" --public "$audit_dir/public.pem" --instance pbx-ci
+          python3 - "$audit_dir/second.json" "$audit_dir/altered.json" <<'PYALTER'
+          import json,sys
+          from pathlib import Path
+          doc=json.loads(Path(sys.argv[1]).read_text())
+          doc["payload"]["events"][0]["action"]="tampered"
+          Path(sys.argv[2]).write_text(json.dumps(doc))
+          PYALTER
+          if .test-venv/bin/python backend/audit_checkpoint.py verify --checkpoint "$audit_dir/altered.json" --public "$audit_dir/public.pem" --instance pbx-ci; then
+            echo "Modified checkpoint unexpectedly verified"; exit 1
+          fi
+      - name: Verify portable encrypted configuration backup
+        run: |
+          python3 - <<'PYBACKUP'
+          import base64,json,secrets,urllib.request
+          from pathlib import Path
+          recovery=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          passphrase=secrets.token_urlsafe(32)
+          def call(path,body=None,binary=False):
+              headers={"Authorization":"Bearer "+recovery,"Content-Type":"application/json"}
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,data=None if body is None else json.dumps(body).encode(),headers=headers)
+              with urllib.request.urlopen(req,timeout=30) as res:
+                  return res.read() if binary else json.load(res)
+          before=call("/api/state")
+          blob=call("/api/backup/export",{"passphrase":passphrase},True)
+          assert blob.startswith(b"PBXBACKUP")
+          restored=call("/api/backup/restore",{"passphrase":passphrase,"revision":before["revision"],"archive":base64.b64encode(blob).decode()})
+          assert restored["revision"]==before["revision"]+1
+          after=call("/api/state")
+          assert after["config"]==before["config"]
+          assert after["generated_revision"]==before["generated_revision"]
+          assert call("/api/accounts")["accounts"][0]["username"]=="lab-user"
+          state=call("/api/generate",{"revision":after["revision"]})
+          assert state["generated_revision"]==state["revision"]
+          PYBACKUP
       - name: Verify generated settings load in Asterisk
         run: |
           docker compose restart asterisk
@@ -52,11 +228,586 @@ jobs:
           docker compose exec -T asterisk asterisk -rx "core show version"
           docker compose exec -T asterisk asterisk -rx "pjsip show endpoint 101" | tee /tmp/pbx-endpoint.txt
           grep -Eq 'Endpoint:[[:space:]]+101' /tmp/pbx-endpoint.txt
+          docker compose exec -T asterisk asterisk -rx "pjsip show endpoint 105" | grep -Eq 'Endpoint:[[:space:]]+105'
           docker compose exec -T asterisk asterisk -rx "dialplan show phone-101" | tee /tmp/pbx-dialplan.txt
           grep -F 'PJSIP/102' /tmp/pbx-dialplan.txt
+          grep -F 'kK' /tmp/pbx-dialplan.txt
+          grep -F 'Pickup(' /tmp/pbx-dialplan.txt
+          grep -F 'PauseQueueMember(q-201,PJSIP/101)' /tmp/pbx-dialplan.txt
+          grep -F 'UnpauseQueueMember(q-201,PJSIP/101)' /tmp/pbx-dialplan.txt
+          grep -F 'AddQueueMember(q-205,PJSIP/101,3)' /tmp/pbx-dialplan.txt
+          grep -F 'RemoveQueueMember(q-205,PJSIP/101)' /tmp/pbx-dialplan.txt
+          grep -F 'pbx-parked,701,1' /tmp/pbx-dialplan.txt
+          docker compose exec -T asterisk asterisk -rx "dialplan show 701@pbx-parked" | grep -F 'ParkedCall'
+          docker compose exec -T asterisk asterisk -rx "dialplan show pbx-destinations" | tee /tmp/pbx-services.txt
+          for phrase in 'PJSIP/101&PJSIP/102' 'Queue(q-201' 'ConfBridge(202,bridge-202,user-202,menu-202)' 'Read(PBX_CHOICE' 'GotoIfTime(22:00-23:59,mon-fri' 'GotoIfTime(00:00-06:00,tue-sat' 'STRFTIME(' '2027-12-25' 'GotoIfTime(09:00-12:00,wed' 'GotoIfTime(00:00-06:00,mon' 'PBX_LOCAL_DATE:5' '12-25' 'GotoIfTime(*,mon,25-31,may' 'GotoIfTime(*,thu,22-28,nov' 'GotoIfTime(*,sun,23-29,feb' 'PBX_NON_LEAP' 'GotoIfTime(*,fri,31,dec' 'GotoIfTime(*,mon,5,jul' 'VoiceMail(101@pbx'; do
+            grep -F "$phrase" /tmp/pbx-services.txt
+          done
+          for module in app_queue.so app_voicemail.so app_confbridge.so cdr_csv.so res_parking.so app_directed_pickup.so app_mixmonitor.so; do
+            docker compose exec -T asterisk asterisk -rx "module show like $module" | tee /tmp/pbx-module.txt
+            grep -F "$module" /tmp/pbx-module.txt | grep -F "Running"
+          done
+          docker compose exec -T asterisk asterisk -rx "confbridge show menu menu-202" | tee /tmp/pbx-conference-menu.txt
+          for action in toggle_mute participant_count leave_conference; do grep -F "$action" /tmp/pbx-conference-menu.txt; done
+          docker compose exec -T asterisk asterisk -rx "dialplan show 207@phone-101" | grep -F 'ConfBridge(207,bridge-207,user-207)'
+          docker compose exec -T asterisk asterisk -rx "dialplan show 207@phone-102" | grep -F 'Hangup(21)'
+          docker compose exec -T asterisk asterisk -rx "dialplan show 207@pbx-destinations" | grep -F 'Hangup(21)'
+          docker compose exec -T asterisk asterisk -rx "dialplan show 208@phone-101" > /tmp/pbx-host-room.txt
+          grep -F 'ConfBridge(208,bridge-208,host-208,menu-208)' /tmp/pbx-host-room.txt
+          grep -F 'GotoIfTime(22:00-23:59,mon-fri' /tmp/pbx-host-room.txt
+          grep -F 'GotoIfTime(00:00-06:00,tue-sat' /tmp/pbx-host-room.txt
+          docker compose exec -T asterisk asterisk -rx "dialplan show 208@phone-102" | grep -F 'ConfBridge(208,bridge-208,user-208,menu-208)'
+          docker compose exec -T asterisk asterisk -rx "dialplan show 208@phone-103" | grep -F 'Hangup(21)'
+          docker compose exec -T asterisk asterisk -rx "dialplan show 208@pbx-destinations" | grep -F 'Hangup(21)'
+          # CLI prints the PIN among other fields; never echo the entire profile.
+          for role in user host; do
+            docker compose exec -T asterisk asterisk -rx "confbridge show profile user $role-208" |
+              grep -Ei '^[[:space:]]*(Admin|Marked User|Wait Marked|END Marked \(All\)|END Marked \(Any\))[[:space:]]*:' > "/tmp/pbx-$role-profile.txt"
+          done
+          grep -Ei 'Marked User:[[:space:]]+true' /tmp/pbx-host-profile.txt
+          grep -Ei 'Admin:[[:space:]]+false' /tmp/pbx-host-profile.txt
+          grep -Ei 'Marked User:[[:space:]]+false' /tmp/pbx-user-profile.txt
+          grep -Ei 'Wait Marked:[[:space:]]+enabled' /tmp/pbx-user-profile.txt
+          grep -Ei 'END Marked \(All\):[[:space:]]+enabled' /tmp/pbx-user-profile.txt
+          grep -Ei 'END Marked \(Any\):[[:space:]]+disabled' /tmp/pbx-user-profile.txt
+          docker compose exec -T asterisk sh -c 'test -r /var/lib/pbx-config/current/prompts/*.wav' 
+          docker compose exec -T asterisk asterisk -rx "queue show q-201" | grep -F 'PJSIP/101'
+          docker compose exec -T asterisk asterisk -rx "queue show q-205" | tee /tmp/pbx-dynamic-queue.txt
+          grep -E '^q-205[[:space:]]+has' /tmp/pbx-dynamic-queue.txt
+          if grep -F 'PJSIP/101' /tmp/pbx-dynamic-queue.txt; then echo 'Dynamic agent was pre-logged in'; exit 1; fi
+          docker compose exec -T asterisk asterisk -rx "voicemail show users for pbx" | grep -F '101' 
+          docker compose exec -T asterisk asterisk -rx "dialplan show phone-103" | tee /tmp/pbx-recording-dialplan.txt
+          grep -F '*49104' /tmp/pbx-recording-dialplan.txt
+          grep -F 'MixMonitor(' /tmp/pbx-recording-dialplan.txt
+          grep -F 'StopMixMonitor(' /tmp/pbx-recording-dialplan.txt
+          grep -F 'iA(/var/spool/asterisk/pbx-recordings/notice/' /tmp/pbx-recording-dialplan.txt
+          if grep -F 'MixMonitor(' /tmp/pbx-dialplan.txt /tmp/pbx-services.txt; then echo "Unexpected recording in ordinary phone or service context"; exit 1; fi
+          docker compose exec -T asterisk sh -c 'test -r /var/spool/asterisk/pbx-recordings/notice/*.wav'
+      - name: Verify opt-in queue supervisor controls without placing calls
+        run: |
+          python3 - <<'PYSUP'
+          import json,time,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          def call(path,body=None):
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              return json.load(urllib.request.urlopen(req,timeout=10))
+          for _ in range(20):
+              state=call("/api/supervisor")
+              if state["status"]=="ready":break
+              time.sleep(3)
+          else:raise RuntimeError("Supervisor status unavailable")
+          for queue,action,expected in [("201","pause","paused"),("201","resume","logged-in"),("205","login","logged-in"),("205","logout","logged-out")]:
+              result=call("/api/supervisor/actions",{"revision":state["revision"],"queue":queue,"extension":"101","action":action})
+              for _ in range(12):
+                  receipt=call("/api/supervisor/actions/"+result["id"])
+                  if receipt["status"]=="verified":break
+                  assert receipt["status"] in ("submitted","processing"),receipt
+                  time.sleep(3)
+              else:raise RuntimeError("Supervisor operation not verified")
+              state=call("/api/supervisor")
+              row=next(a for a in state["agents"] if a["queue"]==queue and a["extension"]=="101")
+              assert row["membership"]==expected,row
+          PYSUP
+      - name: Verify native conference moderation in disposable internal room
+        run: |
+          python3 - <<'PYCONF'
+          import json,os,subprocess,time,urllib.request
+          from pathlib import Path
+          assert os.environ.get("GITHUB_ACTIONS")=="true"
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          def call(path,body=None):
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              return json.load(urllib.request.urlopen(req,timeout=10))
+          def cli(cmd):
+              return subprocess.check_output(["docker","compose","exec","-T","asterisk","asterisk","-rx",cmd],text=True,timeout=15)
+          def wait_room(expected,locked=None):
+              for _ in range(25):
+                  state=call("/api/conferences/live")
+                  row=next(r for r in state["rooms"] if r["room"]=="202")
+                  if state["status"]=="ready" and row["status"]==expected and (locked is None or row["locked"]==locked):
+                      return state,row
+                  time.sleep(2)
+              raise RuntimeError("Conference state never reached expected state: "+str(state))
+          # This is a disposable build with no configured provider or routes. Direct
+          # Local channel fixture joins an existing room profile without PIN; it does
+          # not exercise the user PIN or send real calls.
+          cfg=call("/api/state")["config"]
+          assert not cfg["additional_trunks"] and not cfg.get("trunk") and not cfg["inbound"] and not cfg["outbound"]
+          wait_room("inactive")
+          try:
+              cli("channel originate Local/*43@phone-101 application ConfBridge 202,bridge-202,default_user")
+              state,row=wait_room("active",False)
+              assert row["participants"]==1
+              for action,desired in [("lock",True),("unlock",False)]:
+                  response=call("/api/conferences/actions",{"revision":state["revision"],"room":"202","action":action,"expected_participants":row["participants"],"expected_locked":row["locked"]})
+                  for _ in range(12):
+                      receipt=call("/api/conferences/actions/"+response["id"])
+                      if receipt["status"]=="verified":break
+                      assert receipt["status"]=="submitted",receipt
+                      time.sleep(2)
+                  else:raise RuntimeError("Moderation action not verified")
+                  state,row=wait_room("active",desired)
+                  print("Native room "+action+" verified; participant remains connected")
+                  assert row["participants"]==1
+          finally:
+              # Remove only the synthetic Local echo fixture in this CI container.
+              for line in cli("core show channels concise").splitlines():
+                  channel=line.split("!",1)[0]
+                  if channel.startswith("Local/*43@phone-101-"):
+                      cli("channel request hangup "+channel)
+          wait_room("inactive")
+          PYCONF
+      - name: Verify assigned user voicemail management with synthetic message
+        run: |
+          docker compose exec -T asterisk python3 - <<'PYVFIX'
+          import time,wave
+          from pathlib import Path
+          p=Path("/var/spool/asterisk/voicemail/pbx/101/INBOX")
+          p.mkdir(parents=True,exist_ok=True)
+          (p/"msg0001.txt").write_text(f"[message]\norigmailbox=101\ncontext=pbx\nexten=101\npriority=1\norigtime={int(time.time())}\ncallerid=Manage fixture\nduration=1\nmsg_id=1700000000-000000ab\n")
+          with wave.open(str(p/"msg0001.wav"),"wb") as w:
+              w.setparams((1,2,8000,0,"NONE","not compressed"));w.writeframes(bytes(16000))
+          PYVFIX
+          python3 - <<'PYVM'
+          import json,time,urllib.request
+          from pathlib import Path
+          def call(path,token="",body=None):
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              return json.load(urllib.request.urlopen(req,timeout=10))
+          secret=Path("/tmp/pbx-ci-user-password")
+          token=call("/api/session/login",body={"username":"lab-user","password":secret.read_text()})["token"]
+          secret.unlink()
+          def message(folder):
+              for _ in range(25):
+                  data=call("/api/portal/voicemail",token)
+                  rows=[m for m in data["messages"] if m["caller"]=="Manage fixture"]
+                  if data["can_manage"] and ((folder is None and not rows) or (rows and rows[0]["folder"]==folder and rows[0]["manageable"])):
+                      return rows[0] if rows else None
+                  time.sleep(3)
+              raise RuntimeError("Expected voicemail mirror state not available")
+          row=message("INBOX")
+          for action,folder in [("read","Old"),("unread","INBOX"),("delete",None)]:
+              result=call("/api/portal/voicemail/actions",token,{"identifier":row["id"],"action":action})
+              for _ in range(12):
+                  receipt=call("/api/portal/voicemail/actions/"+result["id"],token)
+                  if receipt["status"]=="verified":break
+                  assert receipt["status"] in ("submitted","processing"),receipt
+                  time.sleep(3)
+              else:raise RuntimeError("Voicemail operation not confirmed")
+              row=message(folder)
+          assert any(m["caller"]=="Lab fixture" for m in call("/api/portal/voicemail",token)["messages"])
+          call("/api/session/logout",token,{})
+          PYVM
+      - name: Validate synthetic recording finalization and admin mirror
+        run: |
+          docker compose exec -T asterisk python3 - <<'PYREC'
+          import subprocess,wave
+          from pathlib import Path
+          identifier="103-104-1700000000.1"
+          p=Path("/var/spool/asterisk/pbx-recordings/in-progress")/(identifier+".wav")
+          with wave.open(str(p),"wb") as wav:
+              wav.setparams((1,2,8000,0,"NONE","not compressed"))
+              wav.writeframes(bytes(16000))
+          subprocess.run(["/usr/local/bin/pbx-recordings","finalize",identifier],check=True)
+          assert not p.exists()
+          assert (p.parent.parent/"finished"/p.name).is_file()
+          PYREC
+          python3 - <<'PYAPI'
+          import json,time,urllib.request,urllib.error
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          base="http://127.0.0.1:8085"
+          def req(path):
+              return urllib.request.urlopen(urllib.request.Request(base+path,headers={"Authorization":"Bearer "+token}),timeout=10)
+          for _ in range(15):
+              listing=json.load(req("/api/recordings"))
+              if listing["status"]=="recent" and listing["recordings"]:break
+              time.sleep(4)
+          else:raise RuntimeError("Synthetic recording not mirrored")
+          row=listing["recordings"][0]
+          assert row["id"]=="103-104-1700000000.1" and listing["retention_days"]==5
+          assert req("/api/recordings/"+row["id"]).read().startswith(b"RIFF")
+          assert any(a["action"]=="recording-access" for a in json.load(req("/api/audit"))["events"])
+          try:urllib.request.urlopen(base+"/api/recordings",timeout=5)
+          except urllib.error.HTTPError as exc:assert exc.code==401
+          else:raise RuntimeError("Unauthenticated recording access")
+          PYAPI
+      - name: Verify authenticated engine telemetry
+        run: |
+          python3 - <<'PYTEST'
+          import json, time, urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          for attempt in range(15):
+              req=urllib.request.Request("http://127.0.0.1:8085/api/engine",headers={"Authorization":"Bearer "+token})
+              state=json.load(urllib.request.urlopen(req,timeout=5))
+              if state["status"]=="recent" and "System uptime" in state["report"] and "101/101" in state["report"] and "q-201" in state["report"]:
+                  break
+              time.sleep(5)
+          else:
+              raise RuntimeError("No fresh telemetry containing lab endpoint")
+          PYTEST
+      - name: Confirm exact running snapshot remains frozen until restart
+        run: |
+          python3 - <<'PYSTAGE'
+          import json, time, urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          def call(path,body=None):
+              request=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              return json.load(urllib.request.urlopen(request,timeout=10))
+          for _ in range(20):
+              result=call("/api/deployment")
+              if result["status"]=="startup-matched":break
+              time.sleep(3)
+          else:raise RuntimeError(result)
+          state=call("/api/state")
+          call("/api/generate",{"revision":state["revision"]})
+          assert call("/api/deployment")["status"]=="restart-required"
+          PYSTAGE
+          docker compose exec -T admin python /app/deployment_check.py | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"]=="restart-required"'
+          docker compose exec -T asterisk sh -c 'test -r /run/asterisk/pbx-active/pjsip.conf && test -r /run/asterisk/pbx-active/revision.json'
+          docker compose restart asterisk
+          python3 - <<'PYSTAGE'
+          import json,time,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          for _ in range(20):
+              req=urllib.request.Request("http://127.0.0.1:8085/api/deployment",headers={"Authorization":"Bearer "+token})
+              result=json.load(urllib.request.urlopen(req,timeout=10))
+              if result["status"]=="startup-matched":break
+              time.sleep(3)
+          else:raise RuntimeError(result)
+          PYSTAGE
+      - name: Verify private and shared directories, favorites and external contacts without placing calls
+        run: |
+          python3 - <<'PYDIR'
+          import json,urllib.request,urllib.error,time,secrets
+          from pathlib import Path
+          def call(path,token="",body=None,method=None):
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode(),method=method)
+              return json.load(urllib.request.urlopen(req,timeout=10))
+          recovery=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          password=secrets.token_urlsafe(24)
+          call("/api/accounts",recovery,{"create":True,"account":{"username":"directory-ci","display_name":"Directory fixture","role":"user","extension":"103","password":password}})
+          token=call("/api/session/login",body={"username":"directory-ci","password":password})["token"]
+          for _ in range(20):
+              directory={row["number"]:row for row in call("/api/portal",token)["directory"]}
+              if directory["102"]["presence"]=="unavailable":break
+              time.sleep(3)
+          else:raise RuntimeError(directory)
+          assert directory["101"]["presence"]=="private"
+          assert call("/api/portal/favorites",token,{"number":"102","favorite":True},"PUT")["favorites"]==["102"]
+          assert next(row for row in call("/api/portal",token)["directory"] if row["number"]=="102")["favorite"]
+          contact=call("/api/portal/contacts",token,{"name":"Synthetic contact","number":"+12025550101"},"PUT")["contacts"][0]
+          assert call("/api/portal/contacts",token)["contacts"]==[contact]
+          assert contact["version"]==1
+          assert call("/api/portal/contacts/remove",token,{"identifier":contact["identifier"],"version":1})["contacts"]==[]
+          shared=call("/api/shared-contacts",recovery,{"name":"Synthetic shared business contact","number":"+12025550102"},"PUT")["contacts"][0]
+          assert call("/api/shared-contacts",token)["contacts"]==[shared]
+          assert call("/api/portal/contacts",token)["contacts"]==[]
+          try: call("/api/shared-contacts/remove",token,{"identifier":shared["identifier"],"version":shared["version"]})
+          except urllib.error.HTTPError as e: assert e.code==403
+          else: raise RuntimeError("Extension account changed shared directory")
+          assert call("/api/shared-contacts/remove",recovery,{"identifier":shared["identifier"],"version":shared["version"]})["contacts"]==[]
+          call("/api/session/logout",token,{})
+          PYDIR
+      - name: Verify aggregate queue telemetry with synthetic fixture
+        run: |
+          docker compose exec -T asterisk python3 - <<'PYQUEUE'
+          import json,time
+          from pathlib import Path
+          for _ in range(20):
+              try:
+                  state=json.loads(Path("/var/lib/asterisk/pbx-queue-history.json").read_text())
+                  if state["policy"].get("201")==["101"]:break
+              except (FileNotFoundError,ValueError,KeyError):pass
+              time.sleep(3)
+          else:raise RuntimeError("Historical queue collector not initialized")
+          now=int(time.time())
+          with Path("/var/log/asterisk/queue_log").open("a") as f:
+              f.write(f"{now}|ci-only|q-201|NONE|ENTERQUEUE||ci-synthetic|1\n")
+              f.write(f"{now}|ci-only|q-201|PJSIP/101|CONNECT|10|ci-bridge|500\n")
+              f.write(f"{now}|ci-only|q-201|PJSIP/101|COMPLETECALLER|10|30|1\n")
+          PYQUEUE
+          docker compose exec -T asterisk python3 /usr/local/bin/queue_summary.py
+          python3 - <<'PYREPORT'
+          import json,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          req=urllib.request.Request("http://127.0.0.1:8085/api/queue-report",headers={"Authorization":"Bearer "+token})
+          r=json.load(urllib.request.urlopen(req,timeout=10))
+          row=next(q for q in r["queues"] if q["queue"]=="201")
+          assert row["entered"]==1 and row["connected"]==1 and row["completed"]==1
+          assert row["connected_wait_average"]==10 and row["completed_talk_average"]==30
+          agent=next(a for a in r["agents"] if a["queue"]=="201" and a["agent"]=="101")
+          assert agent["connected"]==1 and agent["completed"]==1 and agent["completed_talk_average"]==30
+          assert "ci-synthetic" not in str(r)
+          import time
+          for _ in range(20):
+              req=urllib.request.Request("http://127.0.0.1:8085/api/queue-history?queue=201",headers={"Authorization":"Bearer "+token})
+              archive=json.load(urllib.request.urlopen(req,timeout=10))
+              rows={a["agent"]:a for a in archive["rows"]}
+              if rows.get("",{}).get("completed")==1 and rows.get("101",{}).get("completed")==1:break
+              time.sleep(3)
+          else:raise RuntimeError("Daily queue history not published")
+          assert rows[""]["entered"]==1 and rows["101"]["completed_talk_average"]==30
+          assert "ci-synthetic" not in str(archive) and "ci-bridge" not in str(archive)
+          PYREPORT
+      - name: Verify optional historical CDR archive without live calls
+        run: |
+          docker compose exec -T asterisk python3 - <<'PYCDR'
+          import csv
+          from datetime import datetime,timezone
+          from pathlib import Path
+          stamp=datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+          path=Path("/var/log/asterisk/cdr-csv/Master.csv")
+          with path.open("a",newline="") as f:
+              csv.writer(f).writerow(["","ci-history","101","phone-101","","","","","",stamp,stamp,stamp,"30","20","ANSWERED","DOCUMENTATION","ci-history-record"])
+          PYCDR
+          docker compose -f compose.yaml -f compose.history.yaml up -d --wait --wait-timeout 120 admin
+          python3 - <<'PYCDRAPI'
+          import json,time,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          def call(path):
+              return urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token}),timeout=10)
+          for _ in range(15):
+              with call("/api/call-archive?source=ci-history") as response:report=json.load(response)
+              if report.get("summary",{}).get("records")==1:break
+              time.sleep(3)
+          else:raise RuntimeError("Synthetic historical record not imported")
+          assert report["summary"]["answered_seconds"]==20 and report["daily"][0]["records"]==1
+          with call("/api/call-archive/export?source=ci-history") as response:
+              assert b"ci-history-record" in response.read() and response.headers["X-PBX-Truncated"]=="0"
+          PYCDRAPI
+          docker compose up -d --wait --wait-timeout 120 admin
+      - name: Preview-only Voxtelesys messaging and installable shell
+        run: |
+          export PBX_MESSAGING_SENDER=+12025550101 PBX_MESSAGING_RECIPIENTS=+12025550102
+          docker compose -f compose.yaml -f compose.messaging.yaml up -d --wait --wait-timeout 120 admin
+          python3 - <<'PYMSG'
+          import json,secrets,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          def call(path,body=None):
+              req=urllib.request.Request("http://127.0.0.1:8085"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,timeout=10) as r:return json.load(r)
+          config=call("/api/messaging")
+          assert config["mode"]=="preview"
+          result=call("/api/messaging/send",{"request_id":secrets.token_hex(16),"to":"+12025550102","body":"CI preview only","confirmed":True})
+          assert result["status"]=="preview" and not result["provider_id"]
+          assert "CI preview only" not in str(call("/api/messaging"))
+          assert call("/static/manifest.webmanifest")["display"]=="standalone"
+          with urllib.request.urlopen("http://127.0.0.1:8085/static/icon-192.png") as r:assert r.read(8)==b"\x89PNG\r\n\x1a\n"
+          with urllib.request.urlopen("http://127.0.0.1:8085/sw.js") as r:assert r.headers["Cache-Control"]=="no-store"
+          PYMSG
+          docker compose up -d --wait --wait-timeout 120 admin
+      - name: Verify opt-in scheduled encrypted configuration archive
+        run: |
+          mkdir -p /tmp/pbx-scheduled-ci
+          chmod 777 /tmp/pbx-scheduled-ci
+          printf '%s' 'Disposable-CI-schedule-passphrase' > /tmp/pbx-scheduled-secret
+          chmod 644 /tmp/pbx-scheduled-secret
+          export PBX_BACKUP_DIR=/tmp/pbx-scheduled-ci PBX_BACKUP_PASSPHRASE_FILE=/tmp/pbx-scheduled-secret
+          docker compose -f compose.yaml -f compose.backup.yaml up -d --wait --wait-timeout 120 admin
+          python3 - <<'PYSCHEDULE'
+          import json,time,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          for _ in range(30):
+              req=urllib.request.Request("http://127.0.0.1:8085/api/backup/schedule",headers={"Authorization":"Bearer "+token})
+              status=json.load(urllib.request.urlopen(req,timeout=5))
+              if status.get("last_success") and list(Path("/tmp/pbx-scheduled-ci").glob("scheduled-*.pbxbackup")):break
+              time.sleep(2)
+          else:raise RuntimeError("Scheduled archive not published")
+          PYSCHEDULE
+          docker compose -f compose.yaml -f compose.backup.yaml exec -T admin python -c 'from pathlib import Path; from backup import decrypt_archive; p=next(Path("/scheduled-backups").glob("scheduled-*.pbxbackup")); assert decrypt_archive(p.read_bytes(),Path("/run/pbx-backup/passphrase").read_text()).config.extensions'
+          docker compose up -d --wait --wait-timeout 120 admin
+          rm -rf /tmp/pbx-scheduled-ci /tmp/pbx-scheduled-secret
+      - name: Verify offline full-volume recovery into new project
+        run: |
+          docker compose stop
+          export PBX_RECOVERY_DIR="$(mktemp -d)"
+          docker compose -p pbx -f compose.recovery.yaml run --rm -T --no-deps --build --entrypoint python recovery -c 'from pathlib import Path; from volume_backup import backup; backup(Path("/volumes"),Path("/archives/ci.pbxvolume"),"Disposable-ci-volume-archive-passphrase")'
+          docker compose -p pbx-restore-check -f compose.recovery.yaml -f compose.recovery-restore.yaml run --rm -T --no-deps --build --entrypoint python recovery -c 'from pathlib import Path; from volume_backup import restore; import sqlite3; root=Path("/volumes"); restore(root,Path("/archives/ci.pbxvolume"),"Disposable-ci-volume-archive-passphrase"); c=sqlite3.connect(root/"state"/"pbx.sqlite3"); assert c.execute("SELECT COUNT(*) FROM account_sessions").fetchone()[0]==0; assert (root/"generated"/"current"/"pjsip.conf").is_file(); assert (root/"asterisk-spool"/"voicemail"/"pbx"/"101"/"INBOX"/"msg0000.wav").is_file(); assert (root/"asterisk-spool"/"pbx-recordings"/"finished"/"103-104-1700000000.1.wav").is_file(); assert not (root/"voice-preview"/"recordings"/"manifest.json").exists()'
+          docker compose -p pbx-restore-check -f compose.recovery.yaml -f compose.recovery-restore.yaml down -v
+          rm -rf "$PBX_RECOVERY_DIR"
       - name: Logs on failure
         if: failure()
         run: docker compose logs --tail 100
       - name: Remove disposable test stack
         if: always()
         run: docker compose down -v
+
+  secure-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Create disposable local certificates
+        run: |
+          mkdir tls
+          for name in admin sip; do
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' -keyout "tls/$name.key" -out "tls/$name.crt"
+          done
+          # Only these disposable CI credentials need file access by the two non-root container UIDs.
+          chmod 644 tls/*.key tls/*.crt
+          python3 - <<'PY'
+          import secrets
+          from pathlib import Path
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret", secrets.token_hex(32)).replace("PBX_MFA_POLICY=optional","PBX_MFA_POLICY=privileged"))
+          PY
+          docker compose -f compose.yaml -f compose.secure.yaml config --format json > /tmp/pbx-secure-compose.json
+          python3 - <<'PY'
+          import json
+          services=json.load(open("/tmp/pbx-secure-compose.json"))["services"]
+          ports=services["asterisk"]["ports"]
+          assert any(p["target"]==5061 and p["protocol"]=="tcp" for p in ports)
+          assert not any(p["target"]==5060 for p in ports)
+          assert len(services["admin"]["ports"])==1
+          PY
+      - name: Start HTTPS administrator and generate TLS-only snapshot
+        run: |
+          docker compose -f compose.yaml -f compose.secure.yaml up -d --build --wait --wait-timeout 120 admin
+          python3 - <<'PY'
+          import json, secrets, ssl, urllib.request, urllib.error
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          ctx=ssl.create_default_context(cafile="tls/admin.crt")
+          def call(path,method="GET",body=None):
+              req=urllib.request.Request("https://127.0.0.1:8445"+path,method=method,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,context=ctx,timeout=10) as res:
+                  assert res.headers["Strict-Transport-Security"]
+                  return json.load(res)
+          state=call("/api/state")
+          assert state["network"]["sip_security"]=="tls-srtp"
+          import secrets
+          password="Disposable-MFA-"+secrets.token_hex(12)
+          call("/api/accounts","POST",{"create":True,"account":{"username":"mfa-ci-admin","display_name":"MFA lab","role":"admin","password":password}})
+          login=call("/api/session/login","POST",{"username":"mfa-ci-admin","password":password})
+          assert login["account"]["mfa_required"] and login["account"]["mfa_policy"]=="privileged"
+          req=urllib.request.Request("https://127.0.0.1:8445/api/state",headers={"Authorization":"Bearer "+login["token"]})
+          try: urllib.request.urlopen(req,context=ctx,timeout=10)
+          except urllib.error.HTTPError as e: assert e.code==403
+          else: raise RuntimeError("MFA enrollment bypassed")
+
+          cfg={"extensions":[{"number":"101","name":"Secure One","password":secrets.token_hex(24)},{"number":"102","name":"Secure Two","password":secrets.token_hex(24)}]}
+          state=call("/api/state","PUT",{"revision":state["revision"],"config":cfg})
+          assert call("/api/provisioning/101")["profile"]["transport"]=="TLS"
+          call("/api/generate","POST",{"revision":state["revision"]})
+          enrollment=call("/api/enrollments","POST",{"revision":state["revision"],"extension":"101","format":"yealink-v73","mac":"001122334455"})
+          url="https://127.0.0.1:8445"+enrollment["path"]
+          with urllib.request.urlopen(url,context=ctx,timeout=10) as res:
+              assert b"account.1.srtp_encryption = 2" in res.read()
+          try: urllib.request.urlopen(url,context=ctx,timeout=10)
+          except urllib.error.HTTPError as e: assert e.code==404
+          else: raise RuntimeError("One-time enrollment reused")
+          from xml.etree import ElementTree as ET
+          enrollment=call("/api/enrollments","POST",{"revision":state["revision"],"extension":"102","format":"grandstream-gxp21xx","mac":"aabbccddeeff"})
+          url="https://127.0.0.1:8445"+enrollment["path"]
+          assert url.endswith("/cfgaabbccddeeff.xml")
+          try: urllib.request.urlopen(url.removesuffix(".xml"),context=ctx,timeout=10)
+          except urllib.error.HTTPError as e: assert e.code==404
+          else: raise RuntimeError("Wrong vendor filename served")
+          with urllib.request.urlopen(url,context=ctx,timeout=10) as res:
+              root=ET.fromstring(res.read())
+              assert root.findtext("config/P130")=="2" and root.findtext("config/P183")=="2"
+              assert root.findtext("config/P35")=="102"
+          try: urllib.request.urlopen(url,context=ctx,timeout=10)
+          except urllib.error.HTTPError as e: assert e.code==404
+          else: raise RuntimeError("One-time XML enrollment reused")
+          PY
+      - name: Start TLS/SRTP engine and verify transport
+        run: |
+          docker compose -f compose.yaml -f compose.secure.yaml up -d --build --wait --wait-timeout 120
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip show transports" | tee /tmp/pbx-secure-transports.txt
+          grep -F 'transport-tls' /tmp/pbx-secure-transports.txt
+          ! grep -F 'transport-udp' /tmp/pbx-secure-transports.txt
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip show endpoint 101" | grep -E 'media_encryption[[:space:]]*:.*sdes'
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "module show like res_srtp.so" | grep -F 'Running'
+          python3 - <<'PY'
+          import socket,ssl
+          ctx=ssl.create_default_context(cafile="tls/sip.crt")
+          with socket.create_connection(("127.0.0.1",5061),timeout=10) as sock:
+              with ctx.wrap_socket(sock,server_hostname="127.0.0.1") as tls:
+                  assert tls.version() in ("TLSv1.2","TLSv1.3")
+          PY
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.secure.yaml logs --tail 100
+      - name: Remove disposable secure lab
+        if: always()
+        run: docker compose -f compose.yaml -f compose.secure.yaml down -v
+
+  webphone-lab:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      PBX_WEBRTC_MEDIA_IP: 127.0.0.1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare disposable WebRTC lab
+        run: |
+          mkdir tls
+          for name in admin sip; do
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' -keyout "tls/$name.key" -out "tls/$name.crt"
+          done
+          chmod 644 tls/*.key tls/*.crt
+          python3 - <<'PYLAB'
+          import secrets
+          from pathlib import Path
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
+          PYLAB
+          docker compose -f compose.yaml -f compose.webrtc.yaml config --quiet
+          docker compose -f compose.yaml -f compose.webrtc.yaml up -d --build --wait --wait-timeout 180 admin
+      - name: Generate browser-only configuration
+        run: |
+          python3 - <<'PYWEB'
+          import json,secrets,ssl,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          ctx=ssl.create_default_context(cafile="tls/admin.crt")
+          def call(path,method="GET",body=None,auth=token):
+              req=urllib.request.Request("https://127.0.0.1:8445"+path,method=method,headers={"Authorization":"Bearer "+auth,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,context=ctx,timeout=10) as res: return json.load(res)
+          cfg={"extensions":[{"number":"101","name":"Web One","password":secrets.token_hex(24)},{"number":"102","name":"Web Two","password":secrets.token_hex(24)}]}
+          state=call("/api/state","PUT",{"revision":0,"config":cfg})
+          call("/api/generate","POST",{"revision":state["revision"]})
+          password=secrets.token_urlsafe(24)
+          call("/api/accounts","POST",{"create":True,"account":{"username":"web-user","display_name":"Web user","role":"user","extension":"101","password":password}})
+          login=call("/api/session/login","POST",{"username":"web-user","password":password})
+          profile=call("/api/portal/webphone",auth=login["token"])
+          assert profile["wss_url"]=="wss://127.0.0.1:8089/ws"
+          with urllib.request.urlopen("https://127.0.0.1:8445/static/webphone.js",context=ctx,timeout=10) as res: assert len(res.read())>10000
+          PYWEB
+      - name: Confirm secure WebSocket handshake and DTLS endpoint
+        run: |
+          docker compose -f compose.yaml -f compose.webrtc.yaml up -d --build --wait --wait-timeout 180
+          docker compose -f compose.yaml -f compose.webrtc.yaml exec -T asterisk asterisk -rx "pjsip show transports" | tee /tmp/pbx-web-transports.txt
+          grep -F transport-wss /tmp/pbx-web-transports.txt
+          ! grep -E 'transport-udp|transport-tls' /tmp/pbx-web-transports.txt
+          docker compose -f compose.yaml -f compose.webrtc.yaml exec -T asterisk asterisk -rx "pjsip show endpoint 101" | grep -E 'media_encryption[[:space:]]*:.*dtls'
+          python3 - <<'PYWS'
+          import base64,os,socket,ssl
+          ctx=ssl.create_default_context(cafile="tls/sip.crt")
+          with socket.create_connection(("127.0.0.1",8089),timeout=10) as sock:
+              with ctx.wrap_socket(sock,server_hostname="127.0.0.1") as tls:
+                  key=base64.b64encode(os.urandom(16)).decode()
+                  msg="GET /ws HTTP/1.1\r\nHost: 127.0.0.1:8089\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: sip\r\nSec-WebSocket-Key: "+key+"\r\n\r\n"
+                  tls.sendall(msg.encode())
+                  response=b""
+                  while b"\r\n\r\n" not in response and len(response)<8192:
+                      chunk=tls.recv(4096)
+                      if not chunk: break
+                      response+=chunk
+                  assert b" 101 " in response.split(b"\r\n")[0],response[:100]
+                  assert b"sec-websocket-protocol: sip" in response.lower(),response[:100]
+          PYWS
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.webrtc.yaml logs --tail 100
+      - name: Remove disposable WebRTC lab
+        if: always()
+        run: docker compose -f compose.yaml -f compose.webrtc.yaml down -v

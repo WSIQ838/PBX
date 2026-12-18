@@ -8,7 +8,7 @@
 | SIP | 127.0.0.1 UDP 5060 | PJSIP registration and signaling |
 | RTP | 127.0.0.1 UDP 10000–10200 | Audio, small lab range |
 
-No router rules, OS settings or Windows firewall rules are changed by this project. If ports collide with an existing PBX, do not stop that PBX; select a non-conflicting SIP port and admin port in `.env`. The RTP range is fixed at this milestone so a competing deployment needs a separate host/IP with no binding collision, or a coordinated change in both Compose and rtp.conf. The Docker subnet can be configured if it conflicts with an existing network.
+No router rules, OS settings or Windows firewall rules are changed by this project. Before starting or upgrading the base stack, `install.ps1` runs the non-mutating preflight. With an initialized .env, run `.\preflight.ps1` on its own to inspect port conflicts and Windows reservations without starting containers. The check requires a local Windows Docker Desktop named-pipe context, explicit IPv4 mappings, and permission to read Windows network tables. It recognizes matching bindings already published by running services in the selected Compose project. It cannot guarantee a future bind, firewall behavior, or remote-engine reachability. It checks the base Compose configuration, not optional overlays. If ports collide with an existing PBX, do not stop that PBX; select a non-conflicting SIP port and admin port in `.env`. The RTP range is fixed at this milestone so a competing deployment needs a separate host/IP with no binding collision, or a coordinated change in both Compose and rtp.conf. The Docker subnet can be configured if it conflicts with an existing network.
 
 ## Internal call validation
 
@@ -52,7 +52,7 @@ Retrieve the exact settings from your Voxtelesys portal/support. Do not guess SI
 
 ## Restore and rollback
 
-The MVP does not implement supported backup/restore automation. Record settings privately and back up Docker named volumes securely before upgrades; do not export credentials into the repository. Deleting a route and saving does not alter the running engine until the new configuration is generated and applied. Restarting Asterisk interrupts calls. Check the newly loaded endpoints/routes afterward.
+Use the documented [encrypted configuration backup](backup.md) and [offline all-volume recovery](volume-recovery.md) procedures to record settings privately and back up Docker named volumes securely before upgrades; do not export credentials into the repository. Deleting a route and saving does not alter the running engine until the new configuration is generated and applied. Restarting Asterisk interrupts calls. Check the newly loaded endpoints/routes afterward.
 
 ## Acceptance gate (not yet executed)
 

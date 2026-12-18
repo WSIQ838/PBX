@@ -1,0 +1,38 @@
+# Separate inbound lab receiver. Never route public traffic to the admin service.
+services:
+  admin:
+    environment:
+      PBX_INBOX: '1'
+    volumes:
+      - inbound-messages:/inbox:ro
+  inbox:
+    build: ./backend
+    command: ["uvicorn","inbox_gateway:from_env","--factory","--host","0.0.0.0","--port","8091","--no-access-log","--no-proxy-headers","--limit-concurrency","20","--timeout-keep-alive","5"]
+    restart: unless-stopped
+    environment:
+      PBX_INBOX_RECIPIENTS: ${PBX_INBOX_RECIPIENTS:?Set the SMS-enabled test recipient numbers}
+      PBX_INBOX_SENDERS: ${PBX_INBOX_SENDERS:?Set the authorized test sender numbers}
+    ports:
+      - "127.0.0.1:${PBX_INBOX_PORT:-8091}:8091"
+    volumes:
+      - inbound-messages:/inbox
+      - type: bind
+        source: ${PBX_INBOX_TOKEN_FILE:?Set the path to an independent protected webhook token}
+        target: /run/pbx-inbox/token
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [inbox-only]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8091/healthz',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+volumes:
+  inbound-messages:
+networks:
+  inbox-only:

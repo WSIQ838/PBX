@@ -1,15 +1,35 @@
 """Local administration API. No Docker socket and no unauthenticated config access."""
 import hmac
+import json
 import os
 from contextlib import asynccontextmanager
+from datetime import date
 from pathlib import Path
 
-from fastapi import FastAPI, Depends, Header, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import ValidationError
-from config import Configuration, Network, StrictModel
+from pydantic import ValidationError, Field, field_validator
+from config import Configuration, Network, StrictModel, matches, extension_number
 from store import Store, Conflict
+from history import recent_calls, filter_calls, csv_report
+from call_archive import CallArchive
+from engine_status import engine_status, deployment_status
+from presence import coarse_presence
+from queue_report import queue_report
+from queue_history_report import report as queue_history_report
+from conference_control import ConferenceAction, available as conference_available, enqueue as conference_enqueue, receipt as conference_receipt
+from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
+from voicemail import mailbox as voice_mailbox, audio as voice_audio
+from voicemail_control import VoiceAction, ready as voice_manage_ready, enqueue as voice_manage_enqueue, receipt as voice_manage_receipt
+from recordings import recordings as recording_list, audio as recording_audio
+from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
+from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
+from scheduled_backup import ScheduledBackup
+from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
+from inbox import inbox_listing
+from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
+                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, ContactWrite, ContactRemove, ContactConflict)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -23,16 +43,116 @@ class Generate(StrictModel):
     revision: int
 
 
-def create_app(store: Store, token: str, network: Network):
+class GreetingUpload(StrictModel):
+    label: str
+    data: str = Field(min_length=4, max_length=1_500_000)
+
+    @field_validator("label")
+    @classmethod
+    def valid_label(cls, value):
+        return matches(value, r"[A-Za-z0-9 ._'-]{1,60}", "greeting label")
+
+
+class GreetingRemoval(StrictModel):
+    revision: int
+    identifier: str
+
+    @field_validator("identifier")
+    @classmethod
+    def valid_identifier(cls,value): return matches(value,r"custom-[a-f0-9]{64}","greeting identifier")
+
+
+class CredentialRotation(StrictModel):
+    revision: int
+    extension: str
+
+    @field_validator("extension")
+    @classmethod
+    def valid_extension(cls,value): return extension_number(value)
+
+
+class ExtensionImport(StrictModel):
+    revision: int
+    csv: str = Field(min_length=1,max_length=16000)
+
+
+class Rollback(StrictModel):
+    revision: int
+    previous_revision: int
+
+
+def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
+               telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
+               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
-    def authorize(authorization: str = Header(default="")):
-        if not hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
-            raise HTTPException(401, "Invalid administration token",
-                                headers={"WWW-Authenticate": "Bearer"})
+    if mfa_policy not in ("optional","privileged","all"):
+        raise RuntimeError("PBX_MFA_POLICY must be optional, privileged or all")
 
-    app = FastAPI(title="PBX administration", version="0.1.0",
+    accounts = Accounts(store)
+    enrollments = Enrollments(store)
+
+    def session_actor(authorization: str = Header(default="")):
+        if hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
+            return Principal("local-recovery","admin",recovery=True)
+        if authorization.startswith("Bearer "):
+            return accounts.resolve(authorization[7:])
+        raise AuthError("Invalid administration token or session")
+
+    def needs_mfa(actor: Principal):
+        return (not actor.recovery and not actor.mfa and
+                (mfa_policy=="all" or (mfa_policy=="privileged" and actor.role in ("admin","operator"))))
+
+    def public_identity(actor: Principal):
+        return {**actor.public(),"mfa_required":needs_mfa(actor),"mfa_policy":mfa_policy}
+
+    def authenticated(actor: Principal=Depends(session_actor)):
+        if needs_mfa(actor):
+            raise HTTPException(403,"Authenticator enrollment required before using the PBX")
+        return actor
+
+    def authorize(actor: Principal = Depends(authenticated)):
+        if actor.role != "admin":
+            raise HTTPException(403,"Administrator permission required")
+        return actor
+
+    def monitor(actor: Principal = Depends(authenticated)):
+        if actor.role not in ("admin","operator"):
+            raise HTTPException(403,"Operations permission required")
+        return actor
+
+    def personal(actor: Principal = Depends(authenticated)):
+        if actor.role != "user":
+            raise HTTPException(403,"Assigned extension account required")
+        return actor
+
+    def recovery_only(actor: Principal = Depends(authorize)):
+        if not actor.recovery:
+            raise HTTPException(403,"Use the local recovery token")
+        return actor
+
+    def named(actor: Principal = Depends(authenticated)):
+        if actor.recovery:
+            raise HTTPException(403,"Sign in with a named account")
+        return actor
+
+    def enrollment_actor(actor: Principal=Depends(session_actor)):
+        # The only password-authenticated exception to mandatory MFA is enrollment.
+        if actor.recovery:
+            raise HTTPException(403,"Sign in with a named account")
+        return actor
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        if scheduled_backup: scheduled_backup.start(store)
+        if call_archive: call_archive.start()
+        try: yield
+        finally:
+            if call_archive: call_archive.stop()
+            if scheduled_backup: scheduled_backup.stop()
+
+    app = FastAPI(title="PBX administration", version="0.2.0", lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware("http")
@@ -43,12 +163,24 @@ def create_app(store: Store, token: str, network: Network):
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
+        if request.url.path == "/api/backup/restore":
+            if not hmac.compare_digest(request.headers.get("authorization","").encode(),("Bearer "+token).encode()):
+                return JSONResponse({"detail":"Use the local recovery token"},403)
+            try:
+                size=int(request.headers.get("content-length","-1"))
+            except ValueError:
+                size=-1
+            if not 0 < size <= MAX_ENCODED+4096:
+                return JSONResponse({"detail":"Invalid or oversized backup body"},413)
         response = await call_next(request)
         response.headers["Cache-Control"] = "no-store"
+        if request.url.scheme=="https":
+            response.headers["Strict-Transport-Security"] = "max-age=86400"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Referrer-Policy"] = "no-referrer"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+        websocket = f" wss://{network.external_host}:{network.sip_port}" if network.sip_security=="wss-dtls" else ""
+        response.headers["Content-Security-Policy"] = f"connect-src 'self'{websocket}; default-src 'self'; script-src 'self'; style-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
         return response
 
     # Validation errors may include passwords; never echo raw user input.
@@ -59,6 +191,16 @@ def create_app(store: Store, token: str, network: Network):
             {"field": ".".join(map(str, e["loc"])), "message": e["msg"]}
             for e in exc.errors()]}, 422)
 
+    @app.exception_handler(BackupBusy)
+    async def backup_busy(_request,exc):
+        return JSONResponse({"detail":str(exc)},409)
+
+    @app.exception_handler(AuthError)
+    async def authentication_error(_request, exc):
+        if isinstance(exc, RateLimited):
+            return JSONResponse({"detail":str(exc)},429,headers={"Retry-After":"300"})
+        return JSONResponse({"detail":str(exc)},401,headers={"WWW-Authenticate":"Bearer"})
+
     @app.exception_handler(Conflict)
     async def conflict(_request, exc):
         return JSONResponse({"detail": str(exc)}, 409)
@@ -66,30 +208,479 @@ def create_app(store: Store, token: str, network: Network):
     def state():
         rev, config = store.read()
         return {"revision": rev, "generated_revision": store.generated_revision(),
-                "config": config.redacted(), "network": network.model_dump()}
+                "previous_revision": store.previous_revision(),
+                "config": config.redacted(), "network": network.model_dump(), "prompts": store.prompt_list()}
 
     @app.get("/")
     def index(): return FileResponse(STATIC / "index.html")
+
+    @app.get("/sw.js")
+    def service_worker():
+        return FileResponse(STATIC/"sw.js",media_type="application/javascript",headers={"Service-Worker-Allowed":"/"})
 
     @app.get("/healthz")
     def health():
         store.read()
         return {"status": "ok", "component": "admin"}
 
+    @app.get("/api/messaging")
+    def list_messages(actor: Principal = Depends(authorize)):
+        return messaging.settings() if messaging else {"enabled":False,"messages":[]}
+
+    @app.get("/api/messaging/inbox")
+    def inbound_messages(recipient: str = Query("",max_length=12), sender: str = Query("",max_length=12),
+                         before: int | None = Query(None,ge=1), actor: Principal = Depends(authorize)):
+        if not inbox_path:return {"enabled":False,"ready":False,"messages":[],"next_before":None}
+        try: result=inbox_listing(inbox_path,recipient,sender,before)
+        except ValueError: raise HTTPException(422,"Invalid inbox number filter")
+        with store.connect() as c:
+            revision,_=store.current(c)
+            store.audit_event(c,"messaging-inbox-read",revision,actor.username)
+        return result
+
+    @app.post("/api/messaging/send")
+    def send_message(body: SendMessage, actor: Principal = Depends(authorize)):
+        if not messaging: raise HTTPException(403,"Messaging is disabled")
+        try:return messaging.send(body,actor.username)
+        except MessageLimited:raise HTTPException(429,"Messaging attempt limit reached")
+        except MessageConflict:raise HTTPException(409,"Request already recorded; no retry was sent")
+        except ValueError:raise HTTPException(422,"Recipient or attachment is not approved")
+
+    @app.post("/api/messaging/{request_id}/refresh")
+    def refresh_message(request_id: str, actor: Principal = Depends(authorize)):
+        if not messaging: raise HTTPException(403,"Messaging is disabled")
+        try:return messaging.refresh(request_id)
+        except Exception:raise HTTPException(422,"Provider status could not be verified")
+
+    @app.get("/api/backup/schedule")
+    def backup_schedule(actor: Principal = Depends(recovery_only)):
+        return dict(scheduled_backup.status) if scheduled_backup else {"enabled":False,"status":"disabled"}
+
+    @app.post("/api/backup/export")
+    def backup_export(body: BackupRequest, actor: Principal = Depends(recovery_only)):
+        try:
+            encrypted=create_backup(store,body.passphrase,actor.username)
+        except (ValueError,OSError):
+            raise HTTPException(422,"Backup could not be created; verify stored configuration and greeting files")
+        return Response(encrypted,media_type="application/octet-stream",
+                        headers={"Content-Disposition":'attachment; filename="pbx-configuration.pbxbackup"'})
+
+    @app.post("/api/backup/restore")
+    def backup_restore(body: RestoreRequest, actor: Principal = Depends(recovery_only)):
+        try:
+            revision=import_backup(store,body,actor.username)
+        except (ValueError,OSError):
+            raise HTTPException(422,"Invalid backup, passphrase or incompatible greeting library")
+        return {"revision":revision,"status":"draft-restored"}
+
+    @app.post("/api/session/login")
+    def login(body: Login):
+        raw, actor = accounts.login(body)
+        return {"token":raw, "account":public_identity(actor)}
+
+    @app.get("/api/session")
+    def whoami(actor: Principal = Depends(session_actor)):
+        return public_identity(actor)
+
+    @app.post("/api/session/logout")
+    def logout(actor: Principal = Depends(session_actor), authorization: str = Header(default="")):
+        if not actor.recovery:
+            accounts.logout(authorization[7:])
+        return {"status":"signed_out"}
+
+    @app.get("/api/accounts", dependencies=[Depends(authorize)])
+    def list_accounts():
+        return {"accounts":accounts.list()}
+
+    @app.post("/api/accounts")
+    def write_account(body: AccountWrite, actor: Principal = Depends(authorize)):
+        try:
+            accounts.write(body, actor)
+        except ValueError as exc:
+            raise HTTPException(422,str(exc))
+        return {"accounts":accounts.list()}
+
+    @app.post("/api/accounts/reset-mfa")
+    def reset_mfa(body: AccountTarget, actor: Principal = Depends(authorize)):
+        if not actor.recovery:
+            raise HTTPException(403,"MFA recovery reset requires the local recovery token")
+        try:
+            accounts.reset_mfa(body.username,actor)
+        except ValueError as exc:
+            raise HTTPException(422,str(exc))
+        return {"accounts":accounts.list()}
+
+    @app.post("/api/session/password")
+    def change_password(body: PasswordChange, actor: Principal = Depends(named)):
+        accounts.change_password(actor,body)
+        return {"status":"sign_in_again"}
+
+    @app.post("/api/session/mfa/start")
+    def mfa_start(body: MFAStart, actor: Principal = Depends(enrollment_actor)):
+        return accounts.start_mfa(actor,body)
+
+    @app.post("/api/session/mfa/confirm")
+    def mfa_confirm(body: MFAConfirm, actor: Principal = Depends(enrollment_actor)):
+        accounts.confirm_mfa(actor,body)
+        return {"status":"sign_in_again"}
+
+    def phone_profile(phone):
+        return {"extension":phone.number,"display_name":phone.name,"auth_username":phone.number,
+                "advertised_host":network.external_host,"port":network.sip_port,"transport":{"tls-srtp":"TLS","wss-dtls":"WSS","udp":"UDP"}[network.sip_security],
+                "media_security":{"tls-srtp":"SRTP (SDES required)","wss-dtls":"DTLS-SRTP","udp":"Unencrypted RTP"}[network.sip_security],
+                "codecs":["PCMU","PCMA"],"dtmf":"RFC4733","max_contacts":1}
+
+    @app.post("/api/enrollments")
+    def issue_enrollment(body: EnrollmentRequest, request: Request, actor: Principal=Depends(authorize)):
+        if request.url.scheme!="https":
+            raise HTTPException(403,"Enrollment is available only through HTTPS")
+        try:return enrollments.issue(body,network,actor.username)
+        except ValueError:raise HTTPException(422,"TLS-only deployment and valid extension required")
+
+    @app.post("/api/enrollments/revoke")
+    def revoke_enrollment(body: EnrollmentRevoke, actor: Principal=Depends(authorize)):
+        enrollments.revoke(body.extension,actor.username)
+        return {"status":"revoked"}
+
+    @app.get("/enroll/{raw}/{file}")
+    def claim_enrollment(raw:str,file:str,request:Request):
+        if request.url.scheme!="https":
+            raise HTTPException(404,"Enrollment unavailable")
+        try: body,mime=enrollments.claim(raw,file,network)
+        except (FileNotFoundError,ValueError):raise HTTPException(404,"Enrollment unavailable")
+        return Response(body,media_type=mime,headers={"Content-Disposition":'attachment; filename="phone-config'+(".cfg" if mime=="text/plain" else ".json")+'"'})
+
+    @app.get("/api/provisioning/{number}")
+    def phone_setup(number: str, actor: Principal = Depends(authorize)):
+        rev,config=store.read()
+        phone=next((e for e in config.extensions if e.number==number),None)
+        if phone is None:
+            raise HTTPException(404,"Phone extension not found")
+        return {"revision":rev,"generated_revision":store.generated_revision(),"profile":phone_profile(phone)}
+
+    @app.post("/api/provisioning/rotate")
+    def rotate_credentials(body: CredentialRotation, actor: Principal = Depends(authorize)):
+        try:
+            rev,password=store.rotate_sip_password(body.revision,body.extension,actor.username)
+        except ValueError:
+            raise HTTPException(404,"Phone extension not found")
+        return {"revision":rev,"extension":body.extension,"password":password,"status":"draft-rotated"}
+
+    def portal_state(actor):
+        rev, config = store.read()
+        phone = next((e for e in config.extensions if e.number==actor.extension),None)
+        if not phone:
+            raise HTTPException(404,"Assigned phone extension not found")
+        opted={e.number for e in config.extensions if e.share_presence}
+        presence=coarse_presence(telemetry_path,store.generated,rev,network.model_dump(),opted)
+        try:favorites=accounts.own_favorites(actor)
+        except ValueError:raise HTTPException(409,"Account assignment changed")
+        return {"revision":rev,"generated_revision":store.generated_revision(),
+                "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone), "web_voicemail":any(m.extension==phone.number and m.web_access for m in config.mailboxes),
+                "directory":[{"number":e.number,"name":e.name,"favorite":e.number in favorites,
+                              "presence":presence.get(e.number,"unknown") if e.share_presence else "private"} for e in config.extensions],
+                "recording_targets":[{"number":e.number,"name":e.name,"code":"*49"+e.number}
+                    for e in config.extensions if phone.number in config.recording_members() and e.number in config.recording_members()-{phone.number}],
+                "queue_controls":[{"number":q.number,"name":q.name,
+                                   **({"pause_code":"*45"+q.number,"resume_code":"*46"+q.number} if q.agent_controls else {}),
+                                   **({"login_code":"*47"+q.number,"logout_code":"*48"+q.number} if q.dynamic_membership else {})}
+                                  for q in config.queues if (q.agent_controls or q.dynamic_membership) and phone.number in q.members and not phone.do_not_disturb]}
+
+    @app.get("/api/portal")
+    def get_portal(actor: Principal = Depends(personal)):
+        return portal_state(actor)
+
+    @app.put("/api/portal/favorites")
+    def update_directory_favorite(body:FavoriteChange,actor:Principal=Depends(personal)):
+        try:return {"favorites":accounts.update_favorite(actor,body)}
+        except ValueError:raise HTTPException(422,"Choose an existing other internal extension")
+
+    @app.get("/api/portal/contacts")
+    def user_contacts(actor:Principal=Depends(personal)):
+        try:return {"contacts":accounts.own_contacts(actor)}
+        except ContactConflict:raise HTTPException(409,"Account assignment changed")
+        except ValueError:raise HTTPException(422,"Contact storage unavailable")
+
+    @app.put("/api/portal/contacts")
+    def user_contact_write(body:ContactWrite,actor:Principal=Depends(personal)):
+        try:return {"contacts":accounts.write_contact(actor,body)}
+        except ContactConflict:raise HTTPException(409,"Contact was changed or removed; refresh first")
+        except ValueError:raise HTTPException(422,"Invalid, duplicate or unavailable contact; limit 100")
+
+    @app.post("/api/portal/contacts/remove")
+    def user_contact_remove(body:ContactRemove,actor:Principal=Depends(personal)):
+        try:return {"contacts":accounts.remove_contact(actor,body)}
+        except ContactConflict:raise HTTPException(409,"Contact was changed or removed; refresh first")
+        except ValueError:raise HTTPException(422,"Contact storage unavailable")
+
+    @app.get("/api/shared-contacts")
+    def shared_contact_list(actor:Principal=Depends(authenticated)):
+        if actor.role not in ("admin","user"):
+            raise HTTPException(403,"Administrator or assigned extension account required")
+        try:return {"contacts":accounts.shared_contacts(actor)}
+        except ContactConflict:raise HTTPException(409,"Directory access changed")
+        except ValueError:raise HTTPException(422,"Shared directory unavailable")
+
+    @app.put("/api/shared-contacts")
+    def shared_contact_write(body:ContactWrite,actor:Principal=Depends(authorize)):
+        try:return {"contacts":accounts.write_shared_contact(actor,body)}
+        except ContactConflict:raise HTTPException(409,"Shared contact was changed or access changed; refresh first")
+        except ValueError:raise HTTPException(422,"Invalid, duplicate or unavailable shared contact; limit 500")
+
+    @app.post("/api/shared-contacts/remove")
+    def shared_contact_remove(body:ContactRemove,actor:Principal=Depends(authorize)):
+        try:return {"contacts":accounts.remove_shared_contact(actor,body)}
+        except ContactConflict:raise HTTPException(409,"Shared contact was changed or access changed; refresh first")
+        except ValueError:raise HTTPException(422,"Shared directory unavailable")
+
+    @app.get("/api/portal/webphone")
+    def webphone_profile(request: Request, actor: Principal = Depends(personal)):
+        if request.url.scheme!="https" or network.sip_security!="wss-dtls":
+            raise HTTPException(403,"Browser calling requires the private HTTPS WebRTC deployment")
+        rev, cfg=store.read()
+        if not any(e.number==actor.extension for e in cfg.extensions):
+            raise HTTPException(404,"Assigned extension not found")
+        try:
+            snapshot=json.loads((store.generated/"current"/"revision.json").read_text())
+        except (OSError,ValueError):
+            snapshot={}
+        if snapshot.get("revision")!=rev or snapshot.get("network")!=network.model_dump():
+            raise HTTPException(409,"Generate the current WebRTC configuration and restart the engine first")
+        return {"extension":actor.extension,"aor":f"sip:{actor.extension}@{network.external_host}",
+                "sip_domain":network.external_host,"wss_url":f"wss://{network.external_host}:{network.sip_port}/ws",
+                "media_security":"DTLS-SRTP","generated_revision":rev}
+
+    def own_web_mailbox(actor):
+        _,cfg=store.read()
+        if not any(m.extension==actor.extension and m.web_access for m in cfg.mailboxes):
+            raise HTTPException(403,"Web voicemail is not enabled for your extension")
+        return actor.extension
+
+    @app.get("/api/portal/voicemail")
+    def personal_voicemail(actor: Principal = Depends(personal)):
+        extension=own_web_mailbox(actor)
+        result=voice_mailbox(voice_path,extension)
+        rev,cfg=store.read()
+        return {"status":result["status"],"can_manage":voice_manage_ready(store,telemetry_path.with_name("voicemail-actions.json"),extension,rev,cfg) is not None,"messages":[{k:v for k,v in m.items() if k not in ("audio_sha256","bytes")} for m in result["messages"]]}
+
+    @app.post("/api/portal/voicemail/actions")
+    def voicemail_action(body:VoiceAction,actor:Principal=Depends(personal)):
+        own_web_mailbox(actor)
+        try:return voice_manage_enqueue(store,telemetry_path.with_name("voicemail-actions.json"),voice_path,actor,body)
+        except FileNotFoundError:raise HTTPException(404,"Message not available")
+        except (ValueError,OSError):raise HTTPException(422,"Mailbox operation not permitted")
+
+    @app.get("/api/portal/voicemail/actions/{identifier}")
+    def voicemail_action_status(identifier:str,actor:Principal=Depends(personal)):
+        own_web_mailbox(actor)
+        try:return voice_manage_receipt(store,telemetry_path.with_name("voicemail-actions.json"),actor,identifier)
+        except FileNotFoundError:raise HTTPException(404,"Mailbox operation not available")
+
+    @app.get("/api/portal/voicemail/{identifier}")
+    def personal_voicemail_audio(identifier: str, actor: Principal = Depends(personal)):
+        extension=own_web_mailbox(actor)
+        try:
+            data=voice_audio(voice_path,extension,identifier)
+        except FileNotFoundError:raise HTTPException(404,"Voicemail message not available")
+        except (ValueError,OSError):raise HTTPException(422,"Unreadable voicemail message")
+        return Response(data,media_type="audio/wav")
+
+    @app.put("/api/portal")
+    def save_portal(body: PortalChange, actor: Principal = Depends(personal)):
+        try:
+            store.update_portal(actor,body)
+        except (ValueError,ValidationError):
+            raise HTTPException(422,"Invalid forwarding, ring time or extension assignment")
+        return portal_state(actor)
+
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()
 
-    @app.put("/api/state", dependencies=[Depends(authorize)])
-    def save(body: Change):
+    @app.post("/api/prompts")
+    def add_prompt(body: GreetingUpload, actor: Principal = Depends(authorize)):
         try:
-            store.save(body.revision, body.config)
+            identifier = store.upload_prompt(body.label, body.data,actor.username)
+        except ValueError:
+            raise HTTPException(422, "Invalid WAV (mono 8 kHz 16-bit PCM, max 60 seconds), or greeting library full")
+        return {"identifier": identifier, "prompts": store.prompt_list()}
+
+    @app.get("/api/prompts/{identifier}")
+    def preview_prompt(identifier: str, actor: Principal = Depends(authorize)):
+        try:
+            matches(identifier,r"custom-[a-f0-9]{64}","greeting identifier")
+            wav=store.read_prompt(identifier)
+        except FileNotFoundError:
+            raise HTTPException(404,"Greeting not found")
+        except (ValueError,OSError):
+            raise HTTPException(422,"Invalid or unreadable greeting")
+        return Response(wav,media_type="audio/wav")
+
+    @app.post("/api/prompts/remove")
+    def remove_prompt(body: GreetingRemoval, actor: Principal = Depends(authorize)):
+        try:
+            deleted=store.remove_prompt(body.identifier,body.revision,actor.username)
+        except FileNotFoundError:
+            raise HTTPException(404,"Greeting not found")
+        return {"prompts":store.prompt_list(),"file_removed":deleted}
+
+    @app.get("/api/conferences/live")
+    def conference_state(actor: Principal=Depends(monitor)):
+        return {**conference_available(store,telemetry_path.with_name("conferences.json")),"can_control":actor.role=="admin"}
+
+    @app.post("/api/conferences/actions")
+    def conference_action(body: ConferenceAction,actor: Principal=Depends(authorize)):
+        try:return conference_enqueue(store,telemetry_path.with_name("conferences.json"),body,actor.username)
+        except (ValueError,OSError):raise HTTPException(422,"Conference operation unavailable or not permitted")
+
+    @app.get("/api/conferences/actions/{identifier}")
+    def conference_action_status(identifier:str,actor: Principal=Depends(authorize)):
+        try:return conference_receipt(store,telemetry_path.with_name("conferences.json"),identifier)
+        except FileNotFoundError:raise HTTPException(404,"Conference operation not available")
+
+    @app.get("/api/supervisor")
+    def supervisor_state(actor: Principal=Depends(monitor)):
+        return {**supervisor_available(store,telemetry_path.with_name("supervisor.json")),"can_control":actor.role=="admin"}
+
+    @app.post("/api/supervisor/actions")
+    def supervisor_action(body: QueueAction,actor: Principal=Depends(authorize)):
+        try:return supervisor_enqueue(store,telemetry_path.with_name("supervisor.json"),body,actor.username)
+        except (ValueError,OSError):raise HTTPException(422,"Queue operation unavailable or not permitted")
+
+    @app.get("/api/supervisor/actions/{identifier}")
+    def supervisor_action_status(identifier:str,actor: Principal=Depends(authorize)):
+        try:return supervisor_receipt(store,telemetry_path.with_name("supervisor.json"),identifier)
+        except FileNotFoundError:raise HTTPException(404,"Queue operation not available")
+
+    @app.get("/api/queue-report", dependencies=[Depends(monitor)])
+    def queue_statistics():
+        report=queue_report(telemetry_path.with_name("queues.json"))
+        _,configuration=store.read()
+        allowed={(q.number,n) for q in configuration.queues if q.agent_statistics for n in q.members}
+        report["agents"]=[row for row in report["agents"] if (row["queue"],row["agent"]) in allowed]
+        return report
+
+    @app.get("/api/queue-history", dependencies=[Depends(monitor)])
+    def queue_history(queue: str=Query("",max_length=4), date_from:date|None=None, date_to:date|None=None):
+        if queue:
+            try:extension_number(queue)
+            except ValueError:raise HTTPException(422,"Invalid queue number")
+        if date_from and date_to and date_from>date_to:raise HTTPException(422,"Start date must not follow end date")
+        _,configuration=store.read()
+        policy={q.number:(q.members if q.agent_statistics else []) for q in configuration.queues if q.historical_statistics}
+        return queue_history_report(telemetry_path.with_name("queue-history.json"),policy,queue,date_from,date_to)
+
+    @app.get("/api/engine", dependencies=[Depends(monitor)])
+    def engine():
+        return engine_status(telemetry_path)
+
+    @app.get("/api/deployment",dependencies=[Depends(monitor)])
+    def deployment():
+        revision,_=store.read()
+        return deployment_status(telemetry_path,store.generated,revision,network.model_dump())
+
+    @app.get("/api/audit", dependencies=[Depends(authorize)])
+    def audit():
+        return {"events": store.audit_log()}
+
+    @app.post("/api/rollback")
+    def rollback(body: Rollback, actor: Principal = Depends(authorize)):
+        try:
+            store.restore_previous(body.revision, body.previous_revision,actor.username)
+        except ValueError:
+            raise HTTPException(422,"Recovery point is incompatible with current account assignments or greetings")
+        return state()
+
+    def call_query(source: str = Query("",max_length=100),
+                   destination: str = Query("",max_length=100),
+                   disposition: str = Query("",max_length=50),
+                   date_from: date | None = None, date_to: date | None = None):
+        if date_from and date_to and date_from>date_to:
+            raise HTTPException(422,"Start date must not follow end date")
+        return filter_calls(recent_calls(cdr_path),source,destination,disposition,date_from,date_to)
+
+    def archive_filters(source: str = Query("",max_length=100),
+                        destination: str = Query("",max_length=100),
+                        disposition: str = Query("",max_length=50),
+                        date_from:date|None=None,date_to:date|None=None):
+        if date_from and date_to and date_from>date_to:raise HTTPException(422,"Start date must not follow end date")
+        return {"source":source,"destination":destination,"disposition":disposition,"date_from":date_from,"date_to":date_to}
+
+    @app.get("/api/call-archive",dependencies=[Depends(monitor)])
+    def historical_calls(filters:dict=Depends(archive_filters),before:int|None=Query(None,ge=1,le=9223372036854775807)):
+        return call_archive.query(**filters,before=before) if call_archive else {"enabled":False}
+
+    @app.get("/api/call-archive/export")
+    def historical_export(filters:dict=Depends(archive_filters),actor:Principal=Depends(monitor)):
+        if not call_archive:raise HTTPException(403,"Historical archive disabled")
+        csv,truncated=call_archive.export(**filters)
+        with store.connect() as c:
+            rev,_=store.current(c)
+            store.audit_event(c,"call-archive-export",rev,actor.username,"truncated" if truncated else "")
+        return Response(csv,media_type="text/csv",headers={"Content-Disposition":'attachment; filename="pbx-call-archive.csv"',"X-PBX-Truncated":"1" if truncated else "0"})
+
+    @app.get("/api/recordings",dependencies=[Depends(authorize)])
+    def list_recordings():
+        result=recording_list(voice_path/"recordings")
+        return {**result,"recordings":[{k:v for k,v in r.items() if k!="sha256"} for r in result["recordings"]]}
+
+    @app.get("/api/recordings/{identifier}")
+    def get_recording(identifier: str, actor: Principal=Depends(authorize)):
+        try:
+            data=recording_audio(voice_path/"recordings",identifier)
+        except FileNotFoundError:
+            raise HTTPException(404,"Recording not available")
+        except (OSError,ValueError):
+            raise HTTPException(422,"Unreadable recording")
+        # Never expose the spool path or audio in the activity history.
+        with store.connect() as conn:
+            rev,_=store.current(conn)
+            store.audit_event(conn,"recording-access",rev,actor.username,identifier)
+        return Response(data,media_type="audio/wav")
+
+    @app.get("/api/calls", dependencies=[Depends(monitor)])
+    def calls(result: dict = Depends(call_query)):
+        return result
+
+    @app.get("/api/calls/export")
+    def calls_export(actor: Principal = Depends(monitor), result: dict = Depends(call_query)):
+        if result["status"]=="unavailable":
+            raise HTTPException(503,"Call history unavailable")
+        with store.connect() as conn:
+            rev,_=store.current(conn)
+            store.audit_event(conn,"call-history-export",rev,actor.username)
+        return Response(csv_report(result["records"]),media_type="text/csv",
+                        headers={"Content-Disposition":'attachment; filename="pbx-recent-calls.csv"'})
+
+    @app.put("/api/state")
+    def save(body: Change, actor: Principal = Depends(authorize)):
+        if network.sip_security!="udp" and body.config.trunk_map():
+            raise HTTPException(422,"Encrypted modes are internal-only until secure carrier interoperability is validated")
+        try:
+            store.save(body.revision, body.config,actor.username)
         except (ValueError, ValidationError):
             raise HTTPException(422, "Missing or invalid credentials or configuration")
         return state()
 
-    @app.post("/api/generate", dependencies=[Depends(authorize)])
-    def generate(body: Generate):
-        store.generate(body.revision, network)
+    @app.post("/api/extensions/import/preview",dependencies=[Depends(authorize)])
+    def preview_extension_import(body: ExtensionImport):
+        try: rows=store.preview_import(body.revision,body.csv)
+        except ValueError as exc:raise HTTPException(422,str(exc))
+        return {"revision":body.revision,"extensions":rows}
+
+    @app.post("/api/extensions/import")
+    def import_extensions(body: ExtensionImport,actor: Principal=Depends(authorize)):
+        try: revision,credentials=store.import_extensions(body.revision,body.csv,actor.username)
+        except ValueError as exc:raise HTTPException(422,str(exc))
+        return {"revision":revision,"credentials":credentials,"status":"draft-imported"}
+
+    @app.post("/api/generate")
+    def generate(body: Generate, actor: Principal = Depends(authorize)):
+        if network.sip_security!="udp" and store.read()[1].trunk_map():
+            raise HTTPException(422,"Remove carrier trunks before generating the internal encrypted snapshot")
+        try:
+            store.generate(body.revision, network,actor.username)
+        except ValueError:
+            raise HTTPException(422, "Configuration or referenced greeting is invalid")
         return state()
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -102,5 +693,25 @@ def from_env():
                   Path(os.environ.get("PBX_GENERATED_DIR", "/generated")))
     net = Network(external_host=os.environ.get("PBX_EXTERNAL_HOST", ""),
                   sip_port=int(os.environ.get("PBX_SIP_PORT", "5060")),
-                  docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"))
-    return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net)
+                  sip_security=os.environ.get("PBX_SIP_SECURITY","udp"),
+                  docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"),
+                  ice_container_ip=os.environ.get("PBX_ICE_CONTAINER_IP",""),
+                  ice_media_ip=os.environ.get("PBX_ICE_MEDIA_IP",""))
+    schedule=None
+    if os.environ.get("PBX_SCHEDULED_BACKUP","")=="1":
+        schedule=ScheduledBackup(Path("/scheduled-backups"),Path("/run/pbx-backup/passphrase"),
+                                 int(os.environ.get("PBX_BACKUP_INTERVAL_HOURS","24")),
+                                 int(os.environ.get("PBX_BACKUP_RETAIN","14")))
+    messages=None
+    mode=os.environ.get("PBX_MESSAGING_MODE","disabled")
+    if mode!="disabled":
+        messages=Messaging(store,mode,os.environ.get("PBX_MESSAGING_SENDER",""),
+                           os.environ.get("PBX_MESSAGING_RECIPIENTS","").split(","),
+                           tuple(filter(None,os.environ.get("PBX_MESSAGING_MEDIA","").split("|"))),
+                           Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")))
+    archive=None
+    if os.environ.get("PBX_CDR_ARCHIVE","")=="1":
+        archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
+                            int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
+    return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
+                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None)

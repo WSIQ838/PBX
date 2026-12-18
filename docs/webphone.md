@@ -1,0 +1,46 @@
+# Private browser phone (development)
+
+The original UDP lab and optional TLS/SDES-SRTP phone lab are unchanged. This **separate, internal-only** WebRTC deployment uses SIP.js 0.21.2 (MIT; bundled license at `/static/sipjs-license.txt`), WSS signaling with a trusted certificate and DTLS-SRTP media. It provides registration, calls to internal numbers/service codes, incoming answer/decline, hangup, hold/resume, mute, and RFC4733 DTMF. One registered contact per extension is supported; registering another client may replace the existing one.
+
+## Prepare an isolated lab
+
+Follow [certificate and private network preparation](secure-deployment.md), using a fresh project, unused port bindings, unique Docker subnet, fresh recovery token and no carrier routes. Never publish this service to the internet or change an operational PBX. The same RTP port range means two projects cannot use the same bind IP simultaneously.
+
+Use a protected `.env.webphone` copied from the example and set:
+- `PBX_EXTERNAL_HOST`: private DNS name or LAN IP matching the WSS certificate; browser must resolve/reach it.
+- `PBX_WEBRTC_MEDIA_IP`: host IPv4 in a private LAN range (127.0.0.1 for same-host testing only). This host must actually own the address.
+- `PBX_WEBRTC_CONTAINER_IP`: fixed address within the unique Docker subnet, default 172.29.88.10.
+- `PBX_DOCKER_SUBNET`: matching unused private subnet.
+- `PBX_TLS_DIR`: trusted certificate/key directory containing admin and SIP certificate pairs.
+- `PBX_HTTPS_BIND_IP`: defaults to loopback; only use a private address with a restricted firewall for LAN testing.
+- `PBX_HTTPS_PORT` and `PBX_WSS_PORT`: default 8445 and 8089 respectively.
+
+Docker Desktop Windows host-to-container ICE mapping and same-port UDP publishing are not yet demonstrated with real media. This basic static ICE host candidate override requires appropriate private same-port NAT and client connectivity; no STUN/TURN, remote access or SBC is included.
+
+Start only the administrator first:
+
+```powershell
+docker compose --env-file .env.webphone -p pbx-webphone -f compose.yaml -f compose.webrtc.yaml up -d --build --wait admin
+```
+
+Open the HTTPS admin address matching the trusted certificate. Create two extensions and named extension accounts. Record their separate SIP credentials securely. Generate the snapshot, then use the same overlay to start the Asterisk engine:
+
+```powershell
+docker compose --env-file .env.webphone -p pbx-webphone -f compose.yaml -f compose.webrtc.yaml up -d --build --wait
+```
+
+Sign in as an assigned extension user, open **Web phone**, enter the SIP password and select Connect. Passwords are not returned by the profile endpoint or stored by the browser app. A registered status requires a registration callback; generating a snapshot isn't proof that the engine loaded it. Browser media is not captured until a call requires it. Leave this page open while connected. Subsequent draft edits require regeneration and engine restart. Register-only accounts, portal and SIP passwords are separate credentials; revoking portal access alone does not revoke SIP credentials. Rotate the extension SIP password and apply the configuration when retiring a phone.
+
+## Deferred acceptance
+
+Check trusted HTTPS and WSS certificate validation, register two browsers using distinct extensions, test incoming and outgoing internal calls, verify two-way audio/DTLS-SRTP, busy, hold/resume, mute, DTMF and disconnect/reconnect. Confirm the firewall blocks untrusted networks and no external routes or emergency dialling exist. Browser page close, background suspension and network loss may interrupt calls. This is not a native mobile client and does not provide background ringing, PUSH or remote NAT traversal. Do not use for emergency service.
+
+CI covers source/API tests, bundling, disposable HTTPS/WSS handshake and endpoint option checks. A handshake is not evidence of successful SIP or media calls.
+
+References: [Asterisk WebRTC configuration](https://docs.asterisk.org/Configuration/WebRTC/Configuring-Asterisk-for-WebRTC-Clients/), [SIP.js SimpleUser](https://sipjs.com/guides/simple-user/).
+
+## Installable desktop and mobile web app
+
+The HTTPS console includes a web app manifest, locally generated icons and a minimal service worker. Supported browsers can install it using their **Install app** or **Add to Home Screen** menu. This is the same responsive web interface in a standalone window on Windows/macOS/Linux or a supported Android/iOS browser. All sessions, user data and media remain network-only; the service worker never writes them to a cache and an offline navigation only displays a reconnect message.
+
+The installed app still requires a private HTTPS connection and foreground browser calling. It is not a native executable, Android/iOS package, remote SBC or push/background phone. Each operating system and browser installation path and live calls require acceptance testing.

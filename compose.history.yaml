@@ -1,0 +1,7 @@
+# Optional bounded historical CDR archive in the existing protected state volume.
+services:
+  admin:
+    environment:
+      PBX_CDR_ARCHIVE: "1"
+      PBX_CDR_ARCHIVE_DAYS: ${PBX_CDR_ARCHIVE_DAYS:-90}
+      PBX_CDR_ARCHIVE_MAX_ROWS: ${PBX_CDR_ARCHIVE_MAX_ROWS:-100000}

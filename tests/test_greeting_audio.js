@@ -1,0 +1,12 @@
+"use strict";
+const assert=require("node:assert/strict");
+const {encodeGreetingWav}=require("../backend/static/greeting-audio.js");
+const b=Buffer.from(encodeGreetingWav(Float32Array.from([-1,0,1,1.5,-1.5,NaN])));
+assert.equal(b.toString("ascii",0,4),"RIFF");assert.equal(b.toString("ascii",8,12),"WAVE");
+assert.equal(b.readUInt32LE(4),48);assert.equal(b.readUInt16LE(20),1);
+assert.equal(b.readUInt16LE(22),1);assert.equal(b.readUInt32LE(24),8000);
+assert.equal(b.readUInt16LE(34),16);assert.equal(b.readUInt32LE(40),12);
+assert.deepEqual([...Array(6)].map((_,i)=>b.readInt16LE(44+i*2)),[-32768,0,32767,32767,-32768,0]);
+assert.throws(()=>encodeGreetingWav(new Float32Array(480001)));
+assert.throws(()=>encodeGreetingWav(new Float32Array()));
+console.log("Greeting PCM WAV encoding checks passed");

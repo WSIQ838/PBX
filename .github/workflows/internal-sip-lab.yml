@@ -1,0 +1,59 @@
+name: PBX internal SIP and RTP lab
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-sip:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      COMPOSE_PROJECT_NAME: pbx-ci-sip-${{ github.run_id }}-${{ github.run_attempt }}
+      PBX_DISPOSABLE_SIP: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Initialize a disposable engine with two synthetic extensions
+        run: |
+          python3 - <<'PY'
+          import secrets
+          from pathlib import Path
+          Path('.env').write_text(Path('.env.example').read_text().replace('replace-with-random-secret',secrets.token_hex(32)))
+          PY
+          docker compose up -d --build --wait --wait-timeout 120 admin
+          python3 - <<'PY'
+          import json,secrets,urllib.request,os
+          from pathlib import Path
+          token=next(x.split('=',1)[1] for x in Path('.env').read_text().splitlines() if x.startswith('PBX_ADMIN_TOKEN='))
+          password=secrets.token_hex(24);second=secrets.token_hex(24)
+          fd=os.open('/tmp/pbx-ci-sip-password',os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+          with os.fdopen(fd,'w') as f:f.write(password+"\n"+second+"\n")
+          def call(path,method,data):
+              req=urllib.request.Request('http://127.0.0.1:8085'+path,data=json.dumps(data).encode(),method=method,
+                      headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+              return json.load(urllib.request.urlopen(req,timeout=15))
+          state=call('/api/state','PUT',{'revision':0,'config':{'extensions':[{'number':'101','name':'Synthetic Lab','password':password},{'number':'102','name':'Synthetic Two','password':second}]}})
+          state=call('/api/generate','POST',{'revision':state['revision']})
+          assert state['generated_revision']==state['revision']
+          config=state['config']
+          assert {e['number'] for e in config['extensions']}=={'101','102'}
+          assert config['trunk'] is None and not config['additional_trunks'] and not config['inbound'] and not config['outbound']
+          PY
+          docker compose up -d --build --wait --wait-timeout 120 asterisk
+      - name: Verify isolated authenticated SIP echo and two-party synthetic RTP
+        run: |
+          docker compose exec -T asterisk asterisk -rx 'pjsip show registrations' | grep -F 'No objects found'
+          docker compose exec -T asterisk asterisk -rx 'module show like app_echo.so' | grep -F 'Running'
+          docker compose exec -T asterisk asterisk -rx 'pjsip show endpoint 101' | grep -E 'Endpoint:[[:space:]]+101'
+          docker compose exec -T -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_SIP_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-sip-password)" admin python - < tests/ci_sip.py
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 100 asterisk
+      - name: Remove isolated stack and synthetic secret
+        if: always()
+        run: |
+          rm -f /tmp/pbx-ci-sip-password
+          docker compose down -v

@@ -27,6 +27,41 @@ SAMPLE = {
 
 
 class ConfigTests(unittest.TestCase):
+    def test_tls_only_renderer_and_refusal_of_plaintext_carrier(self):
+        secure=Network(external_host="pbx.example.test",sip_port=5061,sip_security="tls-srtp")
+        cfg=Configuration.model_validate({"extensions":[{"number":"100","name":"Secure","password":"random-test-password-12345"}]})
+        files=render(cfg,secure)
+        p=files["pjsip.conf"]
+        self.assertIn("[transport-tls]",p)
+        self.assertIn("protocol=tls",p)
+        self.assertIn("bind=0.0.0.0:5061",p)
+        self.assertIn("method=tlsv1_2",p)
+        self.assertIn("media_encryption=sdes",p)
+        self.assertIn("media_encryption_optimistic=no",p)
+        self.assertIn("transport=transport-tls",p)
+        self.assertNotIn("transport-udp",p)
+        self.assertNotIn("protocol=udp",p)
+        with self.assertRaises(ValueError):
+            render(Configuration.model_validate(SAMPLE),secure)
+
+    def test_secure_api_requires_internal_config_and_marks_snapshot(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);store=Store(p/"state",p/"generated")
+            net=Network(sip_port=5061,sip_security="tls-srtp")
+            headers={"Authorization":"Bearer "+TOKEN}
+            with TestClient(create_app(store,TOKEN,net),base_url="https://testserver") as client:
+                self.assertEqual(client.put("/api/state",headers=headers,json={"revision":0,"config":SAMPLE}).status_code,422)
+                cfg={"extensions":SAMPLE["extensions"]}
+                result=client.put("/api/state",headers=headers,json={"revision":0,"config":cfg})
+                self.assertEqual(result.status_code,200,result.text)
+                self.assertIn("Strict-Transport-Security",result.headers)
+                profile=client.get("/api/provisioning/101",headers=headers).json()["profile"]
+                self.assertEqual(profile["transport"],"TLS")
+                self.assertIn("SRTP",profile["media_security"])
+                self.assertEqual(client.post("/api/generate",headers=headers,json={"revision":1}).status_code,200)
+                self.assertEqual(json.loads((store.generated/"current"/"revision.json").read_text())["sip_security"],"tls-srtp")
+
     def test_empty_is_valid(self):
         f = render(Configuration(), Network())
         self.assertIn("type=transport", f["pjsip.conf"])
@@ -41,7 +76,7 @@ class ConfigTests(unittest.TestCase):
         self.assertIn("endpoint=carrier", p)
         self.assertIn("exten => 102,1,Dial(PJSIP/102,25)", d)
         self.assertIn("exten => +12025550101,1,Dial(PJSIP/101,25)", d)
-        self.assertIn("Dial(PJSIP/+12025550102@carrier,45)", d)
+        self.assertIn("Dial(PJSIP/+12025550102@carrier,45,iS(300))", d)
         self.assertNotIn("2025550102", d.split("[phone-102]")[1].split("[from-carrier]")[0])
         self.assertNotIn("exten => _", d)
         self.assertNotIn("exten => 911", d)
@@ -66,6 +101,47 @@ class ConfigTests(unittest.TestCase):
         for ip in ["0.0.0.0/0", "10.0.0.0/24", "172.29.88.1", "8.8.0.0/16"]:
             with self.subTest(ip=ip), self.assertRaises(ValidationError):
                 Configuration.model_validate({**SAMPLE,"trunk":{**SAMPLE["trunk"],"source_ips":[ip]}})
+
+    def test_outbound_guardrails(self):
+        from copy import deepcopy
+        sample=deepcopy(SAMPLE)
+        route=sample["outbound"][0]
+        route.update(mode="scheduled",start="22:00",end="06:00",weekdays="mon-fri",max_connected_seconds=90)
+        dial=render(Configuration.model_validate(sample),Network())["extensions.conf"]
+        phone=dial.split("[phone-101]")[1].split("[phone-102]")[0]
+        self.assertIn("2025550102,1,GotoIfTime(22:00-23:59,mon-fri,*,*,America/Los_Angeles?allowed)",phone)
+        self.assertIn("GotoIfTime(00:00-06:00,tue-sat,*,*,America/Los_Angeles?allowed)",phone)
+        self.assertIn("same => n,Hangup(21)\n same => n(allowed),Gosub(pbx-paid-admission,s,1(101))",phone)
+        self.assertIn("Dial(PJSIP/+12025550102@carrier,45,iS(90))",phone)
+        self.assertNotIn("2025550102",dial.split("[phone-102]")[1])
+        route["mode"]="disabled"
+        dial=render(Configuration.model_validate(sample),Network())["extensions.conf"]
+        self.assertIn("2025550102,1,Hangup(21)",dial)
+        self.assertNotIn("Dial(PJSIP/+12025550102@",dial)
+
+    def test_outbound_admission_defaults_and_limits(self):
+        from copy import deepcopy
+        cfg=Configuration.model_validate(SAMPLE)
+        self.assertEqual(cfg.outbound_admission.global_concurrent,3)
+        dial=render(cfg,Network())["extensions.conf"]
+        for phrase in ('Gosub(pbx-paid-admission,s,1(101))','TRYLOCK(pbx-paid-admission)',
+                       'GROUP_COUNT(all@pbx-paid-global)','GROUP_COUNT(${ARG1}@pbx-paid-ext)',
+                       'DB_EXISTS(pbx-paid-admission/${ARG1})','Set(DB(pbx-paid-admission/${ARG1})=${PBX_ADMISSION_RECORD})',
+                       'Set(GROUP(pbx-paid-global)=all)','Set(GROUP(pbx-paid-ext)=${ARG1})','Return(OK)','Return(DENIED)'):
+            self.assertIn(phrase,dial)
+        phone=dial.split("[phone-101]")[1].split("[phone-102]")[0]
+        self.assertLess(phone.index("Gosub(pbx-paid-admission"),phone.index("Dial(PJSIP/+12025550102@carrier"))
+        for policy in ({"global_concurrent":0},{"global_concurrent":1,"extension_concurrent":2},{"minimum_attempt_gap":0},{"extension_daily_attempts":101}):
+            with self.assertRaises(ValidationError):
+                Configuration.model_validate({**SAMPLE,"outbound_admission":policy})
+        self.assertNotIn("pbx-paid-admission",dial.split("[pbx-internal-transfer]")[1])
+
+    def test_invalid_outbound_guardrails(self):
+        from copy import deepcopy
+        for key,value in (("max_connected_seconds",0),("max_connected_seconds",3601),("mode","open"),("start","09:00)"),("timezone","Nowhere/Fake"),("end","09:00"),("weekdays","*")):
+            sample=deepcopy(SAMPLE);sample["outbound"][0][key]=value
+            with self.subTest(key=key,value=value),self.assertRaises(ValidationError):
+                Configuration.model_validate(sample)
 
     def test_no_outbound_wildcards_and_emergency(self):
         for dial in ["_X.", "*98", "911", "933", "011442012345678", "123;abc"]:

@@ -5,6 +5,7 @@ services:
     restart: unless-stopped
     environment:
       PBX_ADMIN_TOKEN: ${PBX_ADMIN_TOKEN:?Run install.ps1 to initialize the admin token}
+      PBX_MFA_POLICY: ${PBX_MFA_POLICY:-optional}
       PBX_EXTERNAL_HOST: ${PBX_EXTERNAL_HOST:-127.0.0.1}
       PBX_SIP_PORT: ${PBX_SIP_PORT:-5060}
       PBX_DOCKER_SUBNET: ${PBX_DOCKER_SUBNET:-172.29.88.0/24}
@@ -13,6 +14,9 @@ services:
     volumes:
       - state:/state
       - generated:/generated
+      - cdr:/cdr:ro
+      - telemetry:/telemetry:ro
+      - voice-preview:/voice:ro
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -35,6 +39,9 @@ services:
       - generated:/var/lib/pbx-config:ro
       - asterisk-data:/var/lib/asterisk
       - asterisk-spool:/var/spool/asterisk
+      - cdr:/var/log/asterisk/cdr-csv
+      - telemetry:/telemetry
+      - voice-preview:/voice
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
@@ -54,3 +61,6 @@ volumes:
   generated:
   asterisk-data:
   asterisk-spool:
+  cdr:
+  telemetry:
+  voice-preview:

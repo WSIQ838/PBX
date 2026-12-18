@@ -1,0 +1,35 @@
+# Offline-only helper; never run against an active PBX.
+services:
+  recovery:
+    build: ./backend
+    user: "0:0"
+    network_mode: none
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER]
+    tmpfs: [/tmp]
+    entrypoint: ["python", "/app/volume_backup.py"]
+    stdin_open: true
+    tty: true
+    volumes:
+      - state:/volumes/state:ro
+      - generated:/volumes/generated:ro
+      - asterisk-data:/volumes/asterisk-data:ro
+      - asterisk-spool:/volumes/asterisk-spool:ro
+      - cdr:/volumes/cdr:ro
+      - telemetry:/volumes/telemetry:ro
+      - voice-preview:/volumes/voice-preview:ro
+      - type: bind
+        source: ${PBX_RECOVERY_DIR:?Set PBX_RECOVERY_DIR to a protected existing backup directory}
+        target: /archives
+        bind:
+          create_host_path: false
+volumes:
+  state:
+  generated:
+  asterisk-data:
+  asterisk-spool:
+  cdr:
+  telemetry:
+  voice-preview:

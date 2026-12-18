@@ -1,0 +1,65 @@
+# Opt-in internal-only WebRTC WSS/DTLS lab. Compose v2.24.4+ required for !override.
+# Use a separate project/host and provision locally trusted certificates first.
+services:
+  admin:
+    environment:
+      PBX_SIP_SECURITY: wss-dtls
+      PBX_SIP_PORT: ${PBX_WSS_PORT:-8089}
+      PBX_ICE_CONTAINER_IP: ${PBX_WEBRTC_CONTAINER_IP:-172.29.88.10}
+      PBX_ICE_MEDIA_IP: ${PBX_WEBRTC_MEDIA_IP:?Set private host media IPv4 address}
+    command:
+      - uvicorn
+      - main:from_env
+      - --factory
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - --no-access-log
+      - --no-proxy-headers
+      - --ssl-certfile
+      - /run/pbx-tls/admin.crt
+      - --ssl-keyfile
+      - /run/pbx-tls/admin.key
+    ports: !override
+      - "${PBX_HTTPS_BIND_IP:-127.0.0.1}:${PBX_HTTPS_PORT:-8445}:8080"
+    volumes:
+      - type: bind
+        source: ${PBX_TLS_DIR:-./tls}/admin.crt
+        target: /run/pbx-tls/admin.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_TLS_DIR:-./tls}/admin.key
+        target: /run/pbx-tls/admin.key
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      # Only the container's local readiness probe bypasses certificate validation.
+      test: ["CMD", "python", "-c", "import ssl,urllib.request; urllib.request.urlopen('https://127.0.0.1:8080/healthz', context=ssl._create_unverified_context(), timeout=3)"]
+  asterisk:
+    networks:
+      default:
+        ipv4_address: ${PBX_WEBRTC_CONTAINER_IP:-172.29.88.10}
+    environment:
+      PBX_SIP_SECURITY: wss-dtls
+    ports: !override
+      - "${PBX_WEBRTC_MEDIA_IP:?Set private host media IPv4 address}:${PBX_WSS_PORT:-8089}:8089/tcp"
+      - "${PBX_WEBRTC_MEDIA_IP:?Set private host media IPv4 address}:10000-10200:10000-10200/udp"
+    volumes:
+      - type: bind
+        source: ${PBX_TLS_DIR:-./tls}/sip.crt
+        target: /run/pbx-tls/sip.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_TLS_DIR:-./tls}/sip.key
+        target: /run/pbx-tls/sip.key
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "asterisk -rx 'pjsip show transport transport-wss' | grep -q 'Transport:.*transport-wss' && asterisk -rx 'module show like res_srtp.so' | grep -q 'Running' && asterisk -rx 'module show like res_pjsip_transport_websocket.so' | grep -q 'Running'"]

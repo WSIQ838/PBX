@@ -1,0 +1,103 @@
+"""The daily archive persists only opt-in aggregate buckets and exact read checkpoints."""
+import json
+import sys
+import tempfile
+import time
+import unittest
+from datetime import date
+from pathlib import Path
+
+root=Path(__file__).resolve().parents[1]
+sys.path[:0]=[str(root/"backend"),str(root/"asterisk")]
+from queue_history import update
+from queue_history_report import report
+from config import Configuration, Network
+from main import create_app
+from store import Store
+from fastapi.testclient import TestClient
+
+class QueueHistoryTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
+        self.root=Path(self.tmp.name)
+        self.source=self.root/"queue_log";self.state=self.root/"state.json";self.output=self.root/"queue-history.json"
+        self.now=int(time.time())
+        self.policy={"201":["101"],"202":[]}
+
+    def add(self,text):
+        with self.source.open("a") as f:f.write(text)
+
+    def step(self,policy=None,now=None):
+        policy=self.policy if policy is None else policy
+        now=self.now if now is None else now
+        update(self.source,self.state,self.output,policy,now)
+        return report(self.output,policy,now=now)
+
+    def test_opt_in_checkpoint_partial_lines_and_no_caller_data(self):
+        self.add(f"{self.now}|PREVIOUS-SECRET|q-201|NONE|ENTERQUEUE||old-name|1\n")
+        self.assertEqual(self.step()["rows"],[])
+        self.add(f"{self.now}|SECRET-CALL-ID|q-201|NONE|ENTERQUEUE||caller-SECRET|1\n"
+                 f"{self.now}|SECRET-CALL-ID|q-201|PJSIP/101|CONNECT|10|SECRET-BRIDGE|500\n"
+                 f"{self.now}|SECRET-ID|q-201|PJSIP/102|RINGNOANSWER|2000\n"
+                 f"{self.now}|SECRET-ID|q-202|PJSIP/101|CONNECT|4|SECRET-BRIDGE|500\n"
+                 f"{self.now}|SECRET-ID|q-203|PJSIP/101|CONNECT|90|SECRET-BRIDGE|500\n"
+                 f"{self.now}|SECRET-ID|q-201|PJSIP/101|COMPLETECALLER|10|30")
+        r=self.step()
+        self.assertEqual(len(r["rows"]),3)
+        rows={(x["queue"],x["agent"]):x for x in r["rows"]}
+        self.assertEqual(rows["201",""]["entered"],1)
+        self.assertEqual(rows["201",""]["ring_no_answer"],1)
+        self.assertEqual(rows["201","101"]["connected_wait_average"],10)
+        self.assertEqual(rows["201","101"]["completed"],0)
+        self.add("|1\n")
+        r=self.step()
+        self.assertEqual(next(x for x in r["rows"] if x["agent"]=="101")["completed_talk_average"],30)
+        self.assertEqual(self.step()["rows"],r["rows"])
+        self.assertNotIn("SECRET",self.state.read_text()+self.output.read_text())
+        self.assertEqual(self.state.stat().st_mode&0o777,0o600)
+        self.assertEqual(report(self.output,self.policy,queue="202",now=self.now)["rows"][0]["queue"],"202")
+        self.assertEqual(report(self.output,self.policy,day_from=date(2099,1,1),now=self.now)["rows"],[])
+        self.assertEqual(report(self.output,self.policy,now=self.now+61)["status"],"stale")
+
+    def test_rotation_and_policy_change_are_discontinuities_and_age_prunes(self):
+        self.step()
+        self.add(f"{self.now}|id|q-201|PJSIP/101|CONNECT|10|bridge|500\n")
+        self.assertEqual(len(self.step()["rows"]),2)
+        self.source.rename(self.root/"old_log")
+        self.add(f"{self.now}|id|q-201|PJSIP/101|CONNECT|20|bridge|500\n")
+        # New file may duplicate previous content: skip existing rows conservatively.
+        self.assertEqual(self.step()["gaps"],1)
+        self.add(f"{self.now}|id|q-201|PJSIP/101|CONNECT|30|bridge|500\n")
+        r=self.step()
+        self.assertEqual(next(x for x in r["rows"] if x["agent"]=="101")["connected"],2)
+        r=self.step({"201":[]})
+        self.assertEqual(r["gaps"],2)
+        self.assertEqual(len(r["rows"]),1)
+        self.assertEqual(r["rows"][0]["agent"],"")
+        self.assertEqual(self.step({"201":[]},self.now+31*86400)["rows"],[])
+        self.assertEqual(self.step({})["status"],"disabled")
+        self.assertEqual(json.loads(self.state.read_text())["rows"],{})
+
+    def test_snapshot_and_api_scope(self):
+        store=Store(self.root/"config",self.root/"generated")
+        cfg=Configuration.model_validate({"extensions":[{"number":"101","name":"One","password":"x"*24}],
+             "queues":[{"number":"201","name":"Support","members":["101"],"historical_statistics":True,"agent_statistics":True}]})
+        store.save(0,cfg);store.generate(1,Network())
+        self.assertEqual(json.loads((store.generated/"current"/"queue-history-policy.json").read_text()),{"201":["101"]})
+        self.step()
+        self.add(f"{self.now}|secret|q-201|PJSIP/101|CONNECT|10|bridge|500\n")
+        self.step()
+        token="test-"+"a"*40;auth={"Authorization":"Bearer "+token}
+        with TestClient(create_app(store,token,Network(),telemetry_path=self.root/"status.txt")) as client:
+            self.assertEqual(client.get("/api/queue-history").status_code,401)
+            self.assertEqual(client.get("/api/queue-history?queue=911",headers=auth).status_code,422)
+            r=client.get("/api/queue-history",headers=auth).json()
+            self.assertEqual(len(r["rows"]),2)
+            self.assertNotIn("secret",str(r))
+            self.assertEqual(client.get("/api/queue-history?date_from=2027-01-01&date_to=2026-01-01",headers=auth).status_code,422)
+            cfg.queues[0].agent_statistics=False;store.save(1,cfg)
+            self.assertEqual(len(client.get("/api/queue-history",headers=auth).json()["rows"]),1)
+            cfg.queues[0].historical_statistics=False;store.save(2,cfg)
+            self.assertEqual(client.get("/api/queue-history",headers=auth).json()["rows"],[])
+
+if __name__=="__main__":unittest.main()

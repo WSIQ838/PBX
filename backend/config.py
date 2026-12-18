@@ -1,9 +1,11 @@
 """Validated configuration and pure Asterisk renderers. Never accept dialplan text."""
 from __future__ import annotations
 
+from datetime import date
+from calendar import monthrange
 import ipaddress
 import re
-from typing import Literal
+from typing import Annotated, Literal
 from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
 
 EXT = r"[1-9][0-9]{2,3}"
@@ -14,6 +16,25 @@ NANP = r"(?:\+1|1)?[2-9][0-9]{2}[2-9][0-9]{6}"
 HOST = r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?"
 USER = r"[A-Za-z0-9_.+\-]{1,80}"
 RESERVED = {"911", "933", "112", "999", "988"}
+PARK_SLOTS = tuple(str(n) for n in range(701, 711))
+PARK_NUMBERS = {"700", *PARK_SLOTS}
+DAYS = ("mon","tue","wed","thu","fri","sat","sun")
+MONTHS = ("jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec")
+
+
+# Optional standard US nationwide federal-office observed-date closure policy.
+# Weekdays are local to the schedule. The Dec 31 Friday rule covers a following
+# Saturday Jan 1, not a separate year-end holiday. No actual-weekend closure.
+US_OBSERVED_WINDOWS = (
+    ("mon-fri","1","jan"), ("fri","31","dec"), ("mon","2","jan"),
+    ("mon","15-21","jan"), ("mon","15-21","feb"), ("mon","25-31","may"),
+    ("mon-fri","19","jun"), ("fri","18","jun"), ("mon","20","jun"),
+    ("mon-fri","4","jul"), ("fri","3","jul"), ("mon","5","jul"),
+    ("mon","1-7","sep"), ("mon","8-14","oct"),
+    ("mon-fri","11","nov"), ("fri","10","nov"), ("mon","12","nov"),
+    ("thu","22-28","nov"),
+    ("mon-fri","25","dec"), ("fri","24","dec"), ("mon","26","dec"),
+)
 
 
 def matches(value: str, pattern: str, label: str) -> str:
@@ -44,6 +65,21 @@ class Extension(StrictModel):
     number: str
     name: str = Field(min_length=1, max_length=60)
     password: str = ""
+    internal_transfer: bool = False
+    pickup_group: int = Field(default=0, ge=0, le=63)
+    do_not_disturb: bool = False
+    share_presence: bool = False
+    forward_mode: Literal["off", "always", "unanswered"] = "off"
+    forward_to: str = ""
+    ring_timeout: int = Field(default=25, ge=5, le=90)
+
+    @model_validator(mode="after")
+    def valid_forward(self):
+        if self.forward_mode == "off" and self.forward_to:
+            raise ValueError("disabled forwarding cannot have a destination")
+        if self.forward_mode != "off" and not self.forward_to:
+            raise ValueError("enabled forwarding needs an internal destination")
+        return self
 
     @field_validator("number")
     @classmethod
@@ -112,9 +148,22 @@ class Trunk(StrictModel):
         return self
 
 
+class NamedTrunk(Trunk):
+    identifier: str
+
+    @field_validator("identifier")
+    @classmethod
+    def valid_identifier(cls, v):
+        matches(v, r"[a-z][a-z0-9-]{1,23}", "trunk identifier")
+        if v == "carrier" or v.endswith(("-auth", "-identify", "-registration")):
+            raise ValueError("reserved trunk identifier")
+        return v
+
+
 class Inbound(StrictModel):
     did: str
     extension: str
+    trunk: str = "carrier"
 
     @field_validator("did")
     @classmethod
@@ -125,10 +174,56 @@ class Inbound(StrictModel):
     def valid_extension(cls, v): return extension_number(v)
 
 
+def validated_weekly_time(value: str) -> str:
+    return matches(value, r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", "24-hour time")
+
+
+def validated_timezone(value: str) -> str:
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+    matches(value, r"[A-Za-z][A-Za-z0-9_+\-/]{0,63}", "time zone")
+    try:
+        ZoneInfo(value)
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ValueError("unknown IANA time zone") from exc
+    return value
+
+
+def weekly_windows(start, end, weekdays):
+    """Inclusive local minute ranges; an overnight shift belongs to its starting day."""
+    if start < end:
+        return [(start, end, weekdays)]
+    next_day = {"mon-fri":"tue-sat", "mon-sat":"tue-sun",
+                "sat-sun":"sun-mon", "sun-sat":"sun-sat",
+                **{day:DAYS[(i+1)%7] for i,day in enumerate(DAYS)}}
+    return [(start, "23:59", weekdays), ("00:00", end, next_day[weekdays])]
+
+
 class Outbound(StrictModel):
     extension: str
     dial: str
     destination: str
+    trunk: str = "carrier"
+    failover: str = ""
+    mode: Literal["always", "scheduled", "disabled"] = "always"
+    start: str = "09:00"
+    end: str = "17:00"
+    weekdays: Literal["mon-fri", "mon-sat", "sat-sun", "sun-sat"] = "mon-fri"
+    timezone: str = "America/Los_Angeles"
+    max_connected_seconds: int = Field(default=300, ge=30, le=3600)
+
+    @field_validator("start", "end")
+    @classmethod
+    def valid_time(cls,v): return validated_weekly_time(v)
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_timezone(cls,v): return validated_timezone(v)
+
+    @model_validator(mode="after")
+    def valid_window(self):
+        if self.start == self.end:
+            raise ValueError("opening and closing times must differ")
+        return self
 
     @field_validator("extension")
     @classmethod
@@ -140,26 +235,408 @@ class Outbound(StrictModel):
         return matches(v, NANP, "explicit North American test number")
 
 
+class Service(StrictModel):
+    number: str
+    name: str
+
+    @field_validator("number")
+    @classmethod
+    def valid_number(cls, v): return extension_number(v)
+
+    @field_validator("name")
+    @classmethod
+    def valid_name(cls, v): return matches(v, r"[A-Za-z0-9 ._\-']{1,60}", "service name")
+
+
+class RingGroup(Service):
+    members: list[str] = Field(min_length=1, max_length=30)
+    strategy: Literal["parallel", "sequential"] = "parallel"
+    timeout: int = Field(default=25, ge=5, le=60)
+    fallback: str = ""
+
+
+class CallQueue(Service):
+    members: list[str] = Field(min_length=1, max_length=30)
+    strategy: Literal["ringall", "rrmemory", "leastrecent", "fewestcalls"] = "rrmemory"
+    ring_timeout: int = Field(default=15, ge=5, le=45)
+    max_wait: int = Field(default=90, ge=10, le=600)
+    max_callers: int = Field(default=30, ge=1, le=100)
+    wrapup_seconds: int = Field(default=0, ge=0, le=120)
+    member_penalties: dict[str, Annotated[int, Field(ge=0, le=20)]] = Field(default_factory=dict, max_length=30)
+    agent_controls: bool = False
+    dynamic_membership: bool = False
+    supervisor_controls: bool = False
+    agent_statistics: bool = False
+    historical_statistics: bool = False
+    fallback: str = ""
+
+    @model_validator(mode="after")
+    def valid_member_penalties(self):
+        if not set(self.member_penalties) <= set(self.members):
+            raise ValueError("queue penalties must refer to assigned agent extensions")
+        return self
+
+
+class Mailbox(StrictModel):
+    extension: str
+    pin: str = ""
+    web_access: bool = False
+    web_manage: bool = False
+    email: str = ""
+    email_attachment: bool = False
+
+    @field_validator("email")
+    @classmethod
+    def valid_mail_address(cls,v):
+        return matches(v,r"[A-Za-z0-9][A-Za-z0-9._+\-]{0,63}@[A-Za-z0-9][A-Za-z0-9.\-]{0,190}\.[A-Za-z]{2,24}","mailbox email") if v else ""
+
+    @model_validator(mode="after")
+    def valid_email_attachment(self):
+        if self.web_manage and not self.web_access:
+            raise ValueError("Web management requires web voicemail access")
+        if self.email_attachment and not self.email:
+            raise ValueError("Email attachment requires an approved mailbox email address")
+        return self
+
+    @field_validator("extension")
+    @classmethod
+    def valid_extension(cls, v): return extension_number(v)
+
+    @field_validator("pin")
+    @classmethod
+    def valid_pin(cls, v): return matches(v, r"[0-9]{6,12}", "numeric voicemail PIN (6-12 digits)") if v else v
+
+
+class Conference(Service):
+    pin: str = ""
+    max_members: int = Field(default=10, ge=2, le=50)
+    participant_controls: bool = False
+    moderator_controls: bool = False
+    access_mode: Literal["pin", "members-only"] = "pin"
+    members: list[str] = Field(default_factory=list, max_length=100)
+    hosts: list[str] = Field(default_factory=list, max_length=100)
+    host_pin: str = ""
+    join_window_enabled: bool = False
+    join_start: str = "09:00"
+    join_end: str = "17:00"
+    join_weekdays: Literal["mon-fri", "mon-sat", "sat-sun", "sun-sat"] = "mon-fri"
+    join_timezone: str = "America/Los_Angeles"
+    join_muted: bool = False
+    session_limit_minutes: int = Field(default=0, ge=0, le=240)
+
+    @model_validator(mode="after")
+    def valid_participant_controls(self):
+        if (self.access_mode=="members-only") != bool(self.members):
+            raise ValueError("Members-only conferences require at least one member; PIN-only conferences must not specify members")
+        if len(set(self.members))!=len(self.members):
+            raise ValueError("Conference members must be unique")
+        if len(set(self.hosts)) != len(self.hosts) or not set(self.hosts) <= set(self.members):
+            raise ValueError("Conference hosts must be unique approved members")
+        if self.host_pin and not self.hosts:
+            raise ValueError("Host PIN requires assigned conference hosts")
+        if self.pin and self.host_pin and self.pin == self.host_pin:
+            raise ValueError("Conference host and participant PINs must differ")
+        if self.join_window_enabled and self.access_mode != "members-only":
+            raise ValueError("Scheduled admission requires a members-only conference")
+        if self.join_start == self.join_end:
+            raise ValueError("Conference admission opening and closing times must differ")
+        if self.join_muted and not self.participant_controls:
+            raise ValueError("Joining muted requires participant controls to allow self-unmute")
+        return self
+
+    @field_validator("pin", "host_pin")
+    @classmethod
+    def valid_pin(cls, v): return matches(v, r"[0-9]{6,12}", "numeric conference PIN (6-12 digits)") if v else v
+
+    @field_validator("join_start", "join_end")
+    @classmethod
+    def valid_join_time(cls, v): return validated_weekly_time(v)
+
+    @field_validator("join_timezone")
+    @classmethod
+    def valid_join_timezone(cls, v): return validated_timezone(v)
+
+
+class MenuChoice(StrictModel):
+    digit: str
+    destination: str
+
+    @field_validator("digit")
+    @classmethod
+    def valid_digit(cls, v): return matches(v, r"[0-9]", "IVR digit")
+
+    @field_validator("destination")
+    @classmethod
+    def valid_destination(cls, v): return extension_number(v)
+
+
+class AutoAttendant(Service):
+    prompt: str = "beep"
+
+    @field_validator("prompt")
+    @classmethod
+    def valid_prompt(cls, v):
+        if v in {"beep", "vm-enter-num-to-call", "vm-extension"}:
+            return v
+        return matches(v, r"custom-[a-f0-9]{64}", "greeting identifier")
+
+    timeout: int = Field(default=8, ge=3, le=30)
+    choices: list[MenuChoice] = Field(min_length=1, max_length=10)
+    fallback: str
+
+
+class WeeklyShift(StrictModel):
+    days: list[Literal["mon","tue","wed","thu","fri","sat","sun"]] = Field(min_length=1,max_length=7)
+    start: str
+    end: str
+
+    @field_validator("start","end")
+    @classmethod
+    def valid_time(cls,v): return validated_weekly_time(v)
+
+    @field_validator("days")
+    @classmethod
+    def valid_days(cls,v):
+        if len(set(v))!=len(v):
+            raise ValueError("duplicate weekday")
+        return sorted(v,key=DAYS.index)
+
+    @model_validator(mode="after")
+    def valid_shift(self):
+        if self.start==self.end:
+            raise ValueError("shift opening and closing times must differ")
+        return self
+
+
+class BusinessHours(Service):
+    start: str = "09:00"
+    end: str = "17:00"
+    weekdays: Literal["mon-fri", "mon-sat", "sat-sun", "sun-sat"] = "mon-fri"
+    timezone: str = "America/Los_Angeles"
+    closed_dates: list[str] = Field(default_factory=list, max_length=100)
+    annual_closures: list[str] = Field(default_factory=list,max_length=100)
+    recurring_closures: list[str] = Field(default_factory=list,max_length=50)
+    holiday_calendar: Literal["none","us-federal-observed"] = "none"
+    schedule_mode: Literal["standard","custom"] = "standard"
+    shifts: list[WeeklyShift] = Field(default_factory=list,max_length=28)
+    open_destination: str
+    closed_destination: str
+
+    @field_validator("start", "end")
+    @classmethod
+    def valid_time(cls, v): return validated_weekly_time(v)
+
+    @field_validator("timezone")
+    @classmethod
+    def valid_timezone(cls, v): return validated_timezone(v)
+
+    @field_validator("closed_dates")
+    @classmethod
+    def valid_closed_dates(cls, values):
+        for value in values:
+            matches(value, r"[0-9]{4}-[0-9]{2}-[0-9]{2}", "closure date")
+            date.fromisoformat(value)
+        if len(set(values)) != len(values):
+            raise ValueError("duplicate closure date")
+        return sorted(values)
+
+    @field_validator("annual_closures")
+    @classmethod
+    def valid_annual_closures(cls,values):
+        for value in values:
+            matches(value,r"[0-9]{2}-[0-9]{2}","annual closure month-day")
+            date.fromisoformat("2000-"+value)  # Leap day is allowed; it only matches in leap years.
+        if len(set(values))!=len(values):
+            raise ValueError("duplicate annual closure date")
+        return sorted(values)
+
+    @field_validator("recurring_closures")
+    @classmethod
+    def valid_recurring_closures(cls, values):
+        for value in values:
+            matches(value,r"(?:0[1-9]|1[0-2]) (?:mon|tue|wed|thu|fri|sat|sun) (?:[1-4]|last)",
+                    "recurring closure (MM weekday 1-4 or last)")
+        if len(set(values)) != len(values):
+            raise ValueError("duplicate recurring closure")
+        return sorted(values)
+
+    @model_validator(mode="after")
+    def valid_interval(self):
+        if self.start == self.end:
+            raise ValueError("opening and closing times must differ")
+        if len({(tuple(s.days),s.start,s.end) for s in self.shifts})!=len(self.shifts):
+            raise ValueError("duplicate custom shift")
+        return self
+
+    def time_windows(self):
+        if self.schedule_mode=="standard":
+            return weekly_windows(self.start,self.end,self.weekdays)
+        return list(dict.fromkeys(window for shift in self.shifts for day in shift.days
+                                  for window in weekly_windows(shift.start,shift.end,day)))
+
+
+class ParkingLot(StrictModel):
+    members: list[str] = Field(min_length=2, max_length=100)
+    timeout: int = Field(default=90, ge=30, le=300)
+    fallback: str
+
+
+class RecordingPolicy(StrictModel):
+    enabled: bool = False
+    members: list[str] = Field(default_factory=list,max_length=100)
+    prompt: str = ""
+    retention_days: int = Field(default=7,ge=1,le=30)
+    max_connected_seconds: int = Field(default=900,ge=60,le=1800)
+
+    @field_validator("prompt")
+    @classmethod
+    def valid_prompt(cls,v):
+        return matches(v,r"custom-[a-f0-9]{64}","uploaded recording notice") if v else ""
+
+    @model_validator(mode="after")
+    def valid_recording(self):
+        if len(self.members)!=len(set(self.members)):
+            raise ValueError("duplicate recording member")
+        if self.enabled and (len(self.members)<2 or not self.prompt):
+            raise ValueError("recording requires two approved phone extensions and an uploaded notice")
+        return self
+
+
+class OutboundAdmission(StrictModel):
+    global_concurrent: int = Field(default=3,ge=1,le=10)
+    extension_concurrent: int = Field(default=1,ge=1,le=3)
+    extension_daily_attempts: int = Field(default=10,ge=1,le=100)
+    minimum_attempt_gap: int = Field(default=30,ge=5,le=300)
+
+    @model_validator(mode="after")
+    def consistent_limits(self):
+        if self.extension_concurrent>self.global_concurrent:
+            raise ValueError("extension concurrency must not exceed global concurrency")
+        return self
+
+
 class Configuration(StrictModel):
     extensions: list[Extension] = Field(default_factory=list, max_length=100)
     trunk: Trunk | None = None
+    additional_trunks: list[NamedTrunk] = Field(default_factory=list, max_length=15)
     inbound: list[Inbound] = Field(default_factory=list, max_length=100)
     outbound: list[Outbound] = Field(default_factory=list, max_length=100)
+    outbound_admission: OutboundAdmission = Field(default_factory=OutboundAdmission)
+    ring_groups: list[RingGroup] = Field(default_factory=list, max_length=50)
+    queues: list[CallQueue] = Field(default_factory=list, max_length=50)
+    mailboxes: list[Mailbox] = Field(default_factory=list, max_length=100)
+    conferences: list[Conference] = Field(default_factory=list, max_length=50)
+    auto_attendants: list[AutoAttendant] = Field(default_factory=list, max_length=50)
+    business_hours: list[BusinessHours] = Field(default_factory=list, max_length=50)
+    parking: ParkingLot | None = None
+    recording: RecordingPolicy = Field(default_factory=RecordingPolicy)
 
     @model_validator(mode="after")
     def references(self):
         numbers = {e.number for e in self.extensions}
         if len(numbers) != len(self.extensions):
             raise ValueError("duplicate extension number")
-        if (self.inbound or self.outbound) and self.trunk is None:
-            raise ValueError("external routes require a trunk")
-        if any(r.extension not in numbers for r in self.inbound + self.outbound):
-            raise ValueError("route references an unknown extension")
-        if len({r.did for r in self.inbound}) != len(self.inbound):
+        if not set(self.recording.members)<=numbers:
+            raise ValueError("recording members must be existing phone extensions")
+        if self.recording.enabled and any(e.pickup_group for e in self.extensions if e.number in self.recording.members):
+            raise ValueError("recording members must not belong to a pickup group")
+        forwarding = {e.number: e.forward_to for e in self.extensions if e.forward_mode != "off"}
+        if not set(forwarding.values()) <= numbers:
+            raise ValueError("forwarding requires an existing phone extension")
+        for source in forwarding:
+            visited = {source}
+            target = forwarding[source]
+            while target in forwarding:
+                if target in visited:
+                    raise ValueError("call forwarding cannot contain a cycle")
+                visited.add(target)
+                target = forwarding[target]
+        trunks = self.trunk_map()
+        if len({t.identifier for t in self.additional_trunks}) != len(self.additional_trunks):
+            raise ValueError("duplicate trunk identifier")
+        sources = []
+        for identifier, trunk in trunks.items():
+            for address in trunk.source_ips:
+                network = ipaddress.ip_network(address)
+                if any(other_id != identifier and network.overlaps(other) for other_id, other in sources):
+                    raise ValueError("different trunks cannot share overlapping inbound provider networks")
+                sources.append((identifier, network))
+        if any(r.trunk not in trunks for r in self.inbound + self.outbound):
+            raise ValueError("external routes require an existing trunk")
+        if any(r.failover and (r.failover not in trunks or r.failover == r.trunk) for r in self.outbound):
+            raise ValueError("failover requires a different existing trunk")
+        services = self.ring_groups + self.queues + self.conferences + self.auto_attendants + self.business_hours
+        service_numbers = {item.number for item in services}
+        if len(service_numbers) != len(services) or numbers & service_numbers:
+            raise ValueError("extension and service numbers must be unique")
+        if self.parking:
+            members = set(self.parking.members)
+            if len(members) != len(self.parking.members) or not members <= numbers:
+                raise ValueError("parking members must be unique existing phone extensions")
+            if self.parking.fallback not in members:
+                raise ValueError("parking timeout destination must be a parking member")
+            if PARK_NUMBERS & (numbers | service_numbers):
+                raise ValueError("parking requires numbers 700–710 to be unused")
+            # Pickup can replace a ringing channel. A pickup group must not cross the parking boundary.
+            groups = {}
+            for e in self.extensions:
+                if e.pickup_group:
+                    groups.setdefault(e.pickup_group, set()).add(e.number)
+            if any(group & members and group - members for group in groups.values()):
+                raise ValueError("pickup group cannot mix parking members and nonmembers")
+        private_rooms={r.number for r in self.conferences if r.access_mode=="members-only"}
+        if any(not set(r.members)<=numbers for r in self.conferences):
+            raise ValueError("Conference members must be existing phone extensions")
+        if any(r.extension in private_rooms for r in self.inbound):
+            raise ValueError("Members-only conferences cannot be inbound DID destinations")
+        if any(m.fallback in private_rooms or any(c.destination in private_rooms for c in m.choices) for m in self.auto_attendants):
+            raise ValueError("Members-only conferences cannot be IVR destinations")
+        if any(h.open_destination in private_rooms or h.closed_destination in private_rooms for h in self.business_hours):
+            raise ValueError("Members-only conferences cannot be schedule destinations")
+        direct = numbers | {s.number for s in self.ring_groups + self.queues + self.conferences}
+        menu_targets = direct | {s.number for s in self.auto_attendants}
+        if any(r.extension not in numbers | service_numbers for r in self.inbound):
+            raise ValueError("inbound route references an unknown destination")
+        if any(r.extension not in numbers for r in self.outbound):
+            raise ValueError("outbound route references an unknown extension")
+        if sum(len(q.members) for q in self.queues if q.historical_statistics and q.agent_statistics)>250:
+            raise ValueError("Historical agent reporting supports at most 250 queue/agent pairs")
+        for item in self.ring_groups + self.queues:
+            if len(set(item.members)) != len(item.members) or not set(item.members) <= numbers:
+                raise ValueError("group/queue members must be unique existing phone extensions")
+            if item.fallback and item.fallback not in numbers:
+                raise ValueError("group/queue fallback must be an existing phone extension")
+        if len({m.extension for m in self.mailboxes}) != len(self.mailboxes) or any(m.extension not in numbers for m in self.mailboxes):
+            raise ValueError("mailboxes must belong to unique existing extensions")
+        for menu in self.auto_attendants:
+            if len({c.digit for c in menu.choices}) != len(menu.choices):
+                raise ValueError("duplicate auto attendant digit")
+            if menu.fallback not in direct or any(c.destination not in direct for c in menu.choices):
+                raise ValueError("auto attendant destinations must be extensions, groups, queues or conferences")
+        for hours in self.business_hours:
+            if hours.open_destination not in menu_targets or hours.closed_destination not in menu_targets:
+                raise ValueError("business hours destinations cannot be other schedules")
+        if len({(r.trunk, r.did) for r in self.inbound}) != len(self.inbound):
             raise ValueError("duplicate inbound DID")
         if len({(r.extension, r.dial) for r in self.outbound}) != len(self.outbound):
             raise ValueError("duplicate outbound route")
         return self
+
+    def custom_prompts(self):
+        custom={a.prompt for a in self.auto_attendants if a.prompt.startswith("custom-")}
+        if self.recording.prompt:
+            custom.add(self.recording.prompt)
+        return custom
+
+    def recording_members(self):
+        if not self.recording.enabled:
+            return set()
+        return {e.number for e in self.extensions if e.number in self.recording.members
+                and not e.do_not_disturb and not e.pickup_group}
+
+    def trunk_map(self) -> dict[str, Trunk]:
+        return {**({"carrier": self.trunk} if self.trunk else {}),
+                **{t.identifier: t for t in self.additional_trunks}}
 
     def with_secrets(self, previous: Configuration) -> Configuration:
         old = {e.number: e.password for e in previous.extensions}
@@ -168,13 +645,30 @@ class Configuration(StrictModel):
             e["password"] = e["password"] or old.get(e["number"], "")
             if not e["password"]:
                 raise ValueError("new extensions require a password")
-        t = data["trunk"]
-        if t and t["mode"] == "registration":
-            p = previous.trunk
-            if not t["password"] and p and p.mode == "registration" and p.host == t["host"] and p.port == t["port"] and p.username == t["username"]:
-                t["password"] = p.password
-            if not t["password"]:
-                raise ValueError("registration requires a password")
+        for key, identity in (("mailboxes", "extension"), ("conferences", "number")):
+            old_pins = {getattr(item, identity): item.pin for item in getattr(previous, key)}
+            for item in data[key]:
+                item["pin"] = item["pin"] or old_pins.get(item[identity], "")
+                if not item["pin"]:
+                    raise ValueError("new mailboxes and conferences require a PIN")
+        old_host_pins = {room.number: room.host_pin for room in previous.conferences if room.hosts}
+        for room in data["conferences"]:
+            if room["hosts"]:
+                room["host_pin"] = room["host_pin"] or old_host_pins.get(room["number"], "")
+                if not room["host_pin"]:
+                    raise ValueError("New conference host assignments require a separate host PIN")
+            else:
+                room["host_pin"] = ""
+        old_trunks = previous.trunk_map()
+        trunks = [("carrier", data["trunk"])] if data["trunk"] else []
+        trunks += [(t["identifier"], t) for t in data["additional_trunks"]]
+        for identifier, t in trunks:
+            if t["mode"] == "registration":
+                p = old_trunks.get(identifier)
+                if not t["password"] and p and p.mode == "registration" and p.host == t["host"] and p.port == t["port"] and p.username == t["username"]:
+                    t["password"] = p.password
+                if not t["password"]:
+                    raise ValueError("registration requires a password")
         return Configuration.model_validate(data)
 
     def redacted(self) -> dict:
@@ -183,12 +677,22 @@ class Configuration(StrictModel):
             e["password"] = ""
         if data["trunk"]:
             data["trunk"]["password"] = ""
+        for t in data["additional_trunks"]:
+            t["password"] = ""
+        for key in ("mailboxes", "conferences"):
+            for item in data[key]:
+                item["pin"] = ""
+        for room in data["conferences"]:
+            room["host_pin"] = ""
         return data
 
 
 class Network(StrictModel):
     external_host: str = ""
     sip_port: int = Field(default=5060, ge=1, le=65535)
+    sip_security: Literal["udp", "tls-srtp", "wss-dtls"] = "udp"
+    ice_container_ip: str = ""
+    ice_media_ip: str = ""
     docker_subnet: str = "172.29.88.0/24"
 
     @field_validator("external_host")
@@ -203,62 +707,382 @@ class Network(StrictModel):
             raise ValueError("private IPv4 Docker subnet required")
         return str(n)
 
+    @model_validator(mode="after")
+    def validate_webrtc_network(self):
+        if self.sip_security!="wss-dtls":
+            if self.ice_container_ip or self.ice_media_ip:
+                raise ValueError("ICE mapping is only available in the WebRTC lab")
+            return self
+        if not self.external_host:
+            raise ValueError("WebRTC requires an advertised host matching the WSS certificate")
+        try:
+            local=ipaddress.IPv4Address(self.ice_container_ip)
+            media=ipaddress.IPv4Address(self.ice_media_ip)
+        except ipaddress.AddressValueError as exc:
+            raise ValueError("WebRTC needs explicit IPv4 container and host media addresses") from exc
+        subnet=ipaddress.ip_network(self.docker_subnet)
+        if local not in subnet or local in (subnet.network_address,subnet.broadcast_address):
+            raise ValueError("WebRTC container IP must be usable in the configured Docker subnet")
+        private=[ipaddress.ip_network(x) for x in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","127.0.0.0/8")]
+        if not any(media in n for n in private) or media in subnet:
+            raise ValueError("WebRTC media address must be private/loopback and outside the Docker subnet")
+        return self
+
 
 def render(config: Configuration, network: Network) -> dict[str, str]:
+    tls = network.sip_security == "tls-srtp"
+    web = network.sip_security == "wss-dtls"
+    secure = tls or web
+    if secure and config.trunk_map():
+        raise ValueError("Encrypted internal-only modes do not permit unverified carrier transports")
+    transport = "transport-wss" if web else "transport-tls" if tls else "transport-udp"
     config = config.with_secrets(Configuration())  # Require complete materialized secrets.
     p = [
         "; Generated by PBX. Do not edit.",
         "[global]", "type=global", "endpoint_identifier_order=ip,username",
-        "[transport-udp]", "type=transport", "protocol=udp", "bind=0.0.0.0:5060",
-        f"local_net={network.docker_subnet}",
+        f"[{transport}]", "type=transport", "protocol=wss" if web else "protocol=tls" if tls else "protocol=udp",
+        "bind=0.0.0.0" if web else "bind=0.0.0.0:5061" if tls else "bind=0.0.0.0:5060",
     ]
-    if network.external_host:
+    if not web:
+        p.append(f"local_net={network.docker_subnet}")
+    if tls:
+        p.extend(["method=tlsv1_2", "cert_file=/run/pbx-tls/sip.crt", "priv_key_file=/run/pbx-tls/sip.key",
+                  "verify_client=no", "require_client_cert=no", "verify_server=yes"])
+    if network.external_host and not web:
         p.extend([f"external_media_address={network.external_host}",
                   f"external_signaling_address={network.external_host}",
                   f"external_signaling_port={network.sip_port}"])
+    def conference_route(room, host=False):
+        menu=f",menu-{room.number}" if room.participant_controls else ""
+        profile=("host-" if host else "user-")+room.number
+        actions = ["Answer()",f"ConfBridge({room.number},bridge-{room.number},{profile}{menu})","Hangup()"]
+        if room.join_window_enabled:
+            checks=[f"GotoIfTime({start}-{end},{days},*,*,{room.join_timezone}?admit)"
+                    for start,end,days in weekly_windows(room.join_start,room.join_end,room.join_weekdays)]
+            return checks+["Hangup(21)","(admit)"+actions[0],*actions[1:]]
+        return actions
+
     for e in sorted(config.extensions, key=lambda e: e.number):
         n = e.number
-        p.extend(["", f"[{n}]", "type=endpoint", "transport=transport-udp",
-                  f"context=phone-{n}", "disallow=all", "allow=ulaw,alaw",
+        p.extend(["", f"[{n}]", "type=endpoint", f"transport={transport}",
+                  *(["webrtc=yes","dtls_auto_generate_cert=yes","media_encryption=dtls","media_encryption_optimistic=no"] if web else ["media_encryption=sdes", "media_encryption_optimistic=no"] if tls else []),
+                  f"context=phone-{n}", "disallow=all", "allow=ulaw,alaw", "dtmf_mode=rfc4733",
                   f"auth=auth-{n}", f"aors={n}", f'callerid="{e.name}" <{n}>',
                   "direct_media=no", "rtp_symmetric=yes", "force_rport=yes",
                   "rewrite_contact=yes", "allow_transfer=no", "identify_by=username",
+                  *([f"call_group={e.pickup_group}", f"pickup_group={e.pickup_group}"] if e.pickup_group else []),
+                  *([f"mailboxes={n}@pbx"] if any(m.extension == n for m in config.mailboxes) else []),
                   "", f"[auth-{n}]", "type=auth", "auth_type=userpass",
                   f"username={n}", f"password={e.password}",
                   "", f"[{n}]", "type=aor", "max_contacts=1", "remove_existing=yes",
                   "qualify_frequency=60"])
-    t = config.trunk
-    if t:
-        p.extend(["", "[carrier]", "type=endpoint", "transport=transport-udp",
-                  "context=from-carrier", "disallow=all", "allow=ulaw,alaw",
-                  "aors=carrier", "direct_media=no", "force_rport=yes", "rtp_symmetric=yes",
+    trunks = config.trunk_map()
+    def endpoint(identifier):
+        return "carrier" if identifier == "carrier" else "trunk-" + identifier
+    def trunk_context(identifier):
+        return "from-carrier" if identifier == "carrier" else "from-trunk-" + identifier
+    for identifier, t in trunks.items():
+        ep = endpoint(identifier)
+        p.extend(["", f"[{ep}]", "type=endpoint", "transport=transport-udp",
+                  f"context={trunk_context(identifier)}", "disallow=all", "allow=ulaw,alaw",
+                  f"aors={ep}", "direct_media=no", "force_rport=yes", "rtp_symmetric=yes",
                   "rewrite_contact=yes", "allow_transfer=no", "identify_by=ip"])
         if t.mode == "registration":
-            p.append("outbound_auth=carrier-auth")
-        p.extend(["", "[carrier]", "type=aor", f"contact=sip:{t.host}:{t.port}",
-                  "qualify_frequency=60", "", "[carrier-identify]", "type=identify",
-                  "endpoint=carrier"])
+            p.append(f"outbound_auth={ep}-auth")
+        p.extend(["", f"[{ep}]", "type=aor", f"contact=sip:{t.host}:{t.port}",
+                  "qualify_frequency=60", "", f"[{ep}-identify]", "type=identify",
+                  f"endpoint={ep}"])
         p.extend(f"match={ip}" for ip in t.source_ips)
         if t.mode == "registration":
-            p.extend(["", "[carrier-auth]", "type=auth", "auth_type=userpass",
+            p.extend(["", f"[{ep}-auth]", "type=auth", "auth_type=userpass",
                       f"username={t.username}", f"password={t.password}",
-                      "", "[carrier-registration]", "type=registration", "transport=transport-udp",
-                      "outbound_auth=carrier-auth", f"server_uri=sip:{t.host}:{t.port}",
+                      "", f"[{ep}-registration]", "type=registration", "transport=transport-udp",
+                      f"outbound_auth={ep}-auth", f"server_uri=sip:{t.host}:{t.port}",
                       f"client_uri=sip:{t.username}@{t.host}:{t.port}",
                       f"contact_user={t.contact_user or t.username}", "retry_interval=60",
                       "expiration=300"])
     d = ["; Generated by PBX. Do not edit.", "[default]", "exten => s,1,Hangup(21)"]
+    vm = ["; Generated by PBX.", "[general]", "format=wav", "maxmsg=50", "maxsecs=180",
+          "minsecs=2", "maxlogins=3", "mailcmd=/usr/local/bin/pbx-voicemail-mail", "attach=no", "", "[pbx]"]
+    q = ["; Generated by PBX.", "[general]", "persistentmembers=no"]
+    conf = ["; Generated by PBX.", "[general]"]
+    mailboxes = {m.extension: m for m in config.mailboxes}
+    service_numbers = sorted(s.number for s in config.ring_groups + config.queues +
+                             config.conferences + config.auto_attendants + config.business_hours)
+
+    private_rooms={r.number:r for r in config.conferences if r.access_mode=="members-only"}
+    phones = {e.number: e for e in config.extensions}
+    parking = config.parking
+    park_members = set(parking.members) if parking else set()
+    park = ["; Generated by PBX.", "[general]", "parkeddynamic=no"]
+    if parking:
+        park += ["", "[default]", "context=pbx-parked", "parkext=700", "parkext_exclusive=yes",
+                 "parkpos=701-710", f"parkingtime={parking.timeout}", "comebacktoorigin=no",
+                 "comebackcontext=pbx-parking-timeout", "parkedcalltransfers=no", "parkedcallreparking=no",
+                 "parkedcallrecording=no", "parkedcallhangup=no"]
+
+    def direct_dial(n, caller=None):
+        phone = phones[n]
+        if phone.forward_mode == "always":
+            return [f"Goto(pbx-destinations,{phone.forward_to},1)"]
+        if phone.do_not_disturb:
+            if phone.forward_mode == "unanswered":
+                return [f"Goto(pbx-destinations,{phone.forward_to},1)"]
+            return ([f"VoiceMail({n}@pbx,u)", "Hangup()"] if n in mailboxes else ["Hangup(17)"])
+        # DTMF transfer only: no native SIP REFER and no external route contexts.
+        flags = ("t" if phone.internal_transfer else "") + ("T" if caller and phones[caller].internal_transfer else "")
+        # Do not combine transfer and parking bridge permissions. Both parties must be parking members.
+        parking_flags = "kK" if not flags and caller in park_members and n in park_members else ""
+        lines = ["Set(__TRANSFER_CONTEXT=pbx-internal-transfer)"] if flags else []
+        dial_flags = flags or parking_flags
+        lines += [f"Dial(PJSIP/{n},{phone.ring_timeout},{dial_flags})" if dial_flags else f"Dial(PJSIP/{n},{phone.ring_timeout})"]
+        if phone.forward_mode == "unanswered":
+            lines += ['GotoIf($["${DIALSTATUS}"="ANSWER"]?done)',
+                      f"Goto(pbx-destinations,{phone.forward_to},1)", "(done)Hangup()"]
+        elif n in mailboxes:
+            lines += ['GotoIf($["${DIALSTATUS}"="ANSWER"]?done)',
+                      f"VoiceMail({n}@pbx,u)", "Hangup()", "(done)Hangup()"]
+        else:
+            lines += ["Hangup()"]
+        return lines
+
+    def append_route(dest, actions):
+        for i, action in enumerate(actions):
+            # Labels are generated exclusively by this renderer, never supplied by a caller.
+            if action.startswith("("):
+                d.append(" same => n" + action.replace(")", "),", 1))
+            else:
+                d.append(f"exten => {dest},1,{action}" if i == 0 else f" same => n,{action}")
+
+    def fallback_action(target):
+        return f"Goto(pbx-destinations,{target},1)" if target else "Hangup()"
+
     for e in sorted(config.extensions, key=lambda e: e.number):
+        if e.number in mailboxes:
+            m=mailboxes[e.number]
+            vm.append(f"{e.number} => {m.pin},{e.name}" + (f",{m.email},,attach={'yes' if m.email_attachment else 'no'}" if m.email else ""))
         d.extend(["", f"[phone-{e.number}]"])
         for n in sorted(x.number for x in config.extensions):
-            d.extend([f"exten => {n},1,Dial(PJSIP/{n},25)", " same => n,Hangup()"])
+            append_route(n, direct_dial(n, e.number))
+        append_route("*43", ["Answer()", "Echo()", "Hangup()"])
+        if e.number in config.recording_members():
+            recording=config.recording
+            notice=f"/var/spool/asterisk/pbx-recordings/notice/{recording.prompt}"
+            for target in sorted(config.recording_members()-{e.number}):
+                # Never interpolate caller ID or a dialed string into the MixMonitor command.
+                # The two extensions are validated constants; FILTER restricts the engine's ID.
+                identifier=f"{e.number}-{target}-${{FILTER(0-9.,${{UNIQUEID}})}}"
+                append_route("*49"+target,[f"GotoIf($[${{STAT(e,{notice}.wav)}}=1]?ready)", "Hangup(21)",
+                    f"(ready)Set(PBX_REC_ID={identifier})",
+                    "MixMonitor(/var/spool/asterisk/pbx-recordings/in-progress/${PBX_REC_ID}.wav,bB(15),/usr/local/bin/pbx-recordings finalize ${PBX_REC_ID})",
+                    f"Dial(PJSIP/{target},{phones[target].ring_timeout},iA({notice}:{notice})S({recording.max_connected_seconds}))",
+                    "StopMixMonitor()","Hangup()"])
+
+        if e.pickup_group:
+            append_route("*8", ["Pickup()", "Hangup()"])
+        if e.number in park_members:
+            for slot in PARK_SLOTS:
+                append_route(slot, [f"Goto(pbx-parked,{slot},1)"])
+        for n in service_numbers:
+            if n in private_rooms:
+                # Scope admission to the authenticated endpoint's generated context,
+                # not Caller ID or a caller-controlled variable. No common route.
+                room=private_rooms[n]
+                append_route(n, conference_route(room, host=e.number in room.hosts) if e.number in room.members else ["Hangup(21)"])
+            else:
+                append_route(n, [f"Goto(pbx-destinations,{n},1)"])
+        # Exact codes scoped to the authenticated SIP endpoint, not caller ID.
+        for queue in config.queues:
+            if e.number not in queue.members or e.do_not_disturb:
+                continue
+            commands = []
+            if queue.agent_controls:
+                commands += [
+                    ("*45", f"PauseQueueMember(q-{queue.number},PJSIP/{e.number})", "PQMSTATUS", ("PAUSED",)),
+                    ("*46", f"UnpauseQueueMember(q-{queue.number},PJSIP/{e.number})", "UPQMSTATUS", ("UNPAUSED",)),
+                ]
+            if queue.dynamic_membership:
+                commands += [
+                    ("*47", f"AddQueueMember(q-{queue.number},PJSIP/{e.number},{queue.member_penalties.get(e.number,0)})",
+                     "AQMSTATUS", ("ADDED","MEMBERALREADY")),
+                    ("*48", f"RemoveQueueMember(q-{queue.number},PJSIP/{e.number})",
+                     "RQMSTATUS", ("REMOVED","NOTINQUEUE")),
+                ]
+            for code, app, status, successes in commands:
+                checks = [f'GotoIf($["${{{status}}}"="{success}"]?ok)' for success in successes]
+                append_route(code + queue.number, ["Answer()", app, *checks, "Playback(beeperr)", "Hangup()",
+                    "(ok)Playback(beep)", "Hangup()"])
+        if e.number in mailboxes:
+            append_route("*97", [f"VoiceMailMain({e.number}@pbx)", "Hangup()"])
         for r in sorted((r for r in config.outbound if r.extension == e.number), key=lambda r: r.dial):
-            # Explicit authorized destination only; not a wildcard or arbitrary SIP URI.
-            d.extend([f"exten => {r.dial},1,Set(CALLERID(num)={t.caller_id})",
-                      f" same => n,Dial(PJSIP/{r.destination}@carrier,45)", " same => n,Hangup()"])
+            # Explicit authorized destination only; never widen external permissions.
+            if r.mode == "disabled":
+                append_route(r.dial, ["Hangup(21)"])
+                continue
+            t = trunks[r.trunk]
+            actions = []
+            allowed = ""
+            if r.mode == "scheduled":
+                for start, end, days in weekly_windows(r.start,r.end,r.weekdays):
+                    actions.append(f"GotoIfTime({start}-{end},{days},*,*,{r.timezone}?allowed)")
+                actions.append("Hangup(21)")
+                allowed = "(allowed)"
+            options = f"iS({r.max_connected_seconds})"
+            actions += [f"{allowed}Gosub(pbx-paid-admission,s,1({e.number}))",
+                        'GotoIf($["${GOSUB_RETVAL}"="OK"]?permitted)',"Hangup(21)",
+                        f"(permitted)Set(CALLERID(num)={t.caller_id})",
+                        f"Dial(PJSIP/{r.destination}@{endpoint(r.trunk)},45,{options})"]
+            if r.failover:
+                backup = trunks[r.failover]
+                actions += ['GotoIf($["${DIALSTATUS}"="CHANUNAVAIL"]?backup)',
+                            "Hangup()", f"(backup)Set(CALLERID(num)={backup.caller_id})",
+                            f"Dial(PJSIP/{r.destination}@{endpoint(r.failover)},45,{options})"]
+            append_route(r.dial, actions + ["Hangup()"])
         d.append("exten => s,1,Hangup(21)")
-    d.extend(["", "[from-carrier]"])
-    for r in sorted(config.inbound, key=lambda r: r.did):
-        d.extend([f"exten => {r.did},1,Dial(PJSIP/{r.extension},25)", " same => n,Hangup()"])
+    admission=config.outbound_admission
+    d.extend(["", "[pbx-paid-admission]"])
+    append_route("s",[
+        # Only fixed authenticated extension arguments are generated; fail closed if
+        # a required dialplan function returns an unexpected result.
+        'GotoIf($["${REGEX("^[1-9][0-9]{2,3}$" ${ARG1})}"!="1"]?denied)',
+        'Set(PBX_ADMIT_LOCK=${TRYLOCK(pbx-paid-admission)})',
+        'GotoIf($["${PBX_ADMIT_LOCK}"!="1"]?denied)',
+        'Set(PBX_GLOBAL_COUNT=${GROUP_COUNT(all@pbx-paid-global)})',
+        'Set(PBX_EXT_COUNT=${GROUP_COUNT(${ARG1}@pbx-paid-ext)})',
+        'GotoIf($["${REGEX("^[0-9]{1,5}$" ${PBX_GLOBAL_COUNT})}"!="1"]?denied_locked)',
+        'GotoIf($["${REGEX("^[0-9]{1,5}$" ${PBX_EXT_COUNT})}"!="1"]?denied_locked)',
+        f'GotoIf($[${{PBX_GLOBAL_COUNT}}>={admission.global_concurrent} | ${{PBX_EXT_COUNT}}>={admission.extension_concurrent}]?denied_locked)',
+        'Set(PBX_NOW=${EPOCH})','Set(PBX_DAY=${STRFTIME(${PBX_NOW},UTC,%Y%m%d)})',
+        'GotoIf($["${REGEX("^[0-9]{1,12}$" ${PBX_NOW})}"!="1"]?denied_locked)',
+        'GotoIf($["${REGEX("^[0-9]{8}$" ${PBX_DAY})}"!="1"]?denied_locked)',
+        'Set(PBX_EXISTS=${DB_EXISTS(pbx-paid-admission/${ARG1})})',
+        'GotoIf($["${PBX_EXISTS}"="0"]?first_attempt)',
+        'GotoIf($["${PBX_EXISTS}"!="1"]?denied_locked)',
+        'Set(PBX_PREVIOUS=${DB(pbx-paid-admission/${ARG1})})',
+        'GotoIf($["${REGEX("^[0-9]{8}:[0-9]{1,3}:[0-9]{1,12}$" ${PBX_PREVIOUS})}"!="1"]?denied_locked)',
+        'Set(PBX_PREV_DAY=${CUT(PBX_PREVIOUS,:,1)})',
+        'Set(PBX_COUNT=${CUT(PBX_PREVIOUS,:,2)})',
+        'Set(PBX_LAST=${CUT(PBX_PREVIOUS,:,3)})',
+        'GotoIf($["${PBX_PREV_DAY}">"${PBX_DAY}" | ${PBX_LAST}>${PBX_NOW}]?denied_locked)',
+        f'GotoIf($[${{PBX_NOW}}-${{PBX_LAST}}<{admission.minimum_attempt_gap}]?denied_locked)',
+        'GotoIf($["${PBX_PREV_DAY}"="${PBX_DAY}"]?check_daily)',
+        '(first_attempt)Set(PBX_COUNT=0)',
+        f'(check_daily)GotoIf($[${{PBX_COUNT}}>={admission.extension_daily_attempts}]?denied_locked)',
+        'Set(PBX_COUNT=$[${PBX_COUNT}+1])',
+        'Set(PBX_ADMISSION_RECORD=${PBX_DAY}:${PBX_COUNT}:${PBX_NOW})',
+        'Set(DB(pbx-paid-admission/${ARG1})=${PBX_ADMISSION_RECORD})',
+        'GotoIf($["${DB(pbx-paid-admission/${ARG1})}"!="${PBX_ADMISSION_RECORD}"]?denied_locked)',
+        'Set(GROUP(pbx-paid-global)=all)',
+        'Set(GROUP(pbx-paid-ext)=${ARG1})',
+        'GotoIf($["${GROUP(pbx-paid-global)}"!="all" | "${GROUP(pbx-paid-ext)}"!="${ARG1}"]?denied_locked)',
+        'Set(PBX_ADMIT_UNLOCK=${UNLOCK(pbx-paid-admission)})',
+        'GotoIf($["${PBX_ADMIT_UNLOCK}"!="1"]?denied)',
+        'Return(OK)',
+        '(denied_locked)Set(PBX_ADMIT_UNLOCK=${UNLOCK(pbx-paid-admission)})',
+        '(denied)Return(DENIED)'
+    ])
+    for identifier in ["carrier"] + sorted(t.identifier for t in config.additional_trunks):
+        d.extend(["", f"[{trunk_context(identifier)}]"])
+        for r in sorted((r for r in config.inbound if r.trunk == identifier), key=lambda r: r.did):
+            if r.extension in {x.number for x in config.extensions}:
+                append_route(r.did, direct_dial(r.extension))
+            else:
+                append_route(r.did, [f"Goto(pbx-destinations,{r.extension},1)"])
+        d.append("exten => s,1,Hangup(21)")
+    d.extend(["", "[pbx-destinations]"])
+    for e in config.extensions:
+        append_route(e.number, direct_dial(e.number))
+    for group in config.ring_groups:
+        targets = [f"PJSIP/{n}" for n in group.members if not phones[n].do_not_disturb]
+        if group.strategy == "parallel" and targets:
+            targets = ["&".join(targets)]
+        if not targets:
+            append_route(group.number, [fallback_action(group.fallback)])
+            continue
+        actions = []
+        for target in targets:
+            actions += [f"Dial({target},{group.timeout})", 'GotoIf($["${DIALSTATUS}"="ANSWER"]?done)']
+        append_route(group.number, actions + [fallback_action(group.fallback), "(done)Hangup()"])
+    for queue in config.queues:
+        ident = f"q-{queue.number}"
+        q.extend(["", f"[{ident}]", f"strategy={queue.strategy}", f"timeout={queue.ring_timeout}",
+                  "retry=5", "ringinuse=no", "joinempty=penalty,paused,invalid,unavailable",
+                  "leavewhenempty=penalty,paused,invalid,unavailable", f"maxlen={queue.max_callers}",
+                  f"wrapuptime={queue.wrapup_seconds}"])
+        active = [n for n in queue.members if not phones[n].do_not_disturb]
+        if not queue.dynamic_membership:
+            q.extend(f"member => PJSIP/{n},{queue.member_penalties.get(n,0)}" for n in active)
+        append_route(queue.number, ["Answer()", f"Queue({ident},r,,,{queue.max_wait})",
+                                   fallback_action(queue.fallback)] if active else [fallback_action(queue.fallback)])
+    for room in config.conferences:
+        conf.extend(["", f"[bridge-{room.number}]", "type=bridge", f"max_members={room.max_members}",
+                     "", f"[user-{room.number}]", "type=user", f"pin={room.pin}", "quiet=yes",
+                     "admin=no", "marked=no", "dtmf_passthrough=no", "text_messaging=no",
+                     f"startmuted={'yes' if room.join_muted else 'no'}",
+                     f"timeout={room.session_limit_minutes * 60}"])
+        if room.hosts:
+            conf.extend(["wait_marked=yes", "end_marked=yes", "end_marked_any=no", "music_on_hold_when_empty=yes",
+                         "", f"[host-{room.number}]", "type=user", f"pin={room.host_pin}", "quiet=yes",
+                         "admin=no", "marked=yes", "wait_marked=no", "end_marked=no", "end_marked_any=no",
+                         "dtmf_passthrough=no", "text_messaging=no", "startmuted=no",
+                         f"timeout={room.session_limit_minutes * 60}"])
+        if room.participant_controls:
+            conf.extend(["", f"[menu-{room.number}]", "type=menu", "*1=toggle_mute",
+                         "*2=participant_count", "*0=leave_conference"])
+        append_route(room.number, ["Hangup(21)"] if room.number in private_rooms else conference_route(room))
+    for menu in config.auto_attendants:
+        prompt = f"/var/lib/pbx-config/current/prompts/{menu.prompt}" if menu.prompt.startswith("custom-") else menu.prompt
+        actions = ["Answer()", f"Read(PBX_CHOICE,{prompt},1,,1,{menu.timeout})"]
+        for choice in menu.choices:
+            actions.append(f'GotoIf($["${{PBX_CHOICE}}"="{choice.digit}"]?pbx-destinations,{choice.destination},1)')
+        append_route(menu.number, actions + [fallback_action(menu.fallback)])
+    for hours in config.business_hours:
+        actions = []
+        if hours.closed_dates or hours.annual_closures or hours.recurring_closures:
+            actions.append(f"Set(PBX_LOCAL_DATE=${{STRFTIME(${{EPOCH}},{hours.timezone},%Y-%m-%d)}})")
+            for day in hours.closed_dates:
+                actions.append(f'GotoIf($["${{PBX_LOCAL_DATE}}"="{day}"]?pbx-destinations,{hours.closed_destination},1)')
+            for day in hours.annual_closures:
+                actions.append(f'GotoIf($["${{PBX_LOCAL_DATE:5}}"="{day}"]?pbx-destinations,{hours.closed_destination},1)')
+        # Month-day and weekday restrictions are applied together. February 22
+        # is the last such weekday only in non-leap years; other months have fixed lengths.
+        feb_last = any(rule.startswith("02 ") and rule.endswith(" last") for rule in hours.recurring_closures)
+        if feb_last:
+            actions.append(f"Set(PBX_LOCAL_WEEKDAY=${{STRFTIME(${{EPOCH}},{hours.timezone},%w)}})")
+            actions.append('Set(PBX_NON_LEAP=$[(${PBX_LOCAL_DATE:0:4} % 4 != 0) | ((${PBX_LOCAL_DATE:0:4} % 100 = 0) & (${PBX_LOCAL_DATE:0:4} % 400 != 0))])')
+        for rule in hours.recurring_closures:
+            month_str, weekday, occurrence = rule.split()
+            month = int(month_str)
+            if occurrence == "last":
+                last = monthrange(2000, month)[1]
+                first = last - 6
+            else:
+                first = (int(occurrence) - 1) * 7 + 1
+                last = first + 6
+            actions.append(f"GotoIfTime(*,{weekday},{first}-{last},{MONTHS[month-1]},{hours.timezone}?pbx-destinations,{hours.closed_destination},1)")
+            if month == 2 and occurrence == "last":
+                # STRFTIME %w: Sunday=0, Monday=1, ..., Saturday=6.
+                weekday_number = (DAYS.index(weekday) + 1) % 7
+                actions.append(f'GotoIf($["${{PBX_LOCAL_DATE:5}}"="02-22" & "${{PBX_LOCAL_WEEKDAY}}"="{weekday_number}" & ${{PBX_NON_LEAP}}=1]?pbx-destinations,{hours.closed_destination},1)')
+        if hours.holiday_calendar=="us-federal-observed":
+            for weekday,monthday,month in US_OBSERVED_WINDOWS:
+                actions.append(f"GotoIfTime(*,{weekday},{monthday},{month},{hours.timezone}?pbx-destinations,{hours.closed_destination},1)")
+        for start, end, days in hours.time_windows():
+            actions.append(f"GotoIfTime({start}-{end},{days},*,*,{hours.timezone}?pbx-destinations,{hours.open_destination},1)")
+        append_route(hours.number, actions + [fallback_action(hours.closed_destination)])
     d.append("exten => s,1,Hangup(21)")
-    return {"pjsip.conf": "\n".join(p) + "\n", "extensions.conf": "\n".join(d) + "\n"}
+    if parking:
+        # A timed-out call may only ring the explicitly chosen internal phone, never its forwarding or trunk routes.
+        d.extend(["", "[pbx-parking-timeout]", f"exten => s,1,Dial(PJSIP/{parking.fallback},25)", " same => n,Hangup()"])
+    d.extend(["", "[pbx-internal-transfer]", "include => pbx-destinations", "exten => s,1,Hangup(21)"])
+    http=["[general]","enabled=no","tlsenable=no"]
+    ice=["; No WebRTC ICE host override in this mode."]
+    if web:
+        http=["[general]","enabled=yes","bindaddr=127.0.0.1","bindport=8088",
+              "tlsenable=yes","tlsbindaddr=0.0.0.0:8089","tlscertfile=/run/pbx-tls/sip.crt",
+              "tlsprivatekey=/run/pbx-tls/sip.key","enablestatic=no","sessionlimit=100"]
+        ice=["[ice_host_candidates]",f"{network.ice_container_ip} => {network.ice_media_ip}"]
+    return {name: "\n".join(lines) + "\n" for name, lines in {
+        "pjsip.conf": p, "extensions.conf": d, "voicemail.conf": vm,
+        "queues.conf": q, "confbridge.conf": conf, "res_parking.conf": park,
+        "http-pbx.conf":http,"rtp-ice.conf":ice}.items()}

@@ -1,0 +1,40 @@
+# Queue administration
+
+A queue uses a validated list of existing internal phone extensions, either statically logged in or eligible for dynamic login. Do-not-disturb members are excluded when generating the snapshot. Per-queue options now include maximum waiting callers (1–100), wrap-up time (0–120 seconds), member penalty (0–20, default 0; higher penalty generally tried later), and explicit agent pause/resume permission. If every member is paused, invalid or unavailable, or a queue is full or its wait limit expires, the caller follows the configured fallback (or disconnects). Busy and wrap-up agents are not treated as absent merely for being occupied.
+
+## Agent feature codes
+Enable **Allow agents to pause/resume their own queue** in the queue editor. For queue 201, the assigned SIP phone may dial *45201 to pause, or *46201 to resume receiving new queue calls. A successful command plays a beep; failure uses the error tone. No wildcard or caller-ID-based authorization is used: codes are generated only in each assigned non-DND phone's own context, with its interface fixed by the renderer. These actions affect only the selected queue and do not hang up an active call. The extension portal lists the saved feature codes for the user's assigned phone, not live state. Administrators and operators can view a bounded queue report in Engine status; no remote command interface is exposed.
+
+Enable **Require agents to log in after engine restart** to use dynamic membership instead of preloaded members. For queue 201, assigned non-DND phones dial *47201 to join and *48201 to leave. These exact routes cannot enroll another phone, inherit its caller ID, or add unassigned agents. Login uses the configured member penalty. A repeated login/logout is treated as already satisfied; active-call interruption is not intended. Dynamic queues start without members and route to fallback when nobody is available. Dynamic membership does not persist across a full engine restart. Pause/resume remains independently opt-in; only logged-in members can pause/resume.
+
+Pausing and joining/leaving are operational state, not saved draft edits. Do not assume pause state survives restart or recovery; inspect the runtime report and reapply when necessary. Changing the configured list of eligible agents or enabling dynamic membership requires a generated draft and engine restart. Supervisor control, queue analytics, callbacks and an agent desktop remain open.
+
+## Deferred call tests
+- Set two agents with different penalties, place concurrent lab calls and verify the selected strategy, capacity and wrap-up behavior.
+- Pause one agent, verify queue status and that calls still reach the other; resume and verify delivery.
+- Pause all active agents and confirm fallback. Repeat with unavailable agents, capacity and timeout.
+- Dial both feature codes from a nonmember phone; confirm no authorized control route. Verify codes do not exist in carrier/shared transfer contexts. Confirm a named user cannot change queue membership or obtain another user's control list.
+- For a dynamic queue, verify the empty starting state, own-agent login/logout, repeated attempts, penalty, fallback, unauthorized and DND denial, and pause/resume only while logged in. Check behavior after an idle restart. Only use a disposable lab.
+
+References: [AddQueueMember](https://docs.asterisk.org/Certified-Asterisk_20.7_Documentation/API_Documentation/Dialplan_Applications/AddQueueMember/), [RemoveQueueMember](https://docs.asterisk.org/Asterisk_20_Documentation/API_Documentation/Dialplan_Applications/RemoveQueueMember/), [PauseQueueMember](https://docs.asterisk.org/Latest_API/API_Documentation/Dialplan_Applications/PauseQueueMember/), [UnpauseQueueMember](https://docs.asterisk.org/Asterisk_24_Documentation/API_Documentation/Dialplan_Applications/UnpauseQueueMember/), [Asterisk queue sample configuration](https://github.com/asterisk/asterisk/blob/master/configs/samples/queues.conf.sample).
+
+
+## Queue analytics
+
+Administrators and operations monitors can open **Queue analytics**, which displays an aggregate-only report generated from the Asterisk queue log on the engine every approximately 15 seconds. The worker reads at most the last 512 KiB of the current file, counts events within the previous 24 hours and publishes only counts/timing totals, never caller IDs, channel IDs, call-level logs or recording links. A stale, missing or truncated report is labelled. It distinguishes entry, connection, normal completion, abandon, timeout, empty/key exit and unanswered ring attempts. Average waits use valid CONNECT samples; average talk duration uses valid normal completion samples.
+
+These are event counts in a bounded sample, not unique calls, exact abandonment/service-level percentages, a full historical ledger or billing data. Events can cross the start/end of the sample, and a single caller can enter a queue multiple times. The default Asterisk queue log is engine-local and may be lost on recreation; persistent historical storage, log rotation/retention policy, per-agent reporting, SLA targets and call listening/whisper/barge remain open; separately enabled administrator queue membership actions are described below. Current engine member state is available in **Engine status**. No AMI, ARI, Docker control socket or remote call control is exposed. CI seeds synthetic queue events without placing any calls.
+
+## Administrator queue supervision (opt-in)
+
+Enable **Allow administrators to control assigned queue agents** on a queue, save, generate and explicitly restart the engine as usual. In **Queue analytics**, an administrator can pause/resume an existing assigned agent or log in/out an assigned dynamic agent. Operations monitors see membership but cannot issue changes. DND agents are excluded; static agents cannot be added/removed. Logging in applies the assigned penalty in the generated policy. Membership means queue presence and pause state, not SIP availability.
+
+The API publishes a bounded, boot- and snapshot-bound request to the existing generated volume. The non-root engine worker reads it and constructs one of four fixed Asterisk CLI operations with validated numeric identifiers, then separately checks queue state. No arbitrary commands, AMI, ARI, Docker socket, network management port, or call listening is enabled. Requests expire after 30 seconds and do not replay across engine restart or snapshot replacement. A fresh engine report and matching saved/generated revision are required. The API audits the actor, action and target. If the result is unverified, do not assume the operation failed or retry until you refresh and check membership. This does not listen to, record, terminate, or transfer active calls.
+
+CI verifies actual membership controls in the disposable Linux container, not live calls. Persistent historical agent analytics and listen/whisper/barge remain separate, unimplemented features. 
+
+## Agent event analytics
+
+Enable **Report aggregate agent activity** for a queue only when appropriate for your organization's policy. Once generated and applied, the engine aggregates only assigned numeric PJSIP agents' connect, completed-call and unanswered-ring events within the existing 24-hour, 512 KiB queue-log sample. It reports count metrics and average sampled connected wait and completed talk, never raw caller names, numbers, call IDs, recordings or conversation content. The administrator and operations-monitor roles can see the results; extension users cannot. Disabling the flag or removing an agent in the saved draft suppresses their rows immediately, even before restart. At most 250 queue/agent pairs are reported and truncation is indicated.
+
+The report is an event sample, not unique-call counts or payroll/billing-grade performance data. It does not preserve a persistent agent history or evaluate service-level targets, and no call monitoring, whisper or barge is performed.

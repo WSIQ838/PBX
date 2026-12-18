@@ -1,0 +1,9 @@
+# Opt-in Voxtelesys messaging; preview never calls the provider. No public webhook.
+services:
+  admin:
+    environment:
+      PBX_MESSAGING_MODE: ${PBX_MESSAGING_MODE:-preview}
+      PBX_MESSAGING_SENDER: ${PBX_MESSAGING_SENDER:?Set an approved SMS-enabled test sender}
+      PBX_MESSAGING_RECIPIENTS: ${PBX_MESSAGING_RECIPIENTS:?Set comma-separated authorized test recipients}
+      PBX_MESSAGING_MEDIA: ${PBX_MESSAGING_MEDIA:-}
+      PBX_MESSAGING_DAILY_LIMIT: ${PBX_MESSAGING_DAILY_LIMIT:-5}

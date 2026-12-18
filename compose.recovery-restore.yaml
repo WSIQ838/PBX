@@ -1,0 +1,17 @@
+# Fresh target project only. Never attach writable recovery mounts to production.
+services:
+  recovery:
+    volumes: !override
+      - state:/volumes/state
+      - generated:/volumes/generated
+      - asterisk-data:/volumes/asterisk-data
+      - asterisk-spool:/volumes/asterisk-spool
+      - cdr:/volumes/cdr
+      - telemetry:/volumes/telemetry
+      - voice-preview:/volumes/voice-preview
+      - type: bind
+        source: ${PBX_RECOVERY_DIR:?Set PBX_RECOVERY_DIR}
+        target: /archives
+        read_only: true
+        bind:
+          create_host_path: false

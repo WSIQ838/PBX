@@ -1,0 +1,16 @@
+{
+  "name": "pbx-desktop",
+  "version": "0.2.0",
+  "description": "PBX private lab desktop client",
+  "author": "PBX contributors",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test policy.test.cjs && node --check main.cjs && node --check preload.cjs && node --check launcher.js",
+    "stage:win": "powershell -NoProfile -File stage.ps1"
+  },
+  "devDependencies": {
+    "electron": "45.8.1"
+  }
+}

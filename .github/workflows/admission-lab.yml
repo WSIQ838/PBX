@@ -1,0 +1,47 @@
+name: PBX outbound admission lab
+on:
+  push:
+    branches: [main]
+    paths: ['backend/**','asterisk/**','tests/ci_admission.py','.github/workflows/admission-lab.yml']
+  pull_request:
+    branches: [main]
+    paths: ['backend/**','asterisk/**','tests/ci_admission.py','.github/workflows/admission-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  admission:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      COMPOSE_PROJECT_NAME: pbx-ci-admission-${{ github.run_id }}-${{ github.run_attempt }}
+      PBX_DISPOSABLE_ADMISSION: "1"
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Initialize disposable lab and generate empty configuration (no trunks)
+        run: |
+          python3 - <<'PY'
+          import secrets
+          from pathlib import Path
+          Path('.env').write_text(Path('.env.example').read_text().replace('replace-with-random-secret',secrets.token_hex(32)))
+          PY
+          docker compose up -d --build --wait --wait-timeout 120 admin
+          python3 - <<'PY'
+          import json,urllib.request
+          from pathlib import Path
+          token=next(x.split('=',1)[1] for x in Path('.env').read_text().splitlines() if x.startswith('PBX_ADMIN_TOKEN='))
+          request=urllib.request.Request('http://127.0.0.1:8085/api/generate',data=json.dumps({'revision':0}).encode(),headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+          with urllib.request.urlopen(request,timeout=15) as response:
+              state=json.load(response)
+              assert state['generated_revision']==0 and not state['config']['outbound']
+              assert state['config']['trunk'] is None and not state['config']['additional_trunks'] and not state['config']['extensions']
+          PY
+          docker compose up -d --build --wait --wait-timeout 120 asterisk
+      - name: Exercise admission without SIP trunks or external calls
+        run: python3 tests/ci_admission.py
+      - name: Logs on failure
+        if: failure()
+        run: docker compose logs --tail 100 asterisk
+      - name: Remove disposable test stack
+        if: always()
+        run: docker compose down -v

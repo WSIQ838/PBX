@@ -22,7 +22,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
-- [x] Dedicated isolated CI matrix implemented for direct blind-DTMF transfer and native parking/retrieval, cross-lot denial and post-feature RTP (runtime results pending).
+- [x] Dedicated isolated CI matrix implemented for direct blind-DTMF transfer and native parking/retrieval, cross-lot denial and post-feature RTP (parking/cross-lot passed, transfer retry pending).
 - [ ] Runtime tests for every service; browser microphone capture/preview acceptance, other automatic/future regional holiday policies, live SMTP relay and native web voicemail acceptance, richer queue reporting and supervision and actual transfer/parking tests remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [x] Voxtelesys-specific account setup guidance and optional local per-trunk outbound channel capacity limits, independent primary/failover admission. The disposable [native Asterisk admission lab](https://github.com/WSIQ838/PBX/actions/runs/50223060355) passed independent trunk-group limits and capacity release at revision `afb552a840`; no provider calls.
@@ -112,7 +112,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Named assigned-user private external address book with bounds, search, version-checked edits and deletion, no carrier authorization.
 - [x] Organization-wide shared business directory with administrator-only editing, read-only assigned users, version checks, audit metadata and encrypted portable recovery.
 - [x] Default-off administrator message conversation history for exact current approved test-number pair, retained inbound and opted-in outbound text/status, bounded results and age/count pruning.
-- [ ] Live SMTP relay interoperability, richer presence, external CRM integration, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachment retrieval and full synchronized end-user messaging.
+- [x] Administrator-approved CRM CSV directory snapshot import with bounded strict input, dry-run conflicts and capacity, exact preview digest and atomic add/name-update, no deletion or call grants.
+- [ ] Live SMTP relay interoperability, richer presence, live vendor-specific CRM integrations and synchronization, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachment retrieval and full synchronized end-user messaging.
 - [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
 - [x] Opt-in live conference moderation dashboard with room-level participant count and administrator lock/unlock, native verification, operator read-only status and scoped private startup policy.
 - [x] Direct-dial members-only conference ACL plus mandatory PIN; denies shared contexts, DIDs, IVRs, schedules and transfers.

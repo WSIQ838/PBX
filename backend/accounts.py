@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import csv
+import io
 import hashlib
 import hmac
 import json
@@ -175,6 +177,36 @@ class ContactRemove(StrictModel):
     identifier: str
     version: int=Field(ge=1,le=2**31-1)
     _identifier=field_validator("identifier")(lambda v:matches(v,r"[a-f0-9]{32}","contact identifier"))
+
+
+class DirectoryImport(StrictModel):
+    csv_text: str = Field(min_length=1,max_length=65536)
+    mode: Literal["add-only","update-names"] = "add-only"
+
+    def entries(self):
+        if len(self.csv_text.encode("utf-8"))>65536:
+            raise ValueError("CSV exceeds the byte limit")
+        reader=csv.reader(io.StringIO(self.csv_text.removeprefix("\ufeff"),newline=""),strict=True)
+        rows=[];numbers=set()
+        try:
+            if next(reader,None)!=["name","number"]:
+                raise ValueError("CSV header must be name,number")
+            for row in reader:
+                if len(row)!=2 or len(rows)>=500:
+                    raise ValueError("Malformed row or import exceeds 500 contacts")
+                contact=ContactWrite(name=row[0],number=row[1])
+                if contact.number in numbers:raise ValueError("Duplicate import number")
+                numbers.add(contact.number)
+                rows.append(contact)
+        except csv.Error as e:
+            raise ValueError("Malformed CSV") from e
+        if not rows:raise ValueError("Import has no contacts")
+        return rows
+
+
+class DirectoryImportApply(DirectoryImport):
+    digest: str
+    _digest=field_validator("digest")(lambda v:matches(v,r"[a-f0-9]{64}","import preview digest"))
 
 
 class ContactConflict(Exception):
@@ -433,6 +465,58 @@ class Accounts:
                           (new.identifier,new.version,new.name,new.number))
             self.store.audit_event(c,"shared-contact-update" if old else "shared-contact-create",revision,actor.username,new.identifier)
             return self._shared_rows(c)
+
+    def _directory_plan(self,c,actor,change):
+        rows=self._shared_rows(c)
+        existing={row["number"]:row for row in rows}
+        if len(existing)!=len(rows):raise ValueError("Duplicate shared directory storage")
+        entries=change.entries()
+        planned=[];counts={"add":0,"update":0,"unchanged":0,"conflict":0}
+        for entry in entries:
+            old=existing.get(entry.number)
+            if old is None:action="add"
+            elif old["name"]==entry.name:action="unchanged"
+            elif change.mode=="update-names":action="update"
+            else:action="conflict"
+            counts[action]+=1
+            planned.append({"number":entry.number,"name":entry.name,"current_name":old["name"] if old else None,"action":action})
+        # Bind approval to the exact normalized import, current row versions,
+        # actor and policy. No server-side preview state or uploaded file persists.
+        canonical=json.dumps({"v":1,"actor":actor.username,"mode":change.mode,"directory":rows,
+                              "entries":[x.model_dump() for x in entries]},ensure_ascii=True,sort_keys=True,separators=(",",":"))
+        digest=hashlib.sha256(canonical.encode()).hexdigest()
+        capacity=len(rows)+counts["add"]>500
+        return {"digest":digest,"counts":counts,"rows":planned,"capacity_exceeded":capacity,
+                "can_apply":not capacity and not counts["conflict"] and bool(counts["add"]+counts["update"])},existing
+
+    def preview_directory_import(self,actor,change):
+        with self.conn() as c:
+            c.execute("BEGIN")
+            self._shared_access(c,actor,write=True)
+            return self._directory_plan(c,actor,change)[0]
+
+    def apply_directory_import(self,actor,change):
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            revision=self._shared_access(c,actor,write=True)
+            plan,existing=self._directory_plan(c,actor,change)
+            if not hmac.compare_digest(plan["digest"],change.digest):
+                raise ContactConflict("Directory or import changed after preview")
+            if not plan["can_apply"]:raise ValueError("Resolve all conflicts or directory capacity before applying")
+            for row in plan["rows"]:
+                if row["action"]=="add":
+                    c.execute("INSERT INTO shared_contacts(identifier,version,name,number) VALUES(?,?,?,?)",
+                              (secrets.token_hex(16),1,row["name"],row["number"]))
+                elif row["action"]=="update":
+                    old=existing[row["number"]]
+                    version=old["version"]+1
+                    if version>2**31-1:raise ValueError("Contact version limit reached")
+                    c.execute("UPDATE shared_contacts SET version=?,name=? WHERE identifier=?",
+                              (version,row["name"],old["identifier"]))
+            counts=plan["counts"]
+            self.store.audit_event(c,"shared-contact-import",revision,actor.username,
+                                   f"added={counts['add']};updated={counts['update']};unchanged={counts['unchanged']}")
+            return {"contacts":self._shared_rows(c),"counts":counts}
 
     def remove_shared_contact(self,actor,change):
         with self.conn() as c:

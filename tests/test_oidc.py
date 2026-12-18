@@ -10,7 +10,8 @@ import unittest
 from urllib.parse import parse_qs,urlsplit
 
 from cryptography.hazmat.primitives.asymmetric import rsa
-import jwt
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding
 from fastapi.testclient import TestClient
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
@@ -33,7 +34,9 @@ SUBJECT="fixed-immutable-provider-subject"
 class IdP:
     def __init__(self):
         self.key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
-        self.jwk=json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(self.key.public_key()))
+        public=self.key.public_key().public_numbers()
+        self.jwk={"kty":"RSA","n":b64url(public.n.to_bytes((public.n.bit_length()+7)//8,"big")),
+                  "e":b64url(public.e.to_bytes((public.e.bit_length()+7)//8,"big"))}
         self.jwk.update({"kid":"fixture-rsa","alg":"RS256","use":"sig"})
         self.overrides={}
         self.active=None
@@ -43,7 +46,11 @@ class IdP:
         now=int(time.time())
         claims={"iss":ISSUER,"sub":SUBJECT,"aud":CONFIG.client_id,"iat":now,"exp":now+600,"nonce":nonce}
         claims.update(overrides)
-        return jwt.encode(claims,self.key,algorithm="RS256",headers={"kid":"fixture-rsa"})
+        return self.raw_sign(json.dumps(claims).encode())
+
+    def raw_sign(self,claims,header=b'{"alg":"RS256","kid":"fixture-rsa","typ":"JWT"}'):
+        content=b64url(header)+"."+b64url(claims)
+        return content+"."+b64url(self.key.sign(content.encode(),padding.PKCS1v15(),hashes.SHA256()))
 
     def __call__(self,url,data=None,auth=None):
         self.requests.append(url)
@@ -174,7 +181,23 @@ class OIDCTests(unittest.TestCase):
         self.assertEqual(verify_id_token(token,{"keys":[self.idp.jwk]},CONFIG,nonce),SUBJECT)
         with self.assertRaises(ValueError):verify_id_token(token,{"keys":[self.idp.jwk]},CONFIG,"wrong-nonce")
         with self.assertRaises(ValueError):verify_id_token(token,{"keys":[self.idp.jwk,self.idp.jwk]},CONFIG,nonce)
-        forged=jwt.encode({"sub":SUBJECT},b"x"*32,algorithm="HS256",headers={"kid":"fixture-rsa"})
+        forged=b64url(b'{"alg":"HS256","kid":"fixture-rsa"}')+"."+b64url(b'{"sub":"forged"}')+"."+b64url(b"x"*32)
         with self.assertRaises(ValueError):verify_id_token(forged,{"keys":[self.idp.jwk]},CONFIG,nonce)
+
+
+    def test_strict_jws_parsing_and_claims(self):
+        import base64
+        nonce="synthetic-nonce"
+        token=self.idp.sign(nonce);header,payload,sig=token.split(".")
+        raw=base64.urlsafe_b64decode(payload+"="*((-len(payload))%4))
+        for invalid in (token+"=", header+"."+payload+"."+("A" if sig[0]!="A" else "B")+sig[1:],
+                        self.idp.raw_sign(raw,b'{"alg":"RS256","alg":"RS256","kid":"fixture-rsa"}'),
+                        self.idp.raw_sign(raw,b'{"alg":"RS256","kid":"fixture-rsa","b64":false}'),
+                        self.idp.raw_sign(raw[:-1]+b',"sub":"duplicate"}'),
+                        self.idp.sign(nonce,nbf=int(time.time())+500),
+                        self.idp.sign(nonce,iat=True),self.idp.sign(nonce,aud=["pbx-lab","other"])):
+            with self.assertRaises(ValueError):verify_id_token(invalid,{"keys":[self.idp.jwk]},CONFIG,nonce)
+        for invalid in ({**self.idp.jwk,"e":"Aw"},{**self.idp.jwk,"key_ops":"verify"},{**self.idp.jwk,"n":"AA"+self.idp.jwk["n"]}):
+            with self.assertRaises(ValueError):verify_id_token(token,{"keys":[invalid]},CONFIG,nonce)
 
 if __name__=="__main__":unittest.main()

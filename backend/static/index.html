@@ -291,6 +291,17 @@
           <div class="form-actions full"><button id="save-shared-contact" type="submit">Save contact</button><button id="clear-shared-contact" type="button" class="secondary">Clear</button></div>
         </form><p class="small">Publish only approved organization-wide contact details, not private employee or customer data.</p>
       </div>
+      <div class="panel" id="shared-import-panel" hidden>
+        <h2>Import company directory</h2>
+        <p>Import only approved shared business contacts. Use a UTF-8 CSV with header <code>name,number</code>, international numbers and at most 500 rows. Nothing is deleted or dialed.</p>
+        <form id="shared-import-form" class="fieldgrid">
+          <label class="full">CSV file<input type="file" id="shared-import-file" accept=".csv,text/csv"></label>
+          <label class="full">CSV contents<textarea id="shared-import-text" rows="7" required maxlength="65536" placeholder="name,number&#10;Reception,+12025550101"></textarea></label>
+          <label>Existing numbers<select id="shared-import-mode"><option value="add-only">Add only (flag conflicting names)</option><option value="update-names">Allow approved name updates</option></select></label>
+          <div class="form-actions full"><button type="submit" id="shared-import-preview">Preview import</button><button type="button" id="shared-import-apply" disabled>Apply approved import</button><button type="button" id="shared-import-clear" class="secondary">Clear</button></div>
+        </form>
+        <p id="shared-import-status" role="status"></p><div id="shared-import-results"></div>
+      </div>
     </section>
     <section id="portal" class="page" hidden>
       <div class="panel"><h2 id="portal-title">My extension</h2><p id="portal-status"></p>

@@ -19,7 +19,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote_plus, urlencode, urlsplit
 
-import jwt
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from pydantic import Field, field_validator
 from config import StrictModel
 from accounts import AuthError, RateLimited, normalize_username
@@ -44,7 +46,23 @@ def unique_json(data):
             if k in result:raise ValueError("Duplicate JSON field")
             result[k]=v
         return result
-    return json.loads(data,object_pairs_hook=pairs)
+    def bad_constant(_):raise ValueError("Invalid JSON constant")
+    try:return json.loads(data,object_pairs_hook=pairs,parse_constant=bad_constant)
+    except RecursionError as e:raise ValueError("JSON nesting limit exceeded") from e
+
+
+def decode_b64url(value,limit):
+    if not isinstance(value,str) or not 1<=len(value)<=limit or not re.fullmatch(r"[A-Za-z0-9_-]+",value):
+        raise ValueError("Invalid base64url")
+    raw=base64.b64decode(value+"="*((-len(value))%4),altchars=b"-_",validate=True)
+    if b64url(raw)!=value:raise ValueError("Noncanonical base64url")
+    return raw
+
+
+def rsa_integer(value,limit):
+    raw=decode_b64url(value,limit)
+    if raw[0]==0:raise ValueError("Noncanonical RSA integer")
+    return int.from_bytes(raw,"big")
 
 
 def url_parts(value,origin_only=False,issuer=False):
@@ -142,28 +160,42 @@ def provider_json(url, data=None, auth=None):
 
 def verify_id_token(token,keys,config,nonce,access_token=None,now=None):
     if not isinstance(token,str) or len(token)>32768 or token.count(".")!=2:raise ValueError("Invalid identity token")
-    header=jwt.get_unverified_header(token)
+    protected,payload,signature=token.split(".")
+    header=unique_json(decode_b64url(protected,4096).decode("utf-8"))
+    if not isinstance(header,dict):raise ValueError("Invalid protected header")
     kid=header.get("kid")
-    if header.get("alg")!="RS256" or not isinstance(kid,str) or not SUBJECT.fullmatch(kid) or any(k in header for k in ("jku","jwk","x5u","crit")):
+    if header.get("alg")!="RS256" or not isinstance(kid,str) or not SUBJECT.fullmatch(kid) or set(header)-{"alg","kid","typ"} or header.get("typ","JWT")!="JWT":
         raise ValueError("Unsupported identity signature")
+    if not isinstance(keys,dict):raise ValueError("Invalid provider key set")
     candidates=keys.get("keys")
     if not isinstance(candidates,list) or not 1<=len(candidates)<=64:raise ValueError("Invalid provider key set")
     matched=[key for key in candidates if isinstance(key,dict) and key.get("kid")==kid]
     if len(matched)!=1:raise ValueError("Provider signing key not unique")
     jwk=matched[0]
-    if jwk.get("kty")!="RSA" or jwk.get("alg","RS256")!="RS256" or jwk.get("use","sig")!="sig" or ("key_ops" in jwk and "verify" not in jwk["key_ops"]):
+    if jwk.get("kty")!="RSA" or jwk.get("alg","RS256")!="RS256" or jwk.get("use","sig")!="sig" or ("key_ops" in jwk and jwk["key_ops"]!=["verify"]):
         raise ValueError("Invalid provider signing key")
     if not isinstance(jwk.get("n"),str) or len(jwk["n"])>700 or not isinstance(jwk.get("e"),str) or len(jwk["e"])>8:
         raise ValueError("Invalid RSA signing key")
-    public=jwt.PyJWK.from_dict(jwk,algorithm="RS256").key
-    if not 2048<=public.key_size<=4096:raise ValueError("Unsupported RSA key size")
-    claims=jwt.decode(token,public,algorithms=["RS256"],audience=config.client_id,issuer=config.issuer,
-                      leeway=30, options={"require":["iss","sub","aud","exp","iat","nonce"]})
+    # RFC 7515 compact JWS, RFC 7518 RS256. The existing audited
+    # cryptography implementation performs all RSA signature operations.
+    modulus=rsa_integer(jwk["n"],700); exponent=rsa_integer(jwk["e"],8)
+    if not 2048<=modulus.bit_length()<=4096 or exponent!=65537:
+        raise ValueError("Unsupported RSA key")
+    public=rsa.RSAPublicNumbers(exponent,modulus).public_key()
+    sig=decode_b64url(signature,700)
+    if len(sig)!=(public.key_size+7)//8:raise ValueError("Invalid RSA signature length")
+    try:public.verify(sig,(protected+"."+payload).encode("ascii"),padding.PKCS1v15(),hashes.SHA256())
+    except InvalidSignature as e:raise ValueError("Invalid identity signature") from e
+    claims=unique_json(decode_b64url(payload,26000).decode("utf-8"))
+    if not isinstance(claims,dict) or not {"iss","sub","aud","exp","iat","nonce"}<=claims.keys() or claims["iss"]!=config.issuer:
+        raise ValueError("Missing claims or unexpected issuer")
     now=int(time.time()) if now is None else now
     if claims["aud"] not in (config.client_id,[config.client_id]) or claims.get("azp",config.client_id)!=config.client_id:
         raise ValueError("Unexpected authorized party or additional audience")
     for name in ("exp","iat"):
         if type(claims[name]) is not int:raise ValueError("Invalid token time")
+    if "nbf" in claims and (type(claims["nbf"]) is not int or claims["nbf"]>now+30 or claims["nbf"]>=claims["exp"]):
+        raise ValueError("Invalid token not-before time")
     if not now-FLOW_TTL<=claims["iat"]<=now+30 or not now-30<claims["exp"]<=now+86400 or claims["exp"]<=claims["iat"]:
         raise ValueError("Identity token outside expected lifetime")
     if not isinstance(claims["nonce"],str) or not hmac.compare_digest(claims["nonce"],nonce):
@@ -234,7 +266,7 @@ class OIDC:
             keys=self.transport(self.config.jwks_uri)
             subject=verify_id_token(response.get("id_token"),keys,self.config,flow.nonce,response.get("access_token"))
             username=self.accounts.oidc_account(self.config.fingerprint,subject)
-        except (AuthError,ValueError,TypeError,KeyError,AttributeError,UnicodeError,OSError,http.client.HTTPException,jwt.PyJWTError):
+        except (AuthError,ValueError,TypeError,KeyError,AttributeError,UnicodeError,OSError,http.client.HTTPException):
             raise AuthError("Centralized sign-in failed; start again") from None
         proof=secrets.token_urlsafe(32)
         with self.lock:

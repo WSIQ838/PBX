@@ -3,5 +3,3 @@ uvicorn==0.52.1
 pydantic==2.13.4
 
 cryptography==50.0.0
-
-PyJWT==2.13.0

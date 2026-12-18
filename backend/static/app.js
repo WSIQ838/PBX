@@ -1166,16 +1166,18 @@ $("contact-form").addEventListener("submit",event=>{
 });
 
 let sharedRows=[],sharedEdit=null,sharedSeq=0,sharedBusy=false;
+let sharedImportPlan=null,sharedImportSeq=0,sharedImportBusy=false;
 function resetSharedEdit(){
   sharedEdit=null;$("shared-contact-form").reset();$("shared-contact-title").textContent="Add shared contact";
 }
 function clearSharedContacts(){
-  sharedSeq++;sharedRows=[];sharedBusy=false;resetSharedEdit();$("save-shared-contact").disabled=false;
+  sharedSeq++;sharedRows=[];sharedBusy=false;clearSharedImport();resetSharedEdit();$("save-shared-contact").disabled=false;
   $("shared-contact-search").value="";$("shared-contacts-table").replaceChildren();$("shared-contacts-status").textContent="";
 }
 function renderSharedContacts(){
   const admin=identity?.role==="admin";
   $("shared-contact-editor").hidden=!admin;
+  $("shared-import-panel").hidden=!admin;
   const q=$("shared-contact-search").value.trim().toLowerCase();
   $("shared-contacts-status").textContent=sharedRows.length+" / 500 shared contacts";
   const filtered=sharedRows.filter(x=>(x.name+" "+x.number).toLowerCase().includes(q));
@@ -1212,6 +1214,66 @@ $("clear-shared-contact").addEventListener("click",resetSharedEdit);
 $("shared-contact-form").addEventListener("submit",event=>{
   event.preventDefault();
   writeSharedContact("/api/shared-contacts","PUT",{...data("shared-contact-form"),identifier:sharedEdit?.identifier||"",version:sharedEdit?.version||0});
+});
+
+function invalidateSharedImport(){
+  sharedImportSeq++;sharedImportPlan=null;$("shared-import-apply").disabled=true;
+  $("shared-import-results").replaceChildren();$("shared-import-status").textContent="";
+}
+function clearSharedImport(){
+  invalidateSharedImport();$("shared-import-form").reset();sharedImportBusy=false;
+  $("shared-import-preview").disabled=false;
+}
+function sharedImportInput(){
+  return {csv_text:$("shared-import-text").value,mode:$("shared-import-mode").value};
+}
+$("shared-import-text").addEventListener("input",invalidateSharedImport);
+$("shared-import-mode").addEventListener("change",invalidateSharedImport);
+$("shared-import-clear").addEventListener("click",()=>{if(!sharedImportBusy)clearSharedImport();});
+$("shared-import-file").addEventListener("change",async()=>{
+  invalidateSharedImport();$("shared-import-text").value="";
+  const file=$("shared-import-file").files[0],seq=sharedImportSeq,session=token;
+  if(!file)return;
+  if(file.size>65536){$("shared-import-status").textContent="Choose a CSV no larger than 64 KiB.";return;}
+  try{
+    const value=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+    if(seq===sharedImportSeq&&session===token&&identity?.role==="admin")$("shared-import-text").value=value;
+  }catch{if(seq===sharedImportSeq&&session===token)$("shared-import-status").textContent="Could not read a valid UTF-8 CSV.";}
+});
+$("shared-import-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(sharedImportBusy||sharedBusy||identity?.role!=="admin")return;
+  invalidateSharedImport();const seq=sharedImportSeq,session=token,body=sharedImportInput();
+  sharedImportBusy=true;$("shared-import-preview").disabled=true;
+  try{
+    const plan=await request("/api/shared-contacts/import/preview","POST",body);
+    if(seq!==sharedImportSeq||session!==token||$("shared_contacts").hidden)return;
+    const c=plan.counts;
+    $("shared-import-status").textContent=`${c.add} new, ${c.update} updates, ${c.unchanged} unchanged, ${c.conflict} conflicts.${plan.capacity_exceeded?" Directory capacity exceeded.":""}`;
+    table("shared-import-results",["Action","Name","Phone number","Current name"],plan.rows.map(r=>[r.action,r.name,r.number,r.current_name||"—"]));
+    if(plan.can_apply){sharedImportPlan={...body,digest:plan.digest};$("shared-import-apply").disabled=false;}
+  }catch(err){if(seq===sharedImportSeq&&session===token)$("shared-import-status").textContent=err.message;}
+  finally{if(session===token){sharedImportBusy=false;$("shared-import-preview").disabled=false;}}
+});
+$("shared-import-apply").addEventListener("click",async()=>{
+  if(!sharedImportPlan||sharedImportBusy||sharedBusy||identity?.role!=="admin")return;
+  if(!confirm("Apply these approved organization-wide contacts? Existing contacts not in the CSV will stay unchanged."))return;
+  const body=sharedImportPlan,seq=sharedImportSeq,session=token;
+  if(JSON.stringify(sharedImportInput())!==JSON.stringify({csv_text:body.csv_text,mode:body.mode})){invalidateSharedImport();return;}
+  sharedImportBusy=true;sharedBusy=true;
+  $("shared-import-apply").disabled=true;$("shared-import-preview").disabled=true;
+  try{
+    const result=await request("/api/shared-contacts/import/apply","POST",body);
+    if(session!==token||$("shared_contacts").hidden)return;
+    sharedRows=result.contacts;resetSharedEdit();renderSharedContacts();
+    if(seq===sharedImportSeq){
+      clearSharedImport();$("shared-import-status").textContent=`Import applied: ${result.counts.add} added, ${result.counts.update} updated.`;
+    }
+  }catch(err){
+    if(seq===sharedImportSeq&&session===token){
+      invalidateSharedImport();$("shared-import-status").textContent=err.message+" Preview again before applying.";
+    }
+  }finally{if(session===token){sharedBusy=false;sharedImportBusy=false;$("shared-import-preview").disabled=false;}}
 });
 
 async function loadPortal(){

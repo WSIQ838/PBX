@@ -128,4 +128,8 @@ configuration and administrator acceptance are still required.
 
 - [OpenID Connect Core](https://openid.net/specs/openid-connect-core-1_0.html)
 - [OAuth security best current practice (RFC 9700)](https://www.rfc-editor.org/rfc/rfc9700.html)
-- [PyJWT signature algorithms](https://pyjwt.readthedocs.io/en/latest/algorithms.html)
+- [RFC 7515 JWS](https://www.rfc-editor.org/rfc/rfc7515.html)
+- [RFC 7518 JWA](https://www.rfc-editor.org/rfc/rfc7518.html)
+- [cryptography RSA verification](https://cryptography.io/en/latest/hazmat/primitives/asymmetric/rsa/)
+
+**Verifier scope:** only compact JWS with RS256, a unique configured-provider RSA key of 2048–4096 bits and exponent 65537; only protected header fields alg, kid and optional typ=JWT. Strict canonical base64url and duplicate-free JSON are required. Signature operations are delegated to the existing audited cryptography dependency, not an independent RSA implementation. This narrower verifier replaced PyJWT after the dependency/image audits failed; any real IdP compatibility and independent security review remain open.

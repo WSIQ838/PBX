@@ -83,6 +83,70 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(self.client.post(path+"/remove",headers=AUTH,json={"identifier":row["identifier"],"version":2}).status_code,200)
         self.assertEqual(self.client.get(path,headers=b).json()["contacts"],[])
 
+    def test_directory_import_preview_atomic_apply_and_stale_revision(self):
+        path="/api/shared-contacts"
+        preview=path+"/import/preview";apply=path+"/import/apply"
+        a=self.users["one-user"]
+        seed=self.client.put(path,headers=AUTH,json={"name":"Original","number":"+12025550101"}).json()["contacts"][0]
+        untouched=self.client.put(path,headers=AUTH,json={"name":"Unchanged unrelated","number":"+12025550109"}).json()["contacts"]
+        body={"csv_text":'name,number\r\n"New, Name",+12025550102\r\nRenamed,+12025550101\r\n'}
+        self.assertEqual(self.client.post(preview,json=body).status_code,401)
+        self.assertEqual(self.client.post(preview,headers=a,json=body).status_code,403)
+        plan=self.client.post(preview,headers=AUTH,json=body).json()
+        self.assertEqual(plan["counts"],{"add":1,"update":0,"unchanged":0,"conflict":1})
+        self.assertFalse(plan["can_apply"])
+        self.assertEqual(self.client.post(apply,headers=AUTH,json={**body,"digest":plan["digest"]}).status_code,422)
+        self.assertEqual(self.client.get(path,headers=AUTH).json()["contacts"],untouched)
+        body["mode"]="update-names"
+        plan=self.client.post(preview,headers=AUTH,json=body).json()
+        self.assertTrue(plan["can_apply"])
+        self.assertEqual(plan["counts"],{"add":1,"update":1,"unchanged":0,"conflict":0})
+        self.assertEqual(self.client.post(apply,headers=a,json={**body,"digest":plan["digest"]}).status_code,403)
+        bad={**body,"csv_text":body["csv_text"].replace("Renamed","Tampered")}
+        self.assertEqual(self.client.post(apply,headers=AUTH,json={**bad,"digest":plan["digest"]}).status_code,409)
+        self.client.put(path,headers=AUTH,json={"name":"Concurrent","number":"+12025550103"})
+        self.assertEqual(self.client.post(apply,headers=AUTH,json={**body,"digest":plan["digest"]}).status_code,409)
+        plan=self.client.post(preview,headers=AUTH,json=body).json()
+        r=self.client.post(apply,headers=AUTH,json={**body,"digest":plan["digest"]})
+        self.assertEqual(r.status_code,200,r.text)
+        rows={x["number"]:x for x in r.json()["contacts"]}
+        self.assertEqual(len(rows),4)
+        self.assertEqual(rows[seed["number"]]["identifier"],seed["identifier"])
+        self.assertEqual(rows[seed["number"]]["version"],2)
+        self.assertEqual(rows[seed["number"]]["name"],"Renamed")
+        self.assertEqual(rows["+12025550102"]["name"],"New, Name")
+        self.assertEqual(rows["+12025550109"]["name"],"Unchanged unrelated")
+        self.assertEqual(self.client.post(apply,headers=AUTH,json={**body,"digest":plan["digest"]}).status_code,409)
+        self.assertEqual(self.client.get(path,headers=a).json()["contacts"],r.json()["contacts"])
+        self.assertEqual(self.client.get(PATH,headers=a).json()["contacts"],[])
+        self.assertEqual(self.store.read()[0],1)
+        self.assertEqual(self.store.read()[1].outbound,[])
+        audit=str(self.store.audit_log())
+        self.assertIn("shared-contact-import",audit)
+        self.assertNotIn("+12025550101",audit)
+        self.assertNotIn("Renamed",audit)
+
+    def test_directory_import_limits_and_malformed_csv(self):
+        preview="/api/shared-contacts/import/preview"
+        apply="/api/shared-contacts/import/apply"
+        for value in ("number,name\n+12025550101,Name","name,number\n","name,number\nA,911",
+                      "name,number\nA,+12025550101\nB,+12025550101","name,number\nA,+12025550101,extra",
+                      'name,number\n"unterminated,+12025550101','name,number\n"line\nbreak",+12025550101',
+                      "name,number\n"+"漢"*22000):
+            r=self.client.post(preview,headers=AUTH,json={"csv_text":value})
+            self.assertEqual(r.status_code,422,r.text[:200])
+        # Fill the directory directly to exercise the bulk capacity guard
+        # without 500 individual API requests.
+        with self.store.connect() as c:
+            c.executemany("INSERT INTO shared_contacts(identifier,version,name,number) VALUES(?,?,?,?)",
+                          [(f"{i:032x}",1,"Existing "+str(i),f"+1202555{i:04d}") for i in range(500)])
+        body={"csv_text":"\ufeffname,number\nAnother,+12025550999"}
+        plan=self.client.post(preview,headers=AUTH,json=body).json()
+        self.assertTrue(plan["capacity_exceeded"])
+        self.assertFalse(plan["can_apply"])
+        self.assertEqual(self.client.post(apply,headers=AUTH,json={**body,"digest":plan["digest"]}).status_code,422)
+        self.assertEqual(len(self.client.get("/api/shared-contacts",headers=AUTH).json()["contacts"]),500)
+
     def test_input_and_account_reassignment_scrub(self):
         a=self.users["one-user"]
         for bad in ("911","12025550101","+00000000000","+12025550*01","+12025550101\n"):

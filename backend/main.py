@@ -37,7 +37,7 @@ from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
 from inbox import inbox_listing
 from oidc import OIDC, OIDCConfig, Binding, Complete, read_config as read_oidc_config, read_secret as read_oidc_secret, provider_json as oidc_transport_default, COOKIE_FLOW, COOKIE_PROOF, FLOW_TTL, PROOF_TTL
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
-                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, ContactWrite, ContactRemove, ContactConflict)
+                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, ContactWrite, ContactRemove, ContactConflict, DirectoryImport, DirectoryImportApply)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -575,6 +575,18 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:return {"contacts":accounts.remove_shared_contact(actor,body)}
         except ContactConflict:raise HTTPException(409,"Shared contact was changed or access changed; refresh first")
         except ValueError:raise HTTPException(422,"Shared directory unavailable")
+
+    @app.post("/api/shared-contacts/import/preview")
+    def preview_shared_import(body:DirectoryImport,actor:Principal=Depends(authorize)):
+        try:return accounts.preview_directory_import(actor,body)
+        except ContactConflict:raise HTTPException(409,"Directory access changed")
+        except ValueError:raise HTTPException(422,"Invalid CSV: use name,number header, unique international numbers and up to 500 contacts within 64 KiB")
+
+    @app.post("/api/shared-contacts/import/apply")
+    def apply_shared_import(body:DirectoryImportApply,actor:Principal=Depends(authorize)):
+        try:return accounts.apply_directory_import(actor,body)
+        except ContactConflict:raise HTTPException(409,"Directory or import changed; preview again")
+        except ValueError:raise HTTPException(422,"Import invalid, unchanged, conflicting or exceeds directory capacity")
 
     @app.get("/api/portal/webphone")
     def webphone_profile(request: Request, actor: Principal = Depends(personal)):

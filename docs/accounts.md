@@ -73,3 +73,5 @@ This is a single-organization PBX, not a tenant-scoped CRM. Publish only informa
 ## Optional organization sign-in
 
 The [private OIDC integration](oidc.md) allows explicitly mapped named accounts with an already enrolled local authenticator to authenticate via a reviewed identity provider, then verify a fresh PBX TOTP code. Local password and recovery-token access remain available; organization identity does not assign PBX roles or extensions.
+
+Administrators may also import an approved UTF-8 CSV snapshot from a CRM through the [directory import workflow](directory-import.md). Assigned users cannot import or modify shared contacts.

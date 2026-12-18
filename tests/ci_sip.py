@@ -231,7 +231,7 @@ class TestUA:
     def feature_digits(self,digits):
         if digits not in ("#1","103","#72") or self.event_pt is None or not 96<=self.event_pt<=127:
             raise ValueError("Only negotiated synthetic feature sequences are allowed")
-        for digit in digits:
+        for index,digit in enumerate(digits):
             event=11 if digit=="#" else int(digit)
             for _ in range(5):
                 self.pcm(bytes([0xff])*160);time.sleep(.02)
@@ -240,10 +240,21 @@ class TestUA:
                 self.rtp_seq=(self.rtp_seq+1)%65536
                 payload=struct.pack("!BBH",event,0x80|10 if i>=5 else 10,duration)
                 header=struct.pack("!BBHII",0x80,(0x80 if i==0 else 0)|self.event_pt,self.rtp_seq,event_ts,self.ssrc)
-                self.rtp.send(header+payload);time.sleep(.02)
+                try:self.rtp.send(header+payload)
+                except ConnectionRefusedError:
+                    # A successful blind transfer can close the transferor's
+                    # RTP socket immediately after the final end marker.
+                    # Never mask an error before the final digit has ended.
+                    if digits=="103" and index==len(digits)-1 and i>=6:return
+                    raise
+                time.sleep(.02)
             self.rtp_timestamp=(event_ts+960)%2**32
             for _ in range(5):
-                self.pcm(bytes([0xff])*160);time.sleep(.02)
+                try:self.pcm(bytes([0xff])*160)
+                except ConnectionRefusedError:
+                    if digits=="103" and index==len(digits)-1:return
+                    raise
+                time.sleep(.02)
 
     def pump_dialog(self,dialog,tag):
         """Answer native re-INVITEs/OPTIONS during feature bridge transitions."""

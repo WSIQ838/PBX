@@ -18,7 +18,7 @@ Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; the
 - [ ] Validate physical SIP clients, provider authentication, external calls and real two-way media.
 
 ## Milestone 2 — Core PBX
-v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subsequent changes and live calls still require acceptance):
+v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a24`; subsequent changes and live calls still require acceptance):
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
@@ -61,6 +61,7 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Scoped opt-in administrator queue membership supervisor (pause/resume, dynamic login/logout, verified state, stale/boot checks).
 - [x] Opt-in per-agent event aggregates for assigned agents, operations/admin only, bounded sample with no caller identifiers.
 - [x] Opt-in persistent aggregate queue/agent history with 30-day UTC retention, atomic checkpoint, draft scope, date/queue filters and discontinuity indication.
+- [x] Audited bounded daily queue/agent aggregate CSV export with explicit data freshness, discontinuity and unknown-value semantics; current-policy scope.
 - [ ] AMI/ARI live event and active-call control integration, complete reconciled contact-center reporting and monitor/whisper/barge.
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
 - [x] Encrypted portable configuration/account/greeting backup and revision-checked draft restoration, with session revocation.

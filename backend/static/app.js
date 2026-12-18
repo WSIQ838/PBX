@@ -1327,6 +1327,17 @@ async function loadQueueHistory(){
   }catch(err){$("queue-history-status").textContent=err.message;$("queue-history-table").replaceChildren();}
 }
 $("queue-history-filter").addEventListener("submit",event=>{event.preventDefault();loadQueueHistory();});
+$("export-queue-history").addEventListener("click",async()=>{
+  const button=$("export-queue-history");button.disabled=true;
+  const params=new URLSearchParams();
+  for(const [name,value] of new FormData($("queue-history-filter")))if(value)params.set(name,value);
+  try{
+    const r=await fetch("/api/queue-history/export?"+params.toString(),{headers:{Authorization:"Bearer "+token}});
+    if(!r.ok){const error=await r.json().catch(()=>({}));throw Error(typeof error.detail==="string"?error.detail:"Queue history export unavailable");}
+    const url=URL.createObjectURL(await r.blob()),a=document.createElement("a");a.href=url;a.download="pbx-queue-history.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    notice("Queue history downloaded. Review report status and store securely.");
+  }catch(err){notice(err.message,true);}finally{button.disabled=false;}
+});
 
 let liveCallBusy=false,liveCallSequence=0;
 function renderLiveCallPolicy(config){

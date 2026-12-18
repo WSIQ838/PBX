@@ -23,3 +23,15 @@ contain these counters. They remain readable, showing an unavailable value
 until new valid CONNECT samples arrive; mixed old/new buckets explicitly show
 partial history rather than treating earlier unknown waits as failures.
 No attempt is made to replay old raw events or reconstruct individual calls.
+
+## CSV export
+
+Use **Export CSV** with the same queue and UTC date filters. Available to
+administrators and operations monitors, this audited export includes the same
+validated, current-policy-scoped aggregate rows, explicit queue/agent scope,
+raw counts, sampled averages, threshold denominators and percentages, and
+the report freshness/timestamp and detected discontinuities on every row.
+Unknown and non-applicable values remain blank, not zero. The export refuses
+empty, unavailable and truncated results; narrow the filters to at most 500
+matching rows. Store the report securely. It contains extension-level agent
+metrics, not caller identifiers, and is not a complete event or billing ledger.

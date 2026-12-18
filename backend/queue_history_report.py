@@ -1,4 +1,6 @@
 """Read only validated anonymous aggregate buckets, scoped to the current draft."""
+import csv
+import io
 import json
 import time
 from datetime import date, datetime, timezone, timedelta
@@ -19,7 +21,7 @@ def report(path, policy, queue="", day_from=None, day_to=None, now=None):
         if len(raw)>MAX:raise ValueError()
         r=json.loads(raw)
         stamp=r["timestamp"];gaps=r["gaps"];rows=r["rows"]
-        if (type(stamp)!=int or type(gaps)!=int or not 0<=gaps<=2**40 or r["retention_days"]!=DAYS
+        if (type(stamp)!=int or not 0<=stamp<=253402300799 or type(gaps)!=int or not 0<=gaps<=2**40 or r["retention_days"]!=DAYS
             or r["status"] not in ("waiting","ready","catching_up","disabled")
             or not isinstance(rows,list) or len(rows)>MAX_ROWS):
             raise ValueError()
@@ -46,3 +48,25 @@ def report(path, policy, queue="", day_from=None, day_to=None, now=None):
                 "rows":sorted(clean,key=lambda x:(x["day"],x["queue"],x["agent"]),reverse=True)[:500]}
     except FileNotFoundError:return zero
     except (OSError,ValueError,KeyError,TypeError,OverflowError,AttributeError):return {**zero,"status":"unavailable"}
+
+
+EXPORT_FIELDS=("day","queue","agent","scope",*COUNT_FIELDS,"connected_wait_average",
+               "connected_threshold_samples","connected_within_30","connected_within_60",
+               "connected_within_30_percent","connected_within_60_percent",
+               "completed_talk_average","report_status","snapshot_utc","detected_discontinuities")
+
+def csv_export(result):
+    """Export only validated rows; preserve unknown cells and evidence of gaps."""
+    if result["status"] not in ("ready","catching_up","stale") or not result["rows"]:
+        raise ValueError("No retained daily rows available to export")
+    if result["truncated"]:
+        raise ValueError("Narrow the filters to at most 500 daily rows")
+    out=io.StringIO(newline="")
+    writer=csv.DictWriter(out,fieldnames=EXPORT_FIELDS,extrasaction="ignore")
+    writer.writeheader()
+    stamp=datetime.fromtimestamp(result["timestamp"],timezone.utc).isoformat()
+    for row in result["rows"]:
+        writer.writerow({**row,"scope":"agent" if row["agent"] else "queue",
+                         "report_status":result["status"],"snapshot_utc":stamp,
+                         "detected_discontinuities":result["gaps"]})
+    return out.getvalue()

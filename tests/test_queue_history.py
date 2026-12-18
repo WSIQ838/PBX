@@ -1,4 +1,6 @@
 """The daily archive persists only opt-in aggregate buckets and exact read checkpoints."""
+import csv
+import io
 import json
 import sys
 import tempfile
@@ -10,7 +12,7 @@ from pathlib import Path
 root=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(root/"backend"),str(root/"asterisk")]
 from queue_history import update
-from queue_history_report import report
+from queue_history_report import report,csv_export
 from config import Configuration, Network
 from main import create_app
 from store import Store
@@ -117,10 +119,47 @@ class QueueHistoryTests(unittest.TestCase):
             r=client.get("/api/queue-history",headers=auth).json()
             self.assertEqual(len(r["rows"]),2)
             self.assertNotIn("secret",str(r))
+            self.assertEqual(client.get("/api/queue-history/export").status_code,401)
+            self.assertEqual(client.get("/api/queue-history/export?queue=911",headers=auth).status_code,422)
+            result=client.get("/api/queue-history/export?queue=201",headers=auth)
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(result.headers["cache-control"],"no-store")
+            self.assertIn("attachment",result.headers["content-disposition"])
+            rows=list(csv.DictReader(io.StringIO(result.text)))
+            self.assertEqual({(row["scope"],row["agent"]) for row in rows},{("queue",""),("agent","101")})
+            self.assertNotIn("secret",result.text)
+            agent=next(row for row in rows if row["scope"]=="agent")
+            self.assertEqual(agent["entered"],"")
+            self.assertEqual(agent["connected_within_30_percent"],"100.0")
+            self.assertEqual(agent["connected_threshold_samples"],"1")
+            self.assertTrue(agent["snapshot_utc"].endswith("+00:00"))
+            with store.connect() as conn:
+                self.assertIsNotNone(conn.execute("SELECT 1 FROM audit WHERE action='queue-history-export'").fetchone())
+            self.assertEqual(client.get("/api/queue-history/export?queue=202",headers=auth).status_code,409)
+
             self.assertEqual(client.get("/api/queue-history?date_from=2027-01-01&date_to=2026-01-01",headers=auth).status_code,422)
             cfg.queues[0].agent_statistics=False;store.save(1,cfg)
             self.assertEqual(len(client.get("/api/queue-history",headers=auth).json()["rows"]),1)
+            scoped=list(csv.DictReader(io.StringIO(client.get("/api/queue-history/export",headers=auth).text)))
+            self.assertEqual([row["scope"] for row in scoped],["queue"])
             cfg.queues[0].historical_statistics=False;store.save(2,cfg)
             self.assertEqual(client.get("/api/queue-history",headers=auth).json()["rows"],[])
+            self.assertEqual(client.get("/api/queue-history/export",headers=auth).status_code,409)
+
+    def test_daily_export_refuses_truncation_preserves_unknown_and_status(self):
+        self.step()
+        self.add(f"{self.now}|call|q-201|PJSIP/101|CONNECT|10|bridge|500\n")
+        r=self.step()
+        r["status"]="stale";r["gaps"]=2
+        r["rows"][0]["connected_threshold_samples"]=None
+        r["rows"][0]["connected_within_30_percent"]=None
+        rows=list(csv.DictReader(io.StringIO(csv_export(r))))
+        self.assertEqual(rows[0]["connected_threshold_samples"],"")
+        self.assertEqual(rows[0]["connected_within_30_percent"],"")
+        self.assertEqual(rows[0]["report_status"],"stale")
+        self.assertEqual(rows[0]["detected_discontinuities"],"2")
+        r["truncated"]=True
+        with self.assertRaises(ValueError):csv_export(r)
+
 
 if __name__=="__main__":unittest.main()

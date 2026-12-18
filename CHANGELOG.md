@@ -2,9 +2,10 @@
 
 Development updates are listed here and summarized in [README.md](README.md). See [roadmap](docs/roadmap.md) for remaining scope. An entry marked Added describes implemented code, not live hardware verification or production readiness.
 
-## 0.2.0 — Unreleased development branch (December 16–17, 2026)
+## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Audited daily queue/agent history CSV export for admins and operations monitors, current-policy scope and applied date/queue filters, measured sample counts, explicit stale/discontinuity metadata and refusal of incomplete truncated exports. Unknown fields remain blank.
 - Account-guidance selectors for Twilio Elastic SIP Trunking and Telnyx, generic outbound INVITE digest authentication without REGISTER, Twilio leading-plus caller ID/provider destination validation, and secret reuse limited to unchanged provider/mode/account/server. No carrier interoperability or secure trunk claim.
 - Schedulable Windows stopped-volume full archive helper for an exact reviewed checkout, local Docker named pipe and volume-label/active-container rechecks before archive. Protected read-only passphrase file, network-disabled archive, authenticated readback before exclusive publication, optional verified same-project retention and no automatic stop/start/restore.
 - Optional cross-room conference exclusive-booking policy rejects one-off admissions overlapping in UTC when either room opts in and approved members overlap; personal booking overlap flags in portal/calendar without revealing other members, touching windows allowed.

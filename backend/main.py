@@ -17,7 +17,7 @@ from call_archive import CallArchive
 from engine_status import engine_status, deployment_status
 from presence import coarse_presence
 from queue_report import queue_report
-from queue_history_report import report as queue_history_report
+from queue_history_report import report as queue_history_report, csv_export as queue_history_csv
 from live_calls import Disconnect, available as live_calls_available, enqueue as live_calls_enqueue, receipt as live_calls_receipt
 from conference_control import ConferenceAction, available as conference_available, enqueue as conference_enqueue, receipt as conference_receipt
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
@@ -614,8 +614,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         report["agents"]=[row for row in report["agents"] if (row["queue"],row["agent"]) in allowed]
         return report
 
-    @app.get("/api/queue-history", dependencies=[Depends(monitor)])
-    def queue_history(queue: str=Query("",max_length=4), date_from:date|None=None, date_to:date|None=None):
+    def queue_history_query(queue: str=Query("",max_length=4), date_from:date|None=None, date_to:date|None=None):
         if queue:
             try:extension_number(queue)
             except ValueError:raise HTTPException(422,"Invalid queue number")
@@ -623,6 +622,21 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         _,configuration=store.read()
         policy={q.number:(q.members if q.agent_statistics else []) for q in configuration.queues if q.historical_statistics}
         return queue_history_report(telemetry_path.with_name("queue-history.json"),policy,queue,date_from,date_to)
+
+    @app.get("/api/queue-history", dependencies=[Depends(monitor)])
+    def queue_history(result:dict=Depends(queue_history_query)):
+        return result
+
+    @app.get("/api/queue-history/export")
+    def queue_history_export(actor:Principal=Depends(monitor), result:dict=Depends(queue_history_query)):
+        try:content=queue_history_csv(result)
+        except ValueError as exc:raise HTTPException(409,str(exc))
+        with store.connect() as c:
+            rev,_=store.current(c)
+            store.audit_event(c,"queue-history-export",rev,actor.username)
+        return Response(content,media_type="text/csv",headers={
+            "Content-Disposition":'attachment; filename="pbx-queue-history.csv"',
+            "Cache-Control":"no-store"})
 
     @app.get("/api/engine", dependencies=[Depends(monitor)])
     def engine():

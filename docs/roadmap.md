@@ -81,6 +81,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Manual generic SIP setup profiles and administrator-only credential rotation with limited disclosure.
 - [x] One-time HTTPS-only generic JSON and initial Yealink V73 configuration enrollment (revision binding, token digest, expiry/revocation).
 - [x] Initial Grandstream GXP21xx account-1 HTTPS XML enrollment lab template, strict MAC filename and mandatory TLS/SRTP.
+- [x] Initial Cisco 6800/7800/8800 MPP line-1 HTTPS flat-profile XML enrollment template, fixed TLS and required SRTP, exact MAC-oriented filename.
 - [ ] Device firmware compatibility, additional vendor/model templates, discovery and scheduled reprovisioning.
 - [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
 - [ ] Validate encrypted SIP/media with real phones and secure carrier TLS/SRTP interoperability.

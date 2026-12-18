@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Cisco 6800/7800/8800 MPP line-1 flat-profile XML one-time HTTPS enrollment template with fixed TLS and required secure calls, exact MAC-oriented filename, dedicated lab manual profile-rule guidance, and token/credential scope tests. No firmware changes or physical-device verification.
 - Verified the combined preview/inbound conversation Docker lab and optional TURN credential WebRTC job. The supervisor media lab still fails to establish the expected audio signature; add a longer attach window, scoped channel consent-tag and RTP packet diagnostics, and skip only the supervisor’s built-in channel-name announcement (caller/agent notices unchanged).
 - Container integration cases exercise a combined preview-only outbound/inbound conversation and the private WebRTC TURN credential overlay, including independent HMAC verification and secret-mount isolation. No carrier, relay or real phone is contacted.
 - Synthetic supervisor media test compares decoded PCMU waveform signatures rather than exact companded bytes after audio mixing, with positive correlation, signal-floor and negative-control tests. Repeat native acceptance pending.

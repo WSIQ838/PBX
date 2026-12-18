@@ -73,6 +73,23 @@ class EnrollmentTests(unittest.TestCase):
         self.assertEqual(self.client.get(path).status_code,404)
         self.assertNotIn(PASSWORD,str(self.store.audit_log()))
 
+    def test_cisco_mpp_exact_file_tls_and_required_srtp(self):
+        self.assertEqual(self.issue("cisco-mpp").status_code,422)
+        path=self.issue("cisco-mpp","00:11:22:33:44:55").json()["path"]
+        self.assertTrue(path.endswith("/cisco-001122334455.xml"))
+        self.assertEqual(self.client.get(path.replace("001122334455","ffffffffffff")).status_code,404)
+        res=self.client.get(path)
+        self.assertEqual(res.status_code,200)
+        self.assertIn("application/xml",res.headers["content-type"])
+        root=ET.fromstring(res.content)
+        self.assertEqual(root.tag,"flat-profile")
+        self.assertEqual({c.tag:c.text for c in root},
+            {"Line_Enable_1_":"Yes","Display_Name_1_":"Reception","User_ID_1_":"100","Use_Auth_ID_1_":"Yes",
+             "Auth_ID_1_":"100","Password_1_":PASSWORD,"Proxy_1_":"pbx.example.test:5061","Register_1_":"Yes",
+             "SIP_Transport_1_":"TLS","Secure_Call_Option_1_":"Required","Secure_Call_Serv":"Yes"})
+        self.assertEqual(self.client.get(path).status_code,404)
+        self.assertNotIn(PASSWORD,str(self.store.audit_log()))
+
     def test_revoke_expire_and_revision_invalidation(self):
         a=self.issue().json()["path"]
         b=self.issue().json()["path"]

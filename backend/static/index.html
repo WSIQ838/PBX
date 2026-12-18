@@ -105,7 +105,7 @@
       <div id="enrollment-panel" class="panel" hidden><h2>HTTPS device enrollment</h2>
         <p>Create a one-time link after the current TLS-only draft is generated. A device or setup client can claim the selected extension profile once, for ten minutes. Do not share the link or embed it in public logs.</p>
         <form id="enrollment-form" class="fieldgrid">
-          <label>Template<select name="format"><option value="generic">Generic TLS JSON profile</option><option value="yealink-v73">Yealink V73 account-1 CFG (lab template)</option><option value="grandstream-gxp21xx">Grandstream GXP21xx account-1 XML (lab template)</option></select></label>
+          <label>Template<select name="format"><option value="generic">Generic TLS JSON profile</option><option value="yealink-v73">Yealink V73 account-1 CFG (lab template)</option><option value="grandstream-gxp21xx">Grandstream GXP21xx account-1 XML (lab template)</option><option value="cisco-mpp">Cisco MPP line-1 XML (lab template)</option></select></label>
           <label>Device MAC (vendor templates)<input name="mac" maxlength="17" placeholder="001122334455"></label>
           <div class="form-actions full"><button type="submit">Create one-time enrollment</button><button id="revoke-enrollment" type="button" class="danger">Revoke pending link</button></div>
           <label class="full" id="enrollment-url-label" hidden>One-time configuration URL<input id="enrollment-url" readonly type="password" autocomplete="off"></label>

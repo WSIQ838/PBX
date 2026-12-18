@@ -19,7 +19,7 @@ TOKEN_RE=re.compile(r"[A-Za-z0-9_-]{43}")
 class EnrollmentRequest(StrictModel):
     revision:int
     extension:str
-    format:Literal["generic","yealink-v73","grandstream-gxp21xx"]="generic"
+    format:Literal["generic","yealink-v73","grandstream-gxp21xx","cisco-mpp"]="generic"
     mac:str=Field(default="",max_length=17)
 
     @field_validator("extension")
@@ -55,6 +55,7 @@ def digest(token):
 def filename(kind,mac):
     if kind=="yealink-v73":return mac+".cfg"
     if kind=="grandstream-gxp21xx":return "cfg"+mac+".xml"
+    if kind=="cisco-mpp":return "cisco-"+mac+".xml"
     if kind=="generic":return "profile.json"
     raise ValueError("Unsupported enrollment format")
 
@@ -74,6 +75,16 @@ def render_profile(phone,network,kind):
                 "P34":phone.password,"P3":phone.name,"P47":f"{network.external_host}:{network.sip_port}",
                 "P31":"1","P130":"2","P183":"2"}
         for key,value in values.items():ET.SubElement(cfg,key).text=value
+        return ET.tostring(root,encoding="utf-8",xml_declaration=True).decode("utf-8"),"application/xml"
+    if kind=="cisco-mpp":
+        # Dedicated Cisco multiplatform firmware lab phone, first line only.
+        # No changes to firmware, trust stores, admin credentials or recurring provisioning.
+        root=ET.Element("flat-profile")
+        values={"Line_Enable_1_":"Yes","Display_Name_1_":phone.name,"User_ID_1_":phone.number,
+                "Use_Auth_ID_1_":"Yes","Auth_ID_1_":phone.number,"Password_1_":phone.password,
+                "Proxy_1_":f"{network.external_host}:{network.sip_port}","Register_1_":"Yes",
+                "SIP_Transport_1_":"TLS","Secure_Call_Option_1_":"Required","Secure_Call_Serv":"Yes"}
+        for key,value in values.items():ET.SubElement(root,key,ua="na").text=value
         return ET.tostring(root,encoding="utf-8",xml_declaration=True).decode("utf-8"),"application/xml"
     if kind!="yealink-v73":raise ValueError("Unsupported enrollment format")
     # Yealink V73 account-1 template. Values already have strict renderer allowlists.

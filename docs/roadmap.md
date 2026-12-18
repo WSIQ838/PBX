@@ -53,7 +53,8 @@ v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment 
 - [x] Offline full-volume encrypted archive and fresh-project recovery helper with session/enrollment revocation.
 - [x] Optional automatic encrypted configuration/account/greeting archives with interval, retention and recovery administrator status.
 - [x] Private runtime snapshot staging, exact startup identity status and operator-run Windows apply helper with active-call refusal and explicit restart confirmation.
-- [ ] Real Windows apply/rollback drills, live service checks, scheduled full-volume disaster recovery and tamper-resistant multi-user audit.
+- [x] Offline signed Ed25519 audit checkpoint and independent overlap comparison with protected operator-held signing key and read-only state mount.
+- [ ] Real Windows apply/rollback drills, live service checks, scheduled full-volume disaster recovery, continuously off-host anchored/append-only audit and independent centralized monitoring.
 - [ ] PostgreSQL migration and schema migrations when appropriate.
 
 ## Milestone 3 — Endpoint administration
@@ -66,7 +67,7 @@ v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment 
 - [ ] Remote endpoints/SBC with robust NAT traversal.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
 - [x] Optional host-enforced named-account MFA policy (privileged roles or all accounts); limit pre-enrollment sessions to identity, setup and logout.
-- [ ] Centralized identity providers, tenant boundaries, tamper-resistant audit and formal security review.
+- [ ] Centralized identity providers, tenant boundaries, continuously immutable/off-host audit and formal security review.
 - [x] Optional HTTPS administration with operator-supplied certificate/key and default loopback binding.
 - [ ] Production remote administration hardening/certificate renewal and VPN/firewall acceptance.
 
@@ -93,7 +94,8 @@ v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment 
 - [x] Linux CI image builds, service configuration and disposable recovery drill.
 - [x] CI workflow for Python and npm dependency advisories, fail on audit errors or qualifying findings; JSON reports and release-security review checklist.
 - [x] Image/OS and library advisory CI with checksum-pinned scanner, exact image IDs, build-specific CycloneDX SBOM and strict high/critical and evidence gate.
-- [ ] Review image scan results and resolve findings, custom source security review, packaged runtime/installer toolchain review and additional isolated integration tests beyond the verified internal SIP echo.
+- [x] Reviewed initial image findings and remediated them without scan exclusions; both final runtime image scans passed with zero reported rows ([CI](https://github.com/WSIQ838/PBX/actions/runs/50198169186)).
+- [ ] Exact release image rescan, custom source security review, packaged runtime/installer toolchain review and additional isolated integration tests beyond the verified internal SIP echo.
 - [x] Windows base-stack host port preflight with listener/PID, reserved port and local IPv4 diagnostics, including recognition of already-published project mappings.
 - [x] Windows preflight source/policy CI and earlier desktop package build.
 - [x] Direct NSIS Windows lab installer source, replacing vulnerable legacy packaging dependency tree; explicit file ownership and disposable installation/uninstallation CI.

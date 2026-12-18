@@ -1,0 +1,19 @@
+# Optional one-shot offline signer; never mount the signing key in the running admin.
+services:
+  audit-checkpoint:
+    profiles: [audit]
+    build: ./backend
+    command: ["python","/app/audit_checkpoint.py","create","--database","/state/pbx.sqlite3","--key","/run/pbx-audit/signing.pem","--instance","${PBX_AUDIT_INSTANCE:?Set a stable nonsecret label for this deployment}"]
+    network_mode: none
+    read_only: true
+    restart: "no"
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    volumes:
+      - state:/state:ro
+      - type: bind
+        source: ${PBX_AUDIT_KEY_FILE:?Set to the protected Ed25519 private key PEM file}
+        target: /run/pbx-audit/signing.pem
+        read_only: true
+        bind:
+          create_host_path: false

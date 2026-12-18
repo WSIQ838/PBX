@@ -162,6 +162,40 @@ jobs:
           except urllib.error.HTTPError as e: assert e.code==401
           else: raise RuntimeError("Revoked session was accepted")
           PYAUTH
+      - name: Verify offline signed audit checkpoints using disposable key
+        run: |
+          set -euo pipefail
+          audit_dir=$(mktemp -d)
+          trap 'rm -rf "$audit_dir"' EXIT
+          export PBX_AUDIT_INSTANCE=pbx-ci
+          export PBX_AUDIT_KEY_FILE="$audit_dir/signing.pem"
+          .test-venv/bin/python backend/audit_checkpoint.py keygen --private "$PBX_AUDIT_KEY_FILE" --public "$audit_dir/public.pem"
+          # Only the disposable CI key is made readable to the container UID;
+          # its parent stays mode 0700 on the ephemeral runner.
+          chmod 0444 "$PBX_AUDIT_KEY_FILE"
+          docker compose -f compose.yaml -f compose.audit.yaml --profile audit config --format json | python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]["audit-checkpoint"]; assert s["network_mode"]=="none" and s["read_only"] and all(v["read_only"] for v in s["volumes"])'
+          docker compose -f compose.yaml -f compose.audit.yaml --profile audit build audit-checkpoint
+          docker compose -f compose.yaml -f compose.audit.yaml --profile audit run --rm --no-deps -T audit-checkpoint > "$audit_dir/first.json"
+          .test-venv/bin/python backend/audit_checkpoint.py verify --checkpoint "$audit_dir/first.json" --public "$audit_dir/public.pem" --instance pbx-ci
+          python3 - <<'PYEVENT'
+          import json,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          req=urllib.request.Request("http://127.0.0.1:8085/api/enrollments/revoke",data=json.dumps({"extension":"101"}).encode(),headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+          assert urllib.request.urlopen(req,timeout=10).status==200
+          PYEVENT
+          docker compose -f compose.yaml -f compose.audit.yaml --profile audit run --rm --no-deps -T audit-checkpoint > "$audit_dir/second.json"
+          .test-venv/bin/python backend/audit_checkpoint.py compare --previous "$audit_dir/first.json" --current "$audit_dir/second.json" --public "$audit_dir/public.pem" --instance pbx-ci
+          python3 - "$audit_dir/second.json" "$audit_dir/altered.json" <<'PYALTER'
+          import json,sys
+          from pathlib import Path
+          doc=json.loads(Path(sys.argv[1]).read_text())
+          doc["payload"]["events"][0]["action"]="tampered"
+          Path(sys.argv[2]).write_text(json.dumps(doc))
+          PYALTER
+          if .test-venv/bin/python backend/audit_checkpoint.py verify --checkpoint "$audit_dir/altered.json" --public "$audit_dir/public.pem" --instance pbx-ci; then
+            echo "Modified checkpoint unexpectedly verified"; exit 1
+          fi
       - name: Verify portable encrypted configuration backup
         run: |
           python3 - <<'PYBACKUP'

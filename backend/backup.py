@@ -200,6 +200,7 @@ def restore(store,payload: Archive,expected: int,actor: str):
                 path.unlink(missing_ok=True)
         # Named sessions and pending MFA enrollment are never restored.
         c.execute("DELETE FROM account_sessions")
+        c.execute("DELETE FROM oidc_bindings")
         c.execute("DELETE FROM login_attempts")
         c.execute("DELETE FROM accounts")
         for a in payload.accounts:

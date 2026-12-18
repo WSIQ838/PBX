@@ -242,6 +242,10 @@ class Accounts:
                     identifier TEXT PRIMARY KEY, version INTEGER NOT NULL,
                     name TEXT NOT NULL, number TEXT NOT NULL UNIQUE
                 );
+                CREATE TABLE IF NOT EXISTS oidc_bindings (
+                    username TEXT PRIMARY KEY, provider TEXT NOT NULL, subject TEXT NOT NULL,
+                    UNIQUE(provider,subject)
+                );
                 CREATE TABLE IF NOT EXISTS login_attempts (
                     username TEXT NOT NULL, at INTEGER NOT NULL
                 );
@@ -309,6 +313,7 @@ class Accounts:
                       (a.username,a.display_name,a.department,a.role,a.extension,int(a.enabled),salt,digest))
             if row and (row["role"]!=a.role or row["extension"]!=a.extension or not a.enabled):
                 c.execute("UPDATE accounts SET directory_favorites='[]',private_contacts='[]' WHERE username=?",(a.username,))
+                c.execute("DELETE FROM oidc_bindings WHERE username=?",(a.username,))
             # Prevent old sessions from inheriting new permissions, assignment or credentials.
             c.execute("DELETE FROM account_sessions WHERE username=?", (a.username,))
             self.store.audit_event(c, "account-create" if not row else "account-update",
@@ -445,11 +450,71 @@ class Accounts:
                 raise ValueError("Account not found")
             c.execute("UPDATE accounts SET mfa_secret='',mfa_last_step=-1,mfa_pending='',mfa_pending_until=0 WHERE username=?", (name,))
             c.execute("DELETE FROM account_sessions WHERE username=?", (name,))
+            c.execute("DELETE FROM oidc_bindings WHERE username=?", (name,))
             self.store.audit_event(c, "mfa-recovery-reset", self.store.current(c)[0], actor.username, name)
 
     def clean_sessions(self, c, now):
         c.execute("DELETE FROM account_sessions WHERE issued<=? OR last_seen<=?",
                   (now-SESSION_MAX,now-SESSION_IDLE))
+
+    def oidc_bindings(self,provider):
+        with self.conn() as c:
+            return [dict(row) for row in c.execute(
+                "SELECT b.username,b.subject,a.role FROM oidc_bindings b JOIN accounts a ON b.username=a.username WHERE b.provider=? ORDER BY b.username",(provider,))]
+
+    def write_oidc_binding(self,provider,username,subject,actor):
+        if not actor.recovery:raise AuthError("Local recovery administrator required")
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT enabled,mfa_secret FROM accounts WHERE username=?",(username,)).fetchone()
+            if not row or not row["enabled"] or not row["mfa_secret"]:
+                raise ValueError("An enabled named account with enrolled local TOTP is required")
+            if c.execute("SELECT 1 FROM oidc_bindings WHERE provider=? AND subject=? AND username<>?",(provider,subject,username)).fetchone():
+                raise ValueError("Provider subject is already bound to another account")
+            c.execute("""INSERT INTO oidc_bindings VALUES(?,?,?) ON CONFLICT(username) DO UPDATE SET provider=excluded.provider,subject=excluded.subject""",
+                      (username,provider,subject))
+            c.execute("DELETE FROM account_sessions WHERE username=?",(username,))
+            self.store.audit_event(c,"oidc-binding-write",self.store.current(c)[0],actor.username,username)
+
+    def revoke_oidc_binding(self,username,actor):
+        if not actor.recovery:raise AuthError("Local recovery administrator required")
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            c.execute("DELETE FROM oidc_bindings WHERE username=?",(username,))
+            c.execute("DELETE FROM account_sessions WHERE username=?",(username,))
+            self.store.audit_event(c,"oidc-binding-revoke",self.store.current(c)[0],actor.username,username)
+
+    def oidc_account(self,provider,subject):
+        with self.conn() as c:
+            row=c.execute("""SELECT a.username FROM accounts a JOIN oidc_bindings b ON a.username=b.username
+                             WHERE b.provider=? AND b.subject=? AND a.enabled=1 AND a.mfa_secret<>''""",(provider,subject)).fetchone()
+            if not row:raise AuthError("Centralized sign-in failed; start again")
+            return row["username"]
+
+    def _issue_session(self,c,row,now,action):
+        self.clean_sessions(c,now)
+        username=row["username"]
+        c.execute("""DELETE FROM account_sessions WHERE username=? AND digest NOT IN
+                     (SELECT digest FROM account_sessions WHERE username=? ORDER BY issued DESC,rowid DESC LIMIT 3)""",(username,username))
+        raw="pbxs_"+secrets.token_urlsafe(32)
+        c.execute("INSERT INTO account_sessions VALUES(?,?,?,?)",(session_digest(raw),username,now,now))
+        self.store.audit_event(c,action,self.store.current(c)[0],username)
+        return raw,self.principal(row)
+
+    def login_oidc(self,username,provider,subject,code):
+        # Single-use OIDC proof has already been validated; require existing
+        # local TOTP independently from all provider claims.
+        now=int(time.time());self.throttle(username,now)
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("""SELECT a.* FROM accounts a JOIN oidc_bindings b ON a.username=b.username
+                             WHERE a.username=? AND b.provider=? AND b.subject=? AND a.enabled=1 AND a.mfa_secret<>''""",
+                          (username,provider,subject)).fetchone()
+            if not row:raise AuthError("Centralized sign-in failed; start again")
+            step=accepted_step(row["mfa_secret"],code,row["mfa_last_step"],now)
+            if step is None:raise AuthError("Centralized sign-in failed; start again")
+            c.execute("UPDATE accounts SET mfa_last_step=? WHERE username=?",(step,username))
+            return self._issue_session(c,row,now,"oidc-login")
 
     def login(self, body: Login):
         now = int(time.time())
@@ -467,16 +532,7 @@ class Accounts:
                 if step is None:
                     raise AuthError("Invalid username, password or authenticator code")
                 c.execute("UPDATE accounts SET mfa_last_step=? WHERE username=?", (step,body.username))
-            self.clean_sessions(c, now)
-            # Bound active sessions by account; only newest four remain.
-            c.execute("""DELETE FROM account_sessions WHERE username=? AND digest NOT IN
-                         (SELECT digest FROM account_sessions WHERE username=? ORDER BY issued DESC,rowid DESC LIMIT 3)""",
-                      (body.username,body.username))
-            raw = "pbxs_" + secrets.token_urlsafe(32)
-            c.execute("INSERT INTO account_sessions VALUES(?,?,?,?)",
-                      (session_digest(raw),body.username,now,now))
-            self.store.audit_event(c, "account-login", self.store.current(c)[0], body.username)
-            return raw, self.principal(row)
+            return self._issue_session(c,row,now,"account-login")
 
     def resolve(self, raw):
         if not re.fullmatch(r"pbxs_[A-Za-z0-9_-]{43}",raw):

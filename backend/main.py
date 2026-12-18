@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, Field, field_validator
 from config import Configuration, Network, StrictModel, matches, extension_number, validate_carrier_security
@@ -35,6 +35,7 @@ from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, imp
 from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
 from inbox import inbox_listing
+from oidc import OIDC, OIDCConfig, Binding, Complete, read_config as read_oidc_config, read_secret as read_oidc_secret, provider_json as oidc_transport_default, COOKIE_FLOW, COOKIE_PROOF, FLOW_TTL, PROOF_TTL
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
                       PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, ContactWrite, ContactRemove, ContactConflict)
 
@@ -90,7 +91,8 @@ class Rollback(StrictModel):
 
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
-               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None, turn_secret:bytes|None=None):
+               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None, turn_secret:bytes|None=None,
+               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -103,6 +105,12 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     accounts = Accounts(store)
     enrollments = Enrollments(store)
+    if (oidc_config is None)!=(oidc_secret is None):
+        raise RuntimeError("OIDC configuration and client secret must be supplied together")
+    if oidc_config and network.sip_security=="udp":
+        raise RuntimeError("Centralized sign-in requires the private HTTPS deployment")
+    oidc=OIDC(oidc_config,oidc_secret,accounts,oidc_transport) if oidc_config else None
+
 
     def session_actor(authorization: str = Header(default="")):
         if hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
@@ -316,6 +324,78 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except (ValueError,OSError):
             raise HTTPException(422,"Invalid backup, passphrase or incompatible greeting library")
         return {"revision":revision,"status":"draft-restored"}
+
+    def oidc_origin(request:Request,mutation=False):
+        if not oidc or request.url.scheme!="https" or f"https://{request.url.netloc}"!=oidc.config.origin:
+            raise HTTPException(404,"Centralized sign-in unavailable")
+        if mutation and request.headers.get("origin")!=oidc.config.origin:
+            raise HTTPException(403,"Same-origin sign-in request required")
+
+    def set_oidc_cookie(response,name,value,ttl):
+        response.set_cookie(name,value,max_age=ttl,secure=True,httponly=True,samesite="lax",path="/")
+
+    def clear_oidc_cookie(response,name):
+        response.delete_cookie(name,path="/",secure=True,httponly=True,samesite="lax")
+
+    @app.get("/api/oidc/status")
+    def oidc_status(request:Request):
+        return {"enabled":bool(oidc and request.url.scheme=="https" and f"https://{request.url.netloc}"==oidc.config.origin)}
+
+    @app.post("/api/oidc/start")
+    def oidc_start(request:Request):
+        oidc_origin(request,True)
+        browser,url=oidc.start()
+        response=JSONResponse({"authorization_url":url})
+        set_oidc_cookie(response,COOKIE_FLOW,browser,FLOW_TTL)
+        clear_oidc_cookie(response,COOKIE_PROOF)
+        return response
+
+    @app.get("/oidc/callback")
+    def oidc_callback(request:Request):
+        oidc_origin(request)
+        query=request.query_params
+        try:
+            if any(len(query.getlist(x))!=1 for x in ("state","code")) or len(query.getlist("iss"))>1 or "error" in query:
+                raise AuthError("Centralized sign-in failed")
+            proof=oidc.callback(request.cookies.get(COOKIE_FLOW),query["state"],query["code"],query.get("iss"))
+        except AuthError:
+            response=RedirectResponse("/?oidc=failed",status_code=303)
+            clear_oidc_cookie(response,COOKIE_PROOF)
+        else:
+            response=RedirectResponse("/?oidc=pending",status_code=303)
+            set_oidc_cookie(response,COOKIE_PROOF,proof,PROOF_TTL)
+        clear_oidc_cookie(response,COOKIE_FLOW)
+        return response
+
+    @app.post("/api/oidc/complete")
+    def oidc_complete(request:Request,body:Complete):
+        oidc_origin(request,True)
+        try:
+            raw,actor=oidc.finish(request.cookies.get(COOKIE_PROOF),body.code)
+        except AuthError:
+            response=JSONResponse({"detail":"Centralized sign-in failed; start again"},status_code=401)
+        else:
+            response=JSONResponse({"token":raw,"account":public_identity(actor)})
+        clear_oidc_cookie(response,COOKIE_PROOF)
+        return response
+
+    @app.get("/api/oidc/bindings")
+    def oidc_bindings(request:Request,actor:Principal=Depends(recovery_only)):
+        oidc_origin(request)
+        return {"issuer":oidc.config.issuer,"bindings":accounts.oidc_bindings(oidc.config.fingerprint)}
+
+    @app.post("/api/oidc/bindings")
+    def oidc_bind(request:Request,body:Binding,actor:Principal=Depends(recovery_only)):
+        oidc_origin(request,True)
+        try:accounts.write_oidc_binding(oidc.config.fingerprint,body.username,body.subject,actor)
+        except ValueError as exc:raise HTTPException(422,str(exc))
+        return {"bindings":accounts.oidc_bindings(oidc.config.fingerprint)}
+
+    @app.post("/api/oidc/bindings/revoke")
+    def oidc_revoke(request:Request,body:AccountTarget,actor:Principal=Depends(recovery_only)):
+        oidc_origin(request,True)
+        accounts.revoke_oidc_binding(body.username,actor)
+        return {"bindings":accounts.oidc_bindings(oidc.config.fingerprint)}
 
     @app.post("/api/session/login")
     def login(body: Login):
@@ -839,9 +919,13 @@ def from_env():
                            os.environ.get("PBX_MESSAGING_RECIPIENTS","").split(","),
                            tuple(filter(None,os.environ.get("PBX_MESSAGING_MEDIA","").split("|"))),
                            Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")),history=history=="1")
+    oidc_enabled=os.environ.get("PBX_OIDC","0")
+    if oidc_enabled not in ("0","1"):raise RuntimeError("PBX_OIDC must be 0 or 1")
+    oidc_config=read_oidc_config(Path("/run/pbx-oidc/config.json")) if oidc_enabled=="1" else None
+    oidc_secret=read_oidc_secret(Path("/run/pbx-oidc/secret")) if oidc_enabled=="1" else None
     archive=None
     if os.environ.get("PBX_CDR_ARCHIVE","")=="1":
         archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
                             int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
-                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret)
+                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret)

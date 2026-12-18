@@ -10,6 +10,10 @@
     <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
     <label>Authenticator code (if enabled)<input name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="6"></label>
     <button type="submit">Sign in</button></form>
+  <button id="oidc-sign-in" type="button" class="secondary" hidden>Sign in with organization account</button>
+  <form id="oidc-completion" hidden><p>Organization identity confirmed. Enter your existing PBX authenticator code to finish signing in.</p>
+    <label>PBX authenticator code<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+    <button type="submit">Complete sign-in</button></form>
   <details><summary>Local recovery administrator</summary><p>Use the administration token from your local <code>.env</code> file. Create named accounts after signing in.</p>
     <form id="login-form"><label>Administration token<input id="token" type="password" autocomplete="off" required></label><button type="submit">Continue</button></form>
   </details><p id="login-error" role="alert"></p>
@@ -268,6 +272,11 @@
         <label class="full toggle-field"><input name="enabled" type="checkbox" checked> Account enabled</label>
         <div class="form-actions full"><button type="submit">Save account</button><button type="button" class="secondary" id="account-clear">Clear</button></div>
       </form><p class="small">Account changes revoke that account's active sessions. Do not reuse SIP passwords. MFA reset is available only through the local recovery token.</p></div>
+      <div id="oidc-bindings-panel" class="panel" hidden><h2>Organization sign-in mappings</h2>
+        <p id="oidc-issuer"></p><p>Only explicitly mapped, enabled named accounts with enrolled PBX TOTP can sign in. Enter the exact immutable provider subject, not an email or display name.</p>
+        <form id="oidc-binding-form" class="fieldgrid"><label>Named account<select name="username" required></select></label>
+          <label>Provider subject<input name="subject" maxlength="255" required autocomplete="off"></label><button type="submit">Bind identity</button></form>
+        <div id="oidc-bindings-table"></div><p class="small">Binding or revoking an identity invalidates current sessions for that account. Local sign-in remains available.</p></div>
     </section>
     <section id="shared_contacts" class="page" hidden>
       <div class="panel"><div class="panel-head"><h2>Company phone directory</h2><button id="refresh-shared-contacts" type="button" class="secondary">Refresh</button></div>

@@ -132,6 +132,35 @@ $("account-login").addEventListener("submit",async event=>{
   catch(err){token="";identity=null;$("login-error").textContent=err.message;}
   finally{setBusy(false);}
 });
+let oidcEnabled=false;
+async function inspectOIDC(){
+  const query=new URLSearchParams(location.search);
+  const result=query.get("oidc");
+  if(result){history.replaceState(null,"",location.pathname);}
+  try{
+    oidcEnabled=(await request("/api/oidc/status")).enabled;
+    $("oidc-sign-in").hidden=!oidcEnabled;
+    if(oidcEnabled&&result==="pending"){$("oidc-completion").hidden=false;$("oidc-completion").elements.code.focus();}
+    if(result==="failed")$("login-error").textContent="Organization sign-in failed. Start again or use local sign-in.";
+  }catch(_){$("oidc-sign-in").hidden=true;}
+}
+$("oidc-sign-in").addEventListener("click",async()=>{
+  if(busy||!oidcEnabled)return;
+  setBusy(true);
+  try{
+    const result=await request("/api/oidc/start","POST",{});
+    const target=new URL(result.authorization_url);
+    if(target.protocol!=="https:")throw Error("Organization sign-in unavailable.");
+    location.assign(target.href);
+  }catch(e){$("login-error").textContent=e.message;setBusy(false);}
+});
+$("oidc-completion").addEventListener("submit",async e=>{
+  e.preventDefault();if(busy)return;setBusy(true);
+  try{const result=await request("/api/oidc/complete","POST",data("oidc-completion"));$("oidc-completion").reset();$("oidc-completion").hidden=true;await signIn(result.token);}
+  catch(err){token="";identity=null;$("oidc-completion").reset();$("oidc-completion").hidden=true;$("login-error").textContent=err.message;}
+  finally{setBusy(false);}
+});
+void inspectOIDC();
 $("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
@@ -970,6 +999,30 @@ function editAccount(account){
   const f=$("account-form").elements;f.enabled.checked=!!account.enabled;f.username.readOnly=true;f.password.required=false;
   $("account-title").textContent="Edit "+account.username+" (leave password blank to keep it)";syncAccountRole();
 }
+async function loadOIDCBindings(accountRows){
+  const panel=$("oidc-bindings-panel");
+  panel.hidden=true;$("oidc-bindings-table").replaceChildren();
+  if(!identity?.recovery||!oidcEnabled)return;
+  const result=await request("/api/oidc/bindings");
+  if(!identity?.recovery||$("accounts").hidden)return;
+  $("oidc-issuer").textContent="Configured issuer: "+result.issuer;
+  const select=$("oidc-binding-form").elements.username;
+  select.replaceChildren(new Option("Select account",""),...accountRows.filter(a=>a.enabled&&a.mfa).map(a=>new Option(a.username+" · "+a.role,a.username)));
+  table("oidc-bindings-table",["Account","Provider subject","Role","Action"],result.bindings.map(b=>[
+    b.username,b.subject,b.role,[button("Revoke",async()=>{
+      if(!confirm("Revoke centralized sign-in and current sessions for "+b.username+"?"))return;
+      try{await request("/api/oidc/bindings/revoke","POST",{username:b.username});await loadAccounts();notice("Identity mapping revoked.");}
+      catch(e){notice(e.message,true);}
+    },"danger")]]));
+  panel.hidden=false;
+}
+$("oidc-binding-form").addEventListener("submit",async e=>{
+  e.preventDefault();if(busy||!identity?.recovery)return;
+  if(!confirm("Bind this exact identity-provider subject to the selected named account and revoke its sessions?"))return;
+  setBusy(true);
+  try{await request("/api/oidc/bindings","POST",data("oidc-binding-form"));$("oidc-binding-form").reset();await loadAccounts();notice("Identity mapping saved.");}
+  catch(e){notice(e.message,true);}finally{setBusy(false);}
+});
 async function loadAccounts(){
   try{
     state=await request("/api/state");
@@ -980,7 +1033,7 @@ async function loadAccounts(){
       if(identity.recovery&&a.mfa)actions.push(button("Reset MFA",async()=>{if(!confirm("Reset the authenticator and revoke sessions for "+a.username+"?"))return;try{await request("/api/accounts/reset-mfa","POST",{username:a.username});await loadAccounts();notice("MFA reset.");}catch(e){notice(e.message,true);}},"danger"));
       return [a.username,a.display_name,a.department||"—",a.role,a.extension||"—",a.enabled?"Yes":"No",a.mfa?"Enabled":"Off",actions];
     }));
-    resetAccount();
+    resetAccount();await loadOIDCBindings(result.accounts);
   }catch(e){notice(e.message,true);}
 }
 $("refresh-accounts").addEventListener("click",loadAccounts);

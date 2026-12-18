@@ -113,7 +113,7 @@ def sanitize_restored_state(root):
             raise ValueError("Restored SQLite integrity check failed")
         tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "settings" not in tables:raise ValueError("PBX settings missing")
-        for name in ("account_sessions","login_attempts","enrollments"):
+        for name in ("account_sessions","login_attempts","enrollments","oidc_bindings"):
             if name in tables:conn.execute("DELETE FROM "+name)
         if "accounts" in tables:
             conn.execute("UPDATE accounts SET mfa_pending='',mfa_pending_until=0")

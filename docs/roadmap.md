@@ -89,7 +89,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Remote endpoints/SBC with robust NAT traversal.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
 - [x] Optional host-enforced named-account MFA policy (privileged roles or all accounts); limit pre-enrollment sessions to identity, setup and logout.
-- [ ] Centralized identity providers, tenant boundaries, continuously immutable/off-host audit and formal security review.
+- [x] Optional private single-issuer OIDC source integration, explicit immutable-subject binding, PKCE and local TOTP, scoped sessions and synthetic provider tests.
+- [ ] Real centralized identity-provider compatibility and revocation lifecycle, tenant boundaries, continuously immutable/off-host audit and formal security review.
 - [x] Optional HTTPS administration with operator-supplied certificate/key and default loopback binding.
 - [ ] Production remote administration hardening/certificate renewal and VPN/firewall acceptance.
 

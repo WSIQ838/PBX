@@ -105,11 +105,13 @@ v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment 
 - [x] Direct NSIS Windows lab installer source, replacing vulnerable legacy packaging dependency tree; explicit file ownership and disposable installation/uninstallation CI.
 - [x] Replacement npm packaging audit and Python/browser advisory checks passed.
 - [x] Direct installer CI build, checksum and disposable Windows install/uninstall verification.
-- [ ] Production signing, target Windows runtime and browser/media verification.
+- [x] Explicit operator signing helper with reviewed digest, trusted Windows SDK and chosen certificate, timestamp and verification; no production credentials in CI.
+- [ ] Actual production signing and signed installer acceptance, target Windows runtime and browser/media verification.
 - [x] Read-only Windows JSON health probe for core/optional container readiness, deployment revision and channel count monitoring.
 - [ ] Windows preflight and health-probe real host acceptance, upgrade testing, backups and restore, external alert delivery and escalation.
 - [x] Generic new-extension CSV import with read-only preview, atomic revision-checked draft, one-response random credentials and previous-draft rollback.
 - [x] Offline explicit-header CSV conversion of approved extension inventories (3CX/FreePBX/other exports), with validation and no discarded credential output.
-- [ ] Vendor-specific migration plan from 3CX/FreePBX, complete migration and live rollback procedures.
+- [x] 3CX/FreePBX migration and rollback runbook (inventory, isolated target, release gates and controlled cutover).
+- [ ] Source-version-specific field mappings, approved device/carrier migration and live rollback rehearsal.
 - [ ] License and third-party obligations review.
 - [ ] Production validation, documentation, packaging and version 1.0 release.

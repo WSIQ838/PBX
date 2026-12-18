@@ -22,3 +22,19 @@ The staging script explicitly invokes the locally locked Electron download entry
 After the system build and deployment are approved: verify the launcher's invalid-origin rejection, trusted HTTPS login, rejection of invalid certificates, microphone permission, extension registration and two-way internal calls, closing and reconnecting to confirm no persistent sign-in. Closing the window ends the client; no background ring, tray or push notification guarantee. Use only the isolated lab and never a live emergency or carrier number for acceptance.
 
 References: [Electron security](https://www.electronjs.org/docs/latest/tutorial/security/), [session permissions](https://www.electronjs.org/docs/latest/api/session), [NSIS manual](https://nsis.sourceforge.io/Docs/).
+
+## Operator-managed Authenticode signing (release preparation)
+
+The helper `desktop/sign-release.ps1` signs a **copy** of an already reviewed unsigned installer. It requires the exact SHA-256 of the CI artifact, explicitly selected valid Windows SDK SignTool, a trustworthy code-signing certificate with its available private key in the current user's personal certificate store, and an administrator-approved HTTPS RFC 3161 timestamp service. It does not fetch certificates, export keys, install anything, upload releases, or sign automatically in CI.
+
+On the protected signing workstation, first compare the unsigned CI artifact against its reviewed SHA256SUMS.txt. Set these PowerShell variables locally: `$Installer` (full unsigned artifact path), `$ReviewedHash` (exact 64-character SHA-256), `$SignerThumbprint` (authorized 40-character Windows certificate thumbprint), `$SdkSignTool` (trusted SDK signtool.exe path), `$ApprovedTsa` (approved timestamp URL), and `$NewSignedFile` (new .exe path in protected storage).
+
+```powershell
+.\desktop\sign-release.ps1 -UnsignedInstaller $Installer `
+  -ExpectedUnsignedSha256 $ReviewedHash -CertificateThumbprint $SignerThumbprint `
+  -SignToolPath $SdkSignTool -TimestampServer $ApprovedTsa -SignedInstaller $NewSignedFile
+```
+
+The helper requires publisher trust, verifies the unsigned digest again on a staged copy, uses SHA-256 for the signature and timestamp, requires both SignTool verification and a valid timestamped Authenticode result under the selected certificate, then publishes a new local file without overwriting. Retain the input/output hash and signer thumbprints alongside source commit, CI run and review records. The CI signing guard only parses the script and rejects a deliberately incorrect synthetic file digest; the release key and genuine signing path are not used in CI.
+
+A signed outer installer does not certify the installed application, Electron payload, individual executable signatures, source code or runtime behavior. Production signing, timestamp/vendor interoperability, installing and launching the signed artifact on a separate Windows test machine and organizational release approval remain mandatory. Keep all private keys in the authorized hardware/signing system; never provide them through chat or GitHub. See [Microsoft SignTool reference](https://learn.microsoft.com/en-us/windows/win32/seccrypto/signtool).

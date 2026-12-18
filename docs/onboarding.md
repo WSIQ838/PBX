@@ -40,3 +40,5 @@ The audit entry records actor, revision and count only, never the generated SIP 
 ## Migration acceptance (deferred)
 
 First export backups from the old PBX and retain its settings separately. Do not disconnect the existing operational PBX merely to import names into this development instance. Inventory vendor-specific trunks, DIDs, business hours, prompts, groups, queues, voicemail, recording requirements, account mappings, phone models, secure network and emergency-calling requirements separately. Create a planned isolated configuration, verify every reference, register test phones and test calls, and agree on a maintenance and rollback plan before switching provider routes. Physical phone registration, carrier migration and Windows deployment have not been tested by this implementation.
+
+For the complete change-window preparation and rollback steps see the [3CX / FreePBX runbook](migration-cutover.md).

@@ -5,6 +5,8 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Operator-controlled Windows Authenticode installer signing helper: reviewed digest, explicitly selected code-signing certificate and trusted Windows SDK SignTool, SHA-256 RFC 3161 timestamp, verification and exclusive separate signed output; CI parser and wrong-digest rejection only, no production key or signed release.
+- 3CX/FreePBX migration and rollback runbook covering approved inventories, isolated lab setup, service mapping, release gates and change-window rollback ownership. No live cutover executed.
 - Offline carrier usage comparison utility for explicitly normalized answered outbound CDR exports; mutually unique destination/time pairs, duration-review flags, exact decimal USD sums, bounded input and exclusive local JSON output. No live billing integration or spend enforcement.
 - Fix the hosted conference native CI assertion to distinguish current Asterisk END Marked (All) and END Marked (Any) outputs; explicitly disable ending on any individual host departure.
 - Organization-wide shared company phone directory (500 approved contacts), administrator-only version-checked create/update/delete, assigned-user read/search, audit IDs without contact details, no dialing permission; encrypted portable backup/restore replaces the directory and legacy archives restore an empty directory. Private address books stay separate.

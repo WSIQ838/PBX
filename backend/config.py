@@ -1123,7 +1123,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                 for code,flag,action in modes:
                     append_route(code+queue.number+"*"+target,["Answer()","Set(TIMEOUT(absolute)=120)",
                         f"Log(NOTICE,PBX consented queue supervision request {e.number} {queue.number} {target} {action})",
-                        f"ChanSpy(PJSIP/{target}-,bESg(pbxq{queue.number})x(0){flag})","Hangup()"])
+                        f"ChanSpy(PJSIP/{target}-,bESqg(pbxq{queue.number})x(0){flag})","Hangup()"])
         # Exact codes scoped to the authenticated SIP endpoint, not caller ID.
         for queue in config.queues:
             if e.number not in queue.members or e.do_not_disturb:

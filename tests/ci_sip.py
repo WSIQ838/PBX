@@ -437,12 +437,16 @@ def supervised_media(caller,callee,host,supervisor_password,consented):
             return
         silence=bytes([0xff])*160
         test_audio=SPY_PATTERN
+        diagnostics={}
         def drain(ua,expected):
             matched=0
             while True:
                 try:f=ua.rtp.recv(4096)
                 except BlockingIOError:return matched
-                if len(f)>=12 and f[0]>>6==2 and f[1]&0x7f==0 and spy_signature(f[12:],expected):matched+=1
+                if len(f)>=12 and f[0]>>6==2:
+                    key=(ua.user,f[1]&0x7f,len(f)-12)
+                    diagnostics[key]=diagnostics.get(key,0)+1
+                    if f[1]&0x7f==0 and spy_signature(f[12:],expected):matched+=1
         def transmit(talker,receivers):
             counts=[0]*len(receivers)
             for i in range(110):
@@ -454,8 +458,8 @@ def supervised_media(caller,callee,host,supervisor_password,consented):
         for code,mode in (("*51211*102","listen"),("*52211*102","whisper"),("*53211*102","barge")):
             remote,to=supervisor.start_call(code)
             try:
-                # Let channel-announcement prompts finish and establish RTP sourcing.
-                for _ in range(180):
+                # Establish RTP sourcing and allow the native spy hook to attach.
+                for _ in range(280):
                     for ua in (caller,callee,supervisor):ua.pcm(silence)
                     time.sleep(.02)
                     for ua in (caller,callee,supervisor):
@@ -463,7 +467,7 @@ def supervised_media(caller,callee,host,supervisor_password,consented):
                         except ConnectionRefusedError as exc:raise RuntimeError(f"RTP ended while attaching {mode}: extension {ua.user}") from exc
                 if mode=="listen":
                     heard=transmit(caller,(callee,supervisor))
-                    if min(heard)<3:raise RuntimeError(f"Supervisor listen did not receive queue RTP: {heard}")
+                    if min(heard)<3:raise RuntimeError(f"Supervisor listen did not receive queue RTP: {heard}; packet counts: {diagnostics}")
                     a,b=transmit(supervisor,(caller,callee))
                     if a or b:raise RuntimeError("Listen-only injected test audio")
                 else:

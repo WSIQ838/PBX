@@ -74,7 +74,7 @@ authenticated SIP context provides the exact following codes:
   was explicitly approved.
 - `*53<queue>*<agent>`: listen and speak to both parties if barge was approved.
 
-The assigned user's portal lists only the codes for their permission.
+The assigned user's portal lists only the codes for their permission. The supervisor's own call skips the built-in channel-name introduction; this does not suppress caller/agent disclosures or the recording beep.
 For example `*51201*102` requests listening to approved agent 102's
 consented call in queue 201. No caller ID, arbitrary channel name, wildcard
 dialing or general Asterisk command is accepted. Hang up or press 0 to

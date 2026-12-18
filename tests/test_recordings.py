@@ -125,7 +125,7 @@ class RecordingTests(unittest.TestCase):
         supervisor=dial.split("[phone-102]")[1].split("\n[",1)[0]
         for code,flag in (("*51",""),("*52","w"),("*53","B")):
             self.assertIn("exten => "+code+"201*100,1,Answer()",supervisor)
-            self.assertIn(f"ChanSpy(PJSIP/100-,bESg(pbxq201)x(0){flag})",supervisor)
+            self.assertIn(f"ChanSpy(PJSIP/100-,bESqg(pbxq201)x(0){flag})",supervisor)
         self.assertNotIn("ChanSpy",dial.split("[phone-102]")[0])
         self.assertNotIn("ChanSpy",dial.split("[phone-102]")[1].split("\n[",1)[1])
         self.assertIn("Set(TIMEOUT(absolute)=120)",supervisor)

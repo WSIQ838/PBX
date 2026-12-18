@@ -67,10 +67,28 @@ jobs:
           docker compose exec -T asterisk asterisk -rx 'module show like app_chanspy.so' | grep -F 'Running'
           docker compose exec -T asterisk asterisk -rx 'module show like app_echo.so' | grep -F 'Running'
           docker compose exec -T asterisk asterisk -rx 'pjsip show endpoint 101' | grep -E 'Endpoint:[[:space:]]+101'
+          # Only synthetic disposable calls: collect channel application and the
+          # exact agent-leg consent tag, without dumping credentials or payloads.
+          (
+            for i in $(seq 1 100); do
+              active=$(docker compose exec -T asterisk asterisk -rx 'core show channels concise' 2>/dev/null || true)
+              if printf '%s\n' "$active" | grep -q 'ChanSpy'; then
+                printf '%s\n' "$active" | grep -E '^PJSIP/(101|102|103)-'
+                for agent in $(printf '%s\n' "$active" | sed -n 's/^\(PJSIP\/102-[0-9a-f]*\)!.*/\1/p'); do
+                  docker compose exec -T asterisk asterisk -rx "core show channel $agent" | grep -E 'SPYGROUP=|Bridge ID:' || true
+                done
+              fi
+              sleep 1
+            done
+          ) >/tmp/pbx-ci-spy-diagnostics.txt 2>&1 &
+          diagnostics_pid=$!
+          trap 'kill "$diagnostics_pid" 2>/dev/null || true' EXIT
           docker compose exec -T -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_SIP_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SUPERVISOR_PASSWORD="$(sed -n '3p' /tmp/pbx-ci-sip-password)" admin python - < tests/ci_sip.py
       - name: Logs on failure
         if: failure()
-        run: docker compose logs --tail 250 asterisk
+        run: |
+          cat /tmp/pbx-ci-spy-diagnostics.txt || true
+          docker compose logs --tail 250 asterisk
       - name: Remove isolated stack and synthetic secret
         if: always()
         run: |

@@ -45,5 +45,5 @@ The helper refuses overlays, extra services, a stopped/unknown engine,
 remote Docker contexts, missing .env or dirty checkouts. For TLS, WebRTC,
 messaging, backup and other overlays, use the separately reviewed matching
 Compose commands and manual recovery runbook. No Windows production upgrade
-was executed in development. CI checks PowerShell syntax and refusal policy;
+was executed in development. The [Windows CI workflow](https://github.com/WSIQ838/PBX/actions/runs/50222430573) passed PowerShell syntax and refusal-policy tests;
 target host behavior and recovery remain acceptance gates.

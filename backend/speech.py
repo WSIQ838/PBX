@@ -1,5 +1,7 @@
 """Local-only bounded plain-text synthesis for explicit IVR preview."""
 import io
+from array import array
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -36,10 +38,29 @@ class SpeechPreview(StrictModel):
         return v
 
 
+def downsample(pcm,rate):
+    if rate==8000:return pcm
+    samples=array("h");samples.frombytes(pcm)
+    if sys.byteorder!="little":samples.byteswap()
+    out=array("h")
+    # Integrate each output sample's input interval. A weighted box filter
+    # avoids dropping individual high-rate samples and keeps signed-16 bounds.
+    for i in range(len(samples)*8000//rate):
+        start,end=i*rate,(i+1)*rate
+        at=start//8000
+        weighted=0
+        while at*8000<end:
+            overlap=min(end,(at+1)*8000)-max(start,at*8000)
+            weighted+=samples[at]*overlap
+            at+=1
+        out.append(weighted//rate)
+    if sys.byteorder!="little":out.byteswap()
+    return out.tobytes()
+
+
 def convert(raw):
-    # Python 3.12 is the pinned admin runtime. Use its PCM converter instead
-    # of a separate codec process. Reject rather than truncate long messages.
-    import audioop
+    # Reject rather than truncate long messages. No deprecated audioop
+    # module, additional codec executable or external service is required.
     try:
         with wave.open(io.BytesIO(raw),"rb") as src:
             rate=src.getframerate();frames=src.getnframes()
@@ -48,13 +69,13 @@ def convert(raw):
             if not 1<=frames<=60*rate:raise ValueError("Greeting must not exceed 60 seconds")
             pcm=src.readframes(frames)
             if len(pcm)!=frames*2:raise ValueError("Incomplete synthesis output")
-        if rate!=8000:pcm,_=audioop.ratecv(pcm,2,1,rate,8000,None)
+        pcm=downsample(pcm,rate)
         if not 2<=len(pcm)<=960000:raise ValueError("Greeting must not exceed 60 seconds")
         target=io.BytesIO()
         with wave.open(target,"wb") as out:
             out.setparams((1,2,8000,0,"NONE","not compressed"));out.writeframes(pcm)
         return target.getvalue()
-    except (wave.Error,EOFError,OverflowError,audioop.error) as exc:raise ValueError("Invalid synthesized audio") from exc
+    except (wave.Error,EOFError,OverflowError) as exc:raise ValueError("Invalid synthesized audio") from exc
 
 
 def synthesize(body):

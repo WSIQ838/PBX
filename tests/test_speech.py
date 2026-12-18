@@ -3,6 +3,7 @@ from pathlib import Path
 import base64
 import io
 import sys
+import struct
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -11,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"backend"))
 from config import Network
 from main import create_app
-from speech import SpeechPreview,SpeechBusy,SpeechUnavailable,convert,synthesize
+from speech import SpeechPreview,SpeechBusy,SpeechUnavailable,convert,synthesize,downsample
 from store import Store
 from pydantic import ValidationError
 from fastapi.testclient import TestClient
@@ -39,6 +40,8 @@ class SpeechTests(unittest.TestCase):
         output=convert(wav())
         identifier,canonical,seconds=canonical_prompt(base64.b64encode(output).decode())
         self.assertEqual(seconds,1);self.assertEqual(canonical,output)
+        self.assertEqual(downsample(struct.pack("<hhhh",2000,0,-2000,0),16000),struct.pack("<hh",1000,-1000))
+        self.assertEqual(downsample(struct.pack("<h",1234)*22050,22050),struct.pack("<h",1234)*8000)
         self.assertTrue(identifier.startswith("custom-"))
         with self.assertRaises(ValueError):convert(wav(channels=2))
         with self.assertRaises(ValueError):convert(b"not a wav")

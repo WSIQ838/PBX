@@ -45,7 +45,7 @@ retention acceptance remain separate.
 
 - Confirm the notice is audible to both endpoints, periodic beep behavior, permission/consent, recordings only for explicitly dialed approved calls, correct participant audio, and no media capture prior to bridge, afterward, or on rejected/no-answer calls.
 - Verify that a nonmember or a DND/pickup-group phone cannot use the recorded dial route; confirm no carrier/queue/transfer recording.
-- Check duration limit, completion following either party hangup, disk use, age/quota cleanup and authenticated playback/audit. Check behavior on reboot or abrupt interruption. No actual MixMonitor call or hardware media was tested for this milestone.
+- Check duration limit, completion following either party hangup, disk use, age/quota cleanup and authenticated playback/audit. Check behavior on reboot or abrupt interruption. The [disposable native SIP lab](https://github.com/WSIQ838/PBX/actions/runs/50222430420) exercised a real MixMonitor engine call with synthetic PCMU audio, finalization and authenticated mirrored WAV. Ordinary and group test calls were unrecorded. Hardware media, a genuine spoken consent notice, notice/beep behavior and legal acceptance are not established.
 - Synthetic source/API tests and Docker CI validate configuration, audio format, finalizer/mirror, access control and isolated archive recovery. They do not establish real-call or legal compliance.
 
 References: [Asterisk MixMonitor](https://docs.asterisk.org/Latest_API/API_Documentation/Dialplan_Applications/MixMonitor/), [Dial](https://docs.asterisk.org/Asterisk_21_Documentation/API_Documentation/Dialplan_Applications/Dial/).

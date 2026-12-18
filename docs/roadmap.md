@@ -14,6 +14,7 @@ Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; the
 - [x] Isolated synthetic SIP digest-registration and PCMU echo protocol fixture with no carrier trunks.
 - [x] Isolated SIP/RTP lab passed digest registration, internal call and 60 matching PCMU echo payloads, followed by deregistration ([CI](https://github.com/WSIQ838/PBX/actions/runs/50163879214)).
 - [x] Extended synthetic two-extension direct-call lab passed: 100 matching PCMU RTP payloads each direction, both registrations removed ([CI](https://github.com/WSIQ838/PBX/actions/runs/50199121102)).
+- [x] Expanded disposable SIP lab passed ring-group synthetic two-way RTP, opt-in native MixMonitor audio/finalization and verified internal administrator disconnect ([CI](https://github.com/WSIQ838/PBX/actions/runs/50222430420)).
 - [ ] Validate physical SIP clients, provider authentication, external calls and real two-way media.
 
 ## Milestone 2 — Core PBX

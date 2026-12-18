@@ -17,7 +17,7 @@ Status of v0.1.0 is **local source tests and Linux Docker smoke test passed; the
 - [ ] Validate physical SIP clients, provider authentication, external calls and real two-way media.
 
 ## Milestone 2 — Core PBX
-v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment revision; subsequent changes and live calls still require acceptance):
+v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subsequent changes and live calls still require acceptance):
 - [x] Ring groups (parallel or sequential), static queues, PIN-protected conference bridges, voicemail, DTMF menus and weekly same-day time conditions: validated model, real Asterisk rendering and console.
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
@@ -108,7 +108,8 @@ v0.2.0 implementation (all seven workflows passed at the Grandstream enrollment 
 - [x] Explicit operator signing helper with reviewed digest, trusted Windows SDK and chosen certificate, timestamp and verification; no production credentials in CI.
 - [ ] Actual production signing and signed installer acceptance, target Windows runtime and browser/media verification.
 - [x] Read-only Windows JSON health probe for core/optional container readiness, deployment revision and channel count monitoring.
-- [ ] Windows preflight and health-probe real host acceptance, upgrade testing, backups and restore, external alert delivery and escalation.
+- [x] Offline sanitized Prometheus textfile adapter for independent monitoring, bounded metrics, freshness and atomic publication.
+- [ ] Windows preflight and health-probe real host acceptance, upgrade testing, backups and restore, external collector setup/alert delivery and escalation.
 - [x] Generic new-extension CSV import with read-only preview, atomic revision-checked draft, one-response random credentials and previous-draft rollback.
 - [x] Offline explicit-header CSV conversion of approved extension inventories (3CX/FreePBX/other exports), with validation and no discarded credential output.
 - [x] 3CX/FreePBX migration and rollback runbook (inventory, isolated target, release gates and controlled cutover).

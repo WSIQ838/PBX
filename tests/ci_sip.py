@@ -6,6 +6,8 @@ project name. Never accepts arbitrary hosts, numbers, trunks or credentials.
 import hashlib
 from concurrent.futures import ThreadPoolExecutor
 import ipaddress
+import io
+import wave
 import json
 import urllib.request
 import os
@@ -167,7 +169,7 @@ class TestUA:
                          "a=rtpmap:0 PCMU/8000","a=ptime:20","a=sendrecv",""])
 
     def start_call(self,target):
-        if target not in ("*43","102"):raise ValueError("Fixture route only")
+        if target not in ("*43","102","210","*49102"):raise ValueError("Fixture route only")
         self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8)
         uri=f"sip:{target}@{self.host}"
         destination=f"<{uri}>"
@@ -359,6 +361,63 @@ def managed_call(host,password,second):
     finally:caller.close();callee.close()
 
 
+def service_call(host,password,second,target):
+    if target not in ("210","*49102"):raise ValueError("only isolated services")
+    caller=TestUA(host,password,"101");callee=TestUA(host,second,"102")
+    try:
+        caller.register();callee.register()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            answer=pool.submit(callee.answer)
+            remote,to=caller.start_call(target)
+            dialog,tag=answer.result(timeout=14)
+            try:
+                paired_media(caller,callee)
+                # Worker samples every three seconds. Both service calls must
+                # remain excluded from the opt-in direct-call monitor.
+                time.sleep(3.5)
+                observed=management("/api/live-calls")
+                assert observed["status"]=="ready" and observed["calls"]==[], "Service call must not appear as direct"
+            finally:
+                bye=pool.submit(callee.answer_bye,dialog,tag)
+                caller.end_call(remote,to)
+                bye.result(timeout=10)
+        caller.register(expires=0);callee.register(expires=0)
+    finally:caller.close();callee.close()
+
+
+def service_validation(host,password,second):
+    cfg=management("/api/state")["config"]
+    if (cfg["trunk"] is not None or cfg["additional_trunks"] or cfg["inbound"] or cfg["outbound"]
+        or {e["number"] for e in cfg["extensions"]}!={"101","102"}
+        or len(cfg["ring_groups"])!=1 or cfg["ring_groups"][0]["number"]!="210"
+        or cfg["ring_groups"][0]["members"]!=["102"]
+        or not cfg["recording"]["enabled"] or set(cfg["recording"]["members"])!={"101","102"}):
+        raise RuntimeError("Synthetic service fixture not approved")
+    assert management("/api/recordings")["recordings"]==[]
+    service_call(host,password,second,"210")
+    assert management("/api/recordings")["recordings"]==[]
+    print("Synthetic ring group passed two-way RTP and remained outside direct-call controls")
+    service_call(host,password,second,"*49102")
+    deadline=time.monotonic()+45
+    while time.monotonic()<deadline:
+        listing=management("/api/recordings")
+        if listing["status"]=="recent" and listing["recordings"]:break
+        time.sleep(2)
+    else:raise RuntimeError("Native MixMonitor recording did not finalize and mirror")
+    assert len(listing["recordings"])==1
+    row=listing["recordings"][0]
+    assert (row["source"],row["destination"])==("101","102")
+    req=urllib.request.Request("http://127.0.0.1:8080/api/recordings/"+row["id"],
+        headers={"Authorization":"Bearer "+os.environ["PBX_ADMIN_TOKEN"]})
+    with urllib.request.urlopen(req,timeout=5) as response:
+        raw=response.read(29_000_001)
+    assert len(raw)<=29_000_000
+    with wave.open(io.BytesIO(raw),"rb") as audio:
+        assert (audio.getnchannels(),audio.getsampwidth(),audio.getframerate())==(1,2,8000)
+        assert audio.getnframes()>=8000 and any(audio.readframes(audio.getnframes()))
+    print("Native recorded internal call produced a nonempty mirrored PCM WAV; ordinary and group calls remained unrecorded")
+
+
 def main():
     host,password,second=check_fixture()
     ua=TestUA(host,password)
@@ -371,6 +430,7 @@ def main():
     finally:ua.close()
     direct_call(host,password,second)
     managed_call(host,password,second)
+    service_validation(host,password,second)
 
 
 if __name__=="__main__":main()

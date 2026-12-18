@@ -25,7 +25,7 @@ jobs:
           PY
           docker compose up -d --build --wait --wait-timeout 120 admin
           python3 - <<'PY'
-          import json,secrets,urllib.request,os
+          import base64,io,json,secrets,urllib.request,os,wave
           from pathlib import Path
           token=next(x.split('=',1)[1] for x in Path('.env').read_text().splitlines() if x.startswith('PBX_ADMIN_TOKEN='))
           password=secrets.token_hex(24);second=secrets.token_hex(24)
@@ -35,15 +35,25 @@ jobs:
               req=urllib.request.Request('http://127.0.0.1:8085'+path,data=json.dumps(data).encode(),method=method,
                       headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
               return json.load(urllib.request.urlopen(req,timeout=15))
-          state=call('/api/state','PUT',{'revision':0,'config':{'active_call_members':['101','102'],'extensions':[{'number':'101','name':'Synthetic Lab','password':password},{'number':'102','name':'Synthetic Two','password':second}]}})
+          notice=io.BytesIO()
+          with wave.open(notice,'wb') as wav:
+              wav.setparams((1,2,8000,0,'NONE','not compressed'))
+              wav.writeframes(bytes(1600))
+          prompt=call('/api/prompts','POST',{'label':'Synthetic recording notice','data':base64.b64encode(notice.getvalue()).decode()})
+          state=call('/api/state','PUT',{'revision':0,'config':{'active_call_members':['101','102'],
+              'extensions':[{'number':'101','name':'Synthetic Lab','password':password},{'number':'102','name':'Synthetic Two','password':second}],
+              'ring_groups':[{'number':'210','name':'Synthetic group','members':['102']}],
+              'recording':{'enabled':True,'members':['101','102'],'prompt':prompt['identifier'],'retention_days':1,'max_connected_seconds':60}}})
           state=call('/api/generate','POST',{'revision':state['revision']})
           assert state['generated_revision']==state['revision']
           config=state['config']
           assert {e['number'] for e in config['extensions']}=={'101','102'}
+          assert config['recording']['enabled'] and config['recording']['members']==['101','102']
+          assert config['ring_groups'][0]['number']=='210'
           assert config['trunk'] is None and not config['additional_trunks'] and not config['inbound'] and not config['outbound']
           PY
           docker compose up -d --build --wait --wait-timeout 120 asterisk
-      - name: Verify isolated SIP echo, two-party RTP and administrator disconnect
+      - name: Verify isolated SIP echo, two-party RTP, disconnect, group and recording
         run: |
           docker compose exec -T asterisk asterisk -rx 'pjsip show registrations' | grep -F 'No objects found'
           docker compose exec -T asterisk asterisk -rx 'module show like app_echo.so' | grep -F 'Running'

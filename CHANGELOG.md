@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Expanded isolated SIP lab fixture for synthetic ring-group audio and native opt-in MixMonitor finalization, with ordinary calls excluded and service calls outside direct-call control.
 - Assigned-user upcoming private conference bookings and tentative UTC iCalendar export with per-installation stable event identity, no PINs or other member identities, audited personal export, and no external calendar connection.
 - Admin-only local eSpeak NG text-to-speech IVR greeting previews, bounded plain text and allowlisted US/UK English and Spanish voices, fixed-process WAV conversion, script-free audit, explicit upload and native Docker preview fixture.
 - Optional global daily reserved-duration admission circuit breaker, persisted UTC-day reservation of each route's maximum connected seconds, fail-closed bounds and verification, no refunds or provider billing claims; disabled by default.

@@ -8,7 +8,7 @@ import time
 from voice_mirror import read_file
 from supervisor_worker import publish
 
-ID=re.compile(r"[1-9][0-9]{2,3}-[1-9][0-9]{2,3}-[0-9]{1,20}\.[0-9]{1,20}")
+ID=re.compile(r"(?:queue|[1-9][0-9]{2,3})-[1-9][0-9]{2,3}-[0-9]{1,20}\.[0-9]{1,20}")
 REQUEST=re.compile(r"[a-f0-9]{32}")
 SNAPSHOT=re.compile(r"revision-[A-Za-z0-9_-]{1,80}")
 DIGEST=re.compile(r"[a-f0-9]{64}")

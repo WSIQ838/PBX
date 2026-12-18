@@ -80,6 +80,62 @@ class RecordingTests(unittest.TestCase):
         self.config["extensions"][1]["pickup_group"]=2
         with self.assertRaises(ValidationError):Configuration.model_validate(self.config)
 
+    def test_queue_recording_requires_explicit_consent_approved_agents_and_bound(self):
+        from copy import deepcopy
+        base=deepcopy(self.config)
+        base["queues"]=[{"number":"201","name":"Help","members":["100","101"],"max_wait":90,"fallback":"102"},
+                        {"number":"202","name":"Ordinary","members":["102"]}]
+        base["recording"]={"members":["100","101"],"queue_numbers":["201"],
+            "queue_consent_prompt":self.notice,"queue_agent_prompt":"custom-"+"a"*64,"queue_total_seconds":600}
+        cfg=Configuration.model_validate(base)
+        self.assertEqual(cfg.custom_prompts(),{self.notice,"custom-"+"a"*64})
+        dial=render(cfg,Network())["extensions.conf"].split("[pbx-destinations]",1)[1]
+        queue=dial.split("exten => 201,1,",1)[1].split("exten => 202,1,",1)[0]
+        self.assertIn("Playback(/var/spool/asterisk/pbx-recordings/notice/"+self.notice+")",queue)
+        self.assertIn('GotoIf($["${PLAYBACKSTATUS}"="SUCCESS"]?read:ordinary)',queue)
+        self.assertIn('GotoIf($["${READSTATUS}"="OK" & "${PBX_QUEUE_CONSENT}"="1"]?record:ordinary)',queue)
+        self.assertIn("Set(PBX_REC_ID=queue-201-${FILTER(0-9.,${UNIQUEID})})",queue)
+        self.assertIn("Set(TIMEOUT(absolute)=600)",queue)
+        self.assertIn("Queue(q-201,r,,/var/spool/asterisk/pbx-recordings/notice/custom-"+"a"*64+",90)",queue)
+        self.assertIn("StopMixMonitor()",queue)
+        self.assertIn("n(ordinary),Queue(q-201,r,,,90)",queue)
+        self.assertIn("n(fallback),Goto(pbx-destinations,102,1)",queue)
+        self.assertNotIn("MixMonitor",dial.split("exten => 202,1,",1)[1])
+        self.assertNotIn("*49101",render(cfg,Network())["extensions.conf"])
+        for key,value in (("queue_numbers",["203"]),("queue_numbers",["201","201"]),("queue_consent_prompt",""),("queue_agent_prompt",self.notice),("members",["100"]),("queue_total_seconds",90)):
+            sample=deepcopy(base);sample["recording"][key]=value
+            with self.subTest(key=key,value=value),self.assertRaises(ValidationError):Configuration.model_validate(sample)
+        sample=deepcopy(base);sample["extensions"][0]["pickup_group"]=1
+        with self.assertRaises(ValidationError):Configuration.model_validate(sample)
+        sample=deepcopy(base);sample["queues"][0]["agent_transfer"]=True
+        for e in sample["extensions"]:e["internal_transfer"]=True
+        with self.assertRaises(ValidationError):Configuration.model_validate(sample)
+
+    def test_queue_notice_integrity_and_recording_mirror(self):
+        # Distinct valid PCM asset; no caller ID in queue recording names.
+        agent_wav=bytearray(self.wav);agent_wav[-2:]=b"\x01\x00";agent_wav=bytes(agent_wav)
+        agent="custom-"+hashlib.sha256(agent_wav).hexdigest()
+        (self.snapshot/"prompts").mkdir()
+        for name,wav in ((self.notice,self.wav),(agent,agent_wav)):
+            (self.snapshot/"prompts"/(name+".wav")).write_bytes(wav)
+        policy={"enabled":False,"retention_days":7,"notice":"","queue_notices":[self.notice,agent]}
+        (self.snapshot/"recording-policy.json").write_text(json.dumps(policy))
+        prepare(self.source,self.snapshot,self.runtime)
+        self.assertEqual((self.source/"notice"/(agent+".wav")).read_bytes(),agent_wav)
+        identifier="queue-201-1700000000.1"
+        self.fixture(identifier)
+        sync(self.source,self.mirror,7)
+        row=recordings(self.mirror)["recordings"][0]
+        self.assertEqual((row["source"],row["destination"]),("queue","201"))
+        self.assertEqual(audio(self.mirror,identifier),self.wav)
+        store=Store(self.root/"state",self.root/"generated")
+        with TestClient(create_app(store,TOKEN,Network(),voice_path=self.root/"voice")) as client:
+            reply=client.get("/api/recordings/"+identifier+"?download=true",headers=AUTH)
+            self.assertEqual(reply.status_code,200,reply.text[:80] if reply.status_code!=200 else "")
+            self.assertEqual(reply.content,self.wav)
+        (self.snapshot/"prompts"/(agent+".wav")).write_bytes(b"corrupt")
+        with self.assertRaises(ValueError):prepare(self.source,self.snapshot,self.runtime)
+
     def test_notice_preparation_and_integrity(self):
         policy={"enabled":True,"retention_days":5,"notice":self.notice}
         (self.snapshot/"recording-policy.json").write_text(json.dumps(policy))

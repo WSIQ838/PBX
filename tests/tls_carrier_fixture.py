@@ -1,6 +1,5 @@
 """Disposable CI-only TLS SIP OPTIONS peer. Never sends SIP to other machines."""
 import os
-import re
 import socket
 import ssl
 import time
@@ -41,11 +40,12 @@ with socket.socket() as listener:
                     to=fields["to"][0]
                     if ";tag=" not in to:to+=";tag=pbx-fixture"
                     response=["SIP/2.0 200 OK",*("Via: "+v for v in fields["via"]),"From: "+fields["from"][0],"To: "+to,
-                              "Call-ID: "+fields["call-id"][0],"CSeq: "+fields["cseq"][0],"Content-Length: 0","",""]
+                              "Call-ID: "+fields["call-id"][0],"CSeq: "+fields["cseq"][0],"Contact: <sips:carrier-fixture.test:5062>","Allow: OPTIONS","Content-Length: 0","",""]
                     peer.sendall("\r\n".join(response).encode("ascii"))
                     Path("/tmp/pbx-tls-options-ok").touch()
-                    # Allow Asterisk to receive the complete response before closing.
-                    time.sleep(.5)
+                    # Keep the verified TLS transport alive while CI checks the native
+                    # contact state. Closing immediately can mark it unavailable.
+                    time.sleep(25)
                     break
             except (OSError,UnicodeError):continue
 if not Path("/tmp/pbx-tls-options-ok").exists():

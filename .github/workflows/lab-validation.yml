@@ -853,14 +853,19 @@ jobs:
           docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip show transports" | tee /tmp/pbx-secure-carrier-transports.txt
           ! grep -F 'transport-udp' /tmp/pbx-secure-carrier-transports.txt
           docker compose -f compose.yaml -f compose.secure.yaml exec -d asterisk python3 /run/pbx-test/fixture.py
+          sleep 1
           for i in $(seq 1 15); do
             docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip qualify carrier" || true
             sleep 3
             if docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk test -f /tmp/pbx-tls-options-ok; then break; fi
           done
           docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk test -f /tmp/pbx-tls-options-ok
-          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip show contacts" | tee /tmp/secure-carrier-contacts.txt
-          grep -E 'carrier/sips:carrier-fixture.test:5062.*Avail' /tmp/secure-carrier-contacts.txt
+          for i in $(seq 1 10); do
+            docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip show contacts" | tee /tmp/secure-carrier-contacts.txt
+            if grep -E 'carrier/sips:carrier-fixture.test:5062.*[[:space:]]Avail[[:space:]]' /tmp/secure-carrier-contacts.txt; then break; fi
+            sleep 1
+          done
+          grep -E 'carrier/sips:carrier-fixture.test:5062.*[[:space:]]Avail[[:space:]]' /tmp/secure-carrier-contacts.txt
       - name: Logs on failure
         if: failure()
         run: docker compose -f compose.yaml -f compose.secure.yaml logs --tail 100

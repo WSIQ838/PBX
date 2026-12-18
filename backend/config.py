@@ -559,8 +559,12 @@ class RecordingPolicy(StrictModel):
     prompt: str = ""
     retention_days: int = Field(default=7,ge=1,le=30)
     max_connected_seconds: int = Field(default=900,ge=60,le=1800)
+    queue_numbers: list[str] = Field(default_factory=list,max_length=20)
+    queue_consent_prompt: str = ""
+    queue_agent_prompt: str = ""
+    queue_total_seconds: int = Field(default=900,ge=60,le=1800)
 
-    @field_validator("prompt")
+    @field_validator("prompt","queue_consent_prompt","queue_agent_prompt")
     @classmethod
     def valid_prompt(cls,v):
         return matches(v,r"custom-[a-f0-9]{64}","uploaded recording notice") if v else ""
@@ -571,6 +575,11 @@ class RecordingPolicy(StrictModel):
             raise ValueError("duplicate recording member")
         if self.enabled and (len(self.members)<2 or not self.prompt):
             raise ValueError("recording requires two approved phone extensions and an uploaded notice")
+        if len(set(self.queue_numbers))!=len(self.queue_numbers):
+            raise ValueError("duplicate recorded queue")
+        if self.queue_numbers and (not self.queue_consent_prompt or not self.queue_agent_prompt
+                                    or self.queue_consent_prompt==self.queue_agent_prompt):
+            raise ValueError("queue recording requires separate uploaded caller consent and agent notice prompts")
         return self
 
 
@@ -619,7 +628,7 @@ class Configuration(StrictModel):
             raise ValueError("Live call monitoring requires zero or at least two unique existing phone extensions")
         if not set(self.recording.members)<=numbers:
             raise ValueError("recording members must be existing phone extensions")
-        if self.recording.enabled and any(e.pickup_group for e in self.extensions if e.number in self.recording.members):
+        if (self.recording.enabled or self.recording.queue_numbers) and any(e.pickup_group for e in self.extensions if e.number in self.recording.members):
             raise ValueError("recording members must not belong to a pickup group")
         forwarding = {e.number: e.forward_to for e in self.extensions if e.forward_mode != "off"}
         if not set(forwarding.values()) <= numbers:
@@ -730,6 +739,16 @@ class Configuration(StrictModel):
                 raise ValueError("group/queue fallback must be an existing phone extension")
             if item.agent_transfer and any(not phones_by_number[n].internal_transfer or phones_by_number[n].pickup_group for n in item.members):
                 raise ValueError("service transfer requires every member to enable internal transfer and disable pickup")
+        if self.recording.queue_numbers:
+            selected=set(self.recording.queue_numbers)
+            if not selected<={q.number for q in self.queues}:
+                raise ValueError("recording policy references an unknown queue")
+            for q in self.queues:
+                if q.number not in selected:continue
+                if not set(q.members)<=set(self.recording.members) or q.agent_transfer:
+                    raise ValueError("recorded queues require approved agents and disabled service transfers")
+                if self.recording.queue_total_seconds<=q.max_wait:
+                    raise ValueError("recorded queue total duration must exceed maximum queue wait")
         if len({m.extension for m in self.mailboxes}) != len(self.mailboxes) or any(m.extension not in numbers for m in self.mailboxes):
             raise ValueError("mailboxes must belong to unique existing extensions")
         for menu in self.auto_attendants:
@@ -753,8 +772,7 @@ class Configuration(StrictModel):
 
     def custom_prompts(self):
         custom={a.prompt for a in self.auto_attendants if a.prompt.startswith("custom-")}
-        if self.recording.prompt:
-            custom.add(self.recording.prompt)
+        custom.update(p for p in (self.recording.prompt,self.recording.queue_consent_prompt,self.recording.queue_agent_prompt) if p)
         return custom
 
     def recording_members(self):
@@ -1242,8 +1260,22 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         transfer_setup = ["Set(__TRANSFER_CONTEXT=pbx-service-transfer)"] if queue.agent_transfer else []
         fallback = (f"Goto(pbx-service-transfer,{queue.fallback},1)" if queue.agent_transfer and queue.fallback else fallback_action(queue.fallback))
         queue_flags = "rit" if queue.agent_transfer else "r"
-        append_route(queue.number, ["Answer()", *transfer_setup, f"Queue({ident},{queue_flags},,,{queue.max_wait})",
-                                   fallback] if active else [fallback])
+        if active and queue.number in config.recording.queue_numbers:
+            recording=config.recording
+            consent=f"/var/spool/asterisk/pbx-recordings/notice/{recording.queue_consent_prompt}"
+            agent=f"/var/spool/asterisk/pbx-recordings/notice/{recording.queue_agent_prompt}"
+            recording_id=f"queue-{queue.number}-${{FILTER(0-9.,${{UNIQUEID}})}}"
+            append_route(queue.number,["Answer()",f"GotoIf($[${{STAT(e,{consent}.wav)}}=1 & ${{STAT(e,{agent}.wav)}}=1]?consent:ordinary)",
+                f"(consent)Playback({consent})",'GotoIf($["${PLAYBACKSTATUS}"="SUCCESS"]?read:ordinary)',
+                "(read)Set(PBX_QUEUE_CONSENT=)", "Read(PBX_QUEUE_CONSENT,,1,,1,8)",
+                'GotoIf($["${READSTATUS}"="OK" & "${PBX_QUEUE_CONSENT}"="1"]?record:ordinary)',
+                f"(record)Set(PBX_REC_ID={recording_id})",f"Set(TIMEOUT(absolute)={recording.queue_total_seconds})",
+                "MixMonitor(/var/spool/asterisk/pbx-recordings/in-progress/${PBX_REC_ID}.wav,bB(15),/usr/local/bin/pbx-recordings finalize ${PBX_REC_ID})",
+                f"Queue({ident},r,,{agent},{queue.max_wait})","StopMixMonitor()","Set(TIMEOUT(absolute)=0)","Goto(fallback)",
+                f"(ordinary)Queue({ident},r,,,{queue.max_wait})", "(fallback)"+fallback])
+        else:
+            append_route(queue.number, ["Answer()", *transfer_setup, f"Queue({ident},{queue_flags},,,{queue.max_wait})",
+                                       fallback] if active else [fallback])
     for room in config.conferences:
         conf.extend(["", f"[bridge-{room.number}]", "type=bridge", f"max_members={room.max_members}",
                      "", f"[user-{room.number}]", "type=user", f"pin={room.pin}", "quiet=yes",

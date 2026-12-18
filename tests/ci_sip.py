@@ -107,6 +107,10 @@ class TestUA:
         self.rtp=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
         self.rtp.bind((self.local,0))
         self.user=user
+        self.event_pt=None
+        self.ssrc=secrets.randbits(32)
+        self.rtp_seq=0
+        self.rtp_timestamp=0
         self.address=f"sip:{self.user}@{self.host}"
         self.contact=f"<sip:{self.user}@{self.local}:{self.port}>"
         self.tag=secrets.token_hex(8)
@@ -165,11 +169,11 @@ class TestUA:
 
     def offer(self):
         return "\r\n".join(["v=0",f"o=pbxci 1 1 IN IP4 {self.local}","s=PBX synthetic",
-                         f"c=IN IP4 {self.local}","t=0 0",f"m=audio {self.rtp.getsockname()[1]} RTP/AVP 0",
-                         "a=rtpmap:0 PCMU/8000","a=ptime:20","a=sendrecv",""])
+                         f"c=IN IP4 {self.local}","t=0 0",f"m=audio {self.rtp.getsockname()[1]} RTP/AVP 0 101",
+                         "a=rtpmap:0 PCMU/8000","a=rtpmap:101 telephone-event/8000","a=fmtp:101 0-16","a=ptime:20","a=sendrecv",""])
 
     def start_call(self,target):
-        if target not in ("*43","102","210","*49102"):raise ValueError("Fixture route only")
+        if target not in ("*43","102","210","211","*49102"):raise ValueError("Fixture route only")
         self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8)
         uri=f"sip:{target}@{self.host}"
         destination=f"<{uri}>"
@@ -190,7 +194,30 @@ class TestUA:
             raise ValueError("Invalid remote SIP contact")
         self.send("ACK",remote,2,self.branch(),to=h["to"])
         self.rtp.connect(negotiated_media(body,self.host));self.rtp.setblocking(False)
+        event=re.search(r"(?mi)^a=rtpmap:([0-9]+) telephone-event/8000\r?$",body)
+        self.event_pt=int(event[1]) if event else None
         return remote,h["to"]
+
+    def pcm(self,payload):
+        self.rtp_seq=(self.rtp_seq+1)%65536
+        self.rtp_timestamp=(self.rtp_timestamp+160)%2**32
+        self.rtp.send(struct.pack("!BBHII",0x80,0,self.rtp_seq,self.rtp_timestamp,self.ssrc)+payload)
+
+    def consent_digit(self,digit):
+        if digit not in (1,2) or self.event_pt is None or not 96<=self.event_pt<=127:
+            raise ValueError("A negotiated synthetic consent digit is required")
+        # Establish RTP sequence/source and let the short synthetic notice finish.
+        for _ in range(55):
+            self.pcm(bytes([0xff])*160);time.sleep(.02)
+        event_ts=self.rtp_timestamp+160
+        for i,duration in enumerate((160,320,480,640,800,960,960,960)):
+            self.rtp_seq=(self.rtp_seq+1)%65536
+            payload=struct.pack("!BBH",digit,0x80|10 if i>=5 else 10,duration)
+            header=struct.pack("!BBHII",0x80,(0x80 if i==0 else 0)|self.event_pt,self.rtp_seq,event_ts,self.ssrc)
+            self.rtp.send(header+payload);time.sleep(.02)
+        self.rtp_timestamp=event_ts+960
+        for _ in range(10):
+            self.pcm(bytes([0xff])*160);time.sleep(.02)
 
     def end_call(self,remote,to):
         p=self.send("BYE",remote,3,self.branch(),to=to)
@@ -277,11 +304,10 @@ def paired_media(caller,callee):
     # Avoid the PCMU negative-zero code 0x7f: a signed-linear media hook
     # may re-encode it as 0xff without changing the audio sample.
     payload_b=bytes([0x7e,0x6e,0x5d,0x4c])*40
-    ids=secrets.randbits(32),secrets.randbits(32)
     counts=[0,0]
     for seq in range(1,101):
-        for ua,payload,ssrc in ((caller,payload_a,ids[0]),(callee,payload_b,ids[1])):
-            ua.rtp.send(struct.pack("!BBHII",0x80,0,seq,seq*160,ssrc)+payload)
+        for ua,payload in ((caller,payload_a),(callee,payload_b)):
+            ua.pcm(payload)
         time.sleep(.02)
         for i,(ua,expected) in enumerate(((caller,payload_b),(callee,payload_a))):
             while True:
@@ -363,14 +389,15 @@ def managed_call(host,password,second):
     finally:caller.close();callee.close()
 
 
-def service_call(host,password,second,target):
-    if target not in ("210","*49102"):raise ValueError("only isolated services")
+def service_call(host,password,second,target,consent=None):
+    if target not in ("210","211","*49102") or (target=="211")!=(consent in (1,2)):raise ValueError("only isolated services")
     caller=TestUA(host,password,"101");callee=TestUA(host,second,"102")
     try:
         caller.register();callee.register()
         with ThreadPoolExecutor(max_workers=1) as pool:
             answer=pool.submit(callee.answer)
             remote,to=caller.start_call(target)
+            if consent is not None:caller.consent_digit(consent)
             dialog,tag=answer.result(timeout=14)
             try:
                 paired_media(caller,callee)
@@ -393,7 +420,9 @@ def service_validation(host,password,second):
         or {e["number"] for e in cfg["extensions"]}!={"101","102"}
         or len(cfg["ring_groups"])!=1 or cfg["ring_groups"][0]["number"]!="210"
         or cfg["ring_groups"][0]["members"]!=["102"]
-        or not cfg["recording"]["enabled"] or set(cfg["recording"]["members"])!={"101","102"}):
+        or not cfg["recording"]["enabled"] or set(cfg["recording"]["members"])!={"101","102"}
+        or cfg["recording"]["queue_numbers"]!=["211"]
+        or len(cfg["queues"])!=1 or cfg["queues"][0]["number"]!="211" or cfg["queues"][0]["members"]!=["102"]):
         raise RuntimeError("Synthetic service fixture not approved")
     assert management("/api/recordings")["recordings"]==[]
     service_call(host,password,second,"210")
@@ -418,6 +447,24 @@ def service_validation(host,password,second):
         assert (audio.getnchannels(),audio.getsampwidth(),audio.getframerate())==(1,2,8000)
         assert audio.getnframes()>=8000 and any(audio.readframes(audio.getnframes()))
     print("Native recorded internal call produced a nonempty mirrored PCM WAV; ordinary and group calls remained unrecorded")
+    service_call(host,password,second,"211",2)
+    time.sleep(5)
+    assert len(management("/api/recordings")["recordings"])==1,"Declined queue call must not record"
+    service_call(host,password,second,"211",1)
+    deadline=time.monotonic()+45
+    while time.monotonic()<deadline:
+        listing=management("/api/recordings")
+        rows=[r for r in listing["recordings"] if (r["source"],r["destination"])==("queue","211")]
+        if rows:break
+        time.sleep(2)
+    else:raise RuntimeError("Consented queue recording did not finalize")
+    assert len(rows)==1 and len(listing["recordings"])==2
+    req=urllib.request.Request("http://127.0.0.1:8080/api/recordings/"+rows[0]["id"],
+        headers={"Authorization":"Bearer "+os.environ["PBX_ADMIN_TOKEN"]})
+    with urllib.request.urlopen(req,timeout=5) as response:raw=response.read(29_000_001)
+    with wave.open(io.BytesIO(raw),"rb") as recording:
+        assert recording.getnframes()>=8000 and any(recording.readframes(recording.getnframes()))
+    print("Native declined and consented queue calls passed RTP and recording isolation")
 
 
 def main():

@@ -35,15 +35,21 @@ jobs:
               req=urllib.request.Request('http://127.0.0.1:8085'+path,data=json.dumps(data).encode(),method=method,
                       headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
               return json.load(urllib.request.urlopen(req,timeout=15))
-          notice=io.BytesIO()
-          with wave.open(notice,'wb') as wav:
-              wav.setparams((1,2,8000,0,'NONE','not compressed'))
-              wav.writeframes(bytes(1600))
-          prompt=call('/api/prompts','POST',{'label':'Synthetic recording notice','data':base64.b64encode(notice.getvalue()).decode()})
+          def prompt(label,samples):
+              notice=io.BytesIO()
+              with wave.open(notice,'wb') as wav:
+                  wav.setparams((1,2,8000,0,'NONE','not compressed'))
+                  wav.writeframes(bytes(samples*2))
+              return call('/api/prompts','POST',{'label':label,'data':base64.b64encode(notice.getvalue()).decode()})['identifier']
+          internal=prompt('Synthetic recording notice',800)
+          caller_notice=prompt('Synthetic queue consent notice',1600)
+          agent_notice=prompt('Synthetic queue agent notice',2400)
           state=call('/api/state','PUT',{'revision':0,'config':{'active_call_members':['101','102'],
               'extensions':[{'number':'101','name':'Synthetic Lab','password':password},{'number':'102','name':'Synthetic Two','password':second}],
               'ring_groups':[{'number':'210','name':'Synthetic group','members':['102']}],
-              'recording':{'enabled':True,'members':['101','102'],'prompt':prompt['identifier'],'retention_days':1,'max_connected_seconds':60}}})
+              'queues':[{'number':'211','name':'Synthetic queue','members':['102'],'max_wait':25}],
+              'recording':{'enabled':True,'members':['101','102'],'prompt':internal,'retention_days':1,'max_connected_seconds':60,
+                           'queue_numbers':['211'],'queue_consent_prompt':caller_notice,'queue_agent_prompt':agent_notice,'queue_total_seconds':60}}})
           state=call('/api/generate','POST',{'revision':state['revision']})
           assert state['generated_revision']==state['revision']
           config=state['config']

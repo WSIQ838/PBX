@@ -199,13 +199,18 @@
       <div class="panel"><div class="panel-head"><h2>Asterisk status</h2><button id="refresh-engine" class="secondary">Refresh status</button></div><p id="engine-status" role="status"></p><pre id="engine-report"></pre><p class="small">Periodic read-only engine report. A recent report is not proof that every endpoint or route works. The deployment section compares exact startup snapshot identity. This is not proof of successful calls or every dialplan route.</p></div>
     </section>
     <section id="recordings" class="page" hidden>
-      <div class="panel"><h2>Internal recording policy</h2>
+      <div class="panel"><h2>Call recording policy</h2>
         <p>Recording is disabled unless explicitly configured. Approved participants must agree before recording. The special dial code *49 + destination requests recording; normal calls are not recorded. A custom spoken notice plays to both phones, and periodic beeps are requested during recording.</p>
         <form id="recording-form" class="fieldgrid">
           <label class="toggle-field full"><input type="checkbox" name="enabled"> Enable recorded internal call codes</label>
           <label class="toggle-field full"><input type="checkbox" name="allow_deletion"> Allow administrators to permanently delete individual completed recordings</label>
-          <label class="full">Approved phone extensions (select at least two; no pickup groups)<select name="members" multiple size="6"></select></label>
+          <label class="full">Approved participants and queue agents (no pickup groups)<select name="members" multiple size="6"></select></label>
           <label class="full">Spoken recording notice (upload in Auto attendants)<select name="prompt"></select></label>
+          <label class="full">Queues allowed to offer recording (optional; transfers must be disabled)<select name="queue_numbers" multiple size="5"></select></label>
+          <label class="full">Caller consent notice: explain recording and press 1 to agree<select name="queue_consent_prompt"></select></label>
+          <label class="full">Separate agent recording notice (played before bridge)<select name="queue_agent_prompt"></select></label>
+          <label>Recorded queue maximum total seconds (wait + talk)<input name="queue_total_seconds" type="number" min="60" max="1800" required></label>
+          <p class="small full">Opted-in queues play the caller notice and ask for explicit 1. Other responses and timeouts continue unrecorded. Approve every agent separately; recorded queue calls cannot use service transfers. Actual notice and consent requirements must be reviewed before use.</p>
           <label>Retention (days)<input name="retention_days" type="number" min="1" max="30" required></label>
           <label>Maximum connected seconds<input name="max_connected_seconds" type="number" min="60" max="1800" required></label>
           <p class="small full">The archive retains up to 100 recordings or 256 MiB, whichever limit is reached first. Oldest completed recordings expire automatically; recordings can contain confidential communications. Policy is applied at engine restart, not when saved.</p>

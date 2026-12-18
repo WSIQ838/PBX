@@ -7,7 +7,7 @@ import re
 import stat
 import time
 
-ID=re.compile(r"([1-9][0-9]{2,3})-([1-9][0-9]{2,3})-[0-9]{1,20}\.[0-9]{1,20}")
+ID=re.compile(r"(queue|[1-9][0-9]{2,3})-([1-9][0-9]{2,3})-[0-9]{1,20}\.[0-9]{1,20}")
 MAX_AUDIO=29_000_000
 MAX_MANIFEST=131072
 MAX_TOTAL=256*1024*1024

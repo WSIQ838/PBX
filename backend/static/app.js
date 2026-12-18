@@ -420,12 +420,20 @@ function renderRecordingPolicy(c){
     const opt=document.createElement("option");opt.value=e.number;opt.textContent=e.number+" — "+e.name+(e.pickup_group?" (pickup group enabled)":"");
     opt.selected=policy.members.includes(e.number);members.append(opt);
   }
-  const prompts=form.elements.prompt;prompts.replaceChildren();
-  const empty=document.createElement("option");empty.value="";empty.textContent="Select an uploaded notice";prompts.append(empty);
-  for(const p of state.prompts){
-    const opt=document.createElement("option");opt.value=p.id;opt.textContent=p.label;prompts.append(opt);
+  const queueSelect=form.elements.queue_numbers;queueSelect.replaceChildren();
+  for(const q of c.queues){
+    const opt=document.createElement("option");opt.value=q.number;opt.textContent=q.number+" — "+q.name;
+    opt.selected=policy.queue_numbers.includes(q.number);queueSelect.append(opt);
   }
-  prompts.value=policy.prompt;
+  for(const field of ["prompt","queue_consent_prompt","queue_agent_prompt"]){
+    const prompts=form.elements[field];prompts.replaceChildren();
+    const empty=document.createElement("option");empty.value="";empty.textContent="Select an uploaded notice";prompts.append(empty);
+    for(const p of state.prompts){
+      const opt=document.createElement("option");opt.value=p.id;opt.textContent=p.label;prompts.append(opt);
+    }
+    prompts.value=policy[field];
+  }
+  form.elements.queue_total_seconds.value=policy.queue_total_seconds;
   form.elements.allow_deletion.checked=policy.allow_deletion;
   form.elements.retention_days.value=policy.retention_days;
   form.elements.max_connected_seconds.value=policy.max_connected_seconds;
@@ -434,9 +442,14 @@ $("recording-form").addEventListener("submit",ev=>{
   ev.preventDefault();const f=$("recording-form"), value={
     enabled:f.elements.enabled.checked,allow_deletion:f.elements.allow_deletion.checked,members:[...f.elements.members.selectedOptions].map(x=>x.value),
     prompt:f.elements.prompt.value,retention_days:Number(f.elements.retention_days.value),
-    max_connected_seconds:Number(f.elements.max_connected_seconds.value)
+    max_connected_seconds:Number(f.elements.max_connected_seconds.value),
+    queue_numbers:[...f.elements.queue_numbers.selectedOptions].map(x=>x.value),
+    queue_consent_prompt:f.elements.queue_consent_prompt.value,queue_agent_prompt:f.elements.queue_agent_prompt.value,
+    queue_total_seconds:Number(f.elements.queue_total_seconds.value)
   };
   if(value.enabled && (value.members.length<2||!value.prompt)){notice("Select at least two approved phones and an uploaded spoken recording notice.",true);return;}
+  if(value.queue_numbers.length && (!value.queue_consent_prompt||!value.queue_agent_prompt||value.queue_consent_prompt===value.queue_agent_prompt)){notice("Choose separate caller consent and agent notices.",true);return;}
+  if(value.queue_numbers.length && !confirm("Enable caller-consent recording in these queues? Confirm the approved agent list, prompt content, recording policy and total call duration."))return;
   if(value.enabled && !confirm("Enable recorded call codes for these approved phones? Verify the notice and participant agreement before making recorded calls."))return;
   if(value.allow_deletion&&!state.config.recording.allow_deletion&&!confirm("Allow permanent deletion of individual completed recordings? Backups and downloaded copies are not affected."))return;
   save(c=>c.recording=value);
@@ -496,7 +509,7 @@ async function loadRecordings(){
     if($("recordings").hidden)return;
     $("recording-status").textContent=result.status==="recent"?result.recordings.length+" retained recordings · "+result.retention_days+" day retention":"Recording mirror "+result.status+". Refresh after the engine has synchronized.";
     table("recording-table",["Completed","From","To","Duration","Size","Actions"],result.recordings.map(r=>[
-      new Date(r.completed*1000).toLocaleString(),r.source,r.destination,r.duration+" s",(r.bytes/1048576).toFixed(2)+" MiB",[button("Playback",()=>playRecording(r)),button("Download WAV",()=>downloadRecording(r)),...(result.can_delete&&!recordDeleteBusy?[button("Delete",()=>deleteRecording(result.revision,r),"danger")]:[])]
+      new Date(r.completed*1000).toLocaleString(),r.source==="queue"?"Consented queue call":r.source,r.destination,r.duration+" s",(r.bytes/1048576).toFixed(2)+" MiB",[button("Playback",()=>playRecording(r)),button("Download WAV",()=>downloadRecording(r)),...(result.can_delete&&!recordDeleteBusy?[button("Delete",()=>deleteRecording(result.revision,r),"danger")]:[])]
     ]));
   }catch(err){$("recording-status").textContent=err.message;$("recording-table").replaceChildren();}
 }

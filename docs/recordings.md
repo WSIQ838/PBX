@@ -8,7 +8,41 @@ Recording is off by default. This deliberately narrow feature is not automatic r
 2. In **Auto attendants → Greeting library**, upload or capture a clear spoken recording notice (8 kHz mono 16-bit PCM WAV, at most 60 seconds). Verify its content by previewing it. The system verifies audio format and identity, not whether it accurately conveys consent or the recording policy.
 3. In **Call recordings**, select the approved phones and the notice. Enable the recording codes and configure the retention period (1–30 days, default seven) and maximum connected duration (60–1800 seconds, default 900). Save and generate the draft, then restart Asterisk in an approved maintenance window.
 4. From one approved phone, dial *49 followed by another approved extension (e.g. *49101). The generated route checks for the private startup copy of the selected notice; Asterisk is configured to play it to both participants before connecting and to request a periodic recording beep every 15 seconds. These audible indicators must be verified with real devices before use. Recording is requested only for bridged audio, and the call is limited to the configured connected duration.
-5. An ordinary call to the same extension is not recorded by this feature. Recorded routes ring the selected phone directly, without forwarding, pickup, voicemail fallback, parking or DTMF transfer privileges. Carrier, group, queue, conference and redirected calls are not covered. Normal extension service is unchanged.
+5. An ordinary call to the same extension is not recorded by this feature. Recorded routes ring the selected phone directly, without forwarding, pickup, voicemail fallback, parking or DTMF transfer privileges. Direct carrier, group, conference and redirected calls are not covered by internal recording codes. Queue recording has an independent opt-in described below. Normal extension service is unchanged.
+
+## Optional caller-consented queue recording
+
+In **Call recordings**, select the specific queues that may offer recording.
+Approve every assigned agent in the same approved-phone list (no pickup
+groups). Service-transfer options must be off for those queues; normal
+internal calls are unchanged. Upload separate actual spoken notice audio
+for each role. The caller notice should explain the recording purpose and
+retention policy, how to choose an unrecorded call, and that pressing 1
+agrees to recording. The agent notice should identify the approved
+recording and be understandable before connection. Content and
+participant/organization consent procedures must be reviewed and checked
+in the target deployment, not inferred from a filename or synthetic audio.
+
+The engine plays the entire caller notice before reading one digit. Only
+successful playback and a successful read of 1 take the recording path.
+Other digits, no response, and missing notices continue through the same
+queue unrecorded (unless the caller has already hung up). For the
+affirmative path the engine requests bridge-only MixMonitor and periodic
+beeps, and plays the separate agent notice before bridging. The configured
+queue recording duration covers queue waiting plus talk, not just talk;
+it must exceed the configured maximum wait and may terminate a long call.
+Recording stops before the ordinary queue fallback. No recording is
+intended while the caller is taking the consent decision or after
+leaving the queue. This must be verified with actual compatible devices,
+notice failure checks, and source audio inspection before enabling it for
+external calls.
+
+Queue IDs use the fixed queue number and filtered engine unique ID, not
+caller ID, and list as source "queue" and destination queue extension.
+They use the same retention, authorization, playback, download and
+deletion safeguards as internal recordings. The source fixtures use
+synthetic audio and consent DTMF in an internal-only lab; they do not
+establish real-world consent or regulatory compliance.
 
 ## Records and retention
 
@@ -44,7 +78,7 @@ retention acceptance remain separate.
 ## Deferred approval and acceptance
 
 - Confirm the notice is audible to both endpoints, periodic beep behavior, permission/consent, recordings only for explicitly dialed approved calls, correct participant audio, and no media capture prior to bridge, afterward, or on rejected/no-answer calls.
-- Verify that a nonmember or a DND/pickup-group phone cannot use the recorded dial route; confirm no carrier/queue/transfer recording.
+- Verify that a nonmember or a DND/pickup-group phone cannot use the recorded dial route; confirm no direct carrier/transfer recording, unapproved queue recording, or recording after declining consent.
 - Check duration limit, completion following either party hangup, disk use, age/quota cleanup and authenticated playback/audit. Check behavior on reboot or abrupt interruption. The [disposable native SIP lab](https://github.com/WSIQ838/PBX/actions/runs/50222430420) exercised a real MixMonitor engine call with synthetic PCMU audio, finalization and authenticated mirrored WAV. Ordinary and group test calls were unrecorded. Hardware media, a genuine spoken consent notice, notice/beep behavior and legal acceptance are not established.
 - Synthetic source/API tests and Docker CI validate configuration, audio format, finalizer/mirror, access control and isolated archive recovery. They do not establish real-call or legal compliance.
 

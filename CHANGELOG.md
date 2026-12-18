@@ -5,6 +5,8 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Upgrade the backend image pip bootstrap to the checksum-pinned upstream 26.2.2 wheel before installing runtime requirements; the preceding scan identified six medium/low pip advisory rows. Re-scan required.
+- Replace the inbox isolation shell write-permission heuristic with an explicit kernel read-only mount check and unique synthetic exclusive-write rejection test, suitable for both Debian and Alpine shells; retain token/state isolation checks.
 - Runtime OS vulnerability remediation candidate: replace Debian backend runtime with official Python 3.12/Alpine 3.24, maintain UID/GID and volume layout, explicitly install trust roots/timezone data, require dependency wheels, and upgrade installed stable-branch Alpine packages in both final images. Repeat image and Docker regression needed; no findings suppressed.
 - Optional members-only conference admission: authenticated SIP endpoint context and room PIN, explicit existing-extension allowlist, deny shared routing contexts and reject carrier DID/IVR/schedule references. Existing PIN-only rooms are unchanged.
 - Dedicated container image security CI for both runtime images, pinned upstream scanner binary SHA-256, exact build image ID and commit, CycloneDX SBOM, OS/library advisory report and fail-closed HIGH/CRITICAL/incomplete-evidence gate. Restrict backend image to required runtime files and exclude common local artifacts from build contexts. No PBX services or carrier traffic used.

@@ -11,8 +11,9 @@ RUN apk upgrade --no-cache && apk add --no-cache tzdata ca-certificates \
     && addgroup -g 10001 pbx && adduser -D -u 10001 -G pbx pbx \
     && mkdir -p /state /generated /inbox && chown pbx:pbx /state /generated /inbox
 RUN mkdir -p /cdr /telemetry /voice && chmod 1777 /cdr /telemetry /voice
-COPY requirements.txt .
-RUN pip install --no-cache-dir --only-binary=:all: -r requirements.txt
+COPY pip-bootstrap.txt requirements.txt ./
+RUN python -m pip install --no-cache-dir --only-binary=:all: --no-deps --require-hashes -r pip-bootstrap.txt \
+    && python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt
 COPY *.py ./
 COPY static/app.js static/greeting-audio.js static/index.html static/install-app.js static/manifest.webmanifest static/style.css static/sw.js ./static/
 RUN python make_icons.py

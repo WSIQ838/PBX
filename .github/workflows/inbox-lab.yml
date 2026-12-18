@@ -60,8 +60,25 @@ jobs:
           assert result["messages"][0]["body"]==message["body"] and result["messages"][0]["media_count"]==1
           assert "never-fetch" not in str(result)
           PY
-          docker compose -f compose.yaml -f compose.inbox.yaml exec -T admin sh -c 'test ! -w /inbox && test ! -e /run/pbx-inbox/token'
-          docker compose -f compose.yaml -f compose.inbox.yaml exec -T inbox sh -c 'test ! -e /state/pbx.sqlite3'
+          # BusyBox and other shell test -w implementations differ on read-only
+          # mounts. Verify the kernel mount flags AND a real exclusive write probe.
+          docker compose -f compose.yaml -f compose.inbox.yaml exec -T admin python - <<'PYISOLATION'
+          import errno,os,secrets
+          from pathlib import Path
+          matches=[line.split() for line in Path("/proc/self/mountinfo").read_text().splitlines() if line.split()[4]=="/inbox"]
+          assert len(matches)==1 and "ro" in matches[0][5].split(","), "Admin inbox mount is not read-only"
+          probe=Path("/inbox")/(".ci-write-probe-"+secrets.token_hex(12))
+          try:
+              fd=os.open(probe,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+          except OSError as exc:
+              assert exc.errno==errno.EROFS, f"Expected read-only filesystem, got errno {exc.errno}"
+          else:
+              os.close(fd);probe.unlink(missing_ok=True)
+              raise RuntimeError("Admin could write to the inbox volume")
+          assert not os.path.lexists("/run/pbx-inbox/token")
+          print("Admin inbox read-only mount and kernel write rejection verified")
+          PYISOLATION
+          docker compose -f compose.yaml -f compose.inbox.yaml exec -T inbox python -c 'import os; assert not os.path.lexists("/state/pbx.sqlite3")'
       - name: Logs on failure
         if: failure()
         run: docker compose -f compose.yaml -f compose.inbox.yaml logs --tail 50

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import base64
+import csv
+import io
 import hashlib
 import hmac
 import json
@@ -137,6 +139,11 @@ class PortalChange(StrictModel):
     share_presence: bool | None = None
 
 
+class AvailabilityChange(StrictModel):
+    status:Literal["clear","available","away","busy","meeting"]
+    minutes:int=Field(default=60,ge=15,le=480)
+
+
 class FavoriteChange(StrictModel):
     number: str
     favorite: bool
@@ -175,6 +182,36 @@ class ContactRemove(StrictModel):
     identifier: str
     version: int=Field(ge=1,le=2**31-1)
     _identifier=field_validator("identifier")(lambda v:matches(v,r"[a-f0-9]{32}","contact identifier"))
+
+
+class DirectoryImport(StrictModel):
+    csv_text: str = Field(min_length=1,max_length=65536)
+    mode: Literal["add-only","update-names"] = "add-only"
+
+    def entries(self):
+        if len(self.csv_text.encode("utf-8"))>65536:
+            raise ValueError("CSV exceeds the byte limit")
+        reader=csv.reader(io.StringIO(self.csv_text.removeprefix("\ufeff"),newline=""),strict=True)
+        rows=[];numbers=set()
+        try:
+            if next(reader,None)!=["name","number"]:
+                raise ValueError("CSV header must be name,number")
+            for row in reader:
+                if len(row)!=2 or len(rows)>=500:
+                    raise ValueError("Malformed row or import exceeds 500 contacts")
+                contact=ContactWrite(name=row[0],number=row[1])
+                if contact.number in numbers:raise ValueError("Duplicate import number")
+                numbers.add(contact.number)
+                rows.append(contact)
+        except csv.Error as e:
+            raise ValueError("Malformed CSV") from e
+        if not rows:raise ValueError("Import has no contacts")
+        return rows
+
+
+class DirectoryImportApply(DirectoryImport):
+    digest: str
+    _digest=field_validator("digest")(lambda v:matches(v,r"[a-f0-9]{64}","import preview digest"))
 
 
 class ContactConflict(Exception):
@@ -241,6 +278,14 @@ class Accounts:
                 CREATE TABLE IF NOT EXISTS shared_contacts (
                     identifier TEXT PRIMARY KEY, version INTEGER NOT NULL,
                     name TEXT NOT NULL, number TEXT NOT NULL UNIQUE
+                );
+                CREATE TABLE IF NOT EXISTS oidc_bindings (
+                    username TEXT PRIMARY KEY, provider TEXT NOT NULL, subject TEXT NOT NULL,
+                    UNIQUE(provider,subject)
+                );
+                CREATE TABLE IF NOT EXISTS declared_availability (
+                    username TEXT PRIMARY KEY, extension TEXT NOT NULL, revision INTEGER NOT NULL,
+                    status TEXT NOT NULL, expires INTEGER NOT NULL
                 );
                 CREATE TABLE IF NOT EXISTS login_attempts (
                     username TEXT NOT NULL, at INTEGER NOT NULL
@@ -309,10 +354,46 @@ class Accounts:
                       (a.username,a.display_name,a.department,a.role,a.extension,int(a.enabled),salt,digest))
             if row and (row["role"]!=a.role or row["extension"]!=a.extension or not a.enabled):
                 c.execute("UPDATE accounts SET directory_favorites='[]',private_contacts='[]' WHERE username=?",(a.username,))
+                c.execute("DELETE FROM oidc_bindings WHERE username=?",(a.username,))
+                c.execute("DELETE FROM declared_availability WHERE username=?",(a.username,))
             # Prevent old sessions from inheriting new permissions, assignment or credentials.
             c.execute("DELETE FROM account_sessions WHERE username=?", (a.username,))
             self.store.audit_event(c, "account-create" if not row else "account-update",
                                    self.store.current(c)[0], actor.username, a.username)
+
+    def availability(self,actor,revision):
+        now=int(time.time())
+        with self.conn() as c:
+            c.execute("BEGIN")
+            if not c.execute("SELECT 1 FROM accounts WHERE username=? AND role='user' AND enabled=1 AND extension=?",
+                             (actor.username,actor.extension)).fetchone():raise ContactConflict("Account assignment changed")
+            rev,cfg=self.store.current(c)
+            if rev!=revision:raise ContactConflict("Configuration changed")
+            opted={e.number for e in cfg.extensions if e.share_presence}
+            if actor.extension not in {e.number for e in cfg.extensions}:raise ContactConflict("Phone assignment unavailable")
+            rows=c.execute("""SELECT p.extension,p.status,p.expires FROM declared_availability p JOIN accounts a
+                              ON p.username=a.username AND p.extension=a.extension
+                              WHERE a.enabled=1 AND a.role='user' AND p.revision=? AND p.expires>? AND p.expires<=?""",
+                           (rev,now,now+480*60)).fetchall()
+            return {r["extension"]:{"status":r["status"],"expires":r["expires"]} for r in rows
+                    if r["extension"] in opted and r["status"] in ("available","away","busy","meeting")}
+
+    def update_availability(self,actor,change):
+        now=int(time.time())
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            if not c.execute("SELECT 1 FROM accounts WHERE username=? AND role='user' AND enabled=1 AND extension=?",
+                             (actor.username,actor.extension)).fetchone():raise ContactConflict("Account assignment changed")
+            rev,cfg=self.store.current(c)
+            phone=next((e for e in cfg.extensions if e.number==actor.extension),None)
+            if not phone:raise ContactConflict("Phone assignment unavailable")
+            if change.status!="clear" and not phone.share_presence:raise ValueError("Enable directory presence sharing first")
+            c.execute("DELETE FROM declared_availability WHERE expires<=? OR revision!=? OR username=?",(now,rev,actor.username))
+            if change.status!="clear":
+                c.execute("INSERT INTO declared_availability VALUES(?,?,?,?,?)",
+                          (actor.username,actor.extension,rev,change.status,now+change.minutes*60))
+            # No call-routing mutation and no long-term record of personal availability.
+        return self.availability(actor,rev).get(actor.extension)
 
     def own_favorites(self, actor):
         with self.conn() as c:
@@ -429,6 +510,58 @@ class Accounts:
             self.store.audit_event(c,"shared-contact-update" if old else "shared-contact-create",revision,actor.username,new.identifier)
             return self._shared_rows(c)
 
+    def _directory_plan(self,c,actor,change):
+        rows=self._shared_rows(c)
+        existing={row["number"]:row for row in rows}
+        if len(existing)!=len(rows):raise ValueError("Duplicate shared directory storage")
+        entries=change.entries()
+        planned=[];counts={"add":0,"update":0,"unchanged":0,"conflict":0}
+        for entry in entries:
+            old=existing.get(entry.number)
+            if old is None:action="add"
+            elif old["name"]==entry.name:action="unchanged"
+            elif change.mode=="update-names":action="update"
+            else:action="conflict"
+            counts[action]+=1
+            planned.append({"number":entry.number,"name":entry.name,"current_name":old["name"] if old else None,"action":action})
+        # Bind approval to the exact normalized import, current row versions,
+        # actor and policy. No server-side preview state or uploaded file persists.
+        canonical=json.dumps({"v":1,"actor":actor.username,"mode":change.mode,"directory":rows,
+                              "entries":[x.model_dump() for x in entries]},ensure_ascii=True,sort_keys=True,separators=(",",":"))
+        digest=hashlib.sha256(canonical.encode()).hexdigest()
+        capacity=len(rows)+counts["add"]>500
+        return {"digest":digest,"counts":counts,"rows":planned,"capacity_exceeded":capacity,
+                "can_apply":not capacity and not counts["conflict"] and bool(counts["add"]+counts["update"])},existing
+
+    def preview_directory_import(self,actor,change):
+        with self.conn() as c:
+            c.execute("BEGIN")
+            self._shared_access(c,actor,write=True)
+            return self._directory_plan(c,actor,change)[0]
+
+    def apply_directory_import(self,actor,change):
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            revision=self._shared_access(c,actor,write=True)
+            plan,existing=self._directory_plan(c,actor,change)
+            if not hmac.compare_digest(plan["digest"],change.digest):
+                raise ContactConflict("Directory or import changed after preview")
+            if not plan["can_apply"]:raise ValueError("Resolve all conflicts or directory capacity before applying")
+            for row in plan["rows"]:
+                if row["action"]=="add":
+                    c.execute("INSERT INTO shared_contacts(identifier,version,name,number) VALUES(?,?,?,?)",
+                              (secrets.token_hex(16),1,row["name"],row["number"]))
+                elif row["action"]=="update":
+                    old=existing[row["number"]]
+                    version=old["version"]+1
+                    if version>2**31-1:raise ValueError("Contact version limit reached")
+                    c.execute("UPDATE shared_contacts SET version=?,name=? WHERE identifier=?",
+                              (version,row["name"],old["identifier"]))
+            counts=plan["counts"]
+            self.store.audit_event(c,"shared-contact-import",revision,actor.username,
+                                   f"added={counts['add']};updated={counts['update']};unchanged={counts['unchanged']}")
+            return {"contacts":self._shared_rows(c),"counts":counts}
+
     def remove_shared_contact(self,actor,change):
         with self.conn() as c:
             c.execute("BEGIN IMMEDIATE")
@@ -445,11 +578,71 @@ class Accounts:
                 raise ValueError("Account not found")
             c.execute("UPDATE accounts SET mfa_secret='',mfa_last_step=-1,mfa_pending='',mfa_pending_until=0 WHERE username=?", (name,))
             c.execute("DELETE FROM account_sessions WHERE username=?", (name,))
+            c.execute("DELETE FROM oidc_bindings WHERE username=?", (name,))
             self.store.audit_event(c, "mfa-recovery-reset", self.store.current(c)[0], actor.username, name)
 
     def clean_sessions(self, c, now):
         c.execute("DELETE FROM account_sessions WHERE issued<=? OR last_seen<=?",
                   (now-SESSION_MAX,now-SESSION_IDLE))
+
+    def oidc_bindings(self,provider):
+        with self.conn() as c:
+            return [dict(row) for row in c.execute(
+                "SELECT b.username,b.subject,a.role FROM oidc_bindings b JOIN accounts a ON b.username=a.username WHERE b.provider=? ORDER BY b.username",(provider,))]
+
+    def write_oidc_binding(self,provider,username,subject,actor):
+        if not actor.recovery:raise AuthError("Local recovery administrator required")
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("SELECT enabled,mfa_secret FROM accounts WHERE username=?",(username,)).fetchone()
+            if not row or not row["enabled"] or not row["mfa_secret"]:
+                raise ValueError("An enabled named account with enrolled local TOTP is required")
+            if c.execute("SELECT 1 FROM oidc_bindings WHERE provider=? AND subject=? AND username<>?",(provider,subject,username)).fetchone():
+                raise ValueError("Provider subject is already bound to another account")
+            c.execute("""INSERT INTO oidc_bindings VALUES(?,?,?) ON CONFLICT(username) DO UPDATE SET provider=excluded.provider,subject=excluded.subject""",
+                      (username,provider,subject))
+            c.execute("DELETE FROM account_sessions WHERE username=?",(username,))
+            self.store.audit_event(c,"oidc-binding-write",self.store.current(c)[0],actor.username,username)
+
+    def revoke_oidc_binding(self,username,actor):
+        if not actor.recovery:raise AuthError("Local recovery administrator required")
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            c.execute("DELETE FROM oidc_bindings WHERE username=?",(username,))
+            c.execute("DELETE FROM account_sessions WHERE username=?",(username,))
+            self.store.audit_event(c,"oidc-binding-revoke",self.store.current(c)[0],actor.username,username)
+
+    def oidc_account(self,provider,subject):
+        with self.conn() as c:
+            row=c.execute("""SELECT a.username FROM accounts a JOIN oidc_bindings b ON a.username=b.username
+                             WHERE b.provider=? AND b.subject=? AND a.enabled=1 AND a.mfa_secret<>''""",(provider,subject)).fetchone()
+            if not row:raise AuthError("Centralized sign-in failed; start again")
+            return row["username"]
+
+    def _issue_session(self,c,row,now,action):
+        self.clean_sessions(c,now)
+        username=row["username"]
+        c.execute("""DELETE FROM account_sessions WHERE username=? AND digest NOT IN
+                     (SELECT digest FROM account_sessions WHERE username=? ORDER BY issued DESC,rowid DESC LIMIT 3)""",(username,username))
+        raw="pbxs_"+secrets.token_urlsafe(32)
+        c.execute("INSERT INTO account_sessions VALUES(?,?,?,?)",(session_digest(raw),username,now,now))
+        self.store.audit_event(c,action,self.store.current(c)[0],username)
+        return raw,self.principal(row)
+
+    def login_oidc(self,username,provider,subject,code):
+        # Single-use OIDC proof has already been validated; require existing
+        # local TOTP independently from all provider claims.
+        now=int(time.time());self.throttle(username,now)
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            row=c.execute("""SELECT a.* FROM accounts a JOIN oidc_bindings b ON a.username=b.username
+                             WHERE a.username=? AND b.provider=? AND b.subject=? AND a.enabled=1 AND a.mfa_secret<>''""",
+                          (username,provider,subject)).fetchone()
+            if not row:raise AuthError("Centralized sign-in failed; start again")
+            step=accepted_step(row["mfa_secret"],code,row["mfa_last_step"],now)
+            if step is None:raise AuthError("Centralized sign-in failed; start again")
+            c.execute("UPDATE accounts SET mfa_last_step=? WHERE username=?",(step,username))
+            return self._issue_session(c,row,now,"oidc-login")
 
     def login(self, body: Login):
         now = int(time.time())
@@ -467,16 +660,7 @@ class Accounts:
                 if step is None:
                     raise AuthError("Invalid username, password or authenticator code")
                 c.execute("UPDATE accounts SET mfa_last_step=? WHERE username=?", (step,body.username))
-            self.clean_sessions(c, now)
-            # Bound active sessions by account; only newest four remain.
-            c.execute("""DELETE FROM account_sessions WHERE username=? AND digest NOT IN
-                         (SELECT digest FROM account_sessions WHERE username=? ORDER BY issued DESC,rowid DESC LIMIT 3)""",
-                      (body.username,body.username))
-            raw = "pbxs_" + secrets.token_urlsafe(32)
-            c.execute("INSERT INTO account_sessions VALUES(?,?,?,?)",
-                      (session_digest(raw),body.username,now,now))
-            self.store.audit_event(c, "account-login", self.store.current(c)[0], body.username)
-            return raw, self.principal(row)
+            return self._issue_session(c,row,now,"account-login")
 
     def resolve(self, raw):
         if not re.fullmatch(r"pbxs_[A-Za-z0-9_-]{43}",raw):

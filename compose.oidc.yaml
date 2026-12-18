@@ -1,0 +1,19 @@
+# Optional: combine only with the private HTTPS/SIP TLS or WebRTC overlay.
+# Operator-reviewed single provider configuration and secret files, not env credentials.
+services:
+  admin:
+    environment:
+      PBX_OIDC: '1'
+    volumes:
+      - type: bind
+        source: ${PBX_OIDC_CONFIG_FILE:?Set protected OIDC provider JSON file}
+        target: /run/pbx-oidc/config.json
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_OIDC_SECRET_FILE:?Set protected OIDC confidential client secret file}
+        target: /run/pbx-oidc/secret
+        read_only: true
+        bind:
+          create_host_path: false

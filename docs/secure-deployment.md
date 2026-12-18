@@ -22,7 +22,7 @@ docker compose --env-file .env.secure -p pbx-secure -f compose.yaml -f compose.s
 docker compose --env-file .env.secure -p pbx-secure -f compose.yaml -f compose.secure.yaml up -d --build --wait
 ```
 
-5. Inspect transport, SRTP module and generated endpoint, verifying the TLS-only transport is loaded. Configure compatible phone clients for TLS signaling, trusted certificates and mandatory SDES-SRTP. Use the Phone setup profile. In the deferred live test phase confirm TLS registration, failure of plaintext SIP/media negotiation, and two-way encrypted audio. No TLS-only carrier setup is provided.
+5. Inspect transport, SRTP module and generated endpoint, verifying the TLS-only transport is loaded. Configure compatible phone clients for TLS signaling, trusted certificates and mandatory SDES-SRTP. Use the Phone setup profile. In the deferred live test phase confirm TLS registration, failure of plaintext SIP/media negotiation, and two-way encrypted audio. The standard overlay does not permit trunks. For separately approved TLS/SRTP trunk development, see the [additional carrier lab overlay](secure-carrier.md).
 6. Keep private keys and host environment in a separate protected backup; they are not included in application configuration archives. Use the same overlay for restart/update/stop. Do not delete volumes.
 
 The secure CI job builds an isolated stack with ephemeral self-signed test certificates, verifies HTTPS and the SIP TLS handshake with certificate verification, and checks SRTP configuration/module loading; this is not a media call test. The local readiness probe uses a socket-local HTTPS request without validating the certificate, but user clients and CI TLS handshakes validate it. No publicly reachable admin is recommended.

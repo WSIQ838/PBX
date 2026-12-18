@@ -8,8 +8,10 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import secrets
+import shutil
 import sqlite3
 import tarfile
+import tempfile
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -111,15 +113,54 @@ def sanitize_restored_state(root):
             raise ValueError("Restored SQLite integrity check failed")
         tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "settings" not in tables:raise ValueError("PBX settings missing")
-        for name in ("account_sessions","login_attempts","enrollments"):
+        for name in ("account_sessions","login_attempts","enrollments","oidc_bindings","declared_availability"):
             if name in tables:conn.execute("DELETE FROM "+name)
+        if "device_inventory" in tables:
+            conn.execute("UPDATE device_inventory SET claimed_at=NULL,claimed_revision=NULL")
         if "accounts" in tables:
             conn.execute("UPDATE accounts SET mfa_pending='',mfa_pending_until=0")
     # These are derived reports, not original customer voicemail/CDR. Never serve restored telemetry as live.
-    (root/"telemetry"/"status.txt").unlink(missing_ok=True)
+    for name in ("status.txt","queues.json","queue-history.json","supervisor.json","conferences.json",
+                 "live-calls.json","voicemail-actions.json","recording-control.json"):
+        (root/"telemetry"/name).unlink(missing_ok=True)
+    # Restored commands have no valid worker boot and must not be offered for
+    # execution. Preserve configuration snapshots, not pending control files.
+    for name in ("live-call-requests","recording-delete-requests"):
+        directory=root/"generated"/name
+        if directory.is_symlink():directory.unlink()
+        elif directory.is_dir():shutil.rmtree(directory)
     for folder in (root/"voice-preview").iterdir():
         if folder.is_dir() and not folder.is_symlink() and (re.fullmatch(r"[1-9][0-9]{2,3}",folder.name) or folder.name=="recordings"):
             (folder/"manifest.json").unlink(missing_ok=True)
+
+
+def verify_archive(archive,passphrase):
+    """Authenticate the entire encrypted stream and inspect required tar members without extraction."""
+    archive=Path(archive)
+    if archive.is_symlink():raise ValueError("Archive must not be a symlink")
+    with archive.open("rb") as source:
+        size=source.seek(0,2)
+        if not HEADER_LEN+16<size<=MAX_ARCHIVE:raise ValueError("Invalid archive size")
+        source.seek(0);header=source.read(HEADER_LEN)
+        if not header.startswith(MAGIC):raise ValueError("Unsupported archive format")
+        source.seek(-16,2);tag=source.read(16)
+        key=key_for(passphrase,header[len(MAGIC):len(MAGIC)+16]);length=size-HEADER_LEN-16
+        # Authenticate before interpreting any decrypted tar metadata.
+        with cipher_reader(source,key,header,tag,length) as reader:
+            while reader.read(CHUNK):pass
+        seen=set();found_state=False;count=0
+        with tempfile.TemporaryDirectory(prefix="pbx-verify-") as directory:
+            with cipher_reader(source,key,header,tag,length) as reader:
+                with tarfile.open(fileobj=reader,mode="r|") as tar:
+                    for member in tar:
+                        count+=1
+                        if count>200000:raise ValueError("Too many archive entries")
+                        checked_filter(member,directory)
+                        parts=PurePosixPath(member.name).parts
+                        if len(parts)==1 and parts[0] in VOLUMES and member.isdir():seen.add(parts[0])
+                        if parts==("state","pbx.sqlite3") and member.isfile():found_state=True
+                while reader.read(CHUNK):pass
+        if seen!=set(VOLUMES) or not found_state:raise ValueError("Archive lacks required volume data")
 
 
 def restore(root,archive,passphrase):

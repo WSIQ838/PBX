@@ -17,3 +17,16 @@ Extended [CI run 50199121102](https://github.com/WSIQ838/PBX/actions/runs/501991
 This checks actual SIP signaling/authentication, RTP loopback and two-way internal media forwarding, beyond configuration inspection alone. Both agents are synthetic, not physical phones. It does not test Windows Docker Desktop NAT, SIP TLS/SDES-SRTP, WebRTC, physical phones, emergency calling, provider interoperability, production call quality, external connectivity or physical audio devices. No operational carrier resources are used.
 
 References: [Asterisk Echo](https://docs.asterisk.org/Latest_API/API_Documentation/Dialplan_Applications/Echo/), [RFC 3261](https://www.rfc-editor.org/rfc/rfc3261).
+
+## Expanded synthetic services
+
+The disposable fixture also configures a one-member ring group and an opt-in
+recorded internal dial code with a synthetic non-speech notice (not a real
+recording-consent message). It exercises two-way synthetic RTP on both routes,
+checks that neither call appears in direct-call administration, and verifies
+that a completed native MixMonitor WAV appears in the authenticated recording
+mirror while normal and group calls remain unrecorded. No user audio, external
+trunk, actual telephone number, emergency service or carrier is contacted.
+The [initial expanded lab](https://github.com/WSIQ838/PBX/actions/runs/50221985843) passed the ring-group two-way RTP test; its recorded-call exact-byte test failed on one stream containing the PCMU negative-zero code, which can be normalized by the signed-linear recording hook. The [corrected fixture](https://github.com/WSIQ838/PBX/actions/runs/50222430420) passed native recording, group, direct-call RTP and verified disconnect checks, avoiding that ambiguous encoding while still requiring matching samples in both directions.
+The full notice/consent, real-phone media and hardware acceptance checklist
+remains separate.

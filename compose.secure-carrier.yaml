@@ -1,0 +1,15 @@
+# Apply only AFTER compose.secure.yaml; explicit lab opt-in, no UDP fallback.
+services:
+  admin:
+    environment:
+      PBX_SECURE_CARRIERS: "1"
+  asterisk:
+    environment:
+      PBX_SECURE_CARRIERS: "1"
+    volumes:
+      - type: bind
+        source: ${PBX_TLS_DIR:-./tls}/carrier-ca.pem
+        target: /run/pbx-tls/carrier-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false

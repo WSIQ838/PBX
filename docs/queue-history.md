@@ -16,3 +16,22 @@ In **Call queues**, enable historical statistics on approved queues. Enable the 
 The current engine queue log may itself contain caller identifiers under Asterisk's standard logging behavior; this aggregate archive does not change that log or its separate retention. Offline full-volume backups include the private historical data in the Asterisk data volume. Portable configuration-only exports do not include the historical aggregate file.
 
 Automated validation uses synthetic queue-log rows in a disposable Docker engine, not real calls. Actual load, queue interactions, report accuracy and operational retention require lab acceptance.
+
+Historical rows now include fixed 30/60-second connected-wait thresholds
+with the measured-sample denominator. Existing retained buckets may not
+contain these counters. They remain readable, showing an unavailable value
+until new valid CONNECT samples arrive; mixed old/new buckets explicitly show
+partial history rather than treating earlier unknown waits as failures.
+No attempt is made to replay old raw events or reconstruct individual calls.
+
+## CSV export
+
+Use **Export CSV** with the same queue and UTC date filters. Available to
+administrators and operations monitors, this audited export includes the same
+validated, current-policy-scoped aggregate rows, explicit queue/agent scope,
+raw counts, sampled averages, threshold denominators and percentages, and
+the report freshness/timestamp and detected discontinuities on every row.
+Unknown and non-applicable values remain blank, not zero. The export refuses
+empty, unavailable and truncated results; narrow the filters to at most 500
+matching rows. Store the report securely. It contains extension-level agent
+metrics, not caller identifiers, and is not a complete event or billing ledger.

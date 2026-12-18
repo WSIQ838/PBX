@@ -19,7 +19,7 @@ TOKEN_RE=re.compile(r"[A-Za-z0-9_-]{43}")
 class EnrollmentRequest(StrictModel):
     revision:int
     extension:str
-    format:Literal["generic","yealink-v73","grandstream-gxp21xx"]="generic"
+    format:Literal["generic","yealink-v73","grandstream-gxp21xx","cisco-mpp"]="generic"
     mac:str=Field(default="",max_length=17)
 
     @field_validator("extension")
@@ -48,6 +48,38 @@ class EnrollmentRevoke(StrictModel):
     def valid_extension(cls,v):return extension_number(v)
 
 
+class DeviceEntry(StrictModel):
+    extension:str
+    version:int=Field(default=0,ge=0,le=2**31-1)
+    asset_tag:str=Field(min_length=1,max_length=40,pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
+    model:str=Field(min_length=1,max_length=60)
+    mac:str=Field(max_length=17)
+    template:Literal["manual","yealink-v73","grandstream-gxp21xx","cisco-mpp"]="manual"
+
+    _extension=field_validator("extension")(extension_number)
+
+    @field_validator("model")
+    @classmethod
+    def valid_model(cls,v):
+        v=v.strip()
+        if not v or not all(c.isprintable() for c in v):raise ValueError("Invalid device model")
+        return v
+
+    @field_validator("mac")
+    @classmethod
+    def valid_mac(cls,v):
+        v=v.lower().replace(":","").replace("-","")
+        if not re.fullmatch(r"[0-9a-f]{12}",v) or int(v,16)==0 or int(v[:2],16)&1:
+            raise ValueError("A nonzero unicast MAC address is required")
+        return v
+
+
+class DeviceRemove(StrictModel):
+    extension:str
+    version:int=Field(ge=1,le=2**31-1)
+    _extension=field_validator("extension")(extension_number)
+
+
 def digest(token):
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
@@ -55,6 +87,7 @@ def digest(token):
 def filename(kind,mac):
     if kind=="yealink-v73":return mac+".cfg"
     if kind=="grandstream-gxp21xx":return "cfg"+mac+".xml"
+    if kind=="cisco-mpp":return "cisco-"+mac+".xml"
     if kind=="generic":return "profile.json"
     raise ValueError("Unsupported enrollment format")
 
@@ -75,6 +108,16 @@ def render_profile(phone,network,kind):
                 "P31":"1","P130":"2","P183":"2"}
         for key,value in values.items():ET.SubElement(cfg,key).text=value
         return ET.tostring(root,encoding="utf-8",xml_declaration=True).decode("utf-8"),"application/xml"
+    if kind=="cisco-mpp":
+        # Dedicated Cisco multiplatform firmware lab phone, first line only.
+        # No changes to firmware, trust stores, admin credentials or recurring provisioning.
+        root=ET.Element("flat-profile")
+        values={"Line_Enable_1_":"Yes","Display_Name_1_":phone.name,"User_ID_1_":phone.number,
+                "Use_Auth_ID_1_":"Yes","Auth_ID_1_":phone.number,"Password_1_":phone.password,
+                "Proxy_1_":f"{network.external_host}:{network.sip_port}","Register_1_":"Yes",
+                "SIP_Transport_1_":"TLS","Secure_Call_Option_1_":"Required","Secure_Call_Serv":"Yes"}
+        for key,value in values.items():ET.SubElement(root,key,ua="na").text=value
+        return ET.tostring(root,encoding="utf-8",xml_declaration=True).decode("utf-8"),"application/xml"
     if kind!="yealink-v73":raise ValueError("Unsupported enrollment format")
     # Yealink V73 account-1 template. Values already have strict renderer allowlists.
     values={"enable":"1","label":phone.name,"display_name":phone.name,"auth_name":phone.number,
@@ -90,6 +133,10 @@ class Enrollments:
             c.execute("""CREATE TABLE IF NOT EXISTS enrollments(
               digest TEXT PRIMARY KEY, extension TEXT UNIQUE, revision INTEGER, kind TEXT,
               mac TEXT, expires INTEGER, issuer TEXT)""")
+            c.execute("""CREATE TABLE IF NOT EXISTS device_inventory(
+              extension TEXT PRIMARY KEY, version INTEGER NOT NULL, asset_tag TEXT NOT NULL COLLATE NOCASE UNIQUE,
+              model TEXT NOT NULL, mac TEXT NOT NULL UNIQUE, template TEXT NOT NULL,
+              claimed_at INTEGER, claimed_revision INTEGER)""")
 
     def snapshot_matches(self,revision,network):
         try:
@@ -97,6 +144,57 @@ class Enrollments:
             return metadata["revision"]==revision and metadata["network"]==network.model_dump()
         except (OSError,ValueError,KeyError,TypeError):
             return False
+
+    def inventory(self,network):
+        now=int(time.time())
+        with self.store.connect() as c:
+            c.execute("BEGIN")
+            rev,cfg=self.store.current(c)
+            valid={e.number for e in cfg.extensions}
+            applied=self.snapshot_matches(rev,network)
+            rows=[]
+            for row in c.execute("SELECT extension,version,asset_tag,model,mac,template,claimed_at,claimed_revision FROM device_inventory ORDER BY extension LIMIT 501").fetchall():
+                entry=dict(zip(("extension","version","asset_tag","model","mac","template","claimed_at","claimed_revision"),row))
+                device=DeviceEntry.model_validate({k:entry[k] for k in DeviceEntry.model_fields})
+                if not device.version:raise ValueError("Invalid inventory record")
+                link=c.execute("SELECT revision,kind,mac,expires FROM enrollments WHERE extension=?",(device.extension,)).fetchone()
+                pending=bool(link and link[0]==rev and link[3]>now and applied
+                             and link[1]==device.template and link[2]==device.mac)
+                entry.update({"assigned":device.extension in valid,"pending":pending,
+                              "current_claim":bool(entry["claimed_at"] and entry["claimed_revision"]==rev and applied and device.extension in valid)})
+                rows.append(entry)
+            if len(rows)>500:raise ValueError("Inventory capacity exceeded")
+            return {"revision":rev,"devices":rows}
+
+    def save_device(self,body,actor):
+        with self.store.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            rev,cfg=self.store.current(c)
+            if not any(e.number==body.extension for e in cfg.extensions):raise ValueError("Unknown extension")
+            old=c.execute("SELECT version FROM device_inventory WHERE extension=?",(body.extension,)).fetchone()
+            if (old and old[0]!=body.version) or (not old and body.version):
+                raise Conflict("Device inventory changed; refresh")
+            if body.version>=2**31-1:raise ValueError("Device version limit reached")
+            if not old and c.execute("SELECT COUNT(*) FROM device_inventory").fetchone()[0]>=500:
+                raise ValueError("Inventory capacity reached")
+            if c.execute("SELECT 1 FROM device_inventory WHERE extension!=? AND (asset_tag=? COLLATE NOCASE OR mac=?)",
+                         (body.extension,body.asset_tag,body.mac)).fetchone():raise ValueError("Device MAC or asset tag is already assigned")
+            c.execute("""INSERT INTO device_inventory(extension,version,asset_tag,model,mac,template,claimed_at,claimed_revision)
+                         VALUES(?,?,?,?,?,?,NULL,NULL) ON CONFLICT(extension) DO UPDATE SET version=excluded.version,
+                         asset_tag=excluded.asset_tag,model=excluded.model,mac=excluded.mac,template=excluded.template,
+                         claimed_at=NULL,claimed_revision=NULL""",
+                      (body.extension,body.version+1,body.asset_tag,body.model,body.mac,body.template))
+            c.execute("DELETE FROM enrollments WHERE extension=?",(body.extension,))
+            self.store.audit_event(c,"device-inventory-save",rev,actor,body.extension)
+
+    def remove_device(self,body,actor):
+        with self.store.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            rev,_=self.store.current(c)
+            if c.execute("DELETE FROM device_inventory WHERE extension=? AND version=?",(body.extension,body.version)).rowcount!=1:
+                raise Conflict("Device inventory changed; refresh")
+            c.execute("DELETE FROM enrollments WHERE extension=?",(body.extension,))
+            self.store.audit_event(c,"device-inventory-remove",rev,actor,body.extension)
 
     def issue(self,req,network,actor):
         if network.sip_security!="tls-srtp" or not network.external_host:
@@ -109,6 +207,9 @@ class Enrollments:
             if rev!=req.revision or not self.snapshot_matches(rev,network):
                 raise Conflict("Generate the current TLS-only draft before issuing an enrollment")
             if not any(e.number==req.extension for e in config.extensions):raise ValueError("Unknown extension")
+            device=c.execute("SELECT template,mac FROM device_inventory WHERE extension=?",(req.extension,)).fetchone()
+            if device and device[0]!="manual" and tuple(device)!=(req.format,req.mac):
+                raise ValueError("Enrollment must match the inventoried template and MAC")
             c.execute("DELETE FROM enrollments WHERE expires<=? OR revision!=? OR extension=?",(now,rev,req.extension))
             if c.execute("SELECT COUNT(*) FROM enrollments").fetchone()[0]>=MAX_PENDING:raise ValueError("Too many pending enrollments")
             c.execute("INSERT INTO enrollments VALUES(?,?,?,?,?,?,?)",(digest(raw),req.extension,rev,req.format,req.mac,now+TTL,actor))
@@ -130,6 +231,8 @@ class Enrollments:
             if phone is None:raise FileNotFoundError()
             body,mime=render_profile(phone,network,kind)
             c.execute("DELETE FROM enrollments WHERE digest=?",(digest(raw),))
+            c.execute("UPDATE device_inventory SET claimed_at=?,claimed_revision=? WHERE extension=? AND template=? AND mac=?",
+                      (now,rev,extension,kind,mac))
             self.store.audit_event(c,"phone-enrollment-claimed",rev,issuer,extension)
         return body,mime
 

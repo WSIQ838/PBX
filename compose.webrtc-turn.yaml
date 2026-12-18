@@ -1,0 +1,14 @@
+# Apply only after compose.webrtc.yaml. The relay is independently operated.
+# Secret is mounted exclusively into the administrator, not the SIP engine.
+services:
+  admin:
+    environment:
+      PBX_TURN_URL: ${PBX_TURN_URL:?Set approved turns DNS URL}
+      PBX_TURN_RELAY_ONLY: ${PBX_TURN_RELAY_ONLY:-1}
+    volumes:
+      - type: bind
+        source: ${PBX_TURN_SECRET_FILE:?Set protected TURN shared secret file}
+        target: /run/pbx-turn/shared-secret
+        read_only: true
+        bind:
+          create_host_path: false

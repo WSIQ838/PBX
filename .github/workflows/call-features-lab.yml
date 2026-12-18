@@ -1,0 +1,116 @@
+name: PBX native internal call features lab
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  isolated-features:
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      COMPOSE_PROJECT_NAME: pbx-ci-sip-${{ github.run_id }}-${{ github.run_attempt }}
+      PBX_DISPOSABLE_SIP: "1"
+      PBX_CI_FEATURE_SCENARIO: ${{ matrix.scenario }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare isolated transfer and parking fixture
+        run: |
+          python3 - <<'PY'
+          import secrets
+          from pathlib import Path
+          Path('.env').write_text(Path('.env.example').read_text().replace('replace-with-random-secret',secrets.token_hex(32)))
+          PY
+          docker compose up -d --build --wait --wait-timeout 120 admin
+          python3 - <<'PY'
+          import json,os,secrets,urllib.request
+          from pathlib import Path
+          token=next(x.split('=',1)[1] for x in Path('.env').read_text().splitlines() if x.startswith('PBX_ADMIN_TOKEN='))
+          passwords=[secrets.token_hex(24) for _ in range(7)]
+          with os.fdopen(os.open('/tmp/pbx-ci-feature-passwords',os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),'w') as f:
+              f.write('\n'.join(passwords)+'\n')
+          def call(path,method,body):
+              req=urllib.request.Request('http://127.0.0.1:8085'+path,data=json.dumps(body).encode(),method=method,
+                  headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+              return json.load(urllib.request.urlopen(req,timeout=15))
+          scenario=os.environ['PBX_CI_FEATURE_SCENARIO']
+          direct=scenario in ('transfer','attended-transfer','parking','second-lot','parking-timeout')
+          cfg={'extensions':[{'number':str(n),'name':'Synthetic phone '+str(n),'password':passwords[n-101],
+                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate'),
+                              'pickup_group':1 if scenario=='pickup' and n in (102,103) else 0} for n in range(101,108)]}
+          if direct:
+              cfg.update({'parking':{'members':['104','105','106'],'timeout':30 if scenario=='parking-timeout' else 90,'fallback':'106' if scenario=='parking-timeout' else '104'},
+                          'additional_parking':[{'base':720,'members':['102','107'],'timeout':90,'fallback':'102'}]})
+          elif scenario=='group-transfer':
+              cfg['ring_groups']=[{'number':'210','name':'Synthetic group transfer','members':['102'],'agent_transfer':True}]
+          elif scenario=='queue-transfer':
+              cfg['queues']=[{'number':'211','name':'Synthetic queue transfer','members':['102'],'max_wait':25,'agent_transfer':True}]
+          elif scenario=='hosted-conference':
+              cfg['conferences']=[{'number':'201','name':'Synthetic hosted room','pin':'135790','host_pin':'246810',
+                   'access_mode':'members-only','members':['101','102','104'],'hosts':['101'],
+                   'moderator_controls':True,'participant_controls':True}]
+          elif scenario=='booking-gate':
+              from datetime import datetime,timezone,timedelta
+              now=datetime.now(timezone.utc).replace(second=0,microsecond=0)
+              def booking(n,start,end):
+                  return {'number':n,'name':'Synthetic booked room '+n,'pin':'135790','members':['101','102'],
+                          'access_mode':'members-only','booking_only':True,'join_timezone':'UTC','moderator_controls':n=='201',
+                          'bookings':[{'start':(now+timedelta(minutes=start)).strftime('%Y-%m-%dT%H:%M'),
+                                       'end':(now+timedelta(minutes=end)).strftime('%Y-%m-%dT%H:%M')}]}
+              cfg['conferences']=[booking('201',-5,10),booking('202',10,20),booking('204',-20,-10)]
+          elif scenario!='pickup':raise ValueError('Unknown fixture')
+          state=call('/api/state','PUT',{'revision':0,'config':cfg})
+          state=call('/api/generate','POST',{'revision':state['revision']})
+          assert state['generated_revision']==state['revision']
+          cfg=state['config']
+          assert cfg['trunk'] is None and not cfg['additional_trunks'] and not cfg['inbound'] and not cfg['outbound']
+          PY
+          docker compose up -d --build --wait --wait-timeout 120 asterisk
+      - name: Execute native internal feature scenario with synthetic RTP
+        run: |
+          docker compose exec -T asterisk asterisk -rx 'pjsip show registrations' | grep -F 'No objects found'
+          docker compose exec -T asterisk asterisk -rx 'core set verbose 5'
+          docker compose exec -T asterisk asterisk -rx 'module show like res_parking.so' | grep -F 'Running'
+          docker compose exec -T asterisk asterisk -rx 'moh show classes' | grep -F 'default'
+          # Capture channel applications and parked slots only in this synthetic
+          # no-trunk fixture, especially around the native timeout transition.
+          (
+            for i in $(seq 1 100); do
+              date -u +%T
+              docker compose exec -T asterisk asterisk -rx 'core show channels concise'
+              docker compose exec -T asterisk asterisk -rx 'parking show'
+              docker compose exec -T asterisk asterisk -rx 'pjsip show contacts'
+              docker compose exec -T asterisk asterisk -rx 'confbridge list'
+              sleep 1
+            done
+          ) >/tmp/pbx-call-features-diag.txt 2>&1 &
+          diag_pid=$!
+          trap 'kill "$diag_pid" 2>/dev/null || true' EXIT
+          docker compose exec -T admin sh -c 'cat > /tmp/ci_sip.py' < tests/ci_sip.py
+          docker compose exec -T admin sh -c 'cat > /tmp/ci_call_features.py' < tests/ci_call_features.py
+          docker compose exec -T -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 \
+            -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_FEATURE_SCENARIO="$PBX_CI_FEATURE_SCENARIO" \
+            -e PBX_CI_SIP_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-feature-passwords)" \
+            -e PBX_CI_SIP_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-feature-passwords)" \
+            -e PBX_CI_SIP_SUPERVISOR_PASSWORD="$(sed -n '3p' /tmp/pbx-ci-feature-passwords)" \
+            -e PBX_CI_SIP_PASSWORD_104="$(sed -n '4p' /tmp/pbx-ci-feature-passwords)" \
+            -e PBX_CI_SIP_PASSWORD_105="$(sed -n '5p' /tmp/pbx-ci-feature-passwords)" \
+            -e PBX_CI_SIP_PASSWORD_106="$(sed -n '6p' /tmp/pbx-ci-feature-passwords)" \
+            -e PBX_CI_SIP_PASSWORD_107="$(sed -n '7p' /tmp/pbx-ci-feature-passwords)" admin python /tmp/ci_call_features.py
+      - name: Failure diagnostics
+        if: failure()
+        run: |
+          tail -250 /tmp/pbx-call-features-diag.txt || true
+          docker compose logs --tail 200 asterisk
+      - name: Destroy synthetic fixture
+        if: always()
+        run: |
+          rm -f /tmp/pbx-ci-feature-passwords
+          docker compose down -v

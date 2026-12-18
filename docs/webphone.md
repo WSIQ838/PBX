@@ -15,7 +15,7 @@ Use a protected `.env.webphone` copied from the example and set:
 - `PBX_HTTPS_BIND_IP`: defaults to loopback; only use a private address with a restricted firewall for LAN testing.
 - `PBX_HTTPS_PORT` and `PBX_WSS_PORT`: default 8445 and 8089 respectively.
 
-Docker Desktop Windows host-to-container ICE mapping and same-port UDP publishing are not yet demonstrated with real media. This basic static ICE host candidate override requires appropriate private same-port NAT and client connectivity; no STUN/TURN, remote access or SBC is included.
+Docker Desktop Windows host-to-container ICE mapping and same-port UDP publishing are not yet demonstrated with real media. This basic static ICE host candidate override requires appropriate private same-port NAT and client connectivity; the base overlay includes no STUN/TURN, remote access or SBC. A separate [private TURN relay overlay](turn-relay.md) supports an independently operated restricted TLS/TCP relay; actual TURN and browser-media acceptance remain pending.
 
 Start only the administrator first:
 

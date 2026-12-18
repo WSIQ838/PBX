@@ -11,12 +11,13 @@ assert "No objects found" in cli("pjsip show endpoints"),"Lab engine must have n
 assert "TRYLOCK" in cli("dialplan show pbx-paid-admission")
 # Inject a test-only dialplan context into the disposable engine. It has no
 # SIP trunks, no Dial application, and is not reachable from phone contexts.
-for priority,app in enumerate(("Answer()","Gosub(pbx-paid-admission,s,1(101))",
+for priority,app in enumerate(("Answer()","Gosub(pbx-paid-admission,s,1(101,300))",
     "Set(DB(pbx-ci-admit/result)=${GOSUB_RETVAL})","Wait(8)","Hangup()"),1):
     output=cli(f"dialplan add extension 1,{priority},{app} into pbx-ci-admit")
     assert "failed" not in output.lower(),output
 assert "Gosub" in cli("dialplan show pbx-ci-admit")
 cli("database del pbx-paid-admission 101")
+cli("database del pbx-paid-budget global")
 def attempt(expected):
     cli("database del pbx-ci-admit result")
     cli("channel originate Local/1@pbx-ci-admit/n application Wait 10")
@@ -30,8 +31,11 @@ def attempt(expected):
 attempt("OK")
 record=cli("database get pbx-paid-admission 101")
 assert re.search(r"Value: \d{8}:1:\d+",record),record
+budget=cli("database get pbx-paid-budget global")
+assert re.search(r"Value: \d{8}:300",budget),budget
 attempt("DENIED") # concurrent same extension / minimum spacing
 assert cli("database get pbx-paid-admission 101")==record
+assert cli("database get pbx-paid-budget global")==budget
 time.sleep(11)
 day=datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d")
 cli(f"database put pbx-paid-admission 101 {day}:10:{int(time.time())-60}")
@@ -39,5 +43,37 @@ attempt("DENIED") # daily count, even after spacing
 cli("database put pbx-paid-admission 101 corrupt")
 attempt("DENIED") # malformed counter must fail closed
 cli("database del pbx-paid-admission 101")
+cli(f"database put pbx-paid-budget global {day}:600")
+attempt("DENIED")
+assert "not found" in cli("database get pbx-paid-admission 101").lower()
+cli("database put pbx-paid-budget global corrupt")
+attempt("DENIED")
+cli("database del pbx-paid-budget global")
 cli("database del pbx-ci-admit result")
 time.sleep(11)
+
+# Test trunk capacity on disposable Local channels only. No SIP endpoints or
+# provider routes exist. Two different trunk groups are independently capped.
+def trunk_context(extension,group):
+    for priority,app in enumerate(("Answer()",f"Gosub(pbx-trunk-admission,s,1({group},1))",
+        f"Set(DB(pbx-ci-trunk/{extension})=${{GOSUB_RETVAL}})","Wait(8)","Hangup()"),1):
+        assert "failed" not in cli(f"dialplan add extension {extension},{priority},{app} into pbx-ci-trunk").lower()
+def trunk_attempt(extension,expected):
+    cli(f"database del pbx-ci-trunk {extension}")
+    cli(f"channel originate Local/{extension}@pbx-ci-trunk/n application Wait 10")
+    for _ in range(20):
+        result=cli(f"database get pbx-ci-trunk {extension}")
+        if "Value:" in result:
+            assert ("Value: "+expected) in result,result
+            return
+        time.sleep(.5)
+    raise RuntimeError("No synthetic trunk admission receipt")
+trunk_context("1","fixture-primary");trunk_context("2","fixture-backup")
+trunk_attempt("1","OK")
+trunk_attempt("1","DENIED")
+trunk_attempt("2","OK")
+time.sleep(11)
+trunk_attempt("1","OK")
+time.sleep(11)
+cli("database deltree pbx-ci-trunk")
+print("Per-trunk channel capacity verified with two independent synthetic groups")

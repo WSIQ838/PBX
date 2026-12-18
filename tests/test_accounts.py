@@ -49,7 +49,7 @@ class AccountTests(unittest.TestCase):
         self.create("desk")
         headers=self.login("desk")
         self.assertEqual(self.client.get("/api/session",headers=headers).json()["extension"],"100")
-        for path in ("/api/state","/api/accounts","/api/audit","/api/calls","/api/calls/export","/api/engine","/api/prompts/custom-"+"a"*64):
+        for path in ("/api/state","/api/accounts","/api/audit","/api/calls","/api/calls/export","/api/queue-history","/api/queue-history/export","/api/engine","/api/prompts/custom-"+"a"*64):
             self.assertEqual(self.client.get(path,headers=headers).status_code,403)
         portal=self.client.get("/api/portal",headers=headers).json()
         self.assertEqual(portal["extension"]["number"],"100")
@@ -103,6 +103,47 @@ class AccountTests(unittest.TestCase):
         self.assertFalse(directory(desk)["101"]["favorite"])
         self.assertEqual(self.client.put("/api/portal",headers=office,json={**body,"revision":revision,"share_presence":False}).status_code,200)
         self.assertEqual(directory(desk)["101"]["presence"],"private")
+
+    def test_declared_availability_is_opt_in_scoped_expiring_and_revision_bound(self):
+        self.create("desk")
+        self.create("office",extension="101")
+        desk=self.login("desk");office=self.login("office")
+        path="/api/portal/availability"
+        body={"status":"meeting","minutes":30}
+        self.assertEqual(self.client.put(path,headers=self.headers,json=body).status_code,403)
+        self.assertEqual(self.client.put(path,headers=office,json=body).status_code,422)
+        rev=self.store.read()[0]
+        preferences={"revision":rev,"do_not_disturb":False,"forward_mode":"off","forward_to":"","ring_timeout":25,"share_presence":True}
+        self.assertEqual(self.client.put("/api/portal",headers=office,json=preferences).status_code,200)
+        rev=self.store.read()[0]
+        self.assertEqual(self.client.put(path,headers=office,json={**body,"extension":"100"}).status_code,422)
+        self.assertEqual(self.client.put(path,headers=office,json={**body,"minutes":481}).status_code,422)
+        r=self.client.put(path,headers=office,json=body)
+        self.assertEqual(r.status_code,200,r.text)
+        declared=r.json()["availability"]
+        self.assertEqual(declared["status"],"meeting")
+        self.assertLessEqual(declared["expires"],int(time.time())+1800)
+        d=self.client.get("/api/portal",headers=desk).json()
+        lookup={row["number"]:row for row in d["directory"]}
+        self.assertEqual(lookup["101"]["declared_availability"],declared)
+        self.assertEqual(lookup["101"]["presence"],"unknown")
+        self.assertIsNone(d["my_availability"])
+        self.assertEqual(self.store.read()[0],rev)
+        self.assertEqual(self.store.read()[1].extensions[1].do_not_disturb,False)
+        with self.store.connect() as c:c.execute("UPDATE declared_availability SET expires=0 WHERE username='office'")
+        self.assertIsNone(self.client.get("/api/portal",headers=office).json()["my_availability"])
+        self.assertEqual(self.client.put(path,headers=office,json=body).status_code,200)
+        self.assertEqual(self.client.put("/api/portal",headers=office,json={**preferences,"revision":rev,"share_presence":False}).status_code,200)
+        self.assertIsNone(self.client.get("/api/portal",headers=office).json()["my_availability"])
+        rev=self.store.read()[0]
+        self.assertEqual(self.client.put("/api/portal",headers=office,json={**preferences,"revision":rev}).status_code,200)
+        self.assertIsNone(self.client.get("/api/portal",headers=office).json()["my_availability"])
+        self.assertEqual(self.client.put(path,headers=office,json=body).status_code,200)
+        self.assertIsNone(self.client.put(path,headers=office,json={"status":"clear"}).json()["availability"])
+        self.assertEqual(self.client.put(path,headers=office,json=body).status_code,200)
+        disable={"username":"office","display_name":"Office","role":"user","extension":"101","enabled":False}
+        self.assertEqual(self.client.post("/api/accounts",headers=self.headers,json={"create":False,"account":disable}).status_code,200)
+        with self.store.connect() as c:self.assertEqual(c.execute("SELECT COUNT(*) FROM declared_availability").fetchone()[0],0)
 
     def test_phone_setup_scope_and_revision_checked_rotation(self):
         self.create("desk")
@@ -165,6 +206,8 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.client.get("/api/engine",headers=h).status_code,200)
         self.assertEqual(self.client.get("/api/calls",headers=h).status_code,200)
         self.assertEqual(self.client.get("/api/calls/export",headers=h).status_code,200)
+        self.assertEqual(self.client.get("/api/queue-history",headers=h).status_code,200)
+        self.assertEqual(self.client.get("/api/queue-history/export",headers=h).status_code,409) # no eligible rows
         self.assertEqual(self.client.get("/api/state",headers=h).status_code,403)
         self.assertEqual(self.client.get("/api/portal",headers=h).status_code,403)
         self.assertEqual(self.client.get("/api/prompts/custom-"+"a"*64,headers=h).status_code,403)

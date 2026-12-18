@@ -15,7 +15,7 @@ The automatic provisioning roadmap still includes additional verified vendor/mod
 
 ## One-time HTTPS enrollment
 
-In the separate secure lab, generate the current TLS-only snapshot (matching current network configuration), select the extension and open **HTTPS device enrollment**. Select Generic JSON or the documented Yealink V73 or Grandstream GXP21xx account-1 lab template, supplying the device MAC for either vendor format. Issue the link only when ready to configure the device. The actual profile includes the SIP password and must be fetched over trusted HTTPS; no password is placed in the URL. Treat the URL as a bearer secret equal to the credential, and do not email it, paste it into chat, include it in logs, or place it in a public HTML page. The administrator should explicitly rotate SIP credentials for a new device/owner before generating.
+In the separate secure lab, generate the current TLS-only snapshot (matching current network configuration), select the extension and open **HTTPS device enrollment**. Select Generic JSON or the documented Yealink V73, Grandstream GXP21xx account-1 or Cisco MPP line-1 lab template, supplying the device MAC for each vendor format. Issue the link only when ready to configure the device. The actual profile includes the SIP password and must be fetched over trusted HTTPS; no password is placed in the URL. Treat the URL as a bearer secret equal to the credential, and do not email it, paste it into chat, include it in logs, or place it in a public HTML page. The administrator should explicitly rotate SIP credentials for a new device/owner before generating.
 
 The URL can be claimed once during ten minutes, with the precise expected filename; requesting a different file does not consume it. New issuance for a phone revokes its previous link, and any revision/network mismatch invalidates enrollment. Revocation blocks future claims but cannot erase a password already delivered. Rotate/reapply credentials if a link or resulting profile is compromised. No raw URLs or profile passwords are stored in the enrollment table, which contains only token digests and metadata. No automatic enrollment against the default plaintext lab is allowed.
 
@@ -29,3 +29,53 @@ The Yealink template is based on vendor documentation; actual firmware versions,
 The account-1 XML profile uses the documented GXP21xx configuration structure and P-values for activation, identity, authentication, SIP server and port, registration, TLS and compulsory SRTP. It is issued as `cfg<12 lowercase MAC hex digits>.xml`. A request for the prior binary filename or a model-wide fallback gets no file and does not consume the token. Use only for a dedicated lab account on firmware supporting this template. Verify that the device already trusts the HTTPS and SIP server certificates **and validates their server identities**, and that there is no stale outbound proxy or unrelated account configuration. Do not disable certificate checks. No certificate, provisioning-server, phone-admin, firmware or unrelated account settings are changed. As with Yealink, clear the temporary provisioning URL after a successful claim, or rotate credentials if exposed. The generated file contains a SIP password; keep it private and dispose of it securely.
 
 References: [GXP21xx administration guide, configuration file download](https://www.grandstream.com/hubfs/Product_Documentation/gxp21xx_administration_guide.pdf), [GXP21xx vendor provisioning example, account settings](https://www.grandstream.com/hubfs/ZoomPhoneConfigGuide_GrandstreamGXP21xx.pdf). Only the applicable account P-values are used, not provider-specific settings from the example. Source checks do not establish firmware interoperability, certificate handling or real encrypted media.
+
+### Cisco 6800/7800/8800 Multiplatform Firmware (MPP) (lab template)
+
+Use only on a dedicated approved test phone with compatible **MPP** firmware,
+not Enterprise/CallManager firmware. The line-1 flat-profile XML sets the
+line identity, SIP authentication and proxy, registration, TLS and required
+secure calls. It enables the phone's Secure Call service and requests SRTP
+on line 1; review this setting on a dedicated single-line lab device.
+It does not modify trust stores, firmware, admin credentials or other line
+accounts. Check the firmware's TLS server identity validation, supported
+codecs and absence of stale routes before setup.
+
+The file is named `cisco-<12 lowercase MAC hex digits>.xml`. Use the complete
+HTTPS file URL for the phone's explicit manual Profile Rule/resync (do
+not assume it will append a filename). This is a one-time profile, not
+continuous/retryable provisioning; clear that temporary rule after the
+claim. Do not browse the link first or use a production phone. Establish
+trusted HTTPS and SIP certificate validation and verify required SRTP in
+both directions before accepting the template. MAC is a filename selector,
+not device authentication. No physical Cisco firmware has been tested.
+
+References: [Cisco MPP XML reference](https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/cuipph/MPP/common/xml_ref_guide/tpcc_b_xml-command-ref.html),
+[Cisco MPP provisioning guide](https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/cuipph/MPP/8800/english/provisioning/p881_b_mpp-8800-provisioning-guide/p881_b_mpp-8800-provisioning-guide_chapter_00.pdf),
+[Cisco MPP administration guide](https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/cuipph/MPP/common/ag_desk_mpp_6800_7800_8800/tpcc_b_cisco-ip-desk-phone-multiplatform.pdf).
+
+## Managed device inventory
+
+In **Phone setup**, select an extension and record its approved asset tag, model,
+unicast MAC address and setup template. One record per extension, one unique MAC
+and one case-insensitively unique asset tag; administrator-only access. A removed
+extension can leave an orphan inventory record, which is clearly flagged and may
+be removed by an administrator. This information is manually entered, not device
+discovery or MAC-based authentication.
+
+For a record using a vendor template, the one-time enrollment API requires the
+same template and normalized MAC. When the exact profile is downloaded, the
+inventory records the claim time and draft revision; a matching generated
+snapshot at the same revision can be reported as current. This is evidence of
+profile download only, not of installation, certificate verification, SIP
+registration or which device claimed the bearer link. Manual records have no
+verified claim. Refresh to see status; no live monitoring is implied.
+
+Saving or removing an inventory record invalidates that extension's outstanding
+one-time link and clears its prior claim status. It does not delete the SIP
+extension, modify routing or rotate its existing SIP password. To remove a
+device's access, rotate the SIP password and apply the new configuration during
+a controlled maintenance window. A full-volume backup preserves inventory
+metadata but clears claim state and pending enrollment during restoration;
+portable configuration archives omit inventory entirely and clear local inventory
+on restore. Re-inventory devices after a portable restore.

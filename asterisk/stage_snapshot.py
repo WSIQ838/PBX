@@ -16,15 +16,15 @@ PROMPT = re.compile(r"custom-([a-f0-9]{64})\.wav")
 FILES = {
     "revision.json", "pjsip.conf", "extensions.conf", "voicemail.conf", "queues.conf",
     "confbridge.conf", "res_parking.conf", "http-pbx.conf", "rtp-ice.conf",
-    "supervisor-policy.json", "conference-policy.json", "queue-agent-policy.json", "queue-history-policy.json", "voicemail-web.json", "voicemail-management.json",
+    "supervisor-policy.json", "conference-policy.json", "live-call-policy.json", "queue-agent-policy.json", "queue-history-policy.json", "voicemail-web.json", "voicemail-management.json",
     "recording-policy.json", "voicemail-email.json"
 }
 REQUIRED = {"revision.json", "pjsip.conf", "extensions.conf"}
 
 
-def stage(root=ROOT, runtime=ACTIVE, mode="udp"):
+def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False):
     root, runtime = Path(root), Path(runtime)
-    if mode not in ("udp","tls-srtp","wss-dtls"):
+    if mode not in ("udp","tls-srtp","wss-dtls") or (secure_carriers and mode!="tls-srtp"):
         raise ValueError("invalid engine mode")
     current=root/"current"
     source=None
@@ -45,6 +45,8 @@ def stage(root=ROOT, runtime=ACTIVE, mode="udp"):
                 raise ValueError("invalid snapshot revision")
             if metadata.get("sip_security","udp")!=mode:
                 raise ValueError("snapshot transport does not match engine mode")
+            if metadata.get("network",{}).get("allow_secure_carriers",False) is not secure_carriers:
+                raise ValueError("snapshot secure carrier permission does not match engine mode")
             for name in sorted(FILES):
                 try: raw=read_file(source/name,8*1024*1024)
                 except FileNotFoundError:
@@ -82,7 +84,7 @@ def stage(root=ROOT, runtime=ACTIVE, mode="udp"):
 
 if __name__=="__main__":
     try:
-        print(stage(mode=os.environ.get("PBX_SIP_SECURITY","udp")))
+        print(stage(mode=os.environ.get("PBX_SIP_SECURITY","udp"),secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")=="1"))
     except (OSError,ValueError,TypeError):
         print("PBX runtime snapshot could not be staged; verify generated configuration and restart.",file=sys.stderr)
         raise SystemExit(1)

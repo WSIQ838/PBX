@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PBX — Administration</title><meta name="theme-color" content="#101b2c"><link rel="manifest" href="/static/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icon-192.png"><script defer src="/static/install-app.js"></script><link rel="stylesheet" href="/static/style.css"><script defer src="/static/greeting-audio.js"></script><script defer src="/static/webphone.js"></script><script defer src="/static/app.js"></script></head>
+<title>PBX — Administration</title><meta name="theme-color" content="#101b2c"><link rel="manifest" href="/static/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icon-192.png"><script defer src="/static/install-app.js"></script><link rel="stylesheet" href="/static/style.css"><script defer src="/static/greeting-audio.js"></script><script defer src="/static/webphone.js"></script><script defer src="/static/calendar-busy.js"></script><script defer src="/static/app.js"></script></head>
 <body>
 <main id="login" class="login">
   <div class="brand"><span class="brandmark">P</span><span>PBX Console</span></div>
@@ -10,6 +10,10 @@
     <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
     <label>Authenticator code (if enabled)<input name="code" autocomplete="one-time-code" inputmode="numeric" maxlength="6"></label>
     <button type="submit">Sign in</button></form>
+  <button id="oidc-sign-in" type="button" class="secondary" hidden>Sign in with organization account</button>
+  <form id="oidc-completion" hidden><p>Organization identity confirmed. Enter your existing PBX authenticator code to finish signing in.</p>
+    <label>PBX authenticator code<input name="code" autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required></label>
+    <button type="submit">Complete sign-in</button></form>
   <details><summary>Local recovery administrator</summary><p>Use the administration token from your local <code>.env</code> file. Create named accounts after signing in.</p>
     <form id="login-form"><label>Administration token<input id="token" type="password" autocomplete="off" required></label><button type="submit">Continue</button></form>
   </details><p id="login-error" role="alert"></p>
@@ -34,6 +38,7 @@
       <button data-page="inbound">Inbound routes</button>
       <button data-page="outbound">Outbound routes</button>
       <button data-page="engine">Engine status</button>
+      <button data-page="live_calls">Live internal calls</button>
       <button data-page="calls">Call history</button>
       <button data-page="call_archive">Historical reporting</button>
       <button data-page="queue_report">Queue analytics</button>
@@ -101,10 +106,22 @@
         <p class="small">Rotation creates a new saved draft revision and replaces the old password on the next engine apply. Save the new value privately. The current saved password cannot be retrieved.</p>
         <div id="setup-secret-panel" hidden><label>New SIP password (shown once)<input id="setup-secret" type="password" readonly autocomplete="off"></label><div class="form-actions"><button id="reveal-sip" type="button" class="secondary">Show password</button><button id="clear-sip" type="button" class="secondary">Clear password</button></div><p class="small">Cleared after 90 seconds or when leaving this page. Keep it in a password manager, not on a screenshot or shared clipboard.</p></div>
       </div>
+      <div class="panel"><div class="panel-head"><h2>Managed device inventory</h2><button id="refresh-devices" class="secondary" type="button">Refresh</button></div>
+        <p>Track one assigned physical device per extension. A claimed profile is not proof of registration or device identity. Inventory changes invalidate pending enrollment links but do not revoke a previously downloaded SIP password.</p>
+        <div id="device-inventory-table"></div><p id="device-inventory-status" role="status"></p>
+        <form id="device-inventory-form" class="fieldgrid">
+          <p class="full" id="device-selected"></p>
+          <label>Asset tag<input name="asset_tag" maxlength="40" required pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"></label>
+          <label>Device model<input name="model" maxlength="60" required></label>
+          <label>MAC address<input name="mac" maxlength="17" required placeholder="001122334455"></label>
+          <label>Setup template<select name="template"><option value="manual">Manual setup</option><option value="yealink-v73">Yealink V73</option><option value="grandstream-gxp21xx">Grandstream GXP21xx</option><option value="cisco-mpp">Cisco MPP</option></select></label>
+          <div class="form-actions full"><button type="submit" id="save-device">Save device record</button></div>
+        </form>
+      </div>
       <div id="enrollment-panel" class="panel" hidden><h2>HTTPS device enrollment</h2>
         <p>Create a one-time link after the current TLS-only draft is generated. A device or setup client can claim the selected extension profile once, for ten minutes. Do not share the link or embed it in public logs.</p>
         <form id="enrollment-form" class="fieldgrid">
-          <label>Template<select name="format"><option value="generic">Generic TLS JSON profile</option><option value="yealink-v73">Yealink V73 account-1 CFG (lab template)</option><option value="grandstream-gxp21xx">Grandstream GXP21xx account-1 XML (lab template)</option></select></label>
+          <label>Template<select name="format"><option value="generic">Generic TLS JSON profile</option><option value="yealink-v73">Yealink V73 account-1 CFG (lab template)</option><option value="grandstream-gxp21xx">Grandstream GXP21xx account-1 XML (lab template)</option><option value="cisco-mpp">Cisco MPP line-1 XML (lab template)</option></select></label>
           <label>Device MAC (vendor templates)<input name="mac" maxlength="17" placeholder="001122334455"></label>
           <div class="form-actions full"><button type="submit">Create one-time enrollment</button><button id="revoke-enrollment" type="button" class="danger">Revoke pending link</button></div>
           <label class="full" id="enrollment-url-label" hidden>One-time configuration URL<input id="enrollment-url" readonly type="password" autocomplete="off"></label>
@@ -114,19 +131,24 @@
     </section>
     <section id="trunk" class="page" hidden>
       <div class="panel"><div class="panel-head"><h2>SIP trunks</h2><button id="new-trunk" class="secondary">Add trunk</button></div><div id="trunk-table"></div></div>
-      <div class="panel"><div class="panel-head"><h2 id="trunk-title">Voxtelesys / generic SIP trunk</h2><span id="trunk-status" class="pill"></span></div>
+      <div class="panel"><div class="panel-head"><h2 id="trunk-title">SIP trunk configuration</h2><span id="trunk-status" class="pill"></span></div>
         <p>Use your assigned SIP server and source IPs from your provider. A saved trunk is not proof of registration.</p>
         <form id="trunk-form" class="fieldgrid">
           <label>Trunk ID<input name="identifier" pattern="[a-z][a-z0-9-]{1,23}" placeholder="carrier or backup" required></label>
-          <label>Authentication<select name="mode"><option value="registration">SIP registration</option><option value="ip">IP authentication</option></select></label>
+          <label>Provider setup guide<select name="provider"><option value="generic">Generic SIP</option><option value="voxtelesys">Voxtelesys</option><option value="twilio">Twilio Elastic SIP Trunking</option><option value="telnyx">Telnyx</option></select></label><label>Authentication<select name="mode"><option value="registration">SIP registration</option><option value="ip">IP authentication</option><option value="digest">INVITE digest (no REGISTER)</option></select></label>
+          <label>Signaling and media<select name="security"><option value="udp">UDP / RTP</option><option value="tls-srtp">TLS / mandatory SRTP</option></select></label>
           <label>SIP server<input name="host" placeholder="Provider-assigned host" required></label>
           <label>SIP port<input name="port" type="number" value="5060" min="1" max="65535" required></label>
+          <label>Local outbound channel limit (0 = no per-trunk cap)<input name="max_concurrent" type="number" value="0" min="0" max="10" required></label>
           <label>Outbound caller ID<input name="caller_id" placeholder="+1..." required></label>
-          <label class="reg-field">Username<input name="username" autocomplete="off"></label>
-          <label class="reg-field">SIP password<input name="password" type="password" autocomplete="new-password" placeholder="Enter or keep existing"></label>
+          <label class="credential-field">Username<input name="username" autocomplete="off"></label>
+          <label class="credential-field">SIP password<input name="password" type="password" autocomplete="new-password" placeholder="Enter or keep existing"></label>
           <label class="reg-field">Registration contact user (optional)<input name="contact_user" autocomplete="off"></label>
           <label class="full">Provider inbound IPv4 sources (comma-separated)<textarea name="source_ips" required rows="3" placeholder="Provider-supplied public IPs or narrow CIDRs"></textarea></label>
-          <p class="small full">Only UDP is supported in this lab. Provider inbound source networks must not overlap between trunks. Confirm authorized caller ID and source IPs with each carrier.</p>
+          <p id="voxtelesys-setup" class="small full" hidden>Voxtelesys: select the authentication type assigned to your account. Use the provider-assigned server, authorized caller ID, inbound IPv4 sources and account line limit. <a href="https://voxtelesys.com/tutorial/creating-a-registration-in-the-voxtelesys-portal" target="_blank" rel="noopener noreferrer">Registration guide</a> · <a href="https://voxtelesys.com/tutorial/free-pbx-ip-auth-sip-trunk-setup" target="_blank" rel="noopener noreferrer">IP authentication guide</a>. No carrier settings are inferred.</p>
+          <p id="twilio-setup" class="small full" hidden>Twilio Elastic SIP Trunking: use the assigned termination host, IP ACL or INVITE credential authentication, authorized leading-plus caller ID and exact leading-plus provider destinations. No REGISTER. <a href="https://www.twilio.com/docs/sip-trunking" target="_blank" rel="noopener noreferrer">Provider guide</a>.</p>
+          <p id="telnyx-setup" class="small full" hidden>Telnyx: use an account-approved SIP connection and verify required registration or IP authentication and inbound sources. Do not assume FQDN-based delivery or INVITE digest works with your account. <a href="https://support.telnyx.com/en/articles/4245868-sip-connection-types" target="_blank" rel="noopener noreferrer">Provider guide</a>.</p>
+          <p class="small full">UDP/RTP is the base lab mode. Secure carrier mode requires the separate TLS/SRTP carrier overlay, approved CA bundle and provider DNS identity. All trunks must match the deployment. Confirm authorized caller ID and non-overlapping provider source networks.</p>
           <div class="form-actions full"><button type="submit">Save trunk</button><button type="button" id="remove-trunk" class="danger">Remove trunk</button></div>
         </form>
       </div>
@@ -136,16 +158,18 @@
       <div class="panel"><h2>Add inbound route</h2><form id="in-form" class="fieldgrid"><label>Inbound trunk<select name="trunk" required></select></label><label>DID<input name="did" placeholder="+1..." required></label><label>Destination<select name="extension" required></select></label><div class="full"><button type="submit">Save route</button></div></form></div>
     </section>
     <section id="outbound" class="page" hidden>
-      <div class="panel"><h2>Outbound permissions</h2><p>Only exact, explicitly approved North American test destinations are allowed, per extension. Emergency and international dialing are not supported.</p><div id="out-table"></div></div>
+      <div class="panel"><h2>Outbound permissions</h2><p>Allow exact, explicitly approved test destinations per extension. International routes additionally require a separate global opt-in and tighter limits. Emergency and wildcard dialing are not supported.</p><div id="out-table"></div></div>
       <div class="panel"><h2>Outbound admission limits</h2><p class="small">Applies to all authorized external routes in this engine. Daily starts are counted per extension in UTC; provider spending restrictions are separate.</p>
         <form id="outbound-admission-form" class="fieldgrid">
           <label>Global concurrent outbound channels<input name="global_concurrent" type="number" min="1" max="10" required></label>
           <label>Concurrent channels per extension<input name="extension_concurrent" type="number" min="1" max="3" required></label>
           <label>Daily attempts per extension<input name="extension_daily_attempts" type="number" min="1" max="100" required></label>
           <label>Minimum seconds between attempts<input name="minimum_attempt_gap" type="number" min="5" max="300" required></label>
+          <label class="full">Global daily reserved call seconds (0 = disabled; not a provider spending cap)<input name="global_daily_reserved_seconds" type="number" min="0" max="864000" required></label>
+          <label class="toggle-field full"><input type="checkbox" name="international_enabled"> Enable exact scheduled international test routes (requires nonzero daily reserved seconds and local limits on each used trunk)</label>
           <div class="full"><button type="submit">Save admission limits</button></div>
         </form></div>
-      <div class="panel"><h2 id="out-title">Allow a test call</h2><form id="out-form" class="fieldgrid"><label>Authorized extension<select name="extension" required></select></label><label>Outbound trunk<select name="trunk" required></select></label><label>Failover on unavailable trunk (optional)<select name="failover"></select></label><label>Number dialed<input name="dial" inputmode="tel" required placeholder="10 or 11 digits"></label><label>Number sent to provider<input name="destination" inputmode="tel" required placeholder="+1..."></label><label>Route status<select name="mode"><option value="always">Allowed at any time</option><option value="scheduled">Allowed during weekly window</option><option value="disabled">Disabled</option></select></label><label>Max connected seconds<input name="max_connected_seconds" type="number" min="30" max="3600" value="300" required></label><label>Allowed days<select name="weekdays"><option value="mon-fri">Monday–Friday</option><option value="mon-sat">Monday–Saturday</option><option value="sat-sun">Saturday–Sunday</option><option value="sun-sat">Every day</option></select></label><label>Start (scheduled routes)<input name="start" type="time" value="09:00" required></label><label>End (scheduled routes)<input name="end" type="time" value="17:00" required></label><label>IANA time zone<input name="timezone" value="America/Los_Angeles" required></label><div class="full"><button type="submit">Save permission</button><button type="button" class="secondary" id="out-reset">New permission</button></div></form></div>
+      <div class="panel"><h2 id="out-title">Allow a test call</h2><form id="out-form" class="fieldgrid"><label>Authorized extension<select name="extension" required></select></label><label>Outbound trunk<select name="trunk" required></select></label><label>Failover on unavailable trunk (optional)<select name="failover"></select></label><label>Number format<select name="number_format" required><option value="nanp">North American (exact)</option><option value="international-e164">International (exact +country format)</option></select></label><label>Number dialed<input name="dial" inputmode="tel" required placeholder="10 or 11 digits"></label><label class="toggle-field full"><input type="checkbox" name="accept_nanp_forms"> Accept exact 10-digit, 1-prefixed and +1-prefixed variants of this number</label><label>Number sent to provider<input name="destination" inputmode="tel" required placeholder="+1..."></label><p class="small full" id="international-route-help" hidden>Use an identical dialed and provider number with leading +, no aliases. Scheduled or disabled routes only, 300 connected seconds maximum. The global international switch is off by default, and the carrier must independently authorize the test.</p><label>Route status<select name="mode"><option value="always">Allowed at any time</option><option value="scheduled">Allowed during weekly window</option><option value="disabled">Disabled</option></select></label><label>Max connected seconds<input name="max_connected_seconds" type="number" min="30" max="3600" value="300" required></label><label>Allowed days<select name="weekdays"><option value="mon-fri">Monday–Friday</option><option value="mon-sat">Monday–Saturday</option><option value="sat-sun">Saturday–Sunday</option><option value="sun-sat">Every day</option></select></label><label>Start (scheduled routes)<input name="start" type="time" value="09:00" required></label><label>End (scheduled routes)<input name="end" type="time" value="17:00" required></label><label>IANA time zone<input name="timezone" value="America/Los_Angeles" required></label><div class="full"><button type="submit">Save permission</button><button type="button" class="secondary" id="out-reset">New permission</button></div></form></div>
     </section>
     <section id="ring_groups" class="page feature-page" hidden></section>
     <section id="queues" class="page feature-page" hidden></section>
@@ -160,28 +184,49 @@
       </div>
     </section>
     <section id="parking" class="page" hidden>
-      <div class="panel"><h2>Shared parking lot</h2><p>Enable parking for trusted phone extensions. During a direct internal call between members, press #72 to park the other party. An authorized phone dials the announced space (701–710). Transfers must be disabled for the call to support parking.</p>
+      <div class="panel"><h2>Internal parking lots</h2><p>Assign trusted phone extensions to separate parking lots. During a direct internal call between members of the same lot, press #72 to park the other party. A member dials the announced space. Transfers must be disabled for that call.</p>
+        <div id="parking-lots-table"></div>
         <p id="parking-status" role="status"></p>
         <form id="parking-form" class="fieldgrid">
+          <label class="full">Parking lot<select id="parking-lot" name="base"><option value="700">700 — spaces 701–710</option><option value="720">720 — spaces 721–730</option><option value="740">740 — spaces 741–750</option><option value="760">760 — spaces 761–770</option><option value="780">780 — spaces 781–790</option><option value="800">800 — spaces 801–810</option><option value="820">820 — spaces 821–830</option><option value="840">840 — spaces 841–850</option><option value="860">860 — spaces 861–870</option></select></label>
           <label class="full">Authorized phone extensions<select name="members" multiple size="6" required></select></label>
           <label>Parking timeout (seconds)<input name="timeout" type="number" min="30" max="300" value="90" required></label>
           <label>Timeout destination (member phone)<select name="fallback" required></select></label>
-          <p class="full small">Any member can retrieve a parked call in this lot. A timeout rings the selected phone directly for 25 seconds and then disconnects. Pickup groups cannot mix members and nonmembers. Slots 700–710 must not be in use by phones/services.</p>
-          <div class="form-actions full"><button type="submit">Save parking lot</button><button type="button" id="disable-parking" class="danger">Disable parking</button></div>
+          <p class="full small">Each phone can belong to one lot only. Pickup groups cannot cross lot or nonmember boundaries. Any member can retrieve calls in that lot. A timeout rings the selected phone directly for 25 seconds and then disconnects. The selected lot's access and retrieval numbers must not be in use by phones or services.</p>
+          <div class="form-actions full"><button type="submit">Save parking lot</button><button type="button" id="disable-parking" class="danger">Remove selected lot</button></div>
         </form>
       </div>
       <div class="panel"><h2>Call pickup</h2><p>Assign the same nonzero pickup group in Extensions to phones that may answer each other's ringing calls. Dial *8 from an assigned phone. Group 0 disables pickup. No arbitrary directed pickup is enabled.</p></div>
+    </section>
+    <section id="live_calls" class="page" hidden>
+      <div class="panel"><div class="panel-head"><h2>Eligible active internal calls</h2><button type="button" id="refresh-live-calls" class="secondary">Refresh</button></div>
+        <p>Only simple bridged calls between explicitly approved phone extensions are shown. Carrier, queue, conference, recording, transferred and parked calls are not controlled here.</p>
+        <p id="live-call-status" role="status"></p><div id="live-call-table"></div>
+      </div>
+      <div class="panel" id="live-call-policy" hidden><h2>Approved extensions</h2>
+        <p>Leave all extensions unselected to disable. Both parties must be selected. Saving changes the draft only; generate and apply in a maintenance window.</p>
+        <form id="live-call-form" class="fieldgrid">
+          <label class="full">Choose 2 or more approved extensions<select name="members" multiple size="6"></select></label>
+          <div class="form-actions full"><button type="submit">Save live-call policy</button></div>
+        </form>
+      </div>
     </section>
     <section id="engine" class="page" hidden>
       <div class="panel"><div class="panel-head"><h2>Asterisk status</h2><button id="refresh-engine" class="secondary">Refresh status</button></div><p id="engine-status" role="status"></p><pre id="engine-report"></pre><p class="small">Periodic read-only engine report. A recent report is not proof that every endpoint or route works. The deployment section compares exact startup snapshot identity. This is not proof of successful calls or every dialplan route.</p></div>
     </section>
     <section id="recordings" class="page" hidden>
-      <div class="panel"><h2>Internal recording policy</h2>
+      <div class="panel"><h2>Call recording policy</h2>
         <p>Recording is disabled unless explicitly configured. Approved participants must agree before recording. The special dial code *49 + destination requests recording; normal calls are not recorded. A custom spoken notice plays to both phones, and periodic beeps are requested during recording.</p>
         <form id="recording-form" class="fieldgrid">
           <label class="toggle-field full"><input type="checkbox" name="enabled"> Enable recorded internal call codes</label>
-          <label class="full">Approved phone extensions (select at least two; no pickup groups)<select name="members" multiple size="6"></select></label>
+          <label class="toggle-field full"><input type="checkbox" name="allow_deletion"> Allow administrators to permanently delete individual completed recordings</label>
+          <label class="full">Approved participants and queue agents (no pickup groups)<select name="members" multiple size="6"></select></label>
           <label class="full">Spoken recording notice (upload in Auto attendants)<select name="prompt"></select></label>
+          <label class="full">Queues allowed to offer recording (optional; transfers must be disabled)<select name="queue_numbers" multiple size="5"></select></label>
+          <label class="full">Caller consent notice: explain recording and press 1 to agree<select name="queue_consent_prompt"></select></label>
+          <label class="full">Separate agent recording notice (played before bridge)<select name="queue_agent_prompt"></select></label>
+          <label>Recorded queue maximum total seconds (wait + talk)<input name="queue_total_seconds" type="number" min="60" max="1800" required></label>
+          <p class="small full">Opted-in queues play the caller notice and ask for explicit 1. Other responses and timeouts continue unrecorded. Approve every agent separately; recorded queue calls cannot use service transfers. Actual notice and consent requirements must be reviewed before use.</p>
           <label>Retention (days)<input name="retention_days" type="number" min="1" max="30" required></label>
           <label>Maximum connected seconds<input name="max_connected_seconds" type="number" min="60" max="1800" required></label>
           <p class="small full">The archive retains up to 100 recordings or 256 MiB, whichever limit is reached first. Oldest completed recordings expire automatically; recordings can contain confidential communications. Policy is applied at engine restart, not when saved.</p>
@@ -195,15 +240,15 @@
       <div class="panel"><h2>Queue event analytics</h2><p id="queue-report-status" role="status">Checking status…</p>
         <div id="queue-report-table"></div><p class="small">Counts refer to events in the latest 24 hours of the current engine log, limited to its most recent 512 KiB. Re-entry and calls crossing the sample window can cause counts to differ. For current member/queue status, see Engine status.</p>
       </div>
-      <div class="panel"><h2>Agent event analytics</h2><p id="agent-report-status" role="status">Checking agent analytics…</p><div id="agent-report-table"></div><p class="small">Opt-in aggregate activity for assigned internal agents in the same bounded 24-hour sample. Unanswered rings are ring attempts, not unique callers.</p></div>
+      <div class="panel"><h2>Agent event analytics</h2><p id="agent-report-status" role="status">Checking agent analytics…</p><div id="agent-report-table"></div><p class="small">Opt-in aggregate activity for assigned internal agents in the same bounded 24-hour sample. Unanswered rings are ring attempts, not unique callers. Connection percentages include only measured connected wait samples, not unanswered or abandoned calls.</p></div>
       <div class="panel"><h2>Daily queue and agent history</h2><p id="queue-history-status" role="status">Checking archive…</p>
         <form id="queue-history-filter" class="fieldgrid">
           <label>Queue number (optional)<input name="queue" maxlength="4" pattern="[1-9][0-9]{2,3}"></label>
           <label>From date (UTC)<input name="date_from" type="date"></label>
           <label>To date (UTC)<input name="date_to" type="date"></label>
-          <div class="form-actions"><button type="submit">Filter / refresh</button></div>
+          <div class="form-actions"><button type="submit">Filter / refresh</button><button type="button" id="export-queue-history" class="secondary">Export CSV</button></div>
         </form>
-        <div id="queue-history-table"></div><p class="small">Opt-in daily event aggregates from the time the engine applies the policy. Queue totals include all its agents; separate agent rows require agent reporting. No individual callers. Retains 30 UTC calendar days. Missing series or discontinuities are not zero events or billing data.</p>
+        <div id="queue-history-table"></div><p class="small">Opt-in daily event aggregates from the time the engine applies the policy. Queue totals include all its agents; separate agent rows require agent reporting. No individual callers. Retains 30 UTC calendar days. Missing series or discontinuities are not zero events or billing data. Historical wait thresholds count new measured samples only; old daily buckets may be partial.</p>
       </div>
     </section>
     <section id="call_archive" class="page" hidden>
@@ -239,6 +284,11 @@
         <label class="full toggle-field"><input name="enabled" type="checkbox" checked> Account enabled</label>
         <div class="form-actions full"><button type="submit">Save account</button><button type="button" class="secondary" id="account-clear">Clear</button></div>
       </form><p class="small">Account changes revoke that account's active sessions. Do not reuse SIP passwords. MFA reset is available only through the local recovery token.</p></div>
+      <div id="oidc-bindings-panel" class="panel" hidden><h2>Organization sign-in mappings</h2>
+        <p id="oidc-issuer"></p><p>Only explicitly mapped, enabled named accounts with enrolled PBX TOTP can sign in. Enter the exact immutable provider subject, not an email or display name.</p>
+        <form id="oidc-binding-form" class="fieldgrid"><label>Named account<select name="username" required></select></label>
+          <label>Provider subject<input name="subject" maxlength="255" required autocomplete="off"></label><button type="submit">Bind identity</button></form>
+        <div id="oidc-bindings-table"></div><p class="small">Binding or revoking an identity invalidates current sessions for that account. Local sign-in remains available.</p></div>
     </section>
     <section id="shared_contacts" class="page" hidden>
       <div class="panel"><div class="panel-head"><h2>Company phone directory</h2><button id="refresh-shared-contacts" type="button" class="secondary">Refresh</button></div>
@@ -253,6 +303,17 @@
           <div class="form-actions full"><button id="save-shared-contact" type="submit">Save contact</button><button id="clear-shared-contact" type="button" class="secondary">Clear</button></div>
         </form><p class="small">Publish only approved organization-wide contact details, not private employee or customer data.</p>
       </div>
+      <div class="panel" id="shared-import-panel" hidden>
+        <h2>Import company directory</h2>
+        <p>Import only approved shared business contacts. Use a UTF-8 CSV with header <code>name,number</code>, international numbers and at most 500 rows. Nothing is deleted or dialed.</p>
+        <form id="shared-import-form" class="fieldgrid">
+          <label class="full">CSV file<input type="file" id="shared-import-file" accept=".csv,text/csv"></label>
+          <label class="full">CSV contents<textarea id="shared-import-text" rows="7" required maxlength="65536" placeholder="name,number&#10;Reception,+12025550101"></textarea></label>
+          <label>Existing numbers<select id="shared-import-mode"><option value="add-only">Add only (flag conflicting names)</option><option value="update-names">Allow approved name updates</option></select></label>
+          <div class="form-actions full"><button type="submit" id="shared-import-preview">Preview import</button><button type="button" id="shared-import-apply" disabled>Apply approved import</button><button type="button" id="shared-import-clear" class="secondary">Clear</button></div>
+        </form>
+        <p id="shared-import-status" role="status"></p><div id="shared-import-results"></div>
+      </div>
     </section>
     <section id="portal" class="page" hidden>
       <div class="panel"><h2 id="portal-title">My extension</h2><p id="portal-status"></p>
@@ -261,10 +322,17 @@
           <label>Forward direct calls<select name="forward_mode"><option value="off">Off</option><option value="always">Always</option><option value="unanswered">When unanswered / unavailable</option></select></label>
           <label>Forward to extension<select name="forward_to"></select></label>
           <label class="full toggle-field"><input name="do_not_disturb" type="checkbox"> Do not disturb</label>
-          <label class="full toggle-field"><input name="share_presence" type="checkbox"> Share my coarse phone status with internal directory users</label>
+          <label class="full toggle-field"><input name="share_presence" type="checkbox"> Share my phone state and optional declared availability with internal directory users</label>
           <div class="full"><button type="submit">Save draft preferences</button></div>
         </form><p class="small">An administrator must generate and apply the new revision. Audio, credentials and call routing permissions are not editable here.</p>
-      </div><div class="panel"><div class="panel-head"><h2>Internal phone directory</h2><button id="refresh-directory" class="secondary">Refresh</button></div><label>Search directory<input id="directory-search" type="search" placeholder="Name or extension" maxlength="60"></label><label class="toggle-field"><input id="directory-favorites-only" type="checkbox"> Favorites only</label><p class="small">Presence is opt-in and reflects periodic phone state, not the person’s availability. Private and unverified states are not shared.</p><div id="portal-directory"></div></div>
+      </div><div class="panel"><div class="panel-head"><h2>Internal phone directory</h2><button id="refresh-directory" class="secondary">Refresh</button></div><label>Search directory<input id="directory-search" type="search" placeholder="Name or extension" maxlength="60"></label><label class="toggle-field"><input id="directory-favorites-only" type="checkbox"> Favorites only</label><p class="small">Phone state is opt-in and reflects periodic endpoint status. A user may separately declare temporary availability; this is not verified phone reachability or call routing.</p><div id="portal-directory"></div>
+        <h3>My declared availability</h3><p class="small">Optional status shared only with internal directory users when presence sharing is enabled. It expires automatically and is cleared on configuration revision changes. It does not set DND or forward calls.</p>
+        <form id="availability-form" class="fieldgrid">
+          <label>Status<select name="status"><option value="available">Available</option><option value="away">Away</option><option value="busy">Busy</option><option value="meeting">In a meeting</option></select></label>
+          <label>Expires after (minutes)<input name="minutes" type="number" min="15" max="480" value="60" required></label>
+          <div class="form-actions full"><button type="submit" id="save-availability">Share status</button><button type="button" id="clear-availability" class="secondary">Clear status</button></div>
+        </form><p id="availability-status" role="status"></p>
+      </div>
       <div class="panel"><div class="panel-head"><h2>My external contacts</h2><button id="refresh-contacts" type="button" class="secondary">Refresh</button></div>
         <label>Search contacts<input id="contact-search" type="search" maxlength="60" placeholder="Name or number"></label>
         <p id="contacts-status" role="status"></p><div id="contacts-table"></div>
@@ -276,7 +344,13 @@
       </div>
       <div class="panel"><h2>Phone connection settings</h2><div id="portal-profile"></div><p class="small">Ask your administrator for your SIP password and reachable server address. Saved credentials are not displayed here.</p></div>
       <div class="panel"><h2>Visual voicemail</h2><p id="visual-voicemail-status">Waiting for mailbox status.</p><div id="visual-voicemail-list"></div><audio controls id="visual-voicemail-audio" hidden></audio><p class="small">Preview the latest ten supported Inbox/Old messages. Message controls appear when explicitly enabled, the current engine is ready, and the message has a native ID. Use *97 for other messages.</p></div>
+      <div class="panel" id="portal-supervision-panel" hidden><h2>My consented queue supervision codes</h2><p class="small">From your assigned compatible SIP phone. Only approved queue calls that accepted the recording and supervision notice qualify. Dial 0 to exit or hang up. Codes reflect saved permission, not live session availability.</p><div id="portal-supervision"></div></div>
       <div class="panel"><h2>My queue feature codes</h2><p class="small">From your own phone dial an available code to log in, log out, pause or resume queue calls. These codes reflect saved permissions, not runtime status.</p><div id="portal-queues"></div></div>
+      <div class="panel" id="portal-bookings-panel" hidden><div class="panel-head"><h2>Upcoming private meetings</h2><button id="download-bookings" class="secondary" type="button">Export calendar</button></div><p class="small">Saved admission bookings, shown in your local time; engine application is not verified. PINs must be obtained separately. Showing up to the next 24 bookings; export includes all upcoming bookings. Overlap warnings concern your own one-off bookings only.</p><div id="portal-bookings"></div>
+        <h3>Check external calendar conflicts</h3><p class="small">Choose an iCalendar VFREEBUSY snapshot (not a full event calendar). It is checked in this browser; no file or calendar contents are uploaded, retained or synchronized.</p>
+        <label>Free/busy file<input type="file" id="calendar-busy-file" accept=".ics,text/calendar"></label>
+        <button id="clear-calendar-busy" class="secondary" type="button">Clear comparison</button><p id="calendar-busy-status" role="status"></p><div id="calendar-busy-results"></div>
+      </div>
       <div class="panel" id="portal-recording-panel" hidden><h2>Approved recorded call codes</h2><p class="small">Use only after both participants have agreed to recording. These are saved permissions; the administrator must apply them.</p><div id="portal-recording-codes"></div></div>
     </section>
     <section id="security" class="page" hidden>
@@ -322,7 +396,11 @@
       <div class="panel"><h2>Inbound test messages</h2><p id="inbox-status" role="status">Checking inbox…</p><p class="small">Only approved test numbers. Attachment counts only; no remote media is downloaded.</p>
         <form id="inbox-filter" class="fieldgrid" hidden><label>Sender (optional)<input name="sender" placeholder="+15551234567" maxlength="12"></label><label>Recipient (optional)<input name="recipient" placeholder="+15551234567" maxlength="12"></label><button type="submit">Filter / refresh</button></form>
         <div id="inbox-table"></div><div class="form-actions"><button id="inbox-next" type="button" hidden class="secondary">Older messages</button></div></div>
-      <div class="panel"><h2>Recent attempts</h2><p class="small">Message text is not retained here. Unknown or submitting status does not authorize a retry; verify delivery with the provider.</p><div id="messaging-table"></div></div>
+      <div class="panel" id="conversation-panel" hidden><h2>Conversation history</h2>
+        <p class="small">Opt-in test history: inbound messages and new outbound attempts, not a delivery guarantee. Up to 100 per direction from retained records; attachment counts only.</p>
+        <form id="conversation-filter" class="fieldgrid"><label>Approved peer<select name="peer" required></select></label><button type="submit">View / refresh</button></form>
+        <p id="conversation-status" role="status"></p><div id="conversation-table"></div></div>
+      <div class="panel"><h2>Recent attempts</h2><p class="small">Message text is not shown here. Unknown or submitting status does not authorize a retry; verify delivery with the provider.</p><div id="messaging-table"></div></div>
     </section>
     <section id="webphone" class="page" hidden>
       <div class="panel"><h2>Web phone</h2><p id="webphone-extension">Assigned extension</p>

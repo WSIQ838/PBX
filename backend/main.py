@@ -1,35 +1,43 @@
 """Local administration API. No Docker socket and no unauthenticated config access."""
+import asyncio
 import hmac
 import json
 import os
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import date
 from pathlib import Path
 
 from fastapi import FastAPI, Depends, Header, HTTPException, Request, Query
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, Field, field_validator
-from config import Configuration, Network, StrictModel, matches, extension_number
+from config import Configuration, Network, StrictModel, matches, extension_number, validate_carrier_security
 from store import Store, Conflict
 from history import recent_calls, filter_calls, csv_report
 from call_archive import CallArchive
 from engine_status import engine_status, deployment_status
 from presence import coarse_presence
 from queue_report import queue_report
-from queue_history_report import report as queue_history_report
+from queue_history_report import report as queue_history_report, csv_export as queue_history_csv
+from live_calls import Disconnect, available as live_calls_available, enqueue as live_calls_enqueue, receipt as live_calls_receipt
 from conference_control import ConferenceAction, available as conference_available, enqueue as conference_enqueue, receipt as conference_receipt
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
 from voicemail_control import VoiceAction, ready as voice_manage_ready, enqueue as voice_manage_enqueue, receipt as voice_manage_receipt
 from recordings import recordings as recording_list, audio as recording_audio
-from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
+from speech import SpeechPreview,SpeechBusy,SpeechUnavailable,synthesize
+from holiday_import import HolidayPreview, preview_calendar
+from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar, RepeatBookings, repeat_preview
+from turn_access import ice_profile,read_secret as read_turn_secret,validate_secret as validate_turn_secret
+from recording_control import DeleteRecording, status as recording_control_status, enqueue as recording_delete, receipt as recording_delete_receipt
+from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments, DeviceEntry, DeviceRemove
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
 from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
 from inbox import inbox_listing
+from oidc import OIDC, OIDCConfig, Binding, Complete, read_config as read_oidc_config, read_secret as read_oidc_secret, provider_json as oidc_transport_default, COOKIE_FLOW, COOKIE_PROOF, FLOW_TTL, PROOF_TTL
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
-                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, ContactWrite, ContactRemove, ContactConflict)
+                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, AvailabilityChange, ContactWrite, ContactRemove, ContactConflict, DirectoryImport, DirectoryImportApply)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -83,15 +91,26 @@ class Rollback(StrictModel):
 
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
-               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None):
+               mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None, turn_secret:bytes|None=None,
+               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
     if mfa_policy not in ("optional","privileged","all"):
         raise RuntimeError("PBX_MFA_POLICY must be optional, privileged or all")
 
+    if bool(network.turn_url)!=(turn_secret is not None):
+        raise RuntimeError("TURN URL and protected secret must be configured together")
+    if turn_secret is not None:validate_turn_secret(turn_secret)
+
     accounts = Accounts(store)
     enrollments = Enrollments(store)
+    if (oidc_config is None)!=(oidc_secret is None):
+        raise RuntimeError("OIDC configuration and client secret must be supplied together")
+    if oidc_config and network.sip_security=="udp":
+        raise RuntimeError("Centralized sign-in requires the private HTTPS deployment")
+    oidc=OIDC(oidc_config,oidc_secret,accounts,oidc_transport) if oidc_config else None
+
 
     def session_actor(authorization: str = Header(default="")):
         if hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
@@ -143,12 +162,22 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(403,"Sign in with a named account")
         return actor
 
+    async def prune_message_history():
+        while True:
+            await asyncio.sleep(3600)
+            try:await asyncio.to_thread(messaging.prune_history)
+            except Exception:pass  # Startup, send and read also retry pruning; no message text logged.
+
     @asynccontextmanager
     async def lifespan(_app):
         if scheduled_backup: scheduled_backup.start(store)
         if call_archive: call_archive.start()
+        cleanup=asyncio.create_task(prune_message_history()) if messaging and messaging.history else None
         try: yield
         finally:
+            if cleanup:
+                cleanup.cancel()
+                with suppress(asyncio.CancelledError):await cleanup
             if call_archive: call_archive.stop()
             if scheduled_backup: scheduled_backup.stop()
 
@@ -163,6 +192,13 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
+        if request.url.path == "/api/holidays/preview":
+            try:
+                size=int(request.headers.get("content-length","-1"))
+            except ValueError:
+                size=-1
+            if not 0 < size <= 512_000:
+                return JSONResponse({"detail":"Invalid or oversized holiday preview body"},413)
         if request.url.path == "/api/backup/restore":
             if not hmac.compare_digest(request.headers.get("authorization","").encode(),("Bearer "+token).encode()):
                 return JSONResponse({"detail":"Use the local recovery token"},403)
@@ -238,6 +274,22 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             store.audit_event(c,"messaging-inbox-read",revision,actor.username)
         return result
 
+    @app.get("/api/messaging/conversation")
+    def message_conversation(peer: str=Query(...,min_length=12,max_length=12),actor:Principal=Depends(authorize)):
+        if not messaging or not messaging.history:raise HTTPException(403,"Conversation history is disabled")
+        try:outbound,truncated=messaging.conversation(peer)
+        except ValueError:raise HTTPException(422,"Select an approved conversation peer")
+        inbound=inbox_listing(inbox_path,messaging.sender,peer) if inbox_path else {"enabled":False,"ready":False,"messages":[],"next_before":None}
+        rows=outbound+[{"at":m["received"],"direction":"inbound","mode":"inbound","status":"received",
+                        "body":m["body"],"media_count":m["media_count"]} for m in inbound["messages"]]
+        rows.sort(key=lambda x:(x["at"],x["direction"]))
+        with store.connect() as c:
+            revision,_=store.current(c)
+            store.audit_event(c,"messaging-conversation-read",revision,actor.username)
+        return {"sender":messaging.sender,"peer":peer,"messages":rows,
+                "outbound_truncated":truncated,"inbound_truncated":inbound["next_before"] is not None,
+                "inbound_enabled":inbound["enabled"],"inbound_ready":inbound["ready"]}
+
     @app.post("/api/messaging/send")
     def send_message(body: SendMessage, actor: Principal = Depends(authorize)):
         if not messaging: raise HTTPException(403,"Messaging is disabled")
@@ -272,6 +324,78 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except (ValueError,OSError):
             raise HTTPException(422,"Invalid backup, passphrase or incompatible greeting library")
         return {"revision":revision,"status":"draft-restored"}
+
+    def oidc_origin(request:Request,mutation=False):
+        if not oidc or request.url.scheme!="https" or f"https://{request.url.netloc}"!=oidc.config.origin:
+            raise HTTPException(404,"Centralized sign-in unavailable")
+        if mutation and request.headers.get("origin")!=oidc.config.origin:
+            raise HTTPException(403,"Same-origin sign-in request required")
+
+    def set_oidc_cookie(response,name,value,ttl):
+        response.set_cookie(name,value,max_age=ttl,secure=True,httponly=True,samesite="lax",path="/")
+
+    def clear_oidc_cookie(response,name):
+        response.delete_cookie(name,path="/",secure=True,httponly=True,samesite="lax")
+
+    @app.get("/api/oidc/status")
+    def oidc_status(request:Request):
+        return {"enabled":bool(oidc and request.url.scheme=="https" and f"https://{request.url.netloc}"==oidc.config.origin)}
+
+    @app.post("/api/oidc/start")
+    def oidc_start(request:Request):
+        oidc_origin(request,True)
+        browser,url=oidc.start()
+        response=JSONResponse({"authorization_url":url})
+        set_oidc_cookie(response,COOKIE_FLOW,browser,FLOW_TTL)
+        clear_oidc_cookie(response,COOKIE_PROOF)
+        return response
+
+    @app.get("/oidc/callback")
+    def oidc_callback(request:Request):
+        oidc_origin(request)
+        query=request.query_params
+        try:
+            if any(len(query.getlist(x))!=1 for x in ("state","code")) or len(query.getlist("iss"))>1 or "error" in query:
+                raise AuthError("Centralized sign-in failed")
+            proof=oidc.callback(request.cookies.get(COOKIE_FLOW),query["state"],query["code"],query.get("iss"))
+        except AuthError:
+            response=RedirectResponse("/?oidc=failed",status_code=303)
+            clear_oidc_cookie(response,COOKIE_PROOF)
+        else:
+            response=RedirectResponse("/?oidc=pending",status_code=303)
+            set_oidc_cookie(response,COOKIE_PROOF,proof,PROOF_TTL)
+        clear_oidc_cookie(response,COOKIE_FLOW)
+        return response
+
+    @app.post("/api/oidc/complete")
+    def oidc_complete(request:Request,body:Complete):
+        oidc_origin(request,True)
+        try:
+            raw,actor=oidc.finish(request.cookies.get(COOKIE_PROOF),body.code)
+        except AuthError:
+            response=JSONResponse({"detail":"Centralized sign-in failed; start again"},status_code=401)
+        else:
+            response=JSONResponse({"token":raw,"account":public_identity(actor)})
+        clear_oidc_cookie(response,COOKIE_PROOF)
+        return response
+
+    @app.get("/api/oidc/bindings")
+    def oidc_bindings(request:Request,actor:Principal=Depends(recovery_only)):
+        oidc_origin(request)
+        return {"issuer":oidc.config.issuer,"bindings":accounts.oidc_bindings(oidc.config.fingerprint)}
+
+    @app.post("/api/oidc/bindings")
+    def oidc_bind(request:Request,body:Binding,actor:Principal=Depends(recovery_only)):
+        oidc_origin(request,True)
+        try:accounts.write_oidc_binding(oidc.config.fingerprint,body.username,body.subject,actor)
+        except ValueError as exc:raise HTTPException(422,str(exc))
+        return {"bindings":accounts.oidc_bindings(oidc.config.fingerprint)}
+
+    @app.post("/api/oidc/bindings/revoke")
+    def oidc_revoke(request:Request,body:AccountTarget,actor:Principal=Depends(recovery_only)):
+        oidc_origin(request,True)
+        accounts.revoke_oidc_binding(body.username,actor)
+        return {"bindings":accounts.oidc_bindings(oidc.config.fingerprint)}
 
     @app.post("/api/session/login")
     def login(body: Login):
@@ -330,6 +454,23 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
                 "media_security":{"tls-srtp":"SRTP (SDES required)","wss-dtls":"DTLS-SRTP","udp":"Unencrypted RTP"}[network.sip_security],
                 "codecs":["PCMU","PCMA"],"dtmf":"RFC4733","max_contacts":1}
 
+    @app.get("/api/device-inventory")
+    def list_device_inventory(actor:Principal=Depends(authorize)):
+        try:return enrollments.inventory(network)
+        except ValueError:raise HTTPException(422,"Device inventory unavailable")
+
+    @app.put("/api/device-inventory")
+    def save_device_inventory(body:DeviceEntry,actor:Principal=Depends(authorize)):
+        try:
+            enrollments.save_device(body,actor.username)
+            return enrollments.inventory(network)
+        except ValueError:raise HTTPException(422,"Invalid extension, duplicate asset/MAC or inventory capacity reached")
+
+    @app.post("/api/device-inventory/remove")
+    def remove_device_inventory(body:DeviceRemove,actor:Principal=Depends(authorize)):
+        enrollments.remove_device(body,actor.username)
+        return enrollments.inventory(network)
+
     @app.post("/api/enrollments")
     def issue_enrollment(body: EnrollmentRequest, request: Request, actor: Principal=Depends(authorize)):
         if request.url.scheme!="https":
@@ -373,14 +514,25 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(404,"Assigned phone extension not found")
         opted={e.number for e in config.extensions if e.share_presence}
         presence=coarse_presence(telemetry_path,store.generated,rev,network.model_dump(),opted)
-        try:favorites=accounts.own_favorites(actor)
-        except ValueError:raise HTTPException(409,"Account assignment changed")
+        try:
+            favorites=accounts.own_favorites(actor)
+            declared=accounts.availability(actor,rev)
+        except (ValueError,ContactConflict):raise HTTPException(409,"Account or configuration changed; refresh")
         return {"revision":rev,"generated_revision":store.generated_revision(),
                 "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone), "web_voicemail":any(m.extension==phone.number and m.web_access for m in config.mailboxes),
                 "directory":[{"number":e.number,"name":e.name,"favorite":e.number in favorites,
-                              "presence":presence.get(e.number,"unknown") if e.share_presence else "private"} for e in config.extensions],
+                              "presence":presence.get(e.number,"unknown") if e.share_presence else "private",
+                              "declared_availability":declared.get(e.number)} for e in config.extensions],
+                "my_availability":declared.get(phone.number),
+                "conference_bookings":conference_bookings(config,phone.number),
                 "recording_targets":[{"number":e.number,"name":e.name,"code":"*49"+e.number}
                     for e in config.extensions if phone.number in config.recording_members() and e.number in config.recording_members()-{phone.number}],
+                "supervision_codes":[{"queue":q.number,"queue_name":q.name,"agent":e.number,"agent_name":e.name,
+                    "listen_code":"*51"+q.number+"*"+e.number,
+                    "whisper_code":"*52"+q.number+"*"+e.number if q.supervision_mode in ("whisper","barge") else "",
+                    "barge_code":"*53"+q.number+"*"+e.number if q.supervision_mode=="barge" else ""}
+                    for q in config.queues if phone.number in q.supervisors and q.supervision_mode!="disabled"
+                    for e in config.extensions if e.number in q.members and not e.do_not_disturb],
                 "queue_controls":[{"number":q.number,"name":q.name,
                                    **({"pause_code":"*45"+q.number,"resume_code":"*46"+q.number} if q.agent_controls else {}),
                                    **({"login_code":"*47"+q.number,"logout_code":"*48"+q.number} if q.dynamic_membership else {})}
@@ -390,10 +542,33 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def get_portal(actor: Principal = Depends(personal)):
         return portal_state(actor)
 
+    @app.post("/api/conference-bookings/preview-repeat")
+    def preview_repeat_bookings(body:RepeatBookings,actor:Principal=Depends(authorize)):
+        try:return repeat_preview(body)
+        except ValueError:raise HTTPException(422,"Invalid, ambiguous, overlapping or over-capacity booking windows")
+
+    @app.get("/api/portal/conference-bookings.ics")
+    def export_conference_bookings(actor:Principal=Depends(personal)):
+        with store.connect() as conn:
+            rev,cfg=store.current(conn)
+            if not any(e.number==actor.extension for e in cfg.extensions):
+                raise HTTPException(404,"Assigned phone extension not found")
+            rows=conference_bookings(cfg,actor.extension)
+            namespace=conn.execute("SELECT namespace FROM calendar_identity WHERE id=1").fetchone()[0]
+            store.audit_event(conn,"conference-calendar-export",rev,actor.username)
+        return Response(bookings_calendar(rows,namespace),media_type="text/calendar",
+                        headers={"Content-Disposition":'attachment; filename="pbx-conference-bookings.ics"'})
+
     @app.put("/api/portal/favorites")
     def update_directory_favorite(body:FavoriteChange,actor:Principal=Depends(personal)):
         try:return {"favorites":accounts.update_favorite(actor,body)}
         except ValueError:raise HTTPException(422,"Choose an existing other internal extension")
+
+    @app.put("/api/portal/availability")
+    def set_availability(body:AvailabilityChange,actor:Principal=Depends(personal)):
+        try:return {"availability":accounts.update_availability(actor,body)}
+        except ContactConflict:raise HTTPException(409,"Account or configuration changed; refresh")
+        except ValueError:raise HTTPException(422,"Enable directory presence sharing before declaring availability")
 
     @app.get("/api/portal/contacts")
     def user_contacts(actor:Principal=Depends(personal)):
@@ -433,6 +608,18 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except ContactConflict:raise HTTPException(409,"Shared contact was changed or access changed; refresh first")
         except ValueError:raise HTTPException(422,"Shared directory unavailable")
 
+    @app.post("/api/shared-contacts/import/preview")
+    def preview_shared_import(body:DirectoryImport,actor:Principal=Depends(authorize)):
+        try:return accounts.preview_directory_import(actor,body)
+        except ContactConflict:raise HTTPException(409,"Directory access changed")
+        except ValueError:raise HTTPException(422,"Invalid CSV: use name,number header, unique international numbers and up to 500 contacts within 64 KiB")
+
+    @app.post("/api/shared-contacts/import/apply")
+    def apply_shared_import(body:DirectoryImportApply,actor:Principal=Depends(authorize)):
+        try:return accounts.apply_directory_import(actor,body)
+        except ContactConflict:raise HTTPException(409,"Directory or import changed; preview again")
+        except ValueError:raise HTTPException(422,"Import invalid, unchanged, conflicting or exceeds directory capacity")
+
     @app.get("/api/portal/webphone")
     def webphone_profile(request: Request, actor: Principal = Depends(personal)):
         if request.url.scheme!="https" or network.sip_security!="wss-dtls":
@@ -446,9 +633,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             snapshot={}
         if snapshot.get("revision")!=rev or snapshot.get("network")!=network.model_dump():
             raise HTTPException(409,"Generate the current WebRTC configuration and restart the engine first")
+        ice=ice_profile(network.turn_url,turn_secret,actor.extension,network.turn_relay_only) if turn_secret is not None else {
+            "ice_servers":[],"ice_transport_policy":"all","turn_expires_at":None}
         return {"extension":actor.extension,"aor":f"sip:{actor.extension}@{network.external_host}",
                 "sip_domain":network.external_host,"wss_url":f"wss://{network.external_host}:{network.sip_port}/ws",
-                "media_security":"DTLS-SRTP","generated_revision":rev}
+                "media_security":"DTLS-SRTP","generated_revision":rev,**ice}
 
     def own_web_mailbox(actor):
         _,cfg=store.read()
@@ -496,6 +685,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()
 
+    @app.post("/api/holidays/preview",dependencies=[Depends(authorize)])
+    def holiday_preview(body:HolidayPreview):
+        try:return preview_calendar(body)
+        except ValueError as e:raise HTTPException(422,str(e)) from None
+
     @app.post("/api/prompts")
     def add_prompt(body: GreetingUpload, actor: Principal = Depends(authorize)):
         try:
@@ -503,6 +697,17 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except ValueError:
             raise HTTPException(422, "Invalid WAV (mono 8 kHz 16-bit PCM, max 60 seconds), or greeting library full")
         return {"identifier": identifier, "prompts": store.prompt_list()}
+
+    @app.post("/api/prompts/speech-preview")
+    def speech_preview(body:SpeechPreview,actor:Principal=Depends(authorize)):
+        try:wav=synthesize(body)
+        except SpeechBusy:raise HTTPException(429,"Speech generation is busy; retry shortly")
+        except SpeechUnavailable:raise HTTPException(503,"Local speech synthesizer unavailable")
+        except ValueError:raise HTTPException(422,"Speech preview must be valid and at most 60 seconds")
+        with store.connect() as conn:
+            rev,_=store.current(conn)
+            store.audit_event(conn,"greeting-speech-preview",rev,actor.username,body.voice)
+        return Response(wav,media_type="audio/wav")
 
     @app.get("/api/prompts/{identifier}")
     def preview_prompt(identifier: str, actor: Principal = Depends(authorize)):
@@ -522,6 +727,20 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except FileNotFoundError:
             raise HTTPException(404,"Greeting not found")
         return {"prompts":store.prompt_list(),"file_removed":deleted}
+
+    @app.get("/api/live-calls")
+    def live_call_list(actor: Principal=Depends(monitor)):
+        return {**live_calls_available(store,telemetry_path.with_name("live-calls.json")),"can_control":actor.role=="admin"}
+
+    @app.post("/api/live-calls/disconnect")
+    def live_call_disconnect(body: Disconnect,actor: Principal=Depends(authorize)):
+        try:return live_calls_enqueue(store,telemetry_path.with_name("live-calls.json"),body,actor.username)
+        except (ValueError,OSError):raise HTTPException(422,"Live call operation unavailable or not permitted")
+
+    @app.get("/api/live-calls/receipts/{identifier}")
+    def live_call_receipt(identifier:str,actor: Principal=Depends(authorize)):
+        try:return live_calls_receipt(store,telemetry_path.with_name("live-calls.json"),identifier)
+        except FileNotFoundError:raise HTTPException(404,"Live call operation not available")
 
     @app.get("/api/conferences/live")
     def conference_state(actor: Principal=Depends(monitor)):
@@ -559,8 +778,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         report["agents"]=[row for row in report["agents"] if (row["queue"],row["agent"]) in allowed]
         return report
 
-    @app.get("/api/queue-history", dependencies=[Depends(monitor)])
-    def queue_history(queue: str=Query("",max_length=4), date_from:date|None=None, date_to:date|None=None):
+    def queue_history_query(queue: str=Query("",max_length=4), date_from:date|None=None, date_to:date|None=None):
         if queue:
             try:extension_number(queue)
             except ValueError:raise HTTPException(422,"Invalid queue number")
@@ -568,6 +786,21 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         _,configuration=store.read()
         policy={q.number:(q.members if q.agent_statistics else []) for q in configuration.queues if q.historical_statistics}
         return queue_history_report(telemetry_path.with_name("queue-history.json"),policy,queue,date_from,date_to)
+
+    @app.get("/api/queue-history", dependencies=[Depends(monitor)])
+    def queue_history(result:dict=Depends(queue_history_query)):
+        return result
+
+    @app.get("/api/queue-history/export")
+    def queue_history_export(actor:Principal=Depends(monitor), result:dict=Depends(queue_history_query)):
+        try:content=queue_history_csv(result)
+        except ValueError as exc:raise HTTPException(409,str(exc))
+        with store.connect() as c:
+            rev,_=store.current(c)
+            store.audit_event(c,"queue-history-export",rev,actor.username)
+        return Response(content,media_type="text/csv",headers={
+            "Content-Disposition":'attachment; filename="pbx-queue-history.csv"',
+            "Cache-Control":"no-store"})
 
     @app.get("/api/engine", dependencies=[Depends(monitor)])
     def engine():
@@ -621,10 +854,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/recordings",dependencies=[Depends(authorize)])
     def list_recordings():
         result=recording_list(voice_path/"recordings")
-        return {**result,"recordings":[{k:v for k,v in r.items() if k!="sha256"} for r in result["recordings"]]}
+        return {**result,**recording_control_status(store,telemetry_path.with_name("recording-control.json")),"recordings":[{k:v for k,v in r.items() if k!="sha256"} for r in result["recordings"]]}
 
     @app.get("/api/recordings/{identifier}")
-    def get_recording(identifier: str, actor: Principal=Depends(authorize)):
+    def get_recording(identifier: str, download: bool=False, actor: Principal=Depends(authorize)):
         try:
             data=recording_audio(voice_path/"recordings",identifier)
         except FileNotFoundError:
@@ -634,8 +867,20 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         # Never expose the spool path or audio in the activity history.
         with store.connect() as conn:
             rev,_=store.current(conn)
-            store.audit_event(conn,"recording-access",rev,actor.username,identifier)
-        return Response(data,media_type="audio/wav")
+            store.audit_event(conn,"recording-export" if download else "recording-access",rev,actor.username,identifier)
+        headers={"Content-Disposition":f'attachment; filename="pbx-recording-{identifier}.wav"'} if download else {}
+        return Response(data,media_type="audio/wav",headers=headers)
+
+    @app.post("/api/recording-control/delete")
+    def delete_recording(body: DeleteRecording,actor: Principal=Depends(authorize)):
+        try:return recording_delete(store,telemetry_path.with_name("recording-control.json"),voice_path/"recordings",body,actor.username)
+        except FileNotFoundError:raise HTTPException(404,"Recording not available")
+        except (OSError,ValueError):raise HTTPException(422,"Unreadable recording or request")
+
+    @app.get("/api/recording-control/receipts/{identifier}")
+    def delete_recording_receipt(identifier:str,actor: Principal=Depends(authorize)):
+        try:return recording_delete_receipt(store,telemetry_path.with_name("recording-control.json"),identifier)
+        except FileNotFoundError:raise HTTPException(404,"Recording deletion receipt not available")
 
     @app.get("/api/calls", dependencies=[Depends(monitor)])
     def calls(result: dict = Depends(call_query)):
@@ -653,8 +898,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.put("/api/state")
     def save(body: Change, actor: Principal = Depends(authorize)):
-        if network.sip_security!="udp" and body.config.trunk_map():
-            raise HTTPException(422,"Encrypted modes are internal-only until secure carrier interoperability is validated")
+        try:validate_carrier_security(body.config,network)
+        except ValueError as exc:raise HTTPException(422,str(exc))
         try:
             store.save(body.revision, body.config,actor.username)
         except (ValueError, ValidationError):
@@ -675,8 +920,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.post("/api/generate")
     def generate(body: Generate, actor: Principal = Depends(authorize)):
-        if network.sip_security!="udp" and store.read()[1].trunk_map():
-            raise HTTPException(422,"Remove carrier trunks before generating the internal encrypted snapshot")
+        try:validate_carrier_security(store.read()[1],network)
+        except ValueError as exc:raise HTTPException(422,str(exc))
         try:
             store.generate(body.revision, network,actor.username)
         except ValueError:
@@ -691,12 +936,18 @@ def from_env():
     os.umask(0o077)
     store = Store(Path(os.environ.get("PBX_STATE_DIR", "/state")),
                   Path(os.environ.get("PBX_GENERATED_DIR", "/generated")))
+    relay_only=os.environ.get("PBX_TURN_RELAY_ONLY","0")
+    if relay_only not in ("0","1"):raise RuntimeError("PBX_TURN_RELAY_ONLY must be 0 or 1")
     net = Network(external_host=os.environ.get("PBX_EXTERNAL_HOST", ""),
                   sip_port=int(os.environ.get("PBX_SIP_PORT", "5060")),
                   sip_security=os.environ.get("PBX_SIP_SECURITY","udp"),
+                  allow_secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")=="1",
                   docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"),
                   ice_container_ip=os.environ.get("PBX_ICE_CONTAINER_IP",""),
-                  ice_media_ip=os.environ.get("PBX_ICE_MEDIA_IP",""))
+                  ice_media_ip=os.environ.get("PBX_ICE_MEDIA_IP",""),
+                  turn_url=os.environ.get("PBX_TURN_URL",""),
+                  turn_relay_only=relay_only=="1")
+    turn_secret=read_turn_secret(Path("/run/pbx-turn/shared-secret")) if net.turn_url else None
     schedule=None
     if os.environ.get("PBX_SCHEDULED_BACKUP","")=="1":
         schedule=ScheduledBackup(Path("/scheduled-backups"),Path("/run/pbx-backup/passphrase"),
@@ -704,14 +955,21 @@ def from_env():
                                  int(os.environ.get("PBX_BACKUP_RETAIN","14")))
     messages=None
     mode=os.environ.get("PBX_MESSAGING_MODE","disabled")
+    history=os.environ.get("PBX_MESSAGING_HISTORY","0")
+    if history not in ("0","1") or (history=="1" and mode=="disabled"):
+        raise RuntimeError("Messaging history requires enabled messaging and a 0 or 1 flag")
     if mode!="disabled":
         messages=Messaging(store,mode,os.environ.get("PBX_MESSAGING_SENDER",""),
                            os.environ.get("PBX_MESSAGING_RECIPIENTS","").split(","),
                            tuple(filter(None,os.environ.get("PBX_MESSAGING_MEDIA","").split("|"))),
-                           Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")))
+                           Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")),history=history=="1")
+    oidc_enabled=os.environ.get("PBX_OIDC","0")
+    if oidc_enabled not in ("0","1"):raise RuntimeError("PBX_OIDC must be 0 or 1")
+    oidc_config=read_oidc_config(Path("/run/pbx-oidc/config.json")) if oidc_enabled=="1" else None
+    oidc_secret=read_oidc_secret(Path("/run/pbx-oidc/secret")) if oidc_enabled=="1" else None
     archive=None
     if os.environ.get("PBX_CDR_ARCHIVE","")=="1":
         archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
                             int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
-                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None)
+                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret)

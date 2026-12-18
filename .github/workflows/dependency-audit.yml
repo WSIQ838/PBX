@@ -50,10 +50,15 @@ jobs:
       - name: Audit complete locked dependency tree without running package scripts
         working-directory: ${{ matrix.directory }}
         run: npm audit --package-lock-only --include=dev --audit-level=moderate --json > npm-audit.json
+      - name: Extract declared lockfile license inventory
+        if: always()
+        run: python3 tools/license_inventory.py npm "${{ matrix.directory }}/package-lock.json" license-inventory.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: npm-audit-${{ matrix.component }}
-          path: ${{ matrix.directory }}/npm-audit.json
+          path: |
+            ${{ matrix.directory }}/npm-audit.json
+            license-inventory.json
           if-no-files-found: warn
           retention-days: 14

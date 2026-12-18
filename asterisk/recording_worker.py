@@ -12,12 +12,13 @@ import sys
 import time
 import wave
 from voice_mirror import atomic_write, read_file
+from recording_delete_worker import RecordingControl
 
 ROOT=Path("/var/spool/asterisk/pbx-recordings")
 MIRROR=Path("/voice/recordings")
 SNAPSHOT=Path("/run/asterisk/pbx-active")
 RUNTIME=Path("/run/asterisk/recording-policy.json")
-ID=re.compile(r"([1-9][0-9]{2,3})-([1-9][0-9]{2,3})-([0-9]{1,20})\.([0-9]{1,20})")
+ID=re.compile(r"(queue|[1-9][0-9]{2,3})-([1-9][0-9]{2,3})-([0-9]{1,20})\.([0-9]{1,20})")
 NOTICE=re.compile(r"custom-[a-f0-9]{64}")
 MAX_AUDIO=29_000_000
 MAX_RECORDINGS=100
@@ -39,6 +40,9 @@ def parse_policy(raw):
     notice=obj.get("notice")
     if not isinstance(notice,str) or (obj["enabled"] and not NOTICE.fullmatch(notice)):
         raise ValueError("invalid recording notice")
+    queue_notices=obj.get("queue_notices",[])
+    if not isinstance(queue_notices,list) or len(queue_notices) not in (0,2) or any(not isinstance(n,str) or not NOTICE.fullmatch(n) for n in queue_notices) or len(set(queue_notices))!=len(queue_notices):
+        raise ValueError("invalid queue recording notices")
     return obj
 
 
@@ -49,8 +53,9 @@ def prepare(root=ROOT,snapshot=SNAPSHOT,runtime=RUNTIME):
     except FileNotFoundError: policy={"retention_days":7,"enabled":False,"notice":""}
     for path in (root/"notice").glob("custom-*.wav"):
         if NOTICE.fullmatch(path.stem):path.unlink(missing_ok=True)
-    if policy["enabled"]:
-        name=policy["notice"]
+    names=set(policy.get("queue_notices",[]))
+    if policy["enabled"]:names.add(policy["notice"])
+    for name in sorted(names):
         wav=read_file(snapshot/"prompts"/(name+".wav"),MAX_NOTICE)
         if hashlib.sha256(wav).hexdigest()!=name[7:]:
             raise ValueError("recording notice integrity failed")
@@ -164,10 +169,13 @@ def main():
             prepare()
         elif len(sys.argv)==3 and sys.argv[1]=="finalize":
             finalize(ROOT,sys.argv[2])
-        elif sys.argv[1:]==["worker"]:
+        elif len(sys.argv) in (2,3) and sys.argv[1]=="worker":
             policy=parse_policy(read_file(RUNTIME,8192))
+            control=RecordingControl(ROOT,MIRROR,"/var/lib/pbx-config","/telemetry",sys.argv[2] if len(sys.argv)==3 else "",policy)
             while True:
-                try:sync(ROOT,MIRROR,policy["retention_days"])
+                try:
+                    sync(ROOT,MIRROR,policy["retention_days"])
+                    control.tick(sync,policy["retention_days"])
                 except (OSError,ValueError,TypeError,KeyError):pass
                 time.sleep(20)
         else:return 2

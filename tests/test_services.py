@@ -160,6 +160,36 @@ class ServiceTests(unittest.TestCase):
         bad=deepcopy(DATA);bad["conferences"][0]["join_window_enabled"]=True
         with self.assertRaises(ValidationError):Configuration.model_validate(bad)
 
+    def test_one_off_conference_bookings_exact_utc_and_scope(self):
+        from datetime import datetime,timezone
+        data=deepcopy(DATA)
+        room=data["conferences"][0]
+        room.update(access_mode="members-only",members=["100","101"],hosts=["100"],host_pin="976431",
+                    booking_only=True,join_timezone="America/Los_Angeles",bookings=[
+                        {"start":"2027-02-15T09:00","end":"2027-02-15T11:00"},
+                        {"start":"2027-07-15T09:00","end":"2027-07-15T11:00"}])
+        cfg=Configuration.model_validate(data)
+        files=render(cfg,Network())["extensions.conf"]
+        epoch=lambda m,d,h:int(datetime(2027,m,d,h,tzinfo=timezone.utc).timestamp())
+        for extension in ("100","101"):
+            phone=files.split("[phone-"+extension+"]",1)[1].split("\n[",1)[0]
+            self.assertIn("exten => 202,1,Set(PBX_BOOKING_NOW=${EPOCH})",phone)
+            for start,end in ((epoch(2,15,17),epoch(2,15,19)),(epoch(7,15,16),epoch(7,15,18))):
+                self.assertIn(f"GotoIf($[${{PBX_BOOKING_NOW}}>={start} & ${{PBX_BOOKING_NOW}}<{end}]?admit)",phone)
+            self.assertIn("Hangup(21)\n same => n(admit),Answer()",phone)
+        self.assertIn("exten => 202,1,Hangup(21)",files.split("[pbx-destinations]",1)[1])
+        for edits in (
+            {"join_window_enabled":True},{"booking_only":False},{"bookings":[]},
+            {"bookings":[{"start":"2027-03-14T02:30","end":"2027-03-14T04:00"}]},
+            {"bookings":[{"start":"2027-11-07T01:15","end":"2027-11-07T03:00"}]},
+            {"bookings":[{"start":"2027-02-15T11:00","end":"2027-02-15T09:00"}]},
+            {"bookings":[{"start":"2027-02-15T09:00","end":"2027-02-25T09:00"}]},
+            {"bookings":[{"start":"2027-02-15T09:00","end":"2027-02-15T11:00"},{"start":"2027-02-15T10:00","end":"2027-02-15T12:00"}]},
+            {"access_mode":"pin","members":[],"hosts":[],"host_pin":""}
+        ):
+            bad=deepcopy(data);bad["conferences"][0].update(edits)
+            with self.subTest(edits=edits),self.assertRaises(ValidationError):Configuration.model_validate(bad)
+
     def test_private_conference_route_rejection(self):
         data=deepcopy(DATA);data["conferences"][0].update(access_mode="members-only",members=["100"])
         for target in ("choice","fallback","schedule","inbound"):
@@ -313,6 +343,93 @@ class ServiceTests(unittest.TestCase):
         data["parking"]=None
         self.assertNotIn("Goto(pbx-parked,",render(Configuration.model_validate(data),Network())["extensions.conf"])
 
+    def test_service_agent_transfer_is_opt_in_phone_only(self):
+        data=deepcopy(DATA)
+        for e in data["extensions"]:e["internal_transfer"]=True
+        data["ring_groups"][0]["agent_transfer"]=True
+        data["queues"][0]["agent_transfer"]=True
+        data["extensions"].append({"number":"102","name":"Forward","password":PASSWORD,"forward_mode":"always","forward_to":"100"})
+        files=render(Configuration.model_validate(data),Network())
+        d=files["extensions.conf"]
+        shared=d.split("[pbx-destinations]\n",1)[1].split("\n[",1)[0]
+        self.assertIn("exten => 200,1,Set(__TRANSFER_CONTEXT=pbx-service-transfer)",shared)
+        self.assertIn("Dial(PJSIP/100&PJSIP/101,25,it)",shared)
+        self.assertIn("Queue(q-201,rit,,,90)",shared)
+        self.assertIn("Goto(pbx-service-transfer,100,1)",shared)
+        limited=d.split("[pbx-service-transfer]\n",1)[1].split("\n[",1)[0]
+        self.assertIn("exten => 102,1,Goto(pbx-service-transfer,100,1)",limited)
+        self.assertIn("Dial(PJSIP/100,25,i)",limited)
+        self.assertNotIn("include =>",limited)
+        self.assertNotIn("exten => 200,",limited)
+        self.assertNotIn("exten => *",limited)
+        self.assertNotIn(",it)",limited)
+        self.assertNotIn(",kK)",limited)
+        self.assertNotIn("allow_transfer=yes",files["pjsip.conf"])
+        data["ring_groups"][0]["strategy"]="sequential"
+        shared=render(Configuration.model_validate(data),Network())["extensions.conf"]
+        self.assertIn("Dial(PJSIP/101,25,it)",shared)
+        for item in data["ring_groups"]+data["queues"]:item["agent_transfer"]=False
+        self.assertNotIn("[pbx-service-transfer]",render(Configuration.model_validate(data),Network())["extensions.conf"])
+
+    def test_service_agent_transfer_refuses_unapproved_and_pickup(self):
+        for key in ("ring_groups","queues"):
+            bad=deepcopy(DATA)
+            bad[key][0]["agent_transfer"]=True
+            with self.assertRaises(ValidationError):Configuration.model_validate(bad)
+            for e in bad["extensions"]:e["internal_transfer"]=True
+            Configuration.model_validate(bad)
+            bad["extensions"][1]["pickup_group"]=4
+            with self.assertRaises(ValidationError):Configuration.model_validate(bad)
+
+    def test_multiple_parking_lots_are_scoped(self):
+        data=deepcopy(DATA)
+        data["extensions"] += [{"number":n,"name":"Phone "+n,"password":PASSWORD} for n in ("102","103","104")]
+        data["parking"]={"members":["100","101"],"timeout":60,"fallback":"100"}
+        data["additional_parking"]=[{"base":720,"members":["102","103"],"timeout":75,"fallback":"103"}]
+        cfg=Configuration.model_validate(data)
+        self.assertEqual(sorted(cfg.parking_map()),[700,720])
+        f=render(cfg,Network())
+        d=f["extensions.conf"]
+        def section(n):
+            return d.split(f"[{n}]",1)[1].split("\n[",1)[0]
+        for phone,own,other,target in (("100",701,721,"101"),("101",701,721,"100"),("102",721,701,"103"),("103",721,701,"102")):
+            scoped=section("phone-"+phone)
+            self.assertIn(f"exten => {own},1,Goto(",scoped)
+            self.assertNotIn(f"exten => {other},",scoped)
+            self.assertIn(f"Dial(PJSIP/{target},25,kK)",scoped)
+            lot="default" if own==701 else "pbx-lot-720"
+            self.assertIn(f"Set(__PARKINGLOT={lot})",scoped)
+        for n in ("phone-104","pbx-destinations","pbx-internal-transfer"):
+            self.assertNotIn("PARKINGLOT",section(n))
+            self.assertNotIn("exten => 721,",section(n))
+            self.assertNotIn(",kK)",section(n))
+        self.assertIn("Dial(PJSIP/102,25)",section("phone-100"))
+        self.assertNotIn("Dial(PJSIP/102,25,kK)",section("phone-100"))
+        self.assertIn("[pbx-lot-720]\ncontext=pbx-parked-720\nparkext=720",f["res_parking.conf"])
+        self.assertIn("parkpos=721-730\nparkingtime=75",f["res_parking.conf"])
+        self.assertIn("comebackcontext=pbx-parking-timeout-720",f["res_parking.conf"])
+        self.assertIn("Dial(PJSIP/103,25)",section("pbx-parking-timeout-720"))
+        data["parking"]=None
+        self.assertNotIn("Goto(pbx-parked,701",render(Configuration.model_validate(data),Network())["extensions.conf"])
+
+    def test_parking_lots_reject_cross_scope_and_collision(self):
+        data=deepcopy(DATA)
+        data["extensions"] += [{"number":n,"name":"Phone "+n,"password":PASSWORD} for n in ("102","103","104")]
+        data["parking"]={"members":["100","101"],"timeout":60,"fallback":"100"}
+        data["additional_parking"]=[{"base":720,"members":["102","103"],"fallback":"102"}]
+        for change in ("duplicate","cross-member","outside-fallback","unsupported-base","slot-conflict","pickup-cross","pickup-unassigned"):
+            bad=deepcopy(data)
+            lot=bad["additional_parking"][0]
+            if change=="duplicate":bad["additional_parking"].append(deepcopy(lot))
+            elif change=="cross-member":lot["members"]=["100","102"]
+            elif change=="outside-fallback":lot["fallback"]="100"
+            elif change=="unsupported-base":lot["base"]=721
+            elif change=="slot-conflict":bad["extensions"].append({"number":"730","name":"Collision","password":PASSWORD})
+            elif change=="pickup-cross":bad["extensions"][0]["pickup_group"]=5;bad["extensions"][2]["pickup_group"]=5
+            elif change=="pickup-unassigned":bad["extensions"][4]["pickup_group"]=5;bad["extensions"][2]["pickup_group"]=5
+            with self.subTest(change=change),self.assertRaises(ValidationError):
+                Configuration.model_validate(bad)
+
     def test_queue_controls_scoped_to_active_members(self):
         data=deepcopy(DATA)
         data["queues"][0].update(agent_controls=True,max_callers=12,wrapup_seconds=15,member_penalties={"101":3})
@@ -441,6 +558,25 @@ class ServiceTests(unittest.TestCase):
             if mutation=="reserved":bad["additional_trunks"][0]["identifier"]="backup-auth"
             with self.subTest(mutation=mutation), self.assertRaises(ValidationError):
                 Configuration.model_validate(bad)
+
+    def test_per_trunk_capacity_primary_and_independent_failover(self):
+        data=deepcopy(DATA)
+        data["trunk"]={"provider":"voxtelesys","mode":"ip","host":"primary.example.invalid","source_ips":["8.8.8.8"],"caller_id":"+12025550101","max_concurrent":1}
+        data["additional_trunks"]=[{"identifier":"backup","mode":"ip","host":"backup.example.invalid","source_ips":["1.1.1.1"],"caller_id":"+12025550103","max_concurrent":2}]
+        data["outbound"]=[{"trunk":"carrier","failover":"backup","extension":"100","dial":"2025550102","destination":"+12025550102"}]
+        cfg=Configuration.model_validate(data)
+        self.assertEqual(cfg.redacted()["trunk"]["provider"],"voxtelesys")
+        dial=render(cfg,Network())["extensions.conf"]
+        phone=dial.split("[phone-100]",1)[1].split("[phone-101]",1)[0]
+        self.assertIn("same => n(permitted),Gosub(pbx-trunk-admission,s,1(carrier,1))",phone)
+        self.assertIn("same => n(backup),Gosub(pbx-trunk-admission,s,1(backup,2))",phone)
+        self.assertIn('GotoIf($["${GOSUB_RETVAL}"="OK"]?primary_ready)\n same => n,Hangup(21)',phone)
+        self.assertIn('GotoIf($["${DIALSTATUS}"="CHANUNAVAIL"]?backup)',phone)
+        self.assertIn("GROUP_COUNT(${ARG1}@pbx-trunk)",dial)
+        self.assertNotIn("pbx-trunk-admission",dial.split("[phone-101]",1)[1].split("[pbx-paid-admission]",1)[0])
+        for value in (-1,11):
+            bad=deepcopy(data);bad["trunk"]["max_concurrent"]=value
+            with self.assertRaises(ValidationError):Configuration.model_validate(bad)
 
     def test_draft_rollback_and_audit(self):
         with tempfile.TemporaryDirectory() as tmp:

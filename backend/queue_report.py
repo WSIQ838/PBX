@@ -6,6 +6,24 @@ COUNT_FIELDS=("entered","connected","completed","abandoned","timed_out","empty_e
               "connected_wait_seconds","connected_wait_samples","completed_talk_seconds","completed_talk_samples")
 AGENT_FIELDS=("connected","completed","ring_no_answer","connected_wait_seconds","connected_wait_samples","completed_talk_seconds","completed_talk_samples")
 
+THRESHOLD_FIELDS=("connected_threshold_samples","connected_within_30","connected_within_60")
+
+def threshold_metrics(row,entry):
+    present=[k in row for k in THRESHOLD_FIELDS]
+    if not any(present):
+        # Compatible with older published reports. Unknown is not zero.
+        entry.update({k:None for k in THRESHOLD_FIELDS})
+        entry.update(connected_within_30_percent=None,connected_within_60_percent=None)
+        return
+    if not all(present) or any(type(row[k])!=int or not 0<=row[k]<=2**40 for k in THRESHOLD_FIELDS):
+        raise ValueError("invalid wait threshold counts")
+    n,fast,medium=(row[k] for k in THRESHOLD_FIELDS)
+    if not 0<=fast<=medium<=n<=min(entry["connected_wait_samples"],entry["connected"]):
+        raise ValueError("inconsistent wait threshold counts")
+    entry.update({k:row[k] for k in THRESHOLD_FIELDS})
+    entry.update(connected_within_30_percent=round(100*fast/n,1) if n else None,
+                 connected_within_60_percent=round(100*medium/n,1) if n else None)
+
 def queue_report(path: Path,now=None):
     zero={"status":"waiting","timestamp":None,"window_seconds":86400,"truncated":False,"queues":[],"agents":[],"agents_truncated":False}
     now=time.time() if now is None else now
@@ -25,6 +43,7 @@ def queue_report(path: Path,now=None):
             for prefix in ("connected_wait","completed_talk"):
                 n=entry[prefix+"_samples"]
                 entry[prefix+"_average"]=round(entry[prefix+"_seconds"]/n,1) if n else None
+            threshold_metrics(row,entry)
             clean.append(entry)
         agents=r.get("agents",[]);agents_truncated=r.get("agents_truncated",False)
         if not isinstance(agents,list) or len(agents)>250 or type(agents_truncated)!=bool:raise ValueError()
@@ -34,11 +53,12 @@ def queue_report(path: Path,now=None):
             if any(not isinstance(n,str) or not re.fullmatch(r"[1-9][0-9]{2,3}",n) for n in pair) or pair in agent_seen:raise ValueError()
             agent_seen.add(pair)
             if any(type(row[k])!=int or not 0<=row[k]<=2**40 for k in AGENT_FIELDS):raise ValueError()
-            row={"queue":pair[0],"agent":pair[1],**{k:row[k] for k in AGENT_FIELDS}}
+            entry={"queue":pair[0],"agent":pair[1],**{k:row[k] for k in AGENT_FIELDS}}
             for prefix in ("connected_wait","completed_talk"):
-                samples=row[prefix+"_samples"]
-                row[prefix+"_average"]=round(row[prefix+"_seconds"]/samples,1) if samples else None
-            clean_agents.append(row)
+                samples=entry[prefix+"_samples"]
+                entry[prefix+"_average"]=round(entry[prefix+"_seconds"]/samples,1) if samples else None
+            threshold_metrics(row,entry)
+            clean_agents.append(entry)
         return {"status":r["status"] if 0<=now-stamp<=60 else "stale","timestamp":stamp,"window_seconds":86400,
                 "truncated":r["truncated"],"queues":clean,"agents":clean_agents,"agents_truncated":agents_truncated}
     except FileNotFoundError:return zero

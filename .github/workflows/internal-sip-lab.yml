@@ -16,7 +16,7 @@ jobs:
       PBX_DISPOSABLE_SIP: "1"
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-      - name: Initialize a disposable engine with two synthetic extensions
+      - name: Initialize a disposable engine with three synthetic extensions
         run: |
           python3 - <<'PY'
           import secrets
@@ -25,33 +25,70 @@ jobs:
           PY
           docker compose up -d --build --wait --wait-timeout 120 admin
           python3 - <<'PY'
-          import json,secrets,urllib.request,os
+          import base64,io,json,secrets,urllib.request,os,wave
           from pathlib import Path
           token=next(x.split('=',1)[1] for x in Path('.env').read_text().splitlines() if x.startswith('PBX_ADMIN_TOKEN='))
-          password=secrets.token_hex(24);second=secrets.token_hex(24)
+          password=secrets.token_hex(24);second=secrets.token_hex(24);third=secrets.token_hex(24)
           fd=os.open('/tmp/pbx-ci-sip-password',os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
-          with os.fdopen(fd,'w') as f:f.write(password+"\n"+second+"\n")
+          with os.fdopen(fd,'w') as f:f.write(password+"\n"+second+"\n"+third+"\n")
           def call(path,method,data):
               req=urllib.request.Request('http://127.0.0.1:8085'+path,data=json.dumps(data).encode(),method=method,
                       headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
               return json.load(urllib.request.urlopen(req,timeout=15))
-          state=call('/api/state','PUT',{'revision':0,'config':{'extensions':[{'number':'101','name':'Synthetic Lab','password':password},{'number':'102','name':'Synthetic Two','password':second}]}})
+          def prompt(label,samples):
+              notice=io.BytesIO()
+              with wave.open(notice,'wb') as wav:
+                  wav.setparams((1,2,8000,0,'NONE','not compressed'))
+                  wav.writeframes(bytes(samples*2))
+              return call('/api/prompts','POST',{'label':label,'data':base64.b64encode(notice.getvalue()).decode()})['identifier']
+          internal=prompt('Synthetic recording notice',800)
+          caller_notice=prompt('Synthetic queue consent notice',1600)
+          agent_notice=prompt('Synthetic queue agent notice',2400)
+          supervision=prompt('Synthetic supervision notice',3200)
+          state=call('/api/state','PUT',{'revision':0,'config':{'active_call_members':['101','102'],
+              'extensions':[{'number':'101','name':'Synthetic Lab','password':password},{'number':'102','name':'Synthetic Two','password':second},{'number':'103','name':'Synthetic Supervisor','password':third}],
+              'ring_groups':[{'number':'210','name':'Synthetic group','members':['102']}],
+              'queues':[{'number':'211','name':'Synthetic queue','members':['102'],'max_wait':25,'supervision_mode':'barge','supervisors':['103'],'supervision_notice':supervision}],
+              'recording':{'enabled':True,'members':['101','102'],'prompt':internal,'retention_days':1,'max_connected_seconds':60,
+                           'queue_numbers':['211'],'queue_consent_prompt':caller_notice,'queue_agent_prompt':agent_notice,'queue_total_seconds':60}}})
           state=call('/api/generate','POST',{'revision':state['revision']})
           assert state['generated_revision']==state['revision']
           config=state['config']
-          assert {e['number'] for e in config['extensions']}=={'101','102'}
+          assert {e['number'] for e in config['extensions']}=={'101','102','103'}
+          assert config['recording']['enabled'] and config['recording']['members']==['101','102']
+          assert config['ring_groups'][0]['number']=='210'
           assert config['trunk'] is None and not config['additional_trunks'] and not config['inbound'] and not config['outbound']
           PY
           docker compose up -d --build --wait --wait-timeout 120 asterisk
-      - name: Verify isolated authenticated SIP echo and two-party synthetic RTP
+      - name: Verify isolated SIP echo, two-party RTP, disconnect, group and recording
         run: |
           docker compose exec -T asterisk asterisk -rx 'pjsip show registrations' | grep -F 'No objects found'
+          docker compose exec -T asterisk asterisk -rx 'core set verbose 5'
+          docker compose exec -T asterisk asterisk -rx 'module show like app_chanspy.so' | grep -F 'Running'
           docker compose exec -T asterisk asterisk -rx 'module show like app_echo.so' | grep -F 'Running'
           docker compose exec -T asterisk asterisk -rx 'pjsip show endpoint 101' | grep -E 'Endpoint:[[:space:]]+101'
-          docker compose exec -T -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_SIP_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-sip-password)" admin python - < tests/ci_sip.py
+          # Only synthetic disposable calls: collect channel application and the
+          # exact agent-leg consent tag, without dumping credentials or payloads.
+          (
+            for i in $(seq 1 100); do
+              active=$(docker compose exec -T asterisk asterisk -rx 'core show channels concise' 2>/dev/null || true)
+              if printf '%s\n' "$active" | grep -q 'ChanSpy'; then
+                printf '%s\n' "$active" | grep -E '^PJSIP/(101|102|103)-'
+                for agent in $(printf '%s\n' "$active" | sed -n 's/^\(PJSIP\/102-[0-9a-f]*\)!.*/\1/p'); do
+                  docker compose exec -T asterisk asterisk -rx "core show channel $agent" | grep -E 'SPYGROUP=|Bridge ID:' || true
+                done
+              fi
+              sleep 1
+            done
+          ) >/tmp/pbx-ci-spy-diagnostics.txt 2>&1 &
+          diagnostics_pid=$!
+          trap 'kill "$diagnostics_pid" 2>/dev/null || true' EXIT
+          docker compose exec -T -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_SIP_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SUPERVISOR_PASSWORD="$(sed -n '3p' /tmp/pbx-ci-sip-password)" admin python - < tests/ci_sip.py
       - name: Logs on failure
         if: failure()
-        run: docker compose logs --tail 100 asterisk
+        run: |
+          cat /tmp/pbx-ci-spy-diagnostics.txt || true
+          docker compose logs --tail 250 asterisk
       - name: Remove isolated stack and synthetic secret
         if: always()
         run: |

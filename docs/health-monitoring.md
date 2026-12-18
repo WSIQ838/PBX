@@ -25,3 +25,19 @@ The probe prints one JSON object, without raw Compose configuration, passwords, 
 | 2 | Monitoring unavailable: Docker or Compose status could not be obtained. |
 
 A healthy result is not evidence that phones registered, that two-way audio works, that a carrier route is available, or that emergency calling is safe. It is an advisory local readiness result; active calls are counted, never interrupted. Use an independent monitoring agent or Windows Task Scheduler under an approved Docker-access identity to run the script periodically, with a bounded execution timeout and alert thresholds chosen by the operator. No monitoring task, email relay or notification channel is automatically configured. Never schedule automatic restart or failover using this probe alone. Actual host acceptance and alert delivery require a later controlled deployment.
+
+## Independent metrics collection (optional local export)
+
+The offline `tools/health_metrics.py` adapter converts the sanitized health-probe JSON to one atomically replaced Prometheus textfile. It validates the schema, bounded labels, consistent service readiness and a fresh UTC timestamp; raw issue text, endpoint or carrier details are never exported. It emits presence/health gauges, selected service readiness, deployment state/revisions and active channel/call counts only when known. Unknown metrics are not fabricated as zero. No collector, network listener, external notification or remediation is configured by this project.
+
+Create a protected local directory that your independently administered textfile collector can read. Use the exact project/Compose options for the deployment. For example on a trusted Windows host with Python 3.12+:
+
+```powershell
+$probe = & .\health.ps1
+$probeExit = $LASTEXITCODE
+$probe | python .\tools\health_metrics.py C:\ProtectedMetrics\pbx.prom
+$publishExit = $LASTEXITCODE
+# Track both codes in the independent monitoring task.
+```
+
+Use a distinct output filename per PBX project. The adapter returns 0 for successful publication of **any valid** probe (including degraded/unavailable), 1 for a refused input or output failure. Invalid input leaves the last valid file intact. A previous file can become stale: an external monitoring system must alert on missing series, age of `pbx_probe_timestamp_seconds`, and any `pbx_probe_status{status="degraded"}` or `pbx_probe_status{status="unavailable"}` equal to 1. For a probe scheduled every minute, a three-minute freshness threshold is an initial example, not a production SLA. Also alert when the external collector itself is unreachable; a healthy readiness gauge is not telephony availability or emergency readiness. Configure retention/permissions, independent scheduling timeout and escalation with the administrator. No live exporter, webhook, SMTP, Windows scheduled task or notification destination was installed or tested here.

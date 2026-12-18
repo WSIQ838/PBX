@@ -7,7 +7,7 @@ RUN npm run build
 
 FROM python:3.12-alpine3.24
 WORKDIR /app
-RUN apk upgrade --no-cache && apk add --no-cache tzdata ca-certificates \
+RUN apk upgrade --no-cache && apk add --no-cache tzdata ca-certificates espeak-ng \
     && addgroup -g 10001 pbx && adduser -D -u 10001 -G pbx pbx \
     && mkdir -p /state /generated /inbox && chown pbx:pbx /state /generated /inbox
 RUN mkdir -p /cdr /telemetry /voice && chmod 1777 /cdr /telemetry /voice

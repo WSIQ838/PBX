@@ -14,7 +14,16 @@ EVENTS={"ENTERQUEUE":"entered","CONNECT":"connected","COMPLETEAGENT":"completed"
 COUNTS=sorted(set(EVENTS.values()))
 AGENT_EVENTS={"CONNECT","COMPLETEAGENT","COMPLETECALLER","RINGNOANSWER"}
 AGENT_MAX=250
-AGENT_FIELDS=("connected","completed","ring_no_answer","connected_wait_seconds","connected_wait_samples","completed_talk_seconds","completed_talk_samples")
+THRESHOLD_FIELDS=("connected_threshold_samples","connected_within_30","connected_within_60")
+AGENT_FIELDS=("connected","completed","ring_no_answer","connected_wait_seconds","connected_wait_samples","completed_talk_seconds","completed_talk_samples",*THRESHOLD_FIELDS)
+
+def record_threshold(row, seconds):
+    # Old daily rows may lack the new counters. Only count samples acquired
+    # after this feature was installed; never treat earlier unknowns as misses.
+    row["connected_threshold_samples"]=row.get("connected_threshold_samples",0)+1
+    row["connected_within_30"]=row.get("connected_within_30",0)+int(seconds<=30)
+    row["connected_within_60"]=row.get("connected_within_60",0)+int(seconds<=60)
+
 
 def summarize(path,now=None,allowed_agents=None):
     now=int(time.time()) if now is None else now
@@ -40,7 +49,7 @@ def summarize(path,now=None,allowed_agents=None):
         if not now-WINDOW<=stamp<=now or not re.fullmatch(r"q-[1-9][0-9]{2,3}",queue) or event not in EVENTS:continue
         if queue not in rows and len(rows)>=100:
             result["truncated"]=True;continue
-        row=rows.setdefault(queue,{"queue":queue[2:],**dict.fromkeys(COUNTS,0),"connected_wait_seconds":0,"connected_wait_samples":0,"completed_talk_seconds":0,"completed_talk_samples":0})
+        row=rows.setdefault(queue,{"queue":queue[2:],**dict.fromkeys(COUNTS,0),"connected_wait_seconds":0,"connected_wait_samples":0,"completed_talk_seconds":0,"completed_talk_samples":0,**dict.fromkeys(THRESHOLD_FIELDS,0)})
         row[EVENTS[event]]+=1
         agent_row=None
         match=re.fullmatch(r"PJSIP/([1-9][0-9]{2,3})",agent)
@@ -58,8 +67,10 @@ def summarize(path,now=None,allowed_agents=None):
             except (IndexError,ValueError):continue
             prefix="connected_wait" if event=="CONNECT" else "completed_talk"
             row[prefix+"_seconds"]+=seconds;row[prefix+"_samples"]+=1
+            if event=="CONNECT":record_threshold(row,seconds)
             if agent_row is not None:
                 agent_row[prefix+"_seconds"]+=seconds;agent_row[prefix+"_samples"]+=1
+                if event=="CONNECT":record_threshold(agent_row,seconds)
     result["queues"]=[rows[k] for k in sorted(rows)]
     result["agents"]=[agents[k] for k in sorted(agents)]
     return result

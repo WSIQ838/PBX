@@ -1,9 +1,12 @@
 """Voxtelesys contract tests using an injected transport; no network activity."""
 from pathlib import Path
+from datetime import datetime,timezone
+import time
 import sys,tempfile,unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
 from messaging import Messaging,SendMessage,MessageLimited,MessageConflict
+from inbox import InboxWriter,Origination
 from main import create_app
 from config import Network
 from store import Store
@@ -61,3 +64,48 @@ class MessagingTests(unittest.TestCase):
             self.assertEqual(c.post("/api/messaging/send",headers=h,json=self.request().model_dump()).json()["status"],"preview")
             self.assertEqual(c.post("/api/messaging/send",headers=h,json=self.request().model_dump()).status_code,409)
             self.assertEqual(c.post("/api/messaging/send",headers=h,json={**self.request(2).model_dump(),"confirmed":False}).status_code,422)
+
+    def test_opt_in_conversation_history_exact_pair_and_retention(self):
+        def no_network(*_):self.fail("Network use in preview")
+        default=self.make("preview",no_network)
+        default.send(self.request(1,body="old unretained body"),"admin")
+        with self.store.connect() as c:
+            self.assertIsNone(c.execute("SELECT name FROM sqlite_master WHERE name='message_text_history'").fetchone())
+        m=Messaging(self.store,"preview",SENDER,[RECIPIENT,"+12025550103"],[MEDIA],self.key,
+                    transport=no_network,history=True)
+        m.send(self.request(2,body="<b>outbound synthetic</b>",media=MEDIA),"admin")
+        m.send(self.request(3,to="+12025550103",body="another peer"),"admin")
+        inbox_path=self.root/"inbox.sqlite3"
+        writer=InboxWriter(inbox_path,[SENDER],[RECIPIENT,"+12025550103"])
+        for sender,body in ((RECIPIENT,"inbound synthetic"),("+12025550103","other incoming")):
+            writer.ingest(Origination.model_validate({"type":"mo","to":SENDER,"from":sender,"body":body,
+                "received_at":datetime.now(timezone.utc).isoformat(),"media":[MEDIA]}))
+        h={"Authorization":"Bearer "+TOKEN}
+        route="/api/messaging/conversation"
+        with TestClient(create_app(self.store,TOKEN,Network(),messaging=m,inbox_path=inbox_path)) as c:
+            self.assertEqual(c.get(route,params={"peer":RECIPIENT}).status_code,401)
+            self.assertEqual(c.get(route,params={"peer":"+12025550104"},headers=h).status_code,422)
+            result=c.get(route,params={"peer":RECIPIENT},headers=h)
+            self.assertEqual(result.status_code,200,result.text)
+            self.assertEqual(result.headers["cache-control"],"no-store")
+            conv=result.json()
+            self.assertEqual((conv["sender"],conv["peer"]),(SENDER,RECIPIENT))
+            self.assertEqual({x["body"] for x in conv["messages"]},{"<b>outbound synthetic</b>","inbound synthetic"})
+            self.assertEqual({x["status"] for x in conv["messages"]},{"preview","received"})
+            self.assertTrue(conv["inbound_ready"])
+            self.assertEqual([x["at"] for x in conv["messages"]],sorted(x["at"] for x in conv["messages"]))
+            self.assertNotIn(MEDIA,str(conv))
+            self.assertNotIn("old unretained body",str(conv))
+            password="Operator-secret-12345678"
+            self.assertEqual(c.post("/api/accounts",headers=h,json={"create":True,"account":{
+                "username":"ops","display_name":"Ops","role":"operator","password":password}}).status_code,200)
+            login=c.post("/api/session/login",json={"username":"ops","password":password}).json()["token"]
+            self.assertEqual(c.get(route,params={"peer":RECIPIENT},headers={"Authorization":"Bearer "+login}).status_code,403)
+        with self.store.connect() as c:
+            c.execute("UPDATE message_attempts SET timestamp=? WHERE request_id=?",(int(time.time())-31*86400,f"{2:032x}"))
+        m.prune_history()
+        self.assertEqual(m.conversation(RECIPIENT),([],False))
+        with self.store.connect() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM message_text_history WHERE request_id=?",(f"{2:032x}",)).fetchone()[0],0)
+        with TestClient(create_app(self.store,TOKEN,Network(),messaging=default)) as c:
+            self.assertEqual(c.get(route,params={"peer":RECIPIENT},headers=h).status_code,403)

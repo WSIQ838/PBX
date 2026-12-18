@@ -24,7 +24,8 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
 - [ ] Runtime tests for every service; browser microphone capture/preview acceptance, other country/region-specific holiday calendars, live SMTP relay and native web voicemail acceptance, richer queue reporting and supervision and actual transfer/parking tests remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
-- [ ] Carrier templates, failover interoperability and spend controls.
+- [x] Voxtelesys-specific account setup guidance and optional local per-trunk outbound channel capacity limits, independent primary/failover admission.
+- [ ] Additional carrier templates, failover interoperability and provider-side spend controls.
 - [x] Exact per-extension outbound permission status, weekly timezone-aware schedules and bounded call duration; no wildcard dialing.
 - [x] Mandatory local exact-route admission guardrails: configurable global/per-extension concurrent channels, per-extension persisted daily admission and minimum gap, single engine.
 - [x] Optional exact NANP dial-form aliases sharing the same outbound permission and admission checks; overlapping routes rejected.

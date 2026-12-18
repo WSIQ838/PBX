@@ -66,6 +66,7 @@ function editExtension(e) {
 function syncTrunkMode(){
   const reg=$("trunk-form").elements.mode.value==="registration";
   document.querySelectorAll(".reg-field").forEach(x=>{x.hidden=!reg;x.querySelector("input").disabled=!reg;});
+  $("voxtelesys-setup").hidden=$("trunk-form").elements.provider.value!=="voxtelesys";
 }
 function render() {
   const c=state.config;
@@ -159,9 +160,10 @@ $("make-password").addEventListener("click",()=>{
 });
 $("show-password").addEventListener("click",()=>{const f=$("extension-form").elements.password;f.type=f.type==="password"?"text":"password";$("show-password").textContent=f.type==="password"?"Show password":"Hide password";});
 $("trunk-form").elements.mode.addEventListener("change",syncTrunkMode);
+$("trunk-form").elements.provider.addEventListener("change",syncTrunkMode);
 $("trunk-form").addEventListener("submit",event=>{
   event.preventDefault();const t=data("trunk-form");
-  t.port=Number(t.port);t.source_ips=t.source_ips.split(",").map(s=>s.trim()).filter(Boolean);
+  t.port=Number(t.port);t.max_concurrent=Number(t.max_concurrent);t.source_ips=t.source_ips.split(",").map(s=>s.trim()).filter(Boolean);
   if(t.mode==="ip"){t.username="";t.password="";t.contact_user="";}
   if(t.identifier!==editingTrunk && trunkEntries(state.config).some(x=>x.identifier===t.identifier)){notice("Trunk ID is already configured.",true);return;}
   editingTrunk=t.identifier;
@@ -639,7 +641,7 @@ function editTrunk(c){
 }
 function renderTrunks(c){
   const trunks=trunkEntries(c);
-  table("trunk-table",["Trunk ID","Mode","Host","Port","Caller ID","Actions"],trunks.map(t=>[t.identifier,t.mode,t.host,t.port,t.caller_id,[button("Edit",()=>{editingTrunk=t.identifier;editTrunk(c);})]]));
+  table("trunk-table",["Trunk ID","Provider","Mode","Host","Port","Caller ID","Local channel cap","Actions"],trunks.map(t=>[t.identifier,t.provider,t.mode,t.host,t.port,t.caller_id,t.max_concurrent||"Off",[button("Edit",()=>{editingTrunk=t.identifier;editTrunk(c);})]]));
   editTrunk(c);
   for(const [form,field,optional] of [["in-form","trunk",false],["out-form","trunk",false],["out-form","failover",true]]){
     const select=$(form).elements[field];select.replaceChildren();

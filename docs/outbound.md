@@ -19,6 +19,10 @@ All approved external routes also pass through the private outbound admission su
 
 Attempt counts and timestamps are stored in Asterisk's local AstDB in the engine data volume. They count admitted starts even if the trunk ultimately fails, reset the daily count at UTC midnight, and persist across ordinary engine restarts. Clearing/restoring the AstDB, clock changes and other engine instances affect the counter. Channels remain in the admission groups until hangup. This is a single-engine, exact-route lab control, not a provider spend cap, carrier-side concurrency guarantee or authoritative billing policy. A compromised endpoint may still use its allowed routes within the local limits. Use provider-side spend and geographic limits, strong credentials, network ACLs and monitoring. An authorized number may still incur provider charges. Do not enter operational or emergency destinations while in development.
 
+## Optional per-trunk outbound capacity
+
+Set an explicit bounded local channel limit on an individual trunk. When any cap is enabled, each paid Dial reserves its trunk group under a private mutex; a full primary trunk is denied, not rerouted. Only an actual unavailable primary Dial can use the selected failover, which independently checks its limit before dialing. This is a single-engine outbound channel count, not carrier capacity or a spend guarantee; prior admission counts/reservations are not refunded for later denial. See [Voxtelesys trunk preparation](voxtelesys-setup.md).
+
 ## Optional global daily reservation limit
 
 For an additional conservative circuit breaker, set **Global daily reserved

@@ -51,3 +51,29 @@ attempt("DENIED")
 cli("database del pbx-paid-budget global")
 cli("database del pbx-ci-admit result")
 time.sleep(11)
+
+# Test trunk capacity on disposable Local channels only. No SIP endpoints or
+# provider routes exist. Two different trunk groups are independently capped.
+def trunk_context(extension,group):
+    for priority,app in enumerate(("Answer()",f"Gosub(pbx-trunk-admission,s,1({group},1))",
+        f"Set(DB(pbx-ci-trunk/{extension})=${{GOSUB_RETVAL}})","Wait(8)","Hangup()"),1):
+        assert "failed" not in cli(f"dialplan add extension {extension},{priority},{app} into pbx-ci-trunk").lower()
+def trunk_attempt(extension,expected):
+    cli(f"database del pbx-ci-trunk {extension}")
+    cli(f"channel originate Local/{extension}@pbx-ci-trunk/n application Wait 10")
+    for _ in range(20):
+        result=cli(f"database get pbx-ci-trunk {extension}")
+        if "Value:" in result:
+            assert ("Value: "+expected) in result,result
+            return
+        time.sleep(.5)
+    raise RuntimeError("No synthetic trunk admission receipt")
+trunk_context("1","fixture-primary");trunk_context("2","fixture-backup")
+trunk_attempt("1","OK")
+trunk_attempt("1","DENIED")
+trunk_attempt("2","OK")
+time.sleep(11)
+trunk_attempt("1","OK")
+time.sleep(11)
+cli("database deltree pbx-ci-trunk")
+print("Per-trunk channel capacity verified with two independent synthetic groups")

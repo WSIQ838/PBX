@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Voxtelesys provider-guidance selector (account-specific settings only) and optional local per-trunk outbound channel limit, mutex-protected group reservation, separate primary/unavailable-only failover checks and no new carrier authorization.
 - Base-stack Windows update helper for an exact clean reviewed commit, acknowledged recoverable backup and maintenance window, repeated host port/idle/env checks, explicit confirmation, build-before-recreation and health wait without volume removal or draft generation.
 - Expanded isolated SIP lab fixture for synthetic ring-group audio and native opt-in MixMonitor finalization, with ordinary calls excluded and service calls outside direct-call control.
 - Assigned-user upcoming private conference bookings and tentative UTC iCalendar export with per-installation stable event identity, no PINs or other member identities, audited personal export, and no external calendar connection.

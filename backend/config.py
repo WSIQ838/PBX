@@ -98,9 +98,11 @@ class Extension(StrictModel):
 
 
 class Trunk(StrictModel):
+    provider: Literal["generic","voxtelesys"] = "generic"
     mode: Literal["registration", "ip"] = "registration"
     host: str
     port: int = Field(default=5060, ge=1, le=65535)
+    max_concurrent: int = Field(default=0,ge=0,le=10)
     username: str = ""
     password: str = ""
     source_ips: list[str] = Field(min_length=1, max_length=20)
@@ -838,6 +840,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                   "", f"[{n}]", "type=aor", "max_contacts=1", "remove_existing=yes",
                   "qualify_frequency=60"])
     trunks = config.trunk_map()
+    trunk_limits=any(t.max_concurrent for t in trunks.values())
     def endpoint(identifier):
         return "carrier" if identifier == "carrier" else "trunk-" + identifier
     def trunk_context(identifier):
@@ -996,14 +999,22 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             options = f"iS({r.max_connected_seconds})"
             budget_arg=f",{r.max_connected_seconds}" if admission.global_daily_reserved_seconds else ""
             actions += [f"{allowed}Gosub(pbx-paid-admission,s,1({e.number}{budget_arg}))",
-                        'GotoIf($["${GOSUB_RETVAL}"="OK"]?permitted)',"Hangup(21)",
-                        f"(permitted)Set(CALLERID(num)={t.caller_id})",
-                        f"Dial(PJSIP/{r.destination}@{endpoint(r.trunk)},45,{options})"]
+                        'GotoIf($["${GOSUB_RETVAL}"="OK"]?permitted)',"Hangup(21)"]
+            if trunk_limits:
+                actions += [f"(permitted)Gosub(pbx-trunk-admission,s,1({r.trunk},{t.max_concurrent}))",
+                            'GotoIf($["${GOSUB_RETVAL}"="OK"]?primary_ready)',"Hangup(21)",
+                            f"(primary_ready)Set(CALLERID(num)={t.caller_id})"]
+            else:actions += [f"(permitted)Set(CALLERID(num)={t.caller_id})"]
+            actions += [f"Dial(PJSIP/{r.destination}@{endpoint(r.trunk)},45,{options})"]
             if r.failover:
                 backup = trunks[r.failover]
-                actions += ['GotoIf($["${DIALSTATUS}"="CHANUNAVAIL"]?backup)',
-                            "Hangup()", f"(backup)Set(CALLERID(num)={backup.caller_id})",
-                            f"Dial(PJSIP/{r.destination}@{endpoint(r.failover)},45,{options})"]
+                actions += ['GotoIf($["${DIALSTATUS}"="CHANUNAVAIL"]?backup)',"Hangup()"]
+                if trunk_limits:
+                    actions += [f"(backup)Gosub(pbx-trunk-admission,s,1({r.failover},{backup.max_concurrent}))",
+                                'GotoIf($["${GOSUB_RETVAL}"="OK"]?backup_ready)',"Hangup(21)",
+                                f"(backup_ready)Set(CALLERID(num)={backup.caller_id})"]
+                else:actions += [f"(backup)Set(CALLERID(num)={backup.caller_id})"]
+                actions += [f"Dial(PJSIP/{r.destination}@{endpoint(r.failover)},45,{options})"]
             append_route(r.dial, actions + ["Hangup()"])
         d.append("exten => s,1,Hangup(21)")
     budget=[]
@@ -1067,6 +1078,26 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         'GotoIf($["${PBX_ADMIT_UNLOCK}"!="1"]?denied)',
         'Return(OK)',
         '(denied_locked)Set(PBX_ADMIT_UNLOCK=${UNLOCK(pbx-paid-admission)})',
+        '(denied)Return(DENIED)'
+    ])
+    # Optional per-trunk outbound capacity, distinct from paid admission.
+    # The same caller channel occupies one trunk group; unavailable-only
+    # failover changes the group under the same mutex before its Dial.
+    d.extend(["", "[pbx-trunk-admission]"])
+    append_route("s",[
+        'GotoIf($["${REGEX("^[a-z][a-z0-9-]{1,23}$" ${ARG1})}"!="1"]?denied)',
+        'GotoIf($["${REGEX("^(0|[1-9]|10)$" ${ARG2})}"!="1"]?denied)',
+        'Set(PBX_TRUNK_LOCK=${TRYLOCK(pbx-trunk-admission)})',
+        'GotoIf($["${PBX_TRUNK_LOCK}"!="1"]?denied)',
+        'Set(PBX_TRUNK_COUNT=${GROUP_COUNT(${ARG1}@pbx-trunk)})',
+        'GotoIf($["${REGEX("^[0-9]{1,5}$" ${PBX_TRUNK_COUNT})}"!="1"]?denied_locked)',
+        'GotoIf($[${ARG2}>0 & ${PBX_TRUNK_COUNT}>=${ARG2}]?denied_locked)',
+        'Set(GROUP(pbx-trunk)=${ARG1})',
+        'GotoIf($["${GROUP(pbx-trunk)}"!="${ARG1}"]?denied_locked)',
+        'Set(PBX_TRUNK_UNLOCK=${UNLOCK(pbx-trunk-admission)})',
+        'GotoIf($["${PBX_TRUNK_UNLOCK}"!="1"]?denied)',
+        'Return(OK)',
+        '(denied_locked)Set(PBX_TRUNK_UNLOCK=${UNLOCK(pbx-trunk-admission)})',
         '(denied)Return(DENIED)'
     ])
     for identifier in ["carrier"] + sorted(t.identifier for t in config.additional_trunks):

@@ -472,6 +472,25 @@ class ServiceTests(unittest.TestCase):
             with self.subTest(mutation=mutation), self.assertRaises(ValidationError):
                 Configuration.model_validate(bad)
 
+    def test_per_trunk_capacity_primary_and_independent_failover(self):
+        data=deepcopy(DATA)
+        data["trunk"]={"provider":"voxtelesys","mode":"ip","host":"primary.example.invalid","source_ips":["8.8.8.8"],"caller_id":"+12025550101","max_concurrent":1}
+        data["additional_trunks"]=[{"identifier":"backup","mode":"ip","host":"backup.example.invalid","source_ips":["1.1.1.1"],"caller_id":"+12025550103","max_concurrent":2}]
+        data["outbound"]=[{"trunk":"carrier","failover":"backup","extension":"100","dial":"2025550102","destination":"+12025550102"}]
+        cfg=Configuration.model_validate(data)
+        self.assertEqual(cfg.redacted()["trunk"]["provider"],"voxtelesys")
+        dial=render(cfg,Network())["extensions.conf"]
+        phone=dial.split("[phone-100]",1)[1].split("[phone-101]",1)[0]
+        self.assertIn("same => n(permitted),Gosub(pbx-trunk-admission,s,1(carrier,1))",phone)
+        self.assertIn("same => n(backup),Gosub(pbx-trunk-admission,s,1(backup,2))",phone)
+        self.assertIn('GotoIf($["${GOSUB_RETVAL}"="OK"]?primary_ready)\n same => n,Hangup(21)',phone)
+        self.assertIn('GotoIf($["${DIALSTATUS}"="CHANUNAVAIL"]?backup)',phone)
+        self.assertIn("GROUP_COUNT(${ARG1}@pbx-trunk)",dial)
+        self.assertNotIn("pbx-trunk-admission",dial.split("[phone-101]",1)[1].split("[pbx-paid-admission]",1)[0])
+        for value in (-1,11):
+            bad=deepcopy(data);bad["trunk"]["max_concurrent"]=value
+            with self.assertRaises(ValidationError):Configuration.model_validate(bad)
+
     def test_draft_rollback_and_audit(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp); store=Store(root/"state",root/"generated"); net=Network()

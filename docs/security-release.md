@@ -37,3 +37,24 @@ Scan results identify a specific build, not all future rebuilds: base tags and t
 - [ ] Sign and verify Windows installers; verify hashes and installation on intended Windows targets.
 - [ ] Complete service and provider acceptance in an isolated environment before moving real DIDs or enabling outbound carrier routing; verify approved emergency calling separately with qualified provider and local administrators.
 - [ ] Confirm production monitoring, incident response, data retention and rollback procedures.
+
+### Declared third-party license evidence
+
+Image-security jobs now generate `reports/licenses.json` from each exact
+CycloneDX SBOM, and dependency audit jobs generate `license-inventory.json`
+from the respective npm lockfile. The reports enumerate package name/version,
+declared license expressions or names, and missing-license counts. They are
+review evidence only: the scanner may omit metadata, lockfiles include
+development dependencies, declarations may be wrong or incomplete, and the
+report does not retrieve license texts or analyze distribution obligations.
+The source repository's own license has not been selected by this workflow.
+Before distributing the PBX, an authorized owner and reviewer must determine
+the project license, review exact components and build tools (including the
+Asterisk and hold-audio packages, eSpeak NG, Python runtime and libraries,
+Electron, SIP.js and installer toolchain), collect required notices/license
+texts/source offers where applicable, and approve the exact release artifact.
+No automatic license allowlist, forced relicensing or redistribution claim is
+made. The local lockfile inventories currently contain 29 webphone rows
+(including the project record) with declared metadata and 14 desktop rows
+(including the project) with one missing declaration. These counts do not
+establish compatibility or the exact packaged contents.

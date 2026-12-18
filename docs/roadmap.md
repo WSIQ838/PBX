@@ -128,7 +128,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Optional cross-room exclusive one-off booking validation for shared members using half-open UTC intervals, and privacy-scoped overlap warnings in the personal portal and calendar export.
 - [x] Finite repeated private room booking preview/merge with exact local and UTC dates, DST ambiguity rejection, deduplication, overlap and capacity guards; standard exclusive one-off validation on save.
 - [x] Browser-local external VFREEBUSY snapshot overlap comparison against assigned-user one-off reservations; malformed/oversized input denied, external event metadata ignored and no upload or retention.
-- [x] Isolated hosted conference native test scenario implemented for membership/PIN scope, waiting media isolation, joining host and attendee teardown [passed native CI](https://github.com/WSIQ838/PBX/actions/runs/50400883084); native open/expired/future booking gate and outsider rejection scenario added (runtime pending).
+- [x] Isolated hosted conference native test scenario implemented for membership/PIN scope, waiting media isolation, joining host and attendee teardown [passed native CI](https://github.com/WSIQ838/PBX/actions/runs/50400883084); native open/expired/future booking gate and outsider rejection [also passed](https://github.com/WSIQ838/PBX/actions/runs/50401129290).
 - [ ] Physical hosted conference PIN/media/waiting lifecycle and exact booking-boundary acceptance, external calendar invitations and live external-calendar synchronization, indefinite recurring admission/reservation policy and actual meeting-overrun handling, participant-specific controls and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
@@ -152,5 +152,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Offline explicit-header CSV conversion of approved extension inventories (3CX/FreePBX/other exports), with validation and no discarded credential output.
 - [x] 3CX/FreePBX migration and rollback runbook (inventory, isolated target, release gates and controlled cutover).
 - [ ] Source-version-specific field mappings, approved device/carrier migration and live rollback rehearsal.
-- [ ] License and third-party obligations review.
+- [x] Build-specific container SBOM and locked npm license metadata inventory with explicit missing entries, review artifacts and parser tests.
+- [ ] Project license selection, independent third-party license/notice/source and redistribution obligations review.
+- [x] Staged operator acceptance checklist covering release evidence, disposable Windows host, internal phones, separately approved carrier and controlled cutover.
 - [ ] Production validation, documentation, packaging and version 1.0 release.

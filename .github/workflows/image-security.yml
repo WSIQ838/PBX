@@ -57,6 +57,8 @@ jobs:
           "$scanner" image --input "$RUNNER_TEMP/pbx-scan.tar" --scanners vuln --pkg-types os,library \
             --list-all-pkgs --severity UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL --format json --output reports/vulnerabilities.json --timeout 5m
           "$scanner" version --format json > reports/scanner-version.json
+      - name: Extract declared component license evidence for review
+        run: python3 tools/license_inventory.py sbom reports/sbom.cdx.json reports/licenses.json
       - name: Fail closed on incomplete reports, end-of-life OS or high/critical findings
         env:
           EXPECTED_OS: ${{ matrix.os }}

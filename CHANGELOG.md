@@ -5,9 +5,11 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Consolidated lab-to-production operator acceptance checklist (exact release evidence, disposable Windows testing, internal endpoint and secure service tests, separately authorized provider work and controlled cutover).
+- Automated build-specific declared-license inventory for container CycloneDX SBOMs and npm v3 lockfiles, bounded parsing and explicit missing-metadata count; uploaded alongside security artifacts. No project license selection or redistribution approval.
 - Opt-in temporary user-declared availability (available/away/busy/in a meeting), 15–480 minute TTL, distinct from engine phone state; current revision and assignment bound, cleared on restore and revocation, no routing or long-term availability audit.
 - Dedicated native hosted conference fixture with fixed synthetic member/host PINs, outsider rejection, waiting-room media isolation, host-attendee media and host-departure teardown checks; all passed native CI.
-- Dedicated live UTC booking gate fixture for approved member access to an open room and denial of future/expired windows or unassigned phones; runtime results pending.
+- Dedicated live UTC booking gate fixture for approved member access to an open room and denial of future/expired windows or unassigned phones; native acceptance passed with 100 matching open-room RTP packets each way.
 - Explicit default music-on-hold class points at installed Alpine WAV assets outside the named data volume, with build-time asset check and runtime class validation. The corrected eight-scenario matrix passed, including native parking fallback with 100/99 matching RTP packets after the timeout.
 - Finite repeated private room booking preview and form merge: 2–24 weekly occurrences at 1–4 week cadence, strict local timezone conversion including DST, duplicate merging and overlap/24-booking guardrails; no automatic save or live apply.
 - Browser-only external calendar VFREEBUSY snapshot comparison against the assigned user’s saved upcoming one-off bookings, strict UTC periods and duration validation, half-open overlap warnings, busy/tentative distinctions and local-only file handling. No upload, event parsing, synchronization or admission changes. Node tests added.

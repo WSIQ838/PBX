@@ -24,7 +24,7 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
 - [ ] Runtime tests for every service; browser microphone capture/preview acceptance, other country/region-specific holiday calendars, live SMTP relay and native web voicemail acceptance, richer queue reporting and supervision and actual transfer/parking tests remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
-- [x] Voxtelesys-specific account setup guidance and optional local per-trunk outbound channel capacity limits, independent primary/failover admission.
+- [x] Voxtelesys-specific account setup guidance and optional local per-trunk outbound channel capacity limits, independent primary/failover admission. The disposable [native Asterisk admission lab](https://github.com/WSIQ838/PBX/actions/runs/50223060355) passed independent trunk-group limits and capacity release at revision `afb552a840`; no provider calls.
 - [ ] Additional carrier templates, failover interoperability and provider-side spend controls.
 - [x] Exact per-extension outbound permission status, weekly timezone-aware schedules and bounded call duration; no wildcard dialing.
 - [x] Mandatory local exact-route admission guardrails: configurable global/per-extension concurrent channels, per-extension persisted daily admission and minimum gap, single engine.
@@ -108,7 +108,7 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] CI workflow for Python and npm dependency advisories, fail on audit errors or qualifying findings; JSON reports and release-security review checklist.
 - [x] Image/OS and library advisory CI with checksum-pinned scanner, exact image IDs, build-specific CycloneDX SBOM and strict high/critical and evidence gate.
 - [x] Reviewed initial image findings and remediated them without scan exclusions; both final runtime image scans passed with zero reported rows ([CI](https://github.com/WSIQ838/PBX/actions/runs/50198169186); [repeat scan](https://github.com/WSIQ838/PBX/actions/runs/50199121089)).
-- [ ] Exact release image rescan, custom source security review, packaged runtime/installer toolchain review and additional isolated integration tests beyond the verified internal SIP echo and direct two-extension call.
+- [ ] Exact release image rescan, custom source security review, packaged runtime/installer toolchain review and additional isolated integration tests beyond the verified internal echo, direct call, ring group, recording and admission fixtures.
 - [x] Windows base-stack host port preflight with listener/PID, reserved port and local IPv4 diagnostics, including recognition of already-published project mappings.
 - [x] Windows preflight source/policy CI and earlier desktop package build.
 - [x] Direct NSIS Windows lab installer source, replacing vulnerable legacy packaging dependency tree; explicit file ownership and disposable installation/uninstallation CI.

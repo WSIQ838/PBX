@@ -46,3 +46,8 @@ are intentionally not copied. Live registration, inbound and outbound routing,
 two-way audio, failover, provider capacity and spend controls require approved
 provider/account/hardware acceptance. No actual Voxtelesys login, configuration
 change or call was made during development.
+
+The [native local admission test](https://github.com/WSIQ838/PBX/actions/runs/50223060355)
+verified concurrent synthetic channel reservations, separate trunk capacity,
+and release on hangup at revision `afb552a840`. This does not verify carrier
+capacity, fallback signaling or provider billing.

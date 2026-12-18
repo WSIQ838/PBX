@@ -1,6 +1,6 @@
 # Outbound test route guardrails
 
-This is a lab-only routing system. Only explicitly approved North American test destinations can be entered, and each permission belongs to one authenticated phone extension. There is no wildcard, arbitrary number forwarding, or emergency calling. Never use this build as a sole means of placing emergency calls.
+This is a lab-only routing system. Each permission belongs to one authenticated phone extension and approves one exact test destination. North American routes retain their original format validation. Non-NANP international-format test permissions are separately enabled only under the restrictions below. There is no wildcard, arbitrary number forwarding, or emergency calling. Never use this build as a sole means of placing emergency calls.
 
 In the admin console, choose **Outbound routes** and create an exact route with the selected trunk and optional unavailable-only failover. Existing permissions can be edited with their extension/dialed number fixed. Remove an old route if changing its identity.
 
@@ -12,6 +12,31 @@ In the admin console, choose **Outbound routes** and create an exact route with 
 - The Asterisk Dial application's `i` option attempts to suppress local call-forwarding requests on the outgoing dial attempt; provider-side forwarding and billing are outside the PBX's control. `S(seconds)` limits connected duration after answer.
 
 A saved change is an administrator-only audited draft change. Generate and apply/restart in an approved maintenance window. Route edits do not instantly stop an active call or change the running configuration.
+
+## Optional exact international test permission
+
+The default global switch is **off**, and saved international permissions
+render only a rejection until it is explicitly enabled and the engine is
+regenerated/applied. Select the international format for a single approved
+non-NANP test number. The leading-plus dialed and provider number must be
+identical, contain 7–15 digits after the plus, begin with a digit 2–9, and
+have no prefixes, aliases or rewriting. This is syntax validation only,
+not country assignment, geographic restriction, or number ownership.
+
+An international permission must be scheduled (or disabled), with at most
+300 connected seconds. Before enabling the global international switch,
+set a positive global daily reserved-duration limit sufficient for any
+active route, and finite outbound channel caps on every active primary
+and failover trunk used by an international route. The existing per-extension
+and system-wide attempt, spacing, concurrency and unavailable-only failover
+rules still apply. Disabling the global switch rejects all international routes
+after applying a new snapshot; it does not disconnect active calls.
+
+Use only an independently authorized test destination after reviewing carrier
+international permissions, country restrictions, spend limits, and safe cutover.
+This code sends the exact saved number; it does not imply the carrier will
+accept it, does not determine call pricing and does not enable emergency
+calling. No actual international call was made.
 
 ## Local admission limits
 

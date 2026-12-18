@@ -71,6 +71,7 @@ function syncTrunkMode(){
 function render() {
   const c=state.config;
   set("outbound-admission-form",c.outbound_admission);
+  $("outbound-admission-form").elements.international_enabled.checked=c.outbound_admission.international_enabled;
   $("ext-count").textContent=c.extensions.length;$("trunk-count").textContent=trunkEntries(c).length;$("in-count").textContent=c.inbound.length;$("out-count").textContent=c.outbound.length;
   const msg=state.generated_revision===state.revision?"Current revision "+state.revision+" generated. Engine application not verified.":"Revision "+state.revision+" has not been generated.";
   $("config-status").textContent=msg;$("deploy-status").textContent=msg;
@@ -80,7 +81,7 @@ function render() {
   $("network-status").textContent="Advertised SIP host: "+(state.network.external_host||"not configured")+" · port "+state.network.sip_port+" · "+state.network.sip_security+". Lab only until network validation.";
   table("ext-table",["Extension","Name","DND","Forward","Internal transfer","Pickup group","Actions"],c.extensions.map(e=>[e.number,e.name,e.do_not_disturb?"On":"Off",e.forward_to||"Off",e.internal_transfer?"Enabled":"Disabled",e.pickup_group||"Off",[button("Edit",()=>editExtension(e)),button("Remove",()=>{if(confirm("Remove extension "+e.number+"?")) save(d=>d.extensions=d.extensions.filter(x=>x.number!==e.number));},"danger")]]));
   table("in-table",["Trunk","DID","Destination","Actions"],c.inbound.map(r=>[r.trunk,r.did,r.extension,[button("Remove",()=>save(d=>d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk)),"danger")]]));
-  table("out-table",["Extension","Dialed number","Provider destination","Trunk","Failover","Permission","Max duration","Actions"],c.outbound.map(r=>[r.extension,r.dial+(r.accept_nanp_forms?" · all exact NANP forms":""),r.destination,r.trunk,r.failover||"None",r.mode==="scheduled"?r.weekdays+" "+r.start+"–"+r.end+" "+r.timezone:r.mode, r.max_connected_seconds+" s",[button("Edit",()=>editOutbound(r)),button("Remove",()=>save(d=>d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial)),"danger")]]));
+  table("out-table",["Extension","Dialed number","Provider destination","Trunk","Failover","Permission","Max duration","Actions"],c.outbound.map(r=>[r.extension,r.dial+(r.accept_nanp_forms?" · all exact NANP forms":r.number_format==="international-e164"?" · international":""),r.destination,r.trunk,r.failover||"None",r.number_format==="international-e164"&&!c.outbound_admission.international_enabled?"Globally disabled":r.mode==="scheduled"?r.weekdays+" "+r.start+"–"+r.end+" "+r.timezone:r.mode, r.max_connected_seconds+" s",[button("Edit",()=>editOutbound(r)),button("Remove",()=>save(d=>d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial)),"danger")]]));
   for(const id of ["in-form","out-form"]){
     const s=$(id).elements.extension;s.replaceChildren();
     if(!c.extensions.length){const opt=document.createElement("option");opt.value="";opt.textContent="Create an extension first";s.append(opt);}
@@ -177,18 +178,35 @@ $("remove-trunk").addEventListener("click",()=>{if(editingTrunk && confirm("Remo
 });});
 $("new-trunk").addEventListener("click",()=>{editingTrunk="";editTrunk(state.config);});
 $("in-form").addEventListener("submit",event=>{event.preventDefault();const r=data("in-form");save(d=>{d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk);d.inbound.push(r);});});
+function syncOutboundFormat(){
+  const form=$("out-form"),international=form.elements.number_format.value==="international-e164";
+  $("international-route-help").hidden=!international;
+  form.elements.accept_nanp_forms.disabled=international;
+  if(international){
+    form.elements.accept_nanp_forms.checked=false;
+    if(form.elements.mode.value==="always")form.elements.mode.value="scheduled";
+    if(Number(form.elements.max_connected_seconds.value)>300)form.elements.max_connected_seconds.value="300";
+  }
+  form.elements.mode.options[0].disabled=international;
+  form.elements.max_connected_seconds.max=international?300:3600;
+  form.elements.dial.placeholder=international?"+country number":"10 or 11 digits";
+  form.elements.destination.placeholder=international?"Same exact +number":"+1...";
+}
 function resetOutbound(){
   const form=$("out-form");form.reset();form.elements.extension.disabled=false;form.elements.dial.readOnly=false;
+  syncOutboundFormat();
   $("out-title").textContent="Allow a test call";
 }
 function editOutbound(route){
-  resetOutbound();set("out-form",route);const form=$("out-form");form.elements.extension.disabled=true;form.elements.dial.readOnly=true;form.elements.accept_nanp_forms.checked=route.accept_nanp_forms;
+  resetOutbound();set("out-form",route);const form=$("out-form");form.elements.extension.disabled=true;form.elements.dial.readOnly=true;form.elements.accept_nanp_forms.checked=route.accept_nanp_forms;syncOutboundFormat();
   $("out-title").textContent="Edit permission for "+route.extension+" → "+route.dial;
 }
 $("out-reset").addEventListener("click",resetOutbound);
+$("out-form").elements.number_format.addEventListener("change",syncOutboundFormat);
 $("outbound-admission-form").addEventListener("submit",event=>{
   event.preventDefault();
-  const values=Object.fromEntries(Object.entries(data("outbound-admission-form")).map(([key,value])=>[key,Number(value)]));
+  const values=Object.fromEntries(Object.entries(data("outbound-admission-form")).filter(([key])=>key!=="international_enabled").map(([key,value])=>[key,Number(value)]));
+  values.international_enabled=$("outbound-admission-form").elements.international_enabled.checked;
   save(d=>d.outbound_admission=values);
 });
 $("out-form").addEventListener("submit",event=>{

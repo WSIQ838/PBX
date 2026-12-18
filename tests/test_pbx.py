@@ -145,6 +145,56 @@ class ConfigTests(unittest.TestCase):
         r["accept_nanp_forms"]=False
         self.assertNotIn("exten => 2025550102,1,Goto",render(Configuration.model_validate(sample),Network())["extensions.conf"])
 
+    def test_exact_international_routes_default_off_and_scheduled(self):
+        from copy import deepcopy
+        sample=deepcopy(SAMPLE)
+        route={"extension":"101","dial":"+442079460000","destination":"+442079460000",
+               "number_format":"international-e164","mode":"scheduled","start":"22:00","end":"06:00",
+               "max_connected_seconds":120}
+        sample["outbound"].append(route)
+        d=render(Configuration.model_validate(sample),Network())["extensions.conf"]
+        self.assertIn("exten => +442079460000,1,Hangup(21)",d)
+        self.assertNotIn("Dial(PJSIP/+442079460000",d)
+        sample["outbound_admission"]={"international_enabled":True,"global_daily_reserved_seconds":600}
+        sample["trunk"]["max_concurrent"]=2
+        d=render(Configuration.model_validate(sample),Network())["extensions.conf"]
+        phone=d.split("[phone-101]",1)[1].split("[phone-102]",1)[0]
+        self.assertIn("exten => +442079460000,1,GotoIfTime(22:00-23:59,mon-fri",phone)
+        self.assertIn("Gosub(pbx-paid-admission,s,1(101,120))",phone)
+        self.assertIn("Gosub(pbx-trunk-admission,s,1(carrier,2))",phone)
+        self.assertIn("Dial(PJSIP/+442079460000@carrier,45,iS(120))",phone)
+        self.assertNotIn("+442079460000",d.split("[phone-102]",1)[1])
+        self.assertNotIn("exten => 442079460000,",d)
+        self.assertNotIn("exten => 00442079460000,",d)
+        sample["outbound_admission"]["international_enabled"]=False
+        sample["outbound_admission"]["global_daily_reserved_seconds"]=0
+        self.assertNotIn("Dial(PJSIP/+442079460000",render(Configuration.model_validate(sample),Network())["extensions.conf"])
+
+    def test_international_admission_rejects_missing_bounds_rewriting_or_aliases(self):
+        from copy import deepcopy
+        base=deepcopy(SAMPLE)
+        base["trunk"]["max_concurrent"]=2
+        base["outbound_admission"]={"international_enabled":True,"global_daily_reserved_seconds":600}
+        base["outbound"]=[{"extension":"101","dial":"+442079460000","destination":"+442079460000",
+                            "number_format":"international-e164","mode":"scheduled","max_connected_seconds":120}]
+        Configuration.model_validate(base)
+        for key,value in (("dial","+112"),("dial","00442079460000"),("dial","+12025550101"),("destination","+442079460001"),("accept_nanp_forms",True),("mode","always"),("max_connected_seconds",301),("dial","+442079460000,1,Hangup()")):
+            sample=deepcopy(base);sample["outbound"][0][key]=value
+            with self.subTest(key=key,value=value),self.assertRaises(ValidationError):Configuration.model_validate(sample)
+        for value in (0,60):
+            sample=deepcopy(base);sample["outbound_admission"]["global_daily_reserved_seconds"]=value
+            with self.assertRaises(ValidationError):Configuration.model_validate(sample)
+        sample=deepcopy(base);sample["trunk"]["max_concurrent"]=0
+        with self.assertRaises(ValidationError):Configuration.model_validate(sample)
+        sample=deepcopy(base)
+        sample["additional_trunks"]=[{"identifier":"backup","mode":"ip","host":"backup.example.invalid","caller_id":"+12025550103","source_ips":["1.1.1.1/32"]}]
+        sample["outbound"][0]["failover"]="backup"
+        with self.assertRaises(ValidationError):Configuration.model_validate(sample)
+        sample["additional_trunks"][0]["max_concurrent"]=1
+        d=render(Configuration.model_validate(sample),Network())["extensions.conf"]
+        self.assertIn("Gosub(pbx-trunk-admission,s,1(backup,1))",d)
+        self.assertIn("Dial(PJSIP/+442079460000@trunk-backup,45,iS(120))",d)
+
     def test_outbound_admission_defaults_and_limits(self):
         from copy import deepcopy
         cfg=Configuration.model_validate(SAMPLE)

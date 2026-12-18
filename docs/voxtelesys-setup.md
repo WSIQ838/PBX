@@ -23,8 +23,9 @@ configuration.
 4. Prepare explicit test route permissions and exact DIDs for an isolated
    authorized lab. Save and inspect the draft. Do not register the new engine
    to the live account or replace the current phone system before a reviewed
-   maintenance/cutover plan. Emergency calling and international dial
-   permissions are not enabled by this build.
+   maintenance/cutover plan. Emergency calling is not enabled. International-format test permissions are
+   default-off and additionally require the [outbound admission safeguards](outbound.md),
+   an independently authorized carrier account and live interoperability acceptance.
 
 A per-trunk local outbound group is reserved under an Asterisk mutex before
 dialing when any trunk cap is enabled. If the primary has no capacity, the

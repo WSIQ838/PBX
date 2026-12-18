@@ -13,6 +13,7 @@ SECRET = r"[A-Za-z0-9_.!@%+\-]{16,128}"
 TRUNK_SECRET = r"[A-Za-z0-9_.!@%+\-]{1,128}"
 DID = r"\+?[0-9]{7,15}"
 NANP = r"(?:\+1|1)?[2-9][0-9]{2}[2-9][0-9]{6}"
+INTERNATIONAL_EXACT = r"\+[2-9][0-9]{6,14}"
 HOST = r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?"
 USER = r"[A-Za-z0-9_.+\-]{1,80}"
 RESERVED = {"911", "933", "112", "999", "988"}
@@ -202,6 +203,7 @@ class Outbound(StrictModel):
     extension: str
     dial: str
     destination: str
+    number_format: Literal["nanp","international-e164"] = "nanp"
     accept_nanp_forms: bool = False
     trunk: str = "carrier"
     failover: str = ""
@@ -224,16 +226,20 @@ class Outbound(StrictModel):
     def valid_window(self):
         if self.start == self.end:
             raise ValueError("opening and closing times must differ")
+        if self.number_format=="nanp":
+            matches(self.dial,NANP,"explicit North American test number")
+            matches(self.destination,NANP,"explicit North American provider destination")
+        else:
+            matches(self.dial,INTERNATIONAL_EXACT,"exact non-NANP international number with leading plus")
+            if self.dial!=self.destination or self.accept_nanp_forms:
+                raise ValueError("international test routes require identical dialed/provider numbers and no aliases")
+            if self.mode=="always" or self.max_connected_seconds>300:
+                raise ValueError("international routes must be scheduled or disabled with a maximum connected duration of 300 seconds")
         return self
 
     @field_validator("extension")
     @classmethod
     def valid_extension(cls, v): return extension_number(v)
-
-    @field_validator("dial", "destination")
-    @classmethod
-    def valid_dial(cls, v):
-        return matches(v, NANP, "explicit North American test number")
 
     def dial_forms(self):
         if not self.accept_nanp_forms:return (self.dial,)
@@ -560,11 +566,14 @@ class OutboundAdmission(StrictModel):
     extension_daily_attempts: int = Field(default=10,ge=1,le=100)
     minimum_attempt_gap: int = Field(default=30,ge=5,le=300)
     global_daily_reserved_seconds: int = Field(default=0,ge=0,le=864000)
+    international_enabled: bool = False
 
     @model_validator(mode="after")
     def consistent_limits(self):
         if self.extension_concurrent>self.global_concurrent:
             raise ValueError("extension concurrency must not exceed global concurrency")
+        if self.international_enabled and not self.global_daily_reserved_seconds:
+            raise ValueError("international admission requires a nonzero global daily reserved-duration limit")
         return self
 
 
@@ -623,6 +632,15 @@ class Configuration(StrictModel):
             raise ValueError("external routes require an existing trunk")
         if any(r.failover and (r.failover not in trunks or r.failover == r.trunk) for r in self.outbound):
             raise ValueError("failover requires a different existing trunk")
+        if self.outbound_admission.international_enabled:
+            for route in self.outbound:
+                if route.number_format!="international-e164" or route.mode=="disabled":
+                    continue
+                if any(trunks[t].max_concurrent<1 for t in (route.trunk,route.failover) if t):
+                    raise ValueError("active international routes require local channel limits on primary and failover trunks")
+                if route.max_connected_seconds>self.outbound_admission.global_daily_reserved_seconds:
+                    raise ValueError("international route maximum duration exceeds the daily reservation limit")
+
         services = self.ring_groups + self.queues + self.conferences + self.auto_attendants + self.business_hours
         service_numbers = {item.number for item in services}
         if len(service_numbers) != len(services) or numbers & service_numbers:
@@ -1017,7 +1035,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             for alias in r.dial_forms():
                 if alias!=r.dial:
                     append_route(alias,[f"Goto(phone-{e.number},{r.dial},1)"])
-            if r.mode == "disabled":
+            if r.mode == "disabled" or (r.number_format=="international-e164" and not admission.international_enabled):
                 append_route(r.dial, ["Hangup(21)"])
                 continue
             t = trunks[r.trunk]

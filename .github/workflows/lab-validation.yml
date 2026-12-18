@@ -65,7 +65,7 @@ jobs:
               wav.writeframes(bytes(800))
           upload=call("/api/prompts","POST",{"label":"Lab greeting","data":base64.b64encode(greeting.getvalue()).decode()})
           config["auto_attendants"][0]["prompt"]=upload["identifier"]
-          config["recording"]={"enabled":True,"members":["103","104"],"prompt":upload["identifier"],"retention_days":5,"max_connected_seconds":120}
+          config["recording"]={"enabled":True,"allow_deletion":True,"members":["103","104"],"prompt":upload["identifier"],"retention_days":5,"max_connected_seconds":120}
           req=urllib.request.Request("http://127.0.0.1:8085/api/prompts/"+upload["identifier"],headers={"Authorization":"Bearer "+token})
           assert urllib.request.urlopen(req,timeout=10).read()==greeting.getvalue()
           state=call("/api/state","PUT",{"revision":state["revision"],"config":config})
@@ -404,14 +404,14 @@ jobs:
           docker compose exec -T asterisk python3 - <<'PYREC'
           import subprocess,wave
           from pathlib import Path
-          identifier="103-104-1700000000.1"
-          p=Path("/var/spool/asterisk/pbx-recordings/in-progress")/(identifier+".wav")
-          with wave.open(str(p),"wb") as wav:
-              wav.setparams((1,2,8000,0,"NONE","not compressed"))
-              wav.writeframes(bytes(16000))
-          subprocess.run(["/usr/local/bin/pbx-recordings","finalize",identifier],check=True)
-          assert not p.exists()
-          assert (p.parent.parent/"finished"/p.name).is_file()
+          for identifier in ("103-104-1700000000.1","103-104-1700000000.2"):
+              p=Path("/var/spool/asterisk/pbx-recordings/in-progress")/(identifier+".wav")
+              with wave.open(str(p),"wb") as wav:
+                  wav.setparams((1,2,8000,0,"NONE","not compressed"))
+                  wav.writeframes(bytes(16000))
+              subprocess.run(["/usr/local/bin/pbx-recordings","finalize",identifier],check=True)
+              assert not p.exists()
+              assert (p.parent.parent/"finished"/p.name).is_file()
           PYREC
           python3 - <<'PYAPI'
           import json,time,urllib.request,urllib.error
@@ -422,13 +422,28 @@ jobs:
               return urllib.request.urlopen(urllib.request.Request(base+path,headers={"Authorization":"Bearer "+token}),timeout=10)
           for _ in range(15):
               listing=json.load(req("/api/recordings"))
-              if listing["status"]=="recent" and listing["recordings"]:break
+              if listing["status"]=="recent" and len(listing["recordings"])==2 and listing["can_delete"]:break
               time.sleep(4)
           else:raise RuntimeError("Synthetic recording not mirrored")
-          row=listing["recordings"][0]
-          assert row["id"]=="103-104-1700000000.1" and listing["retention_days"]==5
+          row=next(r for r in listing["recordings"] if r["id"]=="103-104-1700000000.1")
+          assert listing["retention_days"]==5
           assert req("/api/recordings/"+row["id"]).read().startswith(b"RIFF")
+          export=req("/api/recordings/"+row["id"]+"?download=true")
+          assert export.headers["Content-Disposition"].startswith("attachment;") and export.read().startswith(b"RIFF")
           assert any(a["action"]=="recording-access" for a in json.load(req("/api/audit"))["events"])
+          deletion="103-104-1700000000.2"
+          payload=json.dumps({"revision":listing["revision"],"identifier":deletion}).encode()
+          request=urllib.request.Request(base+"/api/recording-control/delete",data=payload,
+              headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+          receipt=json.load(urllib.request.urlopen(request,timeout=10))
+          for _ in range(15):
+              status=json.load(req("/api/recording-control/receipts/"+receipt["id"]))["status"]
+              if status=="verified":break
+              assert status=="submitted",status
+              time.sleep(4)
+          else:raise RuntimeError("Recording deletion not confirmed")
+          assert [r["id"] for r in json.load(req("/api/recordings"))["recordings"]]==[row["id"]]
+          assert any(a["action"]=="recording-delete-request" for a in json.load(req("/api/audit"))["events"])
           try:urllib.request.urlopen(base+"/api/recordings",timeout=5)
           except urllib.error.HTTPError as exc:assert exc.code==401
           else:raise RuntimeError("Unauthenticated recording access")

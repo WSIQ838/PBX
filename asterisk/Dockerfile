@@ -16,6 +16,7 @@ COPY conference_worker.py /usr/local/bin/conference_worker.py
 COPY live_call_worker.py /usr/local/bin/live_call_worker.py
 COPY voicemail_actions.py /usr/local/bin/voicemail_actions.py
 COPY voicemail_mail.py /usr/local/bin/pbx-voicemail-mail
+COPY recording_delete_worker.py /usr/local/bin/recording_delete_worker.py
 COPY recording_worker.py /usr/local/bin/pbx-recordings
 RUN chmod 755 /usr/local/bin/pbx-start /usr/local/bin/pbx-voicemail-mail /usr/local/bin/pbx-recordings
 USER asterisk

@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Audited completed-recording WAV export and separately opt-in individual deletion, verifying exact source/mirror digest, private storage removal, applied snapshot and worker receipt; recovery discards transient control state.
 - Opt-in scoped live internal direct-call observation and administrator disconnect, operations monitor read-only access, short-lived opaque per-boot IDs, native identity rechecks, verified receipts and audited request submission.
 - Local Prometheus textfile adapter for sanitized Windows health probe JSON; bounded validated readiness/revision/count and freshness gauges, atomic publication, no raw issue details, remote endpoint or automatic remediation. External collection and alert delivery require approved deployment.
 - Operator-controlled Windows Authenticode installer signing helper: reviewed digest, explicitly selected code-signing certificate and trusted Windows SDK SignTool, SHA-256 RFC 3161 timestamp, verification and exclusive separate signed output; CI parser and wrong-digest rejection only, no production key or signed release.

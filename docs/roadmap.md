@@ -43,7 +43,8 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Opt-in explicitly dialed internal recordings with notice, scoped approved endpoints, fixed archive quota, age retention and audited admin playback.
 - [x] Optional persisted bounded CDR archive with cursor/checkpoint, retention, daily UTC summary, filter pagination and audited export.
 - [x] Offline conservative normalized PBX/carrier CDR comparison with mutual unique candidate matching, exact USD charge aggregation and discrepancy report; no provider integration.
-- [ ] Full carrier reconciliation and original log retention, production recording policy/consent review, external and queue recording, export/deletion workflows, and real recorded-call verification.
+- [ ] Full carrier reconciliation and original log retention, production recording policy/consent review, external and queue recording, and real recorded-call verification.
+- [x] Audited completed-recording WAV export and opt-in individual deletion, applied-policy and digest checks, verified removal receipts, and invalidated recovery control state.
 - [x] Periodic read-only engine status via dedicated telemetry volume (no Docker socket or AMI/ARI exposed).
 - [x] Bounded aggregate queue event reporting for administrators/operators (counts, wait/talk averages, staleness; no caller IDs).
 - [x] Scoped opt-in administrator queue membership supervisor (pause/resume, dynamic login/logout, verified state, stale/boot checks).

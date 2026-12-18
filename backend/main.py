@@ -24,6 +24,7 @@ from supervisor import QueueAction, available as supervisor_available, enqueue a
 from voicemail import mailbox as voice_mailbox, audio as voice_audio
 from voicemail_control import VoiceAction, ready as voice_manage_ready, enqueue as voice_manage_enqueue, receipt as voice_manage_receipt
 from recordings import recordings as recording_list, audio as recording_audio
+from recording_control import DeleteRecording, status as recording_control_status, enqueue as recording_delete, receipt as recording_delete_receipt
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
 from scheduled_backup import ScheduledBackup
@@ -636,10 +637,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/recordings",dependencies=[Depends(authorize)])
     def list_recordings():
         result=recording_list(voice_path/"recordings")
-        return {**result,"recordings":[{k:v for k,v in r.items() if k!="sha256"} for r in result["recordings"]]}
+        return {**result,**recording_control_status(store,telemetry_path.with_name("recording-control.json")),"recordings":[{k:v for k,v in r.items() if k!="sha256"} for r in result["recordings"]]}
 
     @app.get("/api/recordings/{identifier}")
-    def get_recording(identifier: str, actor: Principal=Depends(authorize)):
+    def get_recording(identifier: str, download: bool=False, actor: Principal=Depends(authorize)):
         try:
             data=recording_audio(voice_path/"recordings",identifier)
         except FileNotFoundError:
@@ -649,8 +650,20 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         # Never expose the spool path or audio in the activity history.
         with store.connect() as conn:
             rev,_=store.current(conn)
-            store.audit_event(conn,"recording-access",rev,actor.username,identifier)
-        return Response(data,media_type="audio/wav")
+            store.audit_event(conn,"recording-export" if download else "recording-access",rev,actor.username,identifier)
+        headers={"Content-Disposition":f'attachment; filename="pbx-recording-{identifier}.wav"'} if download else {}
+        return Response(data,media_type="audio/wav",headers=headers)
+
+    @app.post("/api/recording-control/delete")
+    def delete_recording(body: DeleteRecording,actor: Principal=Depends(authorize)):
+        try:return recording_delete(store,telemetry_path.with_name("recording-control.json"),voice_path/"recordings",body,actor.username)
+        except FileNotFoundError:raise HTTPException(404,"Recording not available")
+        except (OSError,ValueError):raise HTTPException(422,"Unreadable recording or request")
+
+    @app.get("/api/recording-control/receipts/{identifier}")
+    def delete_recording_receipt(identifier:str,actor: Principal=Depends(authorize)):
+        try:return recording_delete_receipt(store,telemetry_path.with_name("recording-control.json"),identifier)
+        except FileNotFoundError:raise HTTPException(404,"Recording deletion receipt not available")
 
     @app.get("/api/calls", dependencies=[Depends(monitor)])
     def calls(result: dict = Depends(call_query)):

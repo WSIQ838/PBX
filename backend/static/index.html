@@ -194,6 +194,7 @@
         <p>Recording is disabled unless explicitly configured. Approved participants must agree before recording. The special dial code *49 + destination requests recording; normal calls are not recorded. A custom spoken notice plays to both phones, and periodic beeps are requested during recording.</p>
         <form id="recording-form" class="fieldgrid">
           <label class="toggle-field full"><input type="checkbox" name="enabled"> Enable recorded internal call codes</label>
+          <label class="toggle-field full"><input type="checkbox" name="allow_deletion"> Allow administrators to permanently delete individual completed recordings</label>
           <label class="full">Approved phone extensions (select at least two; no pickup groups)<select name="members" multiple size="6"></select></label>
           <label class="full">Spoken recording notice (upload in Auto attendants)<select name="prompt"></select></label>
           <label>Retention (days)<input name="retention_days" type="number" min="1" max="30" required></label>

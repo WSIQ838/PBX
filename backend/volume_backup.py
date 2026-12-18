@@ -8,6 +8,7 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import secrets
+import shutil
 import sqlite3
 import tarfile
 
@@ -116,7 +117,15 @@ def sanitize_restored_state(root):
         if "accounts" in tables:
             conn.execute("UPDATE accounts SET mfa_pending='',mfa_pending_until=0")
     # These are derived reports, not original customer voicemail/CDR. Never serve restored telemetry as live.
-    (root/"telemetry"/"status.txt").unlink(missing_ok=True)
+    for name in ("status.txt","queues.json","queue-history.json","supervisor.json","conferences.json",
+                 "live-calls.json","voicemail-actions.json","recording-control.json"):
+        (root/"telemetry"/name).unlink(missing_ok=True)
+    # Restored commands have no valid worker boot and must not be offered for
+    # execution. Preserve configuration snapshots, not pending control files.
+    for name in ("live-call-requests","recording-delete-requests"):
+        directory=root/"generated"/name
+        if directory.is_symlink():directory.unlink()
+        elif directory.is_dir():shutil.rmtree(directory)
     for folder in (root/"voice-preview").iterdir():
         if folder.is_dir() and not folder.is_symlink() and (re.fullmatch(r"[1-9][0-9]{2,3}",folder.name) or folder.name=="recordings"):
             (folder/"manifest.json").unlink(missing_ok=True)

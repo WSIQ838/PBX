@@ -483,6 +483,7 @@ class ParkingLot(StrictModel):
 
 class RecordingPolicy(StrictModel):
     enabled: bool = False
+    allow_deletion: bool = False
     members: list[str] = Field(default_factory=list,max_length=100)
     prompt: str = ""
     retention_days: int = Field(default=7,ge=1,le=30)

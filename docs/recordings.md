@@ -14,11 +14,32 @@ Recording is off by default. This deliberately narrow feature is not automatic r
 
 The engine creates private in-progress files in the existing Asterisk spool. The MixMonitor completion command validates a filename derived from fixed validated extension numbers and Asterisk's filtered internal unique ID; it never accepts caller-supplied caller ID or shell input. Only completed, supported mono PCM WAV audio is finalized. Records with no bridged audio, unsupported audio or incomplete files are not published. An independently synchronized, read-only copy and bounded manifest reside in the existing voice-preview volume; the admin container has no direct spool access.
 
-In **Call recordings**, administrators (including the local recovery administrator) can list and preview retained completed audio and metadata. Operations monitors and extension users cannot read recordings or list the archive. Each successful audio access is attributed to the actor in the bounded audit log. Browser playback copies and any independently saved audio remain sensitive; no end-to-end encryption or tamper-resistant audit is implied. Protect the host, volume access and backups.
+In **Call recordings**, administrators (including the local recovery administrator) can list, preview and download retained completed audio and metadata. Operations monitors and extension users cannot read recordings or list the archive. Each successful playback or WAV export is attributed to the actor in the bounded audit log. Browser playback copies and any independently saved audio remain sensitive; no end-to-end encryption or tamper-resistant audit is implied. Protect the host, volume access and backups.
 
 The applied engine policy removes completed source records older than the selected retention period and removes oldest recognized valid completed files when the cap of 100 records or 256 MiB is reached. The mirror removes corresponding copies. Abandoned partial recording files are removed after a 24-hour grace period; they are never offered in the portal. Disk usage can temporarily exceed the archive cap (for example, in-progress recordings, copy overhead, or failed cleanup). This is not a hard filesystem quota, legal hold, certified retention or guaranteed recording service. Watch disk usage; disable recorded-call codes and investigate any error. Retention changes take effect when the engine restarts; disabling new calls does not exempt existing recordings from expiry. Backups can contain recordings beyond their current retention period; manage separate backup retention accordingly.
 
 The configuration archive contains policy and notice assets, not recorded calls. Offline full-volume recovery includes the original recording archive; restored preview manifests are invalidated until the engine rebuilds them.
+
+## Optional completed-record deletion
+
+Manual deletion is disabled by default, independently of the recorded-call dial
+codes. An administrator may enable it in the recording policy, generate and
+apply the snapshot, and explicitly confirm deletion of an individual completed
+recording. The API verifies a fresh applied policy and the retained mirror's
+integrity, and submits a short-lived request bound to the engine boot and
+snapshot. The private retention worker checks the exact ID, size and SHA-256
+digest of both original and mirrored WAVs before deleting the completed file.
+It refreshes the manifest and confirms that both copies are absent before
+reporting a verified receipt. In-progress audio is never targeted. A changed
+file, stale policy, expired request or storage failure is not a verified
+deletion. Submission is attributed in the local audit log.
+
+This is ordinary file removal, not forensic erasure. Existing backups,
+downloaded copies, browser copies or other exports are not modified. Do not
+enable manual deletion when retention or a legal hold requires preservation.
+Recovery invalidates transient request/receipt state. Synthetic source/API and
+disposable Docker fixture tests cover the workflow; real calls and operational
+retention acceptance remain separate.
 
 ## Deferred approval and acceptance
 

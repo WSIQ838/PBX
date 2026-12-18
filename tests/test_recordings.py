@@ -18,6 +18,7 @@ from store import Store
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from recording_worker import prepare,finalize,sync
+from recording_delete_worker import RecordingControl
 from recordings import recordings,audio
 
 TOKEN="test-recovery-token-"+"x"*40
@@ -111,6 +112,57 @@ class RecordingTests(unittest.TestCase):
         (self.mirror/(ID+".wav")).write_bytes(b"tampered")
         with self.assertRaises(ValueError):audio(self.mirror,ID)
         self.assertEqual(recordings(self.mirror,now+100)["status"],"stale")
+
+    def test_export_and_verified_scoped_delete(self):
+        store=Store(self.root/"state",self.root/"generated")
+        telemetry=self.root/"telemetry";telemetry.mkdir()
+        with TestClient(create_app(store,TOKEN,Network(),voice_path=self.root/"voice",telemetry_path=telemetry/"status.txt")) as client:
+            self.fixture()
+            other="100-101-1700000000.2";self.fixture(other)
+            partial=self.source/"in-progress"/"100-101-1700000000.3.wav";partial.write_bytes(self.wav)
+            sync(self.source,self.mirror,7)
+            self.assertEqual(client.post("/api/recording-control/delete",headers=AUTH,json={"revision":0,"identifier":ID}).status_code,409)
+            export=client.get("/api/recordings/"+ID+"?download=true",headers=AUTH)
+            self.assertEqual(export.content,self.wav)
+            self.assertEqual(export.headers["Content-Disposition"],'attachment; filename="pbx-recording-'+ID+'.wav"')
+            self.assertEqual(export.headers["Cache-Control"],"no-store")
+            config={**self.config,"recording":{"allow_deletion":True}}
+            self.assertEqual(client.put("/api/state",headers=AUTH,json={"revision":0,"config":config}).status_code,200)
+            self.assertEqual(client.post("/api/generate",headers=AUTH,json={"revision":1}).status_code,200)
+            snapshot=(store.generated/"current").resolve()
+            policy=json.loads((snapshot/"recording-policy.json").read_text())
+            w=RecordingControl(self.source,self.mirror,store.generated,telemetry,snapshot,policy)
+            w.tick(sync,7)
+            self.assertTrue(client.get("/api/recordings",headers=AUTH).json()["can_delete"])
+            body={"revision":1,"identifier":ID}
+            self.assertEqual(client.post("/api/recording-control/delete",json=body).status_code,401)
+            account={"username":"operator-test","display_name":"Operator","role":"operator","extension":"","password":PASSWORD}
+            self.assertEqual(client.post("/api/accounts",headers=AUTH,json={"create":True,"account":account}).status_code,200)
+            h={"Authorization":"Bearer "+client.post("/api/session/login",json={"username":"operator-test","password":PASSWORD}).json()["token"]}
+            self.assertEqual(client.post("/api/recording-control/delete",headers=h,json=body).status_code,403)
+            self.assertEqual(client.get("/api/recordings/"+ID+"?download=true",headers=h).status_code,403)
+            self.assertEqual(client.post("/api/recording-control/delete",headers=AUTH,json={**body,"identifier":"../../bad"}).status_code,422)
+            r=client.post("/api/recording-control/delete",headers=AUTH,json=body)
+            self.assertEqual(r.status_code,200,r.text)
+            receipt="/api/recording-control/receipts/"+r.json()["id"]
+            self.assertEqual(client.get(receipt,headers=h).status_code,403)
+            self.assertEqual(client.post("/api/recording-control/delete",headers=AUTH,json=body).status_code,409)
+            w.tick(sync,7)
+            self.assertEqual(client.get(receipt,headers=AUTH).json()["status"],"verified")
+            self.assertFalse((self.source/"finished"/(ID+".wav")).exists())
+            self.assertFalse((self.mirror/(ID+".wav")).exists())
+            self.assertTrue((self.source/"finished"/(other+".wav")).exists())
+            self.assertTrue(partial.exists())
+            self.assertEqual(client.get("/api/recordings/"+ID,headers=AUTH).status_code,404)
+            self.assertIn("recording-export",str(store.audit_log()))
+            self.assertIn("recording-delete-request",str(store.audit_log()))
+            # A submitted request must not remove changed source contents.
+            r=client.post("/api/recording-control/delete",headers=AUTH,json={"revision":1,"identifier":other})
+            self.assertEqual(r.status_code,200,r.text)
+            (self.source/"finished"/(other+".wav")).write_bytes(b"changed")
+            w.tick(sync,7)
+            self.assertEqual(client.get("/api/recording-control/receipts/"+r.json()["id"],headers=AUTH).json()["status"],"changed")
+            self.assertTrue((self.source/"finished"/(other+".wav")).exists())
 
     def test_admin_only_audit_prompt_reference_and_personal_codes(self):
         store=Store(self.root/"state",self.root/"generated")

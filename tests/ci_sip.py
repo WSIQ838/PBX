@@ -318,6 +318,14 @@ def managed_call(host,password,second):
         set(config["active_call_members"])!={"101","102"} or config["trunk"] is not None
         or config["additional_trunks"] or config["inbound"] or config["outbound"]):
         raise RuntimeError("Refusing control outside the disposable direct-call fixture")
+    # Wait for the previous call's observation to clear before establishing
+    # a new dialog; a still-fresh report of the previous bridge is not new.
+    deadline=time.monotonic()+15
+    while time.monotonic()<deadline:
+        report=management("/api/live-calls")
+        if report["status"]=="ready" and report["calls"]==[]:break
+        time.sleep(.5)
+    else:raise RuntimeError("Prior call observation did not clear")
     caller=TestUA(host,password,"101");callee=TestUA(host,second,"102")
     try:
         caller.register();callee.register()
@@ -337,7 +345,6 @@ def managed_call(host,password,second):
             request=management("/api/live-calls/disconnect",{"revision":report["revision"],"call":row["id"]})
             a=pool.submit(caller.answer_bye,caller.callid,caller.tag)
             b=pool.submit(callee.answer_bye,dialog,tag)
-            a.result(timeout=10);b.result(timeout=10)
             deadline=time.monotonic()+10
             while time.monotonic()<deadline:
                 receipt=management("/api/live-calls/receipts/"+request["id"])
@@ -345,6 +352,7 @@ def managed_call(host,password,second):
                 if receipt["status"]!="submitted":raise RuntimeError("Native control receipt: "+receipt["status"])
                 time.sleep(.5)
             else:raise RuntimeError("No verified native control receipt")
+            a.result(timeout=10);b.result(timeout=10)
             assert management("/api/live-calls")["calls"]==[]
         caller.register(expires=0);callee.register(expires=0)
         print("Native administrator disconnect verified; both synthetic SIP endpoints received BYE")

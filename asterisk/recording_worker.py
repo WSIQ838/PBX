@@ -12,6 +12,7 @@ import sys
 import time
 import wave
 from voice_mirror import atomic_write, read_file
+from recording_delete_worker import RecordingControl
 
 ROOT=Path("/var/spool/asterisk/pbx-recordings")
 MIRROR=Path("/voice/recordings")
@@ -164,10 +165,13 @@ def main():
             prepare()
         elif len(sys.argv)==3 and sys.argv[1]=="finalize":
             finalize(ROOT,sys.argv[2])
-        elif sys.argv[1:]==["worker"]:
+        elif len(sys.argv) in (2,3) and sys.argv[1]=="worker":
             policy=parse_policy(read_file(RUNTIME,8192))
+            control=RecordingControl(ROOT,MIRROR,"/var/lib/pbx-config","/telemetry",sys.argv[2] if len(sys.argv)==3 else "",policy)
             while True:
-                try:sync(ROOT,MIRROR,policy["retention_days"])
+                try:
+                    sync(ROOT,MIRROR,policy["retention_days"])
+                    control.tick(sync,policy["retention_days"])
                 except (OSError,ValueError,TypeError,KeyError):pass
                 time.sleep(20)
         else:return 2

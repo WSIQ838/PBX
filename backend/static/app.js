@@ -384,17 +384,19 @@ function renderRecordingPolicy(c){
     const opt=document.createElement("option");opt.value=p.id;opt.textContent=p.label;prompts.append(opt);
   }
   prompts.value=policy.prompt;
+  form.elements.allow_deletion.checked=policy.allow_deletion;
   form.elements.retention_days.value=policy.retention_days;
   form.elements.max_connected_seconds.value=policy.max_connected_seconds;
 }
 $("recording-form").addEventListener("submit",ev=>{
   ev.preventDefault();const f=$("recording-form"), value={
-    enabled:f.elements.enabled.checked,members:[...f.elements.members.selectedOptions].map(x=>x.value),
+    enabled:f.elements.enabled.checked,allow_deletion:f.elements.allow_deletion.checked,members:[...f.elements.members.selectedOptions].map(x=>x.value),
     prompt:f.elements.prompt.value,retention_days:Number(f.elements.retention_days.value),
     max_connected_seconds:Number(f.elements.max_connected_seconds.value)
   };
   if(value.enabled && (value.members.length<2||!value.prompt)){notice("Select at least two approved phones and an uploaded spoken recording notice.",true);return;}
   if(value.enabled && !confirm("Enable recorded call codes for these approved phones? Verify the notice and participant agreement before making recorded calls."))return;
+  if(value.allow_deletion&&!state.config.recording.allow_deletion&&!confirm("Allow permanent deletion of individual completed recordings? Backups and downloaded copies are not affected."))return;
   save(c=>c.recording=value);
 });
 let recordingUrl=null,recordingSequence=0;
@@ -415,6 +417,36 @@ async function playRecording(row){
     $("recording-preview").hidden=false;
   }catch(err){if(generation===recordingSequence)notice(err.message,true);}
 }
+async function downloadRecording(row){
+  const session=token;
+  try{
+    const response=await fetch("/api/recordings/"+encodeURIComponent(row.id)+"?download=true",{headers:{Authorization:"Bearer "+session}});
+    if(!response.ok)throw Error("Recording no longer available. Refresh the list.");
+    const blob=await response.blob();
+    if(session!==token||$("recordings").hidden)return;
+    const url=URL.createObjectURL(blob),link=document.createElement("a");
+    link.href=url;link.download="pbx-recording-"+row.id+".wav";document.body.append(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
+  }catch(err){if(session===token&&!$("recordings").hidden)notice(err.message,true);}
+}
+let recordDeleteBusy=false;
+async function deleteRecording(revision,row){
+  if(recordDeleteBusy||!confirm("Permanently delete this completed recording ("+row.source+" → "+row.destination+")? Downloaded copies and backups will not be deleted."))return;
+  recordDeleteBusy=true;const session=token;clearRecordingPlayback();
+  try{
+    const r=await request("/api/recording-control/delete","POST",{revision,identifier:row.id});
+    $("recording-status").textContent="Deletion submitted; waiting for storage verification…";
+    let status="submitted";
+    for(let i=0;i<32&&session===token;i++){
+      await new Promise(resolve=>setTimeout(resolve,2000));
+      if(session!==token)break;
+      status=(await request("/api/recording-control/receipts/"+r.id)).status;
+      if(status!=="submitted")break;
+    }
+    if(session===token&&!$("recordings").hidden)notice("Recording deletion: "+status+".",status!=="verified");
+  }catch(err){if(session===token&&!$("recordings").hidden)notice(err.message,true);}
+  finally{recordDeleteBusy=false;if(session===token&&!$("recordings").hidden)await loadRecordings();}
+}
 async function loadRecordings(){
   clearRecordingPlayback();$("recording-status").textContent="Loading recordings…";
   try{
@@ -422,7 +454,7 @@ async function loadRecordings(){
     if($("recordings").hidden)return;
     $("recording-status").textContent=result.status==="recent"?result.recordings.length+" retained recordings · "+result.retention_days+" day retention":"Recording mirror "+result.status+". Refresh after the engine has synchronized.";
     table("recording-table",["Completed","From","To","Duration","Size","Actions"],result.recordings.map(r=>[
-      new Date(r.completed*1000).toLocaleString(),r.source,r.destination,r.duration+" s",(r.bytes/1048576).toFixed(2)+" MiB",[button("Playback",()=>playRecording(r))]
+      new Date(r.completed*1000).toLocaleString(),r.source,r.destination,r.duration+" s",(r.bytes/1048576).toFixed(2)+" MiB",[button("Playback",()=>playRecording(r)),button("Download WAV",()=>downloadRecording(r)),...(result.can_delete&&!recordDeleteBusy?[button("Delete",()=>deleteRecording(result.revision,r),"danger")]:[])]
     ]));
   }catch(err){$("recording-status").textContent=err.message;$("recording-table").replaceChildren();}
 }

@@ -13,7 +13,11 @@ RUN apk upgrade --no-cache && apk add --no-cache tzdata ca-certificates \
 RUN mkdir -p /cdr /telemetry /voice && chmod 1777 /cdr /telemetry /voice
 COPY pip-bootstrap.txt requirements.txt ./
 RUN python -m pip install --no-cache-dir --only-binary=:all: --no-deps --require-hashes -r pip-bootstrap.txt \
-    && python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt
+    && python -m pip install --no-cache-dir --only-binary=:all: -r requirements.txt \
+    && python -m pip check \
+    && python -m pip uninstall --yes pip \
+    && python -c "import sysconfig, shutil; from pathlib import Path; shutil.rmtree(Path(sysconfig.get_path('stdlib')) / 'ensurepip', ignore_errors=False)" \
+    && python -c "import importlib.util; assert importlib.util.find_spec('pip') is None and importlib.util.find_spec('ensurepip') is None"
 COPY *.py ./
 COPY static/app.js static/greeting-audio.js static/index.html static/install-app.js static/manifest.webmanifest static/style.css static/sw.js ./static/
 RUN python make_icons.py

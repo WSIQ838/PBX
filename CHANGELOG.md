@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–17, 2026)
 
 ### Added
+- Remove pip and its bundled ensurepip bootstrap from the final backend runtime after checksum-pinned build-time dependency installation and pip check. The upgraded pip vendor SBOM exposed high findings in packages unused by the deployed PBX; eliminating the build tool rather than ignoring the advisories is required.
 - Upgrade the backend image pip bootstrap to the checksum-pinned upstream 26.2.2 wheel before installing runtime requirements; the preceding scan identified six medium/low pip advisory rows. Re-scan required.
 - Replace the inbox isolation shell write-permission heuristic with an explicit kernel read-only mount check and unique synthetic exclusive-write rejection test, suitable for both Debian and Alpine shells; retain token/state isolation checks.
 - Runtime OS vulnerability remediation candidate: replace Debian backend runtime with official Python 3.12/Alpine 3.24, maintain UID/GID and volume layout, explicitly install trust roots/timezone data, require dependency wheels, and upgrade installed stable-branch Alpine packages in both final images. Repeat image and Docker regression needed; no findings suppressed.

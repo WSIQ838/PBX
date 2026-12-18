@@ -472,8 +472,8 @@ const featureSpecs = {
     fields:[["number","Schedule extension","code"],["name","Name","text"],["schedule_mode","Schedule mode","select",["standard","custom"]],["start","Standard opening time","time","09:00"],["end","Standard closing time","time","17:00"],["weekdays","Standard open days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["shifts","Custom shifts (days HH:MM-HH:MM, one per line; days use mon,tue,wed,thu,fri,sat,sun)","shifts"],["timezone","IANA time zone","text","America/Los_Angeles"],["closed_dates","Exact closure dates (YYYY-MM-DD, one per line)","dates"],["annual_closures","Annual closure dates (MM-DD, one per line)","dates","01-01\n12-25"],["recurring_closures","Repeating weekday closures (MM weekday 1-4 or last)","dates","01 mon 3\n05 mon last\n11 thu 4"],["holiday_calendar","Optional holiday calendar","select",["none","us-federal-observed"]],["open_destination","When open","routable"],["closed_destination","When closed","routable"]]},
   mailboxes: {label:"mailbox", detail:"Enable voicemail after an unanswered call. From the mailbox's own phone dial *97 and enter the PIN to listen.",
     fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"],["web_access","Allow assigned extension user to preview latest voicemail messages","checkbox"],["web_manage","Allow assigned user to mark messages read/unread and delete","checkbox"],["email","Approved voicemail email address (optional)","optional-email"],["email_attachment","Attach the voice message to email","checkbox"]]},
-  conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Optional participant controls: *1 toggles own mute, *2 hears the participant count, *0 leaves. The individual session limit is measured from joining, not room creation. Members-only rooms require approved extensions and a PIN; direct dialing only. Optional hosts use a separate PIN, admit waiting participants on entry and end the meeting when the last host leaves. Weekly admission windows apply to new joins only.",
-    fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50],["access_mode","Admission","select",["pin","members-only"]],["members","Approved extensions (members-only; empty for PIN-only)","members"],["hosts","Meeting hosts (subset of approved members; optional)","members"],["host_pin","Separate host PIN (6–12 digits; required when enabling hosts)","optional-pin"],["join_window_enabled","Limit new joins to a weekly time window (members-only)","checkbox"],["join_start","Admission opens","time","09:00"],["join_end","Admission closes","time","17:00"],["join_weekdays","Admission days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["join_timezone","Admission time zone (IANA)","text","America/Los_Angeles"],["participant_controls","Enable private participant keypad controls","checkbox"],["moderator_controls","Allow administrators to lock and unlock active rooms","checkbox"],["join_muted","Join muted (requires keypad controls)","checkbox"],["session_limit_minutes","Participant session limit, minutes (0 = unlimited)","number",0,0,240]]}
+  conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Optional participant controls: *1 toggles own mute, *2 hears the participant count, *0 leaves. The individual session limit is measured from joining, not room creation. Members-only rooms require approved extensions and a PIN; direct dialing only. Optional hosts use a separate PIN, admit waiting participants on entry and end the meeting when the last host leaves. Weekly or one-off booking windows apply to new joins only.",
+    fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50],["access_mode","Admission","select",["pin","members-only"]],["members","Approved extensions (members-only; empty for PIN-only)","members"],["hosts","Meeting hosts (subset of approved members; optional)","members"],["host_pin","Separate host PIN (6–12 digits; required when enabling hosts)","optional-pin"],["join_window_enabled","Limit new joins to a weekly time window (members-only)","checkbox"],["join_start","Admission opens","time","09:00"],["join_end","Admission closes","time","17:00"],["join_weekdays","Admission days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["join_timezone","Admission time zone (IANA)","text","America/Los_Angeles"],["booking_only","Limit joins to listed one-off bookings (members-only; turn off weekly window)","checkbox"],["bookings","Bookings in admission time zone (start,end; one per line; end exclusive)","bookings"],["participant_controls","Enable private participant keypad controls","checkbox"],["moderator_controls","Allow administrators to lock and unlock active rooms","checkbox"],["join_muted","Join muted (requires keypad controls)","checkbox"],["session_limit_minutes","Participant session limit, minutes (0 = unlimited)","number",0,0,240]]}
 };
 function allDestinations(c) {
   return [...c.extensions,...c.ring_groups,...c.queues,...c.conferences.filter(r=>r.access_mode!=="members-only"),...c.auto_attendants,...c.business_hours];
@@ -510,8 +510,8 @@ function renderFeatures(c) {
         if(type==="select") input.value=init[0];
         if(type==="prompt") input.value="beep";
         if(type==="members")holder.classList.add("full");
-      } else if(type==="choices" || type==="dates" || type==="penalties" || type==="shifts") {
-        input=document.createElement("textarea");input.rows=4;input.placeholder=type==="choices"?"1=100\n2=200":type==="penalties"?"100=0\n101=2":type==="shifts"?"mon,tue,wed,thu,fri 09:00-12:00\nmon,tue,wed,thu,fri 13:00-17:00\nsat 10:00-14:00":init||"2027-01-01\n2027-12-25";holder.classList.add("full");
+      } else if(type==="choices" || type==="dates" || type==="penalties" || type==="shifts" || type==="bookings") {
+        input=document.createElement("textarea");input.rows=4;input.placeholder=type==="choices"?"1=100\n2=200":type==="penalties"?"100=0\n101=2":type==="bookings"?"2027-02-15T09:00,2027-02-15T11:00":type==="shifts"?"mon,tue,wed,thu,fri 09:00-12:00\nmon,tue,wed,thu,fri 13:00-17:00\nsat 10:00-14:00":init||"2027-01-01\n2027-12-25";holder.classList.add("full");
       } else {
         input=document.createElement("input");input.type=type==="code"?"text":(type==="pin"||type==="optional-pin")?"password":type==="optional-email"?"email":type;
         if(type==="checkbox")holder.classList.add("full","toggle-field");
@@ -521,7 +521,7 @@ function renderFeatures(c) {
         if(type==="text")input.maxLength=64;
         if(init!==undefined)input.value=init;
       }
-      input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email","optional-pin","shifts"].includes(type)&&!(key==="conferences"&&["members","hosts"].includes(name));holder.append(input);form.append(holder);
+      input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email","optional-pin","shifts","bookings"].includes(type)&&!(key==="conferences"&&["members","hosts"].includes(name));holder.append(input);form.append(holder);
     }
     const help=document.createElement("p");help.className="small full";help.textContent="PINs are not displayed after saving. Referenced services cannot be removed until their routes are updated.";
     const actions=document.createElement("div");actions.className="form-actions full";
@@ -534,6 +534,7 @@ function renderFeatures(c) {
         const input=form.elements.namedItem(name), value=item[name];
         if(type==="members") for(const opt of input.options)opt.selected=value.includes(opt.value);
         else if(type==="dates") input.value=value.join("\n");
+        else if(type==="bookings") input.value=value.map(x=>x.start+","+x.end).join("\n");
         else if(type==="shifts") input.value=value.map(x=>x.days.join(",")+" "+x.start+"-"+x.end).join("\n");
         else if(type==="penalties") input.value=Object.entries(value).map(([ext,penalty])=>ext+"="+penalty).join("\n");
         else if(type==="checkbox")input.checked=value;
@@ -570,6 +571,11 @@ function renderFeatures(c) {
             value=Object.fromEntries(pairs);
           }
           if(type==="dates")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+          if(type==="bookings")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(line=>{
+            const m=line.match(/^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2})\s*,\s*([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2})$/);
+            if(!m)throw Error("Each booking must use YYYY-MM-DDTHH:MM,YYYY-MM-DDTHH:MM.");
+            return {start:m[1],end:m[2]};
+          });
           if(type==="shifts")value=value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(line=>{
             const m=line.match(/^([a-z,]+)\s+([0-9]{2}:[0-9]{2})-([0-9]{2}:[0-9]{2})$/);
             if(!m)throw Error("Each custom shift must look like mon,tue 09:00-17:00.");

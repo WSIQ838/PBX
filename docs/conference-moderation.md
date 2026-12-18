@@ -13,7 +13,7 @@ References: [Asterisk ConfBridge CLI commands](https://docs.asterisk.org/Configu
 
 ## Members-only admission
 
-The default PIN-only mode preserves prior routing. In **Conferences**, select **members-only** and explicitly select one or more existing internal extensions. Both authorized extension and current conference PIN are required. Only direct dialing from an approved PJSIP endpoint's generated context can join; the ordinary shared destination and internal transfer context explicitly terminate the call. Caller ID is not used for authorization. The configuration rejects a private room selected as a carrier DID, IVR choice/fallback, or business-hours route. Do not use this mode for invited external callers, conference access through a menu, or call transfer. Existing members cannot be removed while referenced by a room; update the room first. Setting PIN-only requires clearing the member list. Changing the ACL requires generation and maintenance-window application, and does not expel an existing call in the old running configuration. No distinct conference host role or schedule is provided yet. The [native loaded allow/deny dialplan regression passed](https://github.com/WSIQ838/PBX/actions/runs/50197272922); physical device PIN authentication remains untested.
+The default PIN-only mode preserves prior routing. In **Conferences**, select **members-only** and explicitly select one or more existing internal extensions. Both authorized extension and current conference PIN are required. Only direct dialing from an approved PJSIP endpoint's generated context can join; the ordinary shared destination and internal transfer context explicitly terminate the call. Caller ID is not used for authorization. The configuration rejects a private room selected as a carrier DID, IVR choice/fallback, or business-hours route. Do not use this mode for invited external callers, conference access through a menu, or call transfer. Existing members cannot be removed while referenced by a room; update the room first. Setting PIN-only requires clearing the member list. Changing the ACL requires generation and maintenance-window application, and does not expel an existing call in the old running configuration. Hosted admission and weekly or one-off booking rules are described below. The [native loaded allow/deny dialplan regression passed](https://github.com/WSIQ838/PBX/actions/runs/50197272922); physical device PIN authentication remains untested.
 
 ## Hosted private meetings and weekly admission
 
@@ -21,6 +21,33 @@ Only members-only rooms support these options. Assign host extensions from the e
 
 After save, generate and controlled restart, a direct call from an authenticated assigned host enters a dedicated marked-user profile with the host PIN; an authenticated non-host member uses the participant PIN. Nonmembers and any shared/transfer/carrier/IVR routing contexts are denied. Attendees wait for a marked host, and the native bridge ejects attendees when the last host leaves. Hosts have no admin bypass, arbitrary channel control, other-participant mute or kick privileges. They are still subject to the room limit and administrator locks, so have a host join before the room fills. Host microphone starts unmuted; attendees retain the configured participant join-muted and self-control behavior. The timeout applies to both roles.
 
-Enable **Limit new joins to a weekly time window** and select an IANA time zone, weekday range and opening/closing minute. Overnight windows belong to their starting day, with both boundary minutes included. The check occurs before answering or prompting for the PIN and blocks outside-window host and attendee calls. Current meetings are not cut off at closing; calls entering the PIN flow before closing can finish admission afterward. No calendar invitations, scheduling collisions, holiday exceptions or one-off booking are implemented.
+Enable **Limit new joins to a weekly time window** and select an IANA time zone, weekday range and opening/closing minute. Overnight windows belong to their starting day, with both boundary minutes included. The check occurs before answering or prompting for the PIN and blocks outside-window host and attendee calls. Current meetings are not cut off at closing; calls entering the PIN flow before closing can finish admission afterward. Weekly windows do not support holiday exceptions. One-off bookings are a separate admission mode described below.
 
 The native profile checks use documented ConfBridge marked/wait/end-marked options. [Asterisk configuration reference](https://docs.asterisk.org/Latest_API/API_Documentation/Module_Configuration/app_confbridge/). Source tests and the [corrected native loaded-profile/dialplan lab](https://github.com/WSIQ838/PBX/actions/runs/50201090044) passed; the initial check used an older CLI label for END Marked, so it was corrected to check distinct All and Any flags. Real PIN, waiting audio, multi-host lifecycle and time-boundary acceptance are required before deployment.
+
+
+## One-off conference bookings
+
+For a members-only room, disable weekly admission and enable booking-only
+admission. Enter one or more date/time pairs, for example
+`2027-02-15T09:00,2027-02-15T11:00`, in the room's selected IANA zone.
+The limit is 24 non-overlapping windows per room, each between one minute and
+seven days. Adjacent windows may touch. Past windows stay closed; they never
+repeat annually. Ambiguous or nonexistent local endpoints during a daylight
+saving transition are rejected rather than silently choosing an offset.
+
+The validated windows are compiled into exact UTC epoch boundaries at snapshot
+generation. The engine reads the current epoch once before the PIN/answer step:
+start inclusive, end exclusive. Both assigned hosts and attendees must satisfy
+the admission window as well as the existing member ACL and PIN. Existing
+meetings are not ended at the boundary, and someone already entering their PIN
+can finish admission afterward. Keep the system clock and timezone data
+accurate and generate/apply after updating bookings or timezone rules. Removing
+all bookings requires explicitly disabling booking-only mode.
+
+The rule is room admission, not a calendaring service: no external invites,
+participant calendar synchronization, automatically generated PINs, or
+cross-room participant collision checks. Source tests cover timezone offsets,
+DST refusal, overlaps, limits, host/attendee gates and common-context denial;
+the isolated Docker regression inspects the native loaded booking dialplan.
+Live device time-boundary and PIN acceptance remain pending.

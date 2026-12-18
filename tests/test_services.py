@@ -160,6 +160,36 @@ class ServiceTests(unittest.TestCase):
         bad=deepcopy(DATA);bad["conferences"][0]["join_window_enabled"]=True
         with self.assertRaises(ValidationError):Configuration.model_validate(bad)
 
+    def test_one_off_conference_bookings_exact_utc_and_scope(self):
+        from datetime import datetime,timezone
+        data=deepcopy(DATA)
+        room=data["conferences"][0]
+        room.update(access_mode="members-only",members=["100","101"],hosts=["100"],host_pin="976431",
+                    booking_only=True,join_timezone="America/Los_Angeles",bookings=[
+                        {"start":"2027-02-15T09:00","end":"2027-02-15T11:00"},
+                        {"start":"2027-07-15T09:00","end":"2027-07-15T11:00"}])
+        cfg=Configuration.model_validate(data)
+        files=render(cfg,Network())["extensions.conf"]
+        epoch=lambda m,d,h:int(datetime(2027,m,d,h,tzinfo=timezone.utc).timestamp())
+        for extension in ("100","101"):
+            phone=files.split("[phone-"+extension+"]",1)[1].split("\n[",1)[0]
+            self.assertIn("exten => 202,1,Set(PBX_BOOKING_NOW=${EPOCH})",phone)
+            for start,end in ((epoch(2,15,17),epoch(2,15,19)),(epoch(7,15,16),epoch(7,15,18))):
+                self.assertIn(f"GotoIf($[${{PBX_BOOKING_NOW}}>={start} & ${{PBX_BOOKING_NOW}}<{end}]?admit)",phone)
+            self.assertIn("Hangup(21)\n same => n(admit),Answer()",phone)
+        self.assertIn("exten => 202,1,Hangup(21)",files.split("[pbx-destinations]",1)[1])
+        for edits in (
+            {"join_window_enabled":True},{"booking_only":False},{"bookings":[]},
+            {"bookings":[{"start":"2027-03-14T02:30","end":"2027-03-14T04:00"}]},
+            {"bookings":[{"start":"2027-11-07T01:15","end":"2027-11-07T03:00"}]},
+            {"bookings":[{"start":"2027-02-15T11:00","end":"2027-02-15T09:00"}]},
+            {"bookings":[{"start":"2027-02-15T09:00","end":"2027-02-25T09:00"}]},
+            {"bookings":[{"start":"2027-02-15T09:00","end":"2027-02-15T11:00"},{"start":"2027-02-15T10:00","end":"2027-02-15T12:00"}]},
+            {"access_mode":"pin","members":[],"hosts":[],"host_pin":""}
+        ):
+            bad=deepcopy(data);bad["conferences"][0].update(edits)
+            with self.subTest(edits=edits),self.assertRaises(ValidationError):Configuration.model_validate(bad)
+
     def test_private_conference_route_rejection(self):
         data=deepcopy(DATA);data["conferences"][0].update(access_mode="members-only",members=["100"])
         for target in ("choice","fallback","schedule","inbound"):

@@ -1,7 +1,7 @@
 """Validated configuration and pure Asterisk renderers. Never accept dialplan text."""
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from calendar import monthrange
 import ipaddress
 import re
@@ -307,6 +307,36 @@ class Mailbox(StrictModel):
     def valid_pin(cls, v): return matches(v, r"[0-9]{6,12}", "numeric voicemail PIN (6-12 digits)") if v else v
 
 
+class ConferenceBooking(StrictModel):
+    start: str
+    end: str
+
+    @field_validator("start","end")
+    @classmethod
+    def local_minute(cls,v):
+        matches(v,r"20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}","local booking date and time")
+        datetime.strptime(v,"%Y-%m-%dT%H:%M")
+        return v
+
+    def utc_interval(self,zone):
+        from zoneinfo import ZoneInfo
+        tz=ZoneInfo(zone)
+        def seconds(local):
+            naive=datetime.strptime(local,"%Y-%m-%dT%H:%M")
+            candidates=set()
+            for fold in (0,1):
+                value=naive.replace(tzinfo=tz,fold=fold).astimezone(timezone.utc)
+                if value.astimezone(tz).replace(tzinfo=None)==naive:
+                    candidates.add(int(value.timestamp()))
+            if len(candidates)!=1:
+                raise ValueError("booking endpoint is ambiguous or nonexistent in selected timezone")
+            return candidates.pop()
+        start,end=seconds(self.start),seconds(self.end)
+        if not 60<=end-start<=7*86400:
+            raise ValueError("conference booking duration must be 1 minute to 7 days")
+        return start,end
+
+
 class Conference(Service):
     pin: str = ""
     max_members: int = Field(default=10, ge=2, le=50)
@@ -317,6 +347,8 @@ class Conference(Service):
     hosts: list[str] = Field(default_factory=list, max_length=100)
     host_pin: str = ""
     join_window_enabled: bool = False
+    booking_only: bool = False
+    bookings: list[ConferenceBooking] = Field(default_factory=list,max_length=24)
     join_start: str = "09:00"
     join_end: str = "17:00"
     join_weekdays: Literal["mon-fri", "mon-sat", "sat-sun", "sun-sat"] = "mon-fri"
@@ -336,8 +368,15 @@ class Conference(Service):
             raise ValueError("Host PIN requires assigned conference hosts")
         if self.pin and self.host_pin and self.pin == self.host_pin:
             raise ValueError("Conference host and participant PINs must differ")
-        if self.join_window_enabled and self.access_mode != "members-only":
+        if (self.join_window_enabled or self.booking_only) and self.access_mode != "members-only":
             raise ValueError("Scheduled admission requires a members-only conference")
+        if self.booking_only != bool(self.bookings):
+            raise ValueError("Booking-only admission requires at least one booking; clear bookings when disabled")
+        if self.booking_only and self.join_window_enabled:
+            raise ValueError("Weekly and booking-only admission cannot be combined")
+        windows=sorted(w.utc_interval(self.join_timezone) for w in self.bookings)
+        if any(left[1]>right[0] for left,right in zip(windows,windows[1:])):
+            raise ValueError("Conference bookings must not overlap")
         if self.join_start == self.join_end:
             raise ValueError("Conference admission opening and closing times must differ")
         if self.join_muted and not self.participant_controls:
@@ -761,6 +800,11 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         menu=f",menu-{room.number}" if room.participant_controls else ""
         profile=("host-" if host else "user-")+room.number
         actions = ["Answer()",f"ConfBridge({room.number},bridge-{room.number},{profile}{menu})","Hangup()"]
+        if room.booking_only:
+            checks=["Set(PBX_BOOKING_NOW=${EPOCH})"]
+            for start,end in sorted(w.utc_interval(room.join_timezone) for w in room.bookings):
+                checks.append(f"GotoIf($[${{PBX_BOOKING_NOW}}>={start} & ${{PBX_BOOKING_NOW}}<{end}]?admit)")
+            return checks+["Hangup(21)","(admit)"+actions[0],*actions[1:]]
         if room.join_window_enabled:
             checks=[f"GotoIfTime({start}-{end},{days},*,*,{room.join_timezone}?admit)"
                     for start,end,days in weekly_windows(room.join_start,room.join_end,room.join_weekdays)]

@@ -94,7 +94,8 @@ v0.2.0 implementation (all eight workflows passed at revision `dff3430634`; subs
 - [x] Direct-dial members-only conference ACL plus mandatory PIN; denies shared contexts, DIDs, IVRs, schedules and transfers.
 - [x] Optional members-only hosted meetings with separate redacted host PIN, marked host profile and attendee wait/end-marked lifecycle; optional timezone-aware weekly direct-admission windows.
 - [x] Opt-in two-party direct internal-call observation and administrator disconnect with scoped verified engine receipts; operator read-only access.
-- [ ] Real hosted conference PIN/media/waiting lifecycle acceptance, one-off calendar bookings, participant-specific controls and broader active-call control UX.
+- [x] One-off members-only room admission booking windows, non-overlap and DST-safe exact UTC gates, exclusive end boundary, host/attendee scope.
+- [ ] Real hosted conference PIN/media/waiting lifecycle and booking-boundary acceptance, calendar invitations and cross-room collision handling, participant-specific controls and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.

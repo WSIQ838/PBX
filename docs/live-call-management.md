@@ -28,5 +28,5 @@ snapshot. Select none to disable. Enrollment is not permission to intercept audi
 Unit/API tests simulate eligible and ineligible calls, permissions, scope
 changes, stale snapshots and verified receipts. The disposable SIP lab adds
 two synthetic digest-authenticated endpoints and asserts native disconnect
-and BYE on both legs, without a carrier. Physical-phone acceptance remains
+and BYE on both legs, without a carrier. The [corrected isolated native lab](https://github.com/WSIQ838/PBX/actions/runs/50220479685) passed: both endpoints received BYE and the engine returned a verified receipt. The initial lab could select the preceding bridge's still-fresh status; the corrected test waits for it to clear before establishing the new dialog. Physical-phone acceptance remains
 a separate release gate.

@@ -22,7 +22,7 @@ assert.match(fixture.sip,/^[a-f0-9]{48}$/);
 const pins=[];
 for(const file of ["tls/admin.crt","tls/sip.crt"]){
   const cert=new X509Certificate(await readFile(file));
-  assert.ok(cert.checkIP("127.0.0.1"));
+  assert.ok(cert.checkIP(file.endsWith("admin.crt")?"127.0.0.1":"10.77.88.1"));
   pins.push(createHash("sha256").update(cert.publicKey.export({type:"spki",format:"der"})).digest("base64"));
 }
 let binary;
@@ -39,7 +39,7 @@ const chrome=spawn(binary,[
   "--autoplay-policy=no-user-gesture-required",
   "--ignore-certificate-errors-spki-list="+pins.join(","),
   "--remote-debugging-address=127.0.0.1","--remote-debugging-port=0",
-  "--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","ignore"]});
+  "--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","ignore"],detached:true});
 let ws,seq=0;
 const pending=new Map();
 async function until(fn,description,ms=20000){
@@ -119,9 +119,10 @@ try{
       if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="inbound-rtp"){rx+=row.packetsReceived||0;energy+=row.totalAudioEnergy||0;}
       if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="outbound-rtp")tx+=row.packetsSent||0;
     }
-    return {dtls,rx,tx,energy};
+    return {dtls,rx,tx,energy,ice:pc.iceConnectionState,connection:pc.connectionState,gathering:pc.iceGatheringState};
   })()`);
-  const before=await until(async()=>{const s=await stats();return s?.dtls&&s.rx>=20&&s.tx>=20&&s.energy>0?s:null;},"DTLS and returned synthetic audio packets",30000);
+  let lastStats=null;
+  const before=await until(async()=>{const s=await stats();lastStats=s;return s?.dtls&&s.rx>=20&&s.tx>=20&&s.energy>0?s:null;},"DTLS and returned synthetic audio packets",30000).catch(err=>{console.log("Last browser media counters",lastStats);throw err;});
   await sleep(2000);
   const after=await stats();
   assert.ok(after.dtls&&after.rx-before.rx>=20&&after.tx-before.tx>=20&&after.energy>before.energy,
@@ -142,8 +143,13 @@ try{
 }finally{
   if(ws)ws.close();
   for(const entry of pending.values()){clearTimeout(entry.timer);entry.reject(Error("Browser fixture closed"));}
-  chrome.kill("SIGTERM");
-  await Promise.race([new Promise(resolve=>chrome.once("exit",resolve)),sleep(2000)]);
-  if(chrome.exitCode===null)chrome.kill("SIGKILL");
-  await rm(profile,{recursive:true,force:true});
+  // Stop only the private browser process group and its children. Retry
+  // profile cleanup without masking the original media verification error.
+  if(chrome.pid){
+    try{process.kill(-chrome.pid,"SIGTERM");}catch{}
+    await Promise.race([new Promise(resolve=>chrome.once("exit",resolve)),sleep(2000)]);
+    try{process.kill(-chrome.pid,"SIGKILL");}catch{}
+  }
+  try{await rm(profile,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
+  catch{console.warn("Disposable Chrome profile cleanup will be completed by runner teardown");}
 }

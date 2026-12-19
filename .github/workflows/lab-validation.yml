@@ -883,7 +883,10 @@ jobs:
     env:
       COMPOSE_PROJECT_NAME: pbx-ci-webphone-${{ github.run_id }}-${{ github.run_attempt }}
       PBX_DISPOSABLE_BROWSER: "1"
-      PBX_WEBRTC_MEDIA_IP: 127.0.0.1
+      # ICE should advertise a reachable private IPv4, not a loopback
+      # candidate that browser ICE implementations can reject.
+      PBX_WEBRTC_MEDIA_IP: 10.77.88.1
+      PBX_EXTERNAL_HOST: 10.77.88.1
       PBX_TURN_URL: turns:relay.example.test:5349?transport=tcp
       PBX_TURN_SECRET_FILE: /tmp/pbx-ci-turn-secret
       PBX_TURN_RELAY_ONLY: '1'
@@ -891,9 +894,14 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
       - name: Prepare disposable WebRTC lab
         run: |
+          # Isolated runner-only non-loopback-address alias; never expose to
+          # the Internet or modify a target Windows machine.
+          sudo ip addr add "$PBX_WEBRTC_MEDIA_IP/32" dev lo
           mkdir tls
           for name in admin sip; do
-            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' -keyout "tls/$name.key" -out "tls/$name.crt"
+            address=127.0.0.1
+            if [ "$name" = sip ]; then address="$PBX_WEBRTC_MEDIA_IP"; fi
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$address" -addext "subjectAltName=IP:$address" -keyout "tls/$name.key" -out "tls/$name.crt"
           done
           chmod 644 tls/*.key tls/*.crt
           python3 - <<'PYLAB'
@@ -927,7 +935,7 @@ jobs:
           with os.fdopen(os.open("/tmp/pbx-ci-web-echo.json",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:
               json.dump({"username":"web-user","account":password,"sip":sip_password},f)
           profile=call("/api/portal/webphone",auth=login["token"])
-          assert profile["wss_url"]=="wss://127.0.0.1:8089/ws"
+          assert profile["wss_url"]=="wss://10.77.88.1:8089/ws"
           assert profile["ice_servers"]==[] and profile["ice_transport_policy"]=="all"
           with urllib.request.urlopen("https://127.0.0.1:8445/static/webphone.js",context=ctx,timeout=10) as res: assert len(res.read())>10000
           PYWEB
@@ -941,10 +949,10 @@ jobs:
           python3 - <<'PYWS'
           import base64,os,socket,ssl
           ctx=ssl.create_default_context(cafile="tls/sip.crt")
-          with socket.create_connection(("127.0.0.1",8089),timeout=10) as sock:
-              with ctx.wrap_socket(sock,server_hostname="127.0.0.1") as tls:
+          with socket.create_connection(("10.77.88.1",8089),timeout=10) as sock:
+              with ctx.wrap_socket(sock,server_hostname="10.77.88.1") as tls:
                   key=base64.b64encode(os.urandom(16)).decode()
-                  msg="GET /ws HTTP/1.1\r\nHost: 127.0.0.1:8089\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: sip\r\nSec-WebSocket-Key: "+key+"\r\n\r\n"
+                  msg="GET /ws HTTP/1.1\r\nHost: 10.77.88.1:8089\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: sip\r\nSec-WebSocket-Key: "+key+"\r\n\r\n"
                   tls.sendall(msg.encode())
                   response=b""
                   while b"\r\n\r\n" not in response and len(response)<8192:
@@ -1000,3 +1008,4 @@ jobs:
           rm -f /tmp/pbx-ci-web-echo.json
           docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml down -v
           rm -f /tmp/pbx-ci-turn-secret
+          sudo ip addr del "$PBX_WEBRTC_MEDIA_IP/32" dev lo || true

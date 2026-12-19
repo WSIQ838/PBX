@@ -41,7 +41,7 @@ If your approved relay uses an organization-private CA rather than a publicly tr
 
 ## Acceptance
 
-Local protocol tests now pass STARTTLS and implicit TLS with a generated private CA, and refuse both an untrusted CA chain and a hostname mismatch **before SMTP authentication**. Real Asterisk voicemail-to-live relay delivery and authorized attachment policy acceptance remain deferred.
+Local protocol tests now pass STARTTLS and implicit TLS with a generated private CA, and refuse both an untrusted CA chain and a hostname mismatch **before SMTP authentication**. A dedicated native CI scenario now tests Asterisk voicemail-to-mailcmd delivery using an isolated SMTP peer with a generated CA, an actual synthetic SIP/RTP deposit, approved recipient, generic notice and exact PCM attachment verified against the owner-only voicemail mirror. No SMTP port is published. CI pending. Real provider delivery and authorized attachment policy acceptance remain deferred.
 
 Use a dedicated internal mailbox and an authorized test recipient; leave public trunks disabled. Confirm notification-only delivery, explicit attachment delivery, certificate rejection with a deliberately unverifiable relay in an isolated lab, wrong credential failure, and original voicemail retrieval through *97 when delivery fails. Verify the approved provider's delivery logs. No production or real mail relay delivery is claimed.
 

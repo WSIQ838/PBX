@@ -116,6 +116,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Separately opted-in own-mailbox native read/unread/delete for supported message IDs; verified engine response and scoped receipt.
 - [x] Optional mailbox email notifications with certificate-verified SMTP TLS and optional bounded WAV attachments.
 - [x] Optional dedicated private SMTP CA overlay; real synthetic STARTTLS and implicit TLS authentication/delivery tests, wrong-host and untrusted chain denial before AUTH.
+- [x] Added native Asterisk voicemail mailcmd private-CA STARTTLS attachment delivery fixture with exact synthetic PCM and native voicemail management; CI pending.
 - [x] Voxtelesys outbound SMS/MMS preview and restricted API test adapter with persisted attempt controls and status lookup.
 - [x] Independent opt-in Voxtelesys inbound MO lab receiver with bounded authenticated notifications, test allowlists and audited administrator inbox.
 - [x] Named assigned-user private external address book with bounds, search, version-checked edits and deletion, no carrier authorization.

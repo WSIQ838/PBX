@@ -65,12 +65,15 @@ def fixture():
             or menus[0]["fallback"]!="103" or menus[0]["timeout"]!=8
             or not re.fullmatch(r"custom-[a-f0-9]{64}",menus[0]["prompt"])):
             raise RuntimeError("Unexpected IVR playback fixture")
-    elif scenario=="voicemail-deposit":
+    elif scenario in ("voicemail-deposit","voicemail-mail"):
         boxes={m["extension"]:m for m in cfg["mailboxes"]}
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"]
             or cfg["queues"] or cfg["conferences"] or cfg["auto_attendants"] or cfg["business_hours"]
             or {n for n,e in phones.items() if e["do_not_disturb"]}!={"102"}
-            or set(boxes)!={"102","103"} or any(not m["web_access"] or m["email"] for m in boxes.values())
+            or set(boxes)!={"102","103"} or any(not m["web_access"] for m in boxes.values())
+            or boxes["103"]["email"] or boxes["103"]["email_attachment"]
+            or (boxes["102"]["email"] or "")!=("mailbox@example.invalid" if scenario=="voicemail-mail" else "")
+            or boxes["102"]["email_attachment"]!=(scenario=="voicemail-mail")
             or not boxes["102"]["web_manage"] or boxes["103"]["web_manage"]):
             raise RuntimeError("Unexpected voicemail deposit fixture")
     elif scenario in ("hosted-conference","conference-kick","conference-audio"):
@@ -288,6 +291,17 @@ def voicemail_deposit(host,passwords):
             if exc.code not in (403,404):raise
         else:raise RuntimeError("Wrong mailbox accessed native voicemail")
         print(f"Native voicemail recorded {count} synthetic audio samples; owner WAV retrieval and cross-mailbox denial verified")
+        if os.environ.get("PBX_CI_FEATURE_SCENARIO")=="voicemail-mail":
+            from pathlib import Path
+            import hashlib
+            receipt=Path("/tmp/pbx-ci-native-smtp/receipt.json")
+            deadline=time.monotonic()+60
+            while not receipt.is_file() and time.monotonic()<deadline:time.sleep(1)
+            assert receipt.is_file(),"Native notification not received by the isolated TLS SMTP peer"
+            result=json.loads(receipt.read_text())
+            assert result["authenticated"] and result["starttls"] and result["generic_notice"]
+            assert result["matching_samples"]==count and result["sample_digest"]==hashlib.sha256(samples).hexdigest()
+            print("Native Asterisk mailcmd delivered the exact recorded voicemail PCM via authenticated private-CA STARTTLS")
         for action,folder in (("read","Old"),("unread","INBOX"),("delete",None)):
             response=request("/api/portal/voicemail/actions",tokens["102"],{"identifier":row["id"],"action":action})
             deadline=time.monotonic()+35
@@ -599,5 +613,5 @@ if __name__=="__main__":
     elif scenario=="booking-gate":booking_gate(host,passwords)
     elif scenario=="queue-hold-music":queue_hold_music(host,passwords)
     elif scenario=="ivr-playback":ivr_playback(host,passwords)
-    elif scenario=="voicemail-deposit":voicemail_deposit(host,passwords)
+    elif scenario in ("voicemail-deposit","voicemail-mail"):voicemail_deposit(host,passwords)
     else:raise SystemExit("Unknown synthetic scenario")

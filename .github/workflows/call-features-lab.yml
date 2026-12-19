@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate, queue-hold-music, ivr-playback, voicemail-deposit, conference-kick, conference-audio]
+        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate, queue-hold-music, ivr-playback, voicemail-deposit, voicemail-mail, conference-kick, conference-audio]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -43,9 +43,9 @@ jobs:
           scenario=os.environ['PBX_CI_FEATURE_SCENARIO']
           direct=scenario in ('transfer','attended-transfer','parking','second-lot','parking-timeout')
           cfg={'extensions':[{'number':str(n),'name':'Synthetic phone '+str(n),'password':passwords[n-101],
-                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate','queue-hold-music','ivr-playback','voicemail-deposit','conference-kick','conference-audio'),
+                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate','queue-hold-music','ivr-playback','voicemail-deposit','voicemail-mail','conference-kick','conference-audio'),
                               'pickup_group':1 if scenario=='pickup' and n in (102,103) else 0,
-                              'do_not_disturb':scenario=='voicemail-deposit' and n==102} for n in range(101,108)]}
+                              'do_not_disturb':scenario in ('voicemail-deposit','voicemail-mail') and n==102} for n in range(101,108)]}
           if direct:
               cfg.update({'parking':{'members':['104','105','106'],'timeout':30 if scenario=='parking-timeout' else 90,'fallback':'106' if scenario=='parking-timeout' else '104'},
                           'additional_parking':[{'base':720,'members':['102','107'],'timeout':90,'fallback':'102'}]})
@@ -67,9 +67,10 @@ jobs:
               else:
                   cfg['auto_attendants']=[{'number':'210','name':'Synthetic IVR','prompt':identifier,
                       'choices':[{'digit':'1','destination':'102'}],'fallback':'103','timeout':8}]
-          elif scenario=='voicemail-deposit':
+          elif scenario in ('voicemail-deposit','voicemail-mail'):
               cfg['mailboxes']=[{'extension':'102','pin':'135790','web_access':True,'web_manage':True},
                                 {'extension':'103','pin':'246810','web_access':True}]
+              if scenario=='voicemail-mail':cfg['mailboxes'][0].update(email='mailbox@example.invalid',email_attachment=True)
           elif scenario in ('hosted-conference','conference-kick','conference-audio'):
               cfg['conferences']=[{'number':'201','name':'Synthetic hosted room','pin':'135790','host_pin':'246810',
                    'access_mode':'members-only','members':['101','102','104'],'hosts':['101'],
@@ -90,7 +91,34 @@ jobs:
           cfg=state['config']
           assert cfg['trunk'] is None and not cfg['additional_trunks'] and not cfg['inbound'] and not cfg['outbound']
           PY
-          docker compose up -d --build --wait --wait-timeout 120 asterisk
+          if [ "$PBX_CI_FEATURE_SCENARIO" = voicemail-mail ]; then
+            # Dedicated private Compose-network receiver. Never publish SMTP.
+            folder=/tmp/pbx-ci-native-smtp
+            mkdir -m 700 "$folder"
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=PBX CI SMTP Root' -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' -keyout "$folder/ca.key" -out "$folder/ca.crt" 2>/dev/null
+            openssl req -new -newkey rsa:2048 -nodes -subj '/CN=admin' -keyout "$folder/server.key" -out "$folder/server.csr" 2>/dev/null
+            printf 'subjectAltName=DNS:admin\nextendedKeyUsage=serverAuth\n' > "$folder/ext"
+            openssl x509 -req -in "$folder/server.csr" -CA "$folder/ca.crt" -CAkey "$folder/ca.key" -CAcreateserial -days 1 -extfile "$folder/ext" -out "$folder/server.crt" 2>/dev/null
+            rm -f "$folder/ca.key"
+            python3 -c 'import secrets;print(secrets.token_hex(24))' > "$folder/password"
+            chmod 644 "$folder/ca.crt" "$folder/password" # disposable bind files only
+            docker compose exec -T admin mkdir -m 700 /tmp/pbx-ci-native-smtp
+            for name in server.crt server.key password; do
+              docker compose exec -T admin sh -c "umask 077; cat > /tmp/pbx-ci-native-smtp/$name" < "$folder/$name"
+            done
+            for name in smtp_fixture.py ci_smtp_sink.py; do
+              docker compose exec -T admin sh -c "cat > /tmp/$name" < "tests/$name"
+            done
+            docker compose exec -d -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_FEATURE_SCENARIO=voicemail-mail admin sh -c 'python /tmp/ci_smtp_sink.py > /tmp/pbx-ci-native-smtp/sink.log 2>&1'
+            for i in $(seq 1 10); do
+              if docker compose exec -T admin test -f /tmp/pbx-ci-native-smtp/ready; then break; fi
+              sleep 1
+            done
+            docker compose exec -T admin test -f /tmp/pbx-ci-native-smtp/ready
+            PBX_SMTP_HOST=admin PBX_SMTP_PORT=1587 PBX_SMTP_MODE=starttls PBX_SMTP_USERNAME=synthetic-user PBX_SMTP_FROM=pbx@example.invalid PBX_SMTP_PASSWORD_FILE="$folder/password" PBX_SMTP_CA_FILE="$folder/ca.crt" docker compose -f compose.yaml -f compose.smtp.yaml -f compose.smtp-ca.yaml up -d --build --wait --wait-timeout 120 asterisk
+          else
+            docker compose up -d --build --wait --wait-timeout 120 asterisk
+          fi
       - name: Execute native internal feature scenario with synthetic RTP
         run: |
           docker compose exec -T asterisk asterisk -rx 'pjsip show registrations' | grep -F 'No objects found'
@@ -130,8 +158,12 @@ jobs:
         run: |
           tail -250 /tmp/pbx-call-features-diag.txt || true
           docker compose logs --tail 200 asterisk
+          if [ "$PBX_CI_FEATURE_SCENARIO" = voicemail-mail ]; then
+            docker compose exec -T admin sh -c 'test ! -f /tmp/pbx-ci-native-smtp/sink.log || tail -10 /tmp/pbx-ci-native-smtp/sink.log' || true
+          fi
       - name: Destroy synthetic fixture
         if: always()
         run: |
           rm -f /tmp/pbx-ci-feature-passwords
+          if [ "$PBX_CI_FEATURE_SCENARIO" = voicemail-mail ]; then rm -rf /tmp/pbx-ci-native-smtp; fi
           docker compose down -v

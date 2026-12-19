@@ -7,8 +7,17 @@ export function summarizeMedia(report, previous, connection, ice) {
       dtls=true;
       const pair=report.get(row.selectedCandidatePairId);
       const local=pair?.state==="succeeded" && report.get(pair.localCandidateId);
-      if(local)path=local.candidateType==="relay"?"relay":
-        ["host","srflx","prflx"].includes(local.candidateType)?"direct":"unknown";
+      if(local){
+        if(local.candidateType==="relay")path="relay";
+        else if(["host","srflx"].includes(local.candidateType))path="direct";
+        // Peer-reflexive ICE may refer to a TURN allocation. Confirm only
+        // when the selected transport tuple matches an observed relay;
+        // otherwise do not mislabel it as direct or confirmed relay.
+        else if(local.candidateType==="prflx" && typeof local.address==="string" &&
+          Number.isInteger(local.port) && typeof local.protocol==="string" &&
+          [...report.values()].some(c=>c.type==="local-candidate" && c.candidateType==="relay" &&
+            c.address===local.address && c.port===local.port && c.protocol===local.protocol))path="relay";
+      }
     }
     if(row.kind!=="audio" && row.mediaType!=="audio")continue;
     if(row.type==="inbound-rtp" && Number.isSafeInteger(row.packetsReceived) && row.packetsReceived>=0)rx+=row.packetsReceived;

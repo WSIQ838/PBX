@@ -20,6 +20,9 @@ case "${1:-}" in
    fi
    if id turnserver >/dev/null 2>&1; then
      uid=$(id -u turnserver)
+     for dst in "$peer" 172.29.88.10; do
+       sudo iptables -D OUTPUT -p udp -d "$dst" --dport 10000:10200 -m owner ! --uid-owner "$uid" -j REJECT 2>/dev/null || true
+     done
      sudo iptables -D OUTPUT -m owner --uid-owner "$uid" -j PBX_CI_TURN 2>/dev/null || true
      sudo iptables -F PBX_CI_TURN 2>/dev/null || true
      sudo iptables -X PBX_CI_TURN 2>/dev/null || true
@@ -83,6 +86,20 @@ sudo iptables -A PBX_CI_TURN -p udp -d 172.29.88.10 --dport 10000:10200 -m connt
 sudo iptables -A PBX_CI_TURN -j REJECT
 sudo iptables -I OUTPUT 1 -m owner --uid-owner "$uid" -j PBX_CI_TURN
 sudo ip6tables -I OUTPUT 1 -m owner --uid-owner "$uid" -j REJECT
+# The relay phase must not succeed by sending browser UDP directly to the
+# published PBX address or its container. Block that path for every other UID.
+for dst in "$peer" 172.29.88.10; do
+  sudo iptables -I OUTPUT 1 -p udp -d "$dst" --dport 10000:10200 -m owner ! --uid-owner "$uid" -j REJECT
+done
+python3 - <<'PYBLOCK'
+import errno,socket
+for destination in (("10.77.88.1",10000),("172.29.88.10",10000)):
+    with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+        try:sock.sendto(b"pbx ci direct path refusal",destination)
+        except OSError as exc:assert exc.errno in (errno.EPERM,errno.EACCES,errno.ECONNREFUSED),exc
+        else:raise AssertionError("Non-relay process was able to send direct media")
+print("Verified direct media refusal for non-relay processes")
+PYBLOCK
 # Verify the UID-level egress filter independently of coturn using two
 # runner-local synthetic destinations: wrong peer, and right peer/wrong port.
 sudo -u turnserver python3 - <<'PYBLOCK'

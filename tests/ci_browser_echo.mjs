@@ -51,6 +51,12 @@ function nativeCli(command){
 function nativeContacts(){
   return nativeCli("pjsip show contacts").split("\n").filter(line=>/^\s*Contact:\s+101\//.test(line)).length;
 }
+function relayMediaPackets(){
+  const lines=execFileSync("sudo",["iptables","-L","PBX_CI_TURN","-n","-v","-x"],{encoding:"utf8",timeout:8000}).split("\n");
+  const counters=lines.map(line=>line.match(/^\s*(\d+)\s+\d+\s+ACCEPT\s+udp\s/)).filter(Boolean);
+  assert.equal(counters.length,2,"Expected exact relay UID media egress rules");
+  return counters.reduce((n,m)=>n+Number(m[1]),0);
+}
 function nativeChannels(){
   return nativeCli("core show channels count").match(/(\d+) active channels?/)?.[1];
 }
@@ -179,6 +185,9 @@ try{
         const pair=report.get(row.selectedCandidatePairId),local=pair&&report.get(pair.localCandidateId);
         if(pair?.state==="succeeded" && local)selected={type:local.candidateType,protocol:local.protocol,
           relayProtocol:local.relayProtocol,address:local.address=== "10.77.88.2"?"expected-relay":undefined,
+          expectedPort:Number.isInteger(local.port)&&local.port>=49160&&local.port<=49200,
+          matchedRelay:[...report.values()].some(c=>c.type==="local-candidate"&&c.candidateType==="relay"&&
+            c.address===local.address&&c.port===local.port&&c.protocol===local.protocol),
           expectedUrl:local.url==="turns:relay.example.test:5349?transport=tcp"};
       }
       if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="inbound-rtp"){rx+=row.packetsReceived||0;energy+=row.totalAudioEnergy||0;}
@@ -192,24 +201,31 @@ try{
   })()`);
   let lastStats=null;
   const before=await until(async()=>{const s=await stats();lastStats=s;return s?.dtls&&s.rx>=20&&s.tx>=20&&s.energy>0?s:null;},"DTLS and returned synthetic audio packets",30000).catch(err=>{console.log("Last browser media counters",lastStats);throw err;});
+  const relayBefore=expectRelay?relayMediaPackets():0;
   await sleep(2000);
   const after=await stats();
+  const relayedPackets=expectRelay?relayMediaPackets()-relayBefore:0;
   assert.ok(after.dtls&&after.rx-before.rx>=20&&after.tx-before.tx>=20&&after.energy>before.energy,
     "Echo must deliver increasing inbound/outbound RTP and inbound audio energy");
   if(expectRelay){
     assert.equal(after.policy,"relay","Browser must use relay-only ICE policy");
     assert.equal(after.approvedRelay,true,"Browser must use exactly the approved TLS TURN URL");
-    assert.equal(after.selected?.type,"relay","Selected local ICE candidate must be a relay");
+    console.log("Sanitized selected ICE path",after.selected,{relayedPackets});
+    assert.ok(["relay","prflx"].includes(after.selected?.type),"Selected local ICE candidate must belong to the relay, not a direct host or server-reflexive candidate");
     assert.equal(after.selected?.address,"expected-relay","Selected candidate must belong to the private fixture relay");
+    assert.equal(after.selected?.expectedPort,true,"Selected candidate must use the private TURN allocation port range");
     assert.equal(after.selected?.protocol,"udp","Asterisk media leg must be UDP");
-    console.log("Native browser selected the approved TLS TURN relay candidate with relay-only policy",
-      {relayProtocol:after.selected.relayProtocol});
+    assert.ok(relayedPackets>=20,"Externally observed coturn UID media egress must increase with actual audio");
+    console.log("Native browser used the approved TLS TURN relay with direct UDP blocked and independently observed media egress",
+      {candidateType:after.selected.type,relayProtocol:after.selected.relayProtocol,relayedPackets});
   }
   console.log("Native browser WSS registration, connected DTLS and real echoed synthetic RTP verified",
     {received:after.rx-before.rx,sent:after.tx-before.tx});
-  await until(()=>evaluate(`(()=>{const status=document.getElementById("webphone-media");return status&&!status.hidden&&
-    status.textContent.includes("encrypted")&&status.textContent.includes("two-way packets observed")&&
-    status.textContent.includes(${JSON.stringify(expectRelay?"TURN relay":"direct ICE")})})()`),
+  await until(()=>evaluate(`(()=>{const status=document.getElementById("webphone-media");if(!status||status.hidden)return false;
+    const label=status.textContent;const relayConfirmed=${JSON.stringify(expectRelay && (after.selected.type==="relay"||after.selected.matchedRelay))};
+    if(${JSON.stringify(expectRelay)}&&!relayConfirmed)return label.includes("required relay path not confirmed");
+    return label.includes("encrypted")&&label.includes("two-way packets observed")&&
+    label.includes(${JSON.stringify(expectRelay?"TURN relay":"direct ICE")})})()`),
     "visible actual encrypted media and packet activity diagnostic");
   await evaluate(`document.getElementById("webphone-hangup").click();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"echo hangup");

@@ -26,6 +26,20 @@ test("actual DTLS, selected candidate and observed audio packet delta are indepe
   assert.match(mediaLabel(direct,false,true),/required relay path not confirmed/);
   assert.match(mediaLabel(direct,true,false),/on hold/);
 });
+test("peer-reflexive candidates require an exact observed relay tuple",()=>{
+  const r=report(40,50,"prflx");
+  Object.assign(r.get("candidate"),{port:49160,protocol:"udp"});
+  const previous={rx:20,tx:30};
+  const summary=()=>summarizeMedia(r,previous,"connected","connected");
+  assert.equal(summary().path,"unknown");
+  assert.match(mediaLabel(summary(),false,true),/required relay path not confirmed/);
+  r.set("relay",{type:"local-candidate",candidateType:"relay",address:"192.0.2.77",port:49161,protocol:"udp"});
+  assert.equal(summary().path,"unknown");
+  r.get("relay").port=49160;
+  assert.equal(summary().path,"relay");
+  assert.match(mediaLabel(summary(),false,true),/TURN relay · two-way packets observed/);
+  assert.doesNotMatch(JSON.stringify(summary()),/192\.0\.2|49160/);
+});
 test("failed, disconnected and non-DTLS states cannot report working encrypted audio",()=>{
   const encrypted=report(20,30);
   assert.match(mediaLabel(summarizeMedia(encrypted,null,"failed","connected")),/failed/);

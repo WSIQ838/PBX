@@ -60,7 +60,9 @@ packet counts do not prove that a person can hear the call. Silence, hold,
 or renegotiation may temporarily stop packet counters. Failed/interrupted
 connections and unavailable statistics are distinguished from working media;
 when the profile requires a relay, an unconfirmed relay path is explicitly
-reported. The browser reads statistics locally, does not upload or persist
+reported. A peer-reflexive ICE candidate is not assumed direct or relayed;
+its exact address, port and protocol must match a locally observed relay
+candidate before the status reports TURN. The tuple comparison stays local. The browser reads statistics locally, does not upload or persist
 them, and removes listeners and polling when the call ends or the page closes.
 
 The assigned user's internal directory can open a different extension in the web phone when the current draft is generated for the WSS deployment. This only fills in an eligible internal number after the profile loads; the user must still connect and press Call. It does not initiate calls or allow external or emergency dialing.

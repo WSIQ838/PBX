@@ -48,3 +48,17 @@ The installed app still requires a private HTTPS connection and foreground brows
 ## Headless browser media acceptance
 
 The disposable GitHub Actions browser lab adds an actual foreground portal sign-in, WSS digest registration and internal *43 echo in a fresh headless Chrome/Chromium profile. It uses only generated synthetic credentials, an artificial microphone, fixture certificate public-key pins and the private loopback lab. Rather than treating a successful signaling handshake as media, it checks the real peer connection DTLS transport and advancing inbound/outbound RTP and inbound audio-energy counters. It then hangs up and deregisters. The fixture refuses non-CI execution and removes its synthetic credential/profile. The first run signed in, registered over WSS and reached the connected echo dialog, but media was not verified. The [corrected private ICE mapping run](https://github.com/WSIQ838/PBX/actions/runs/50439343679) verified connected DTLS, 101 returned and 101 sent synthetic audio packets, and rising inbound audio energy. Its deregistration step timed out. The [follow-up WebRTC job](https://github.com/WSIQ838/PBX/actions/runs/50439821004) passed using 100 packets in each direction, increasing received audio energy and independently observed native channel and contact removal after hangup/deregistration. The follow-up fixture checks native Asterisk channel and contact removal separately, logs only sanitized SIP transaction metadata on failure and allows bounded protocol teardown. The browser controller warns if shutdown is not confirmed and prevents reconnecting while it is uncertain. Actual remote access, TURN media, mobile permissions and background operation remain separate validation.
+
+## In-call media diagnostics
+
+The SIP call status and media status are separate. During a call the media
+line reports whether an encrypted DTLS transport has been observed, whether
+the selected local ICE candidate is a TURN relay or a direct path, and whether
+audio RTP packet counters increased in each direction during the latest
+sampling interval. A connected SIP dialog does not prove audio works, and
+packet counts do not prove that a person can hear the call. Silence, hold,
+or renegotiation may temporarily stop packet counters. Failed/interrupted
+connections and unavailable statistics are distinguished from working media;
+when the profile requires a relay, an unconfirmed relay path is explicitly
+reported. The browser reads statistics locally, does not upload or persist
+them, and removes listeners and polling when the call ends or the page closes.

@@ -103,6 +103,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 ## Milestone 4 — User communications
 - [x] Personal extension portal for own draft DND, ring duration, forwarding and searchable directory, per-account internal favorites and opt-in coarse phone presence.
 - [x] Private browser softphone source with WSS, DTLS-SRTP, internal dial and incoming controls, DTMF and scoped profile.
+- [x] Private per-call live media diagnostics: observed DTLS, direct/relay path, bidirectional packet deltas, interruption/failure and hold; no raw reports or network addresses uploaded. Nine JavaScript tests passed; native UI assertion added.
 - [x] Optional private TURN TLS/TCP browser configuration with HTTPS-scoped expiring REST credential issuance and restricted operator-managed relay guide.
 - [x] Disposable WebRTC/TURN credential-overlay contract and mount isolation, plus combined preview/inbound message conversation ([WebRTC CI](https://github.com/WSIQ838/PBX/actions/runs/50393982387), [messaging CI](https://github.com/WSIQ838/PBX/actions/runs/50393982170)).
 - [x] Disposable headless browser actual portal, fake microphone, pinned fixture certificates, native WSS/DTLS/RTP echo, and native channel/contact removal after hangup/deregistration [passed the WebRTC job](https://github.com/WSIQ838/PBX/actions/runs/50439821004).

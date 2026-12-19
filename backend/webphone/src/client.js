@@ -1,16 +1,36 @@
 import { Web } from "sip.js";
 import { Phone } from "./phone-core.js";
+import { MediaMonitor,mediaLabel } from "./media-monitor.js";
 const $=id=>document.getElementById(id);
 const audio=$("webphone-audio");
 let profile, profileLoader, view=0, connecting=false;
-const phone=new Phone((p,password,delegate)=>new Web.SimpleUser(p.wss_url,{
+const monitor=new MediaMonitor(()=>renderMedia(phone.state));
+const defaultHandler=Web.defaultSessionDescriptionHandlerFactory();
+const phone=new Phone((p,password,delegate)=>{
+  const epoch=phone.epoch;
+  return new Web.SimpleUser(p.wss_url,{
   aor:p.aor,delegate,reconnectionAttempts:0,
   sendDTMFUsingSessionDescriptionHandler:true,
   media:{constraints:{audio:true,video:false},remote:{audio}},
   userAgentOptions:{authorizationUsername:p.extension,authorizationPassword:password,
     logBuiltinEnabled:false,logConfiguration:false,logLevel:"error",
+    sessionDescriptionHandlerFactory:(session,options)=>{
+      const handler=defaultHandler(session,options);
+      if(epoch===phone.epoch && phone.state.registration==="registered")monitor.attach(handler.peerConnection);
+      return handler;
+    },
     sessionDescriptionHandlerFactoryOptions:{peerConnectionConfiguration:{iceServers:p.ice_servers??[],iceTransportPolicy:p.ice_transport_policy??"all"},iceGatheringTimeout:p.ice_servers?.length?10000:5000}}
-}),render);
+  });
+},render);
+function renderMedia(s){
+  const label=$("webphone-media");
+  if(s.registration!=="registered"||s.call==="idle"){
+    monitor.stop();label.hidden=true;return;
+  }
+  label.hidden=false;
+  const message=mediaLabel(monitor.latest,s.held,profile?.ice_transport_policy==="relay");
+  if(label.textContent!==message)label.textContent=message;
+}
 function render(s){
   $("webphone-status").textContent=s.status;
   const registered=s.registration==="registered", idle=s.call==="idle", active=s.call==="active";
@@ -28,6 +48,7 @@ function render(s){
   $("webphone-mute").textContent=s.muted?"Unmute":"Mute";
   document.querySelectorAll("[data-dtmf]").forEach(b=>b.disabled=!registered||!active||s.held||s.busy);
   if(idle){audio.srcObject=null;}
+  renderMedia(s);
 }
 $("webphone-signin").addEventListener("submit",async e=>{
   e.preventDefault();if(!profile||!profileLoader||connecting)return;
@@ -38,6 +59,7 @@ $("webphone-signin").addEventListener("submit",async e=>{
     const fresh=await profileLoader();
     if(current!==view)return;
     profile=fresh;
+    renderProfile();
     if(profile.turn_expires_at && profile.turn_expires_at*1000<=Date.now())throw Error("TURN credentials expired. Reopen the phone.");
     await phone.connect(profile,password);
   }catch(err){error=err.message;}
@@ -51,6 +73,10 @@ for(const digit of "123456789*0#"){
   const b=document.createElement("button");b.type="button";b.className="secondary";b.dataset.dtmf=digit;b.textContent=digit;
   b.addEventListener("click",()=>void phone.action("dtmf",digit));$("webphone-keypad").append(b);
 }
+function renderProfile(){
+  $("webphone-extension").textContent="Extension "+profile.extension+" · WSS / DTLS-SRTP"
+    +(profile.ice_transport_policy==="relay"?" · TURN relay required":profile.ice_servers?.length?" · TURN available":"");
+}
 function close(){
   ++view;profile=undefined;profileLoader=undefined;$("webphone-password").value="";$("webphone-number").value="";
   void phone.close();audio.srcObject=null;render(phone.state);
@@ -61,7 +87,7 @@ window.PBXWebphone={
     $("webphone-status").textContent="Checking browser-phone availability…";
     try{
       const p=await load();if(id!==view)return;
-      profile=p;$("webphone-extension").textContent="Extension "+p.extension+" · WSS / DTLS-SRTP";
+      profile=p;renderProfile();
       render(phone.state);
     }catch(err){if(id===view)$("webphone-status").textContent=err.message;}
   },close

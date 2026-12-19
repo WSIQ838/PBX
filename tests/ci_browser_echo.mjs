@@ -173,9 +173,14 @@ try{
   }
   console.log("Native browser WSS registration, connected DTLS and real echoed synthetic RTP verified",
     {received:after.rx-before.rx,sent:after.tx-before.tx});
+  await until(()=>evaluate(`(()=>{const status=document.getElementById("webphone-media");return status&&!status.hidden&&
+    status.textContent.includes("encrypted")&&status.textContent.includes("two-way packets observed")&&
+    status.textContent.includes(${JSON.stringify(expectRelay?"TURN relay":"direct ICE")})})()`),
+    "visible actual encrypted media and packet activity diagnostic");
   await evaluate(`document.getElementById("webphone-hangup").click();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"echo hangup");
   await until(()=>nativeChannels()==="0","native echo channel teardown",45000);
+  assert.equal(await evaluate(`document.getElementById("webphone-media").hidden`),true);
   await evaluate(`document.getElementById("webphone-disconnect").click();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser deregistration",45000);
   await until(()=>nativeContacts()===0,"native contact removal");

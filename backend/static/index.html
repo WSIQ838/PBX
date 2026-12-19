@@ -406,6 +406,12 @@
       <div class="panel"><h2>Web phone</h2><p id="webphone-extension">Assigned extension</p>
         <p id="webphone-status" role="status">Not connected</p>
         <p id="webphone-media" role="status" class="small" hidden></p>
+        <div class="fieldgrid">
+          <label>Microphone<select id="webphone-input" disabled><option value="">System default</option></select></label>
+          <div class="form-actions"><button id="webphone-input-refresh" type="button" class="secondary" disabled>List microphones</button></div>
+          <p id="webphone-input-status" role="status" class="small"></p>
+          <label class="toggle-field"><input id="webphone-ringer" type="checkbox" checked> Ring on incoming calls</label>
+        </div>
         <form id="webphone-signin" class="fieldgrid">
           <label>Extension SIP password<input id="webphone-password" type="password" autocomplete="off" required></label>
           <div class="form-actions"><button id="webphone-connect" type="submit" disabled>Connect</button><button id="webphone-disconnect" type="button" class="secondary" disabled>Disconnect</button></div>

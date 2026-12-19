@@ -10,13 +10,15 @@ export function summarizeMedia(report, previous, connection, ice) {
       if(local){
         if(local.candidateType==="relay")path="relay";
         else if(["host","srflx"].includes(local.candidateType))path="direct";
-        // Peer-reflexive ICE may refer to a TURN allocation. Confirm only
-        // when the selected transport tuple matches an observed relay;
-        // otherwise do not mislabel it as direct or confirmed relay.
-        else if(local.candidateType==="prflx" && typeof local.address==="string" &&
-          Number.isInteger(local.port) && typeof local.protocol==="string" &&
-          [...report.values()].some(c=>c.type==="local-candidate" && c.candidateType==="relay" &&
-            c.address===local.address && c.port===local.port && c.protocol===local.protocol))path="relay";
+        // A peer-reflexive candidate can describe a translated TURN path.
+        // Confirm only with explicit browser-reported TURN transport metadata
+        // or an exact tuple match to a local relay; missing evidence stays unknown.
+        else if(local.candidateType==="prflx" && (
+          (typeof local.url==="string" && /^turns?:[^\s]+$/i.test(local.url) &&
+            ["udp","tcp","tls"].includes(local.relayProtocol)) ||
+          (typeof local.address==="string" && Number.isInteger(local.port) && typeof local.protocol==="string" &&
+            [...report.values()].some(c=>c.type==="local-candidate" && c.candidateType==="relay" &&
+              c.address===local.address && c.port===local.port && c.protocol===local.protocol))))path="relay";
       }
     }
     if(row.kind!=="audio" && row.mediaType!=="audio")continue;

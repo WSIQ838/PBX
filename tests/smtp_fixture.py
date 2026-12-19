@@ -13,8 +13,8 @@ RECIPIENT="mailbox@example.invalid"
 
 
 class SMTPFixture:
-    def __init__(self,cert,key,mode,listen_host="127.0.0.1",port=0,password=PASSWORD,accept_timeout=8):
-        self.mode=mode;self.password=password
+    def __init__(self,cert,key,mode,listen_host="127.0.0.1",port=0,password=PASSWORD,accept_timeout=8,on_event=None):
+        self.mode=mode;self.password=password;self.on_event=on_event or (lambda event:None)
         self.ctx=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         self.ctx.load_cert_chain(cert,key)
         self.sock=socket.socket(socket.AF_INET,socket.SOCK_STREAM)
@@ -27,7 +27,7 @@ class SMTPFixture:
     def serve(self):
         conn=None;stream=None
         try:
-            conn,_=self.sock.accept();conn.settimeout(8)
+            conn,_=self.sock.accept();conn.settimeout(8);self.on_event("accepted")
             encrypted=self.mode=="implicit"
             if encrypted:conn=self.ctx.wrap_socket(conn,server_side=True)
             stream=conn.makefile("rb")
@@ -39,7 +39,9 @@ class SMTPFixture:
                 if len(raw)>65536:raise ValueError("long SMTP command")
                 line=raw.rstrip(b"\r\n")
                 verb=line.split(b" ",1)[0].upper()
-                self.commands.append(verb.decode("ascii"))
+                safe_verb=verb.decode("ascii")
+                self.commands.append(safe_verb)
+                self.on_event(safe_verb if safe_verb in ("EHLO","HELO","STARTTLS","AUTH","MAIL","RCPT","DATA","QUIT") else "unknown-command")
                 if verb in (b"EHLO",b"HELO"):
                     send(b"250-fixture")
                     send(b"250 AUTH PLAIN" if encrypted else b"250 STARTTLS")
@@ -74,7 +76,7 @@ class SMTPFixture:
                     send(b"250 message received")
                 elif verb==b"QUIT":send(b"221 bye");break
                 else:raise ValueError("unexpected SMTP command")
-        except (OSError,ValueError) as exc:self.error=exc
+        except (OSError,ValueError) as exc:self.error=exc;self.on_event("failed-"+type(exc).__name__)
         finally:
             if stream:stream.close()
             if conn:conn.close()

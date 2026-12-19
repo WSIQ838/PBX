@@ -25,7 +25,8 @@ def main():
     password=(ROOT/"password").read_text().strip()
     if not re.fullmatch(r"[a-f0-9]{48}",password):raise ValueError("Expected synthetic SMTP credential")
     server=SMTPFixture(ROOT/"server.crt",ROOT/"server.key","starttls",
-                       listen_host=host,port=1587,password=password,accept_timeout=150)
+                       listen_host=host,port=1587,password=password,accept_timeout=150,
+                       on_event=lambda event:print("Synthetic SMTP event:",event,flush=True))
     server.thread.start()
     (ROOT/"ready").touch(exist_ok=False)
     server.thread.join(160)

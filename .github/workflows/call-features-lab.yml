@@ -125,6 +125,19 @@ jobs:
           docker compose exec -T asterisk asterisk -rx 'core set verbose 5'
           docker compose exec -T asterisk asterisk -rx 'module show like res_parking.so' | grep -F 'Running'
           docker compose exec -T asterisk asterisk -rx 'moh show classes' | grep -F 'default'
+          if [ "$PBX_CI_FEATURE_SCENARIO" = voicemail-mail ]; then
+            docker compose exec -T asterisk python3 - <<'PYSMTPCHECK'
+          import ipaddress,json,os,re,socket,ssl
+          from pathlib import Path
+          assert os.environ.get("PBX_SMTP_HOST")=="admin" and os.environ.get("PBX_SMTP_PRIVATE_CA")=="1"
+          assert os.environ.get("PBX_SMTP_MODE")=="starttls" and os.environ.get("PBX_SMTP_PORT")=="1587"
+          assert re.fullmatch(rb"[a-f0-9]{48}",Path("/run/pbx-smtp/password").read_bytes().strip())
+          assert ssl.create_default_context(cafile="/run/pbx-smtp/ca.pem").check_hostname
+          assert ipaddress.ip_address(socket.gethostbyname("admin")) in ipaddress.ip_network("172.29.88.0/24")
+          assert json.loads(Path("/run/asterisk/pbx-active/voicemail-email.json").read_text())=={"recipients":{"mailbox@example.invalid":True}}
+          print("Native SMTP mounted credential, CA, local DNS and exact recipient policy verified")
+          PYSMTPCHECK
+          fi
           if [ "$PBX_CI_FEATURE_SCENARIO" = queue-hold-music ]; then
             docker compose exec -T asterisk asterisk -rx 'moh show classes' | grep -F 'pbx-q-211'
           fi

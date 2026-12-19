@@ -75,6 +75,7 @@ def relay(message,host,port,username,password,mode,ca_file=None):
 
 
 def main():
+    stage="relay configuration"
     try:
         host=os.environ.get("PBX_SMTP_HOST","")
         raw=sys.stdin.buffer.read(MAX_INPUT+1)
@@ -86,21 +87,33 @@ def main():
         with Path("/run/pbx-smtp/password").open("rb") as f:
             password=f.read(4097).decode().rstrip("\r\n")
         if len(password)>4096:raise ValueError("invalid relay credential")
+        stage="recipient policy"
         with Path("/run/asterisk/pbx-active/voicemail-email.json").open("rb") as f:
             raw_policy=f.read(32769)
         if len(raw_policy)>32768:raise ValueError("invalid recipient policy")
         recipients=json.loads(raw_policy)["recipients"]
         if not isinstance(recipients,dict) or len(recipients)>100 or any(not EMAIL.fullmatch(k) or not isinstance(v,bool) for k,v in recipients.items()):
             raise ValueError("invalid recipient policy")
+        stage="message validation"
         message=parse_message(raw,recipients,sender)
         private_ca=os.environ.get("PBX_SMTP_PRIVATE_CA","0")
         if private_ca not in ("0","1"):raise ValueError("invalid SMTP trust mode")
+        stage="TLS SMTP relay"
         relay(message,host,port,username,password,mode,
               Path("/run/pbx-smtp/ca.pem") if private_ca=="1" else None)
         return 0
-    except Exception:
-        # No addresses, authentication data, message content or provider error details are logged.
-        print("PBX voicemail email was not delivered; verify relay and mailbox settings.",file=sys.stderr)
+    except Exception as exc:
+        # Fixed categories only. No addresses, auth data, message content,
+        # raw exception strings, SMTP responses or provider details are logged.
+        if isinstance(exc,ssl.SSLCertVerificationError):stage="TLS certificate verification"
+        elif isinstance(exc,ssl.SSLError):stage="TLS negotiation"
+        elif isinstance(exc,smtplib.SMTPAuthenticationError):stage="SMTP authentication"
+        elif isinstance(exc,smtplib.SMTPRecipientsRefused):stage="SMTP recipient refusal"
+        elif isinstance(exc,smtplib.SMTPDataError):stage="SMTP message refusal"
+        elif isinstance(exc,smtplib.SMTPNotSupportedError):stage="SMTP required capability missing"
+        elif isinstance(exc,smtplib.SMTPServerDisconnected):stage="SMTP connection closed"
+        elif stage=="TLS SMTP relay" and isinstance(exc,OSError):stage="SMTP network or trust file"
+        print("PBX voicemail email was not delivered; failed stage: "+stage+".",file=sys.stderr)
         return 1
 
 

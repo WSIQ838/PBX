@@ -5,7 +5,7 @@ This separate overlay adds operator-managed **TURN over TLS/TCP**, not a public
 remote-access service or an SBC. It only supplies relay credentials to an HTTPS
 session belonging to an assigned extension, after the current generated
 WebRTC profile is available. SIP.js uses the returned ICE servers and policy.
-No relay is installed or exposed by this repository.
+No production relay is installed or exposed by this repository. The isolated CI fixture starts a short-lived restricted relay solely on a disposable runner.
 
 ## Prepare a restricted relay
 
@@ -93,10 +93,7 @@ secret on both systems together and recreate the admin container.
 ## Acceptance still required
 
 Source/API tests check policy, expiry, HMAC credential construction, assigned
-user scope and the HTTPS snapshot gate. A real restricted coturn deployment,
-TLS validation, browser ICE relay candidate selection, encrypted two-way
-media, denial of unauthorized relay peers, credential expiry, reconnection
-and rotation have **not** been demonstrated. Do not use this overlay for
+user scope and the HTTPS snapshot gate. A new disposable GitHub Actions fixture tests actual coturn TLS trust, REST allocation and release, approved/denied peer permissions, expired credentials and dedicated-UID guards for wrong destination/port. It then repeats real portal browser echo with relay-only ICE and checks the selected private relay candidate, DTLS-SRTP counters and native channel/contact removal. CI is pending; actual production relay, off-LAN connectivity, browser trust rollout, sustained workload, reconnection and rotation remain unverified. Do not use this overlay for
 public access, emergency calling or production operation until independently
 reviewed and accepted. No STUN fallback, public signaling, SBC, mobile push
 or general-purpose relay is included.

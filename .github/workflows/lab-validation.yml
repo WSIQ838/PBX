@@ -999,9 +999,20 @@ jobs:
           PYTURN
           docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml exec -T asterisk sh -c 'test ! -e /run/pbx-turn/shared-secret'
           docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml exec -T admin python -c 'from pathlib import Path; p=Path("/run/pbx-turn/shared-secret"); assert p.is_file() and p.read_bytes().strip() not in Path("/generated/current/revision.json").read_bytes()'
+      - name: Start restricted TLS TURN relay on disposable runner
+        run: bash tests/ci_turn_relay.sh start
+      - name: Verify native TLS TURN authentication, ACL and expired credential rejection
+        run: python3 tests/ci_turn_relay.py
+      - name: Verify real browser relay-only ICE and encrypted audio
+        env:
+          PBX_BROWSER_EXPECT_RELAY: "1"
+        run: node tests/ci_browser_echo.mjs
       - name: Logs on failure
         if: failure()
         run: docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml logs --tail 100
+      - name: Remove private TURN relay and test trust
+        if: always()
+        run: bash tests/ci_turn_relay.sh stop
       - name: Remove disposable WebRTC lab
         if: always()
         run: |

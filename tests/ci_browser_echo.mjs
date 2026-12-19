@@ -247,11 +247,52 @@ try{
     return label.includes("encrypted")&&label.includes("two-way packets observed")&&
     label.includes(${JSON.stringify(expectRelay?"TURN relay":"direct ICE")})})()`),
     "visible actual encrypted media and packet activity diagnostic");
+  if(!expectRelay){
+    await evaluate(`document.getElementById("webphone-mute").click();true`);
+    await until(()=>evaluate(`document.getElementById("webphone-mute").textContent==="Unmute"&&window.__pbxTestPeers.at(-1)?.getSenders().some(s=>s.track?.kind==="audio"&&!s.track.enabled)`),"actual local sender muted");
+    await evaluate(`document.getElementById("webphone-mute").click();true`);
+    await until(()=>evaluate(`document.getElementById("webphone-mute").textContent==="Mute"&&window.__pbxTestPeers.at(-1)?.getSenders().some(s=>s.track?.kind==="audio"&&s.track.enabled)`),"actual local sender unmuted");
+    const invites=()=>sipTrace.filter(s=>s.direction==="out"&&s.method==="INVITE").length;
+    const inviteBefore=invites();
+    await evaluate(`document.getElementById("webphone-hold").click();true`);
+    await until(()=>evaluate(`document.getElementById("webphone-hold").textContent==="Resume"`),"native hold acknowledgment");
+    assert.ok(invites()>inviteBefore,"Hold must produce an actual SIP re-INVITE");
+    const heldInvites=invites();
+    await evaluate(`document.getElementById("webphone-hold").click();true`);
+    await until(()=>evaluate(`document.getElementById("webphone-hold").textContent==="Hold"`),"native resume acknowledgment");
+    assert.ok(invites()>heldInvites,"Resume must produce an actual SIP re-INVITE");
+    const resumed=await until(async()=>{const s=await stats();return s?.dtls&&s.rx>=20&&s.tx>=20?s:null;},"resumed DTLS");
+    await sleep(1500);
+    const resumedAfter=await stats();
+    assert.ok(resumedAfter.dtls&&resumedAfter.rx-resumed.rx>=10&&resumedAfter.tx-resumed.tx>=10&&resumedAfter.energy>resumed.energy,
+      "Resumed audio must restore bidirectional encrypted media");
+    console.log("Native browser mute/unmute actual sender state and hold/resume SIP/DTLS/RTP verified");
+  }
   await evaluate(`document.getElementById("webphone-hangup").click();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"echo hangup");
   await until(()=>nativeChannels()==="0","native echo channel teardown",45000);
   assert.equal(await evaluate(`document.getElementById("webphone-media").hidden`),true);
   if(!expectRelay){
+    // Exercise native browser RFC4733 digits through a fixed menu and PIN,
+    // never an external number or arbitrary dialplan input.
+    await evaluate(`document.getElementById("webphone-number").value="210";document.getElementById("webphone-dial").requestSubmit();true`);
+    await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"Web IVR answered");
+    await until(()=>nativeCli("core show channels concise").includes("!Read!"),"native IVR digit collection");
+    const digit=async d=>{
+      await until(()=>evaluate(`!document.querySelector('[data-dtmf="${d}"]').disabled`),"native keypad available");
+      await evaluate(`document.querySelector('[data-dtmf="${d}"]').click();true`);
+      await sleep(250);
+    };
+    await sleep(500);
+    await digit("1");
+    await until(()=>nativeCli("core show channels concise").includes("!ConfBridge!"),"IVR digit selected conference");
+    await sleep(1500);
+    for(const d of "135790#")await digit(d);
+    await until(()=>/PJSIP\/101-/.test(nativeCli("confbridge list 201")),"native DTMF conference PIN admission",20000);
+    await evaluate(`document.getElementById("webphone-hangup").click();true`);
+    await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"conference hangup");
+    await until(()=>nativeChannels()==="0","native menu/conference teardown",45000);
+    console.log("Native browser RFC4733 keypad selected IVR route and admitted correct conference PIN");
     // The fixed synthetic endpoint is called from the disposable engine.
     // No trunks, external destinations or caller credentials are involved.
     const ringBefore=await evaluate("window.__pbxRingStarts");

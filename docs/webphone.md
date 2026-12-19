@@ -84,3 +84,5 @@ The **Ring on incoming calls** option uses a locally synthesized tone, with the 
 ## Current call details
 
 The phone shows the dialed internal target or the caller ID supplied by the native incoming SIP session. A bounded display name and numeric identity are shown when available; unknown caller details remain unknown. This indication is not authentication and never grants a call permission. A monotonic connected timer starts only after the answer callback, includes hold time and is not a billing or CDR record. Caller details and timer clear at termination and are not persisted or uploaded.
+
+The direct native browser acceptance now also checks actual sender track mute/unmute, SIP re-INVITE hold/resume and restored encrypted audio, and browser RFC4733 entry into a test IVR/conference PIN. Native run pending; physical endpoint controls remain separate.

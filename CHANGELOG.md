@@ -5,6 +5,8 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–19, 2026)
 
 ### Added
+- [All 17 feature matrix jobs passed](https://github.com/WSIQ838/PBX/actions/runs/50539234442) including BLF, native voicemail mailcmd/MWI, recording, conference, IVR, queue waiting audio, transfers and parking.
+- Expanded native direct WebRTC fixture to verify local sender mute/unmute, actual SIP re-INVITE hold/resume, restored two-way encrypted RTP and RFC4733 keypad routing through a synthetic IVR into a PIN-protected internal conference. Native rerun pending.
 - [Native scoped BLF scenario passed](https://github.com/WSIQ838/PBX/actions/runs/50539234442): unauthorized watcher and nonsharing target refused; authorized idle, busy, idle states, paired RTP and explicit subscription termination verified.
 - Browser phone current-dialog caller ID/dialed target and connected elapsed timer, bounded caller labels without raw SIP URI, no persistence, clears on hangup, uses SIP.js public single-session manager rather than private state. Added three focused JS tests and native UI assertions. Full source suite: 209 Python, 18 browser JS and two firewall-parser tests plus bundle passed.
 - [Corrected full native direct/relay browser job passed](https://github.com/WSIQ838/PBX/actions/runs/50538658608): direct incoming ringtone/decline/answer with 136 packets each way, microphone selection in both modes, selected TLS peer-reflexive relay with 101 packets each way, 105 independently counted coturn UID egress packets, direct-path denial, UI diagnostics and native contact/channel teardown.

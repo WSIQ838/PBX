@@ -5,6 +5,8 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Actual PBX portal headless browser acceptance fixture, disposable synthetic credential and fake microphone, fixture-only certificate SPKI pins, verified DTLS and advancing bidirectional RTP/audio-energy counters on internal *43 echo, hangup and deregistration; CI pending.
+- [Native individual mute/unmute passed](https://github.com/WSIQ838/PBX/actions/runs/50438795147): 100 inbound host frames during attendee mute with no matching attendee injection; two-way 100/100 restored after unmute. Full local suite 202 tests passed.
 - Separate default-off per-room non-host administrator server-side mute/unmute with keypad controls required, confirmed permission before unmute, native detailed flag parsing, exact opaque identities, prefix ambiguity refusal and post-action verification. Audio isolation/restoration native fixture pending.
 - [Corrected native IVR and targeted conference removal](https://github.com/WSIQ838/PBX/actions/runs/50438281109) passed: 99 matching greeting RTP frames on both valid/fallback choices and retained host/remaining-attendee two-way RTP after removal; all 14 native scenarios green at that revision.
 - Explicit default-off administrator removal of a single authenticated non-host member in a moderated members-only conference, separate from room lock/unlock; bounded opaque engine-derived identities, current boot/snapshot/room state recheck, exact local CLI target and verified channel disappearance; role/privacy/race tests and native three-member RTP fixture.

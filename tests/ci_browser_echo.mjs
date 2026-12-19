@@ -1,0 +1,149 @@
+// Only disposable CI: real Chrome + PBX web UI, fake microphone, private
+// certificate SPKI pins. No production sessions, devices, trunks or network
+// targets. Verify observed DTLS connection and bidirectional RTP counters.
+import {spawn,execFileSync} from "node:child_process";
+import {mkdtemp,readFile,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import assert from "node:assert/strict";
+import {createHash, X509Certificate} from "node:crypto";
+
+const origin="https://127.0.0.1:8445";
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+if(process.env.GITHUB_ACTIONS!=="true" || process.env.PBX_DISPOSABLE_BROWSER!=="1" ||
+   !/^pbx-ci-webphone-[0-9]+-[0-9]+$/.test(process.env.COMPOSE_PROJECT_NAME||""))
+  throw Error("Refusing to run outside the disposable browser CI fixture");
+if(typeof WebSocket!=="function")throw Error("Node built-in WebSocket support is required");
+const fixture=JSON.parse(await readFile("/tmp/pbx-ci-web-echo.json","utf8"));
+assert.deepEqual(Object.keys(fixture).sort(),["account","sip","username"]);
+assert.equal(fixture.username,"web-user");
+assert.match(fixture.account,/^[A-Za-z0-9_-]{32}$/);
+assert.match(fixture.sip,/^[a-f0-9]{48}$/);
+const pins=[];
+for(const file of ["tls/admin.crt","tls/sip.crt"]){
+  const cert=new X509Certificate(await readFile(file));
+  assert.ok(cert.checkIP("127.0.0.1"));
+  pins.push(createHash("sha256").update(cert.publicKey.export({type:"spki",format:"der"})).digest("base64"));
+}
+let binary;
+for(const name of ["google-chrome","chromium","chromium-browser"]){
+  try{binary=execFileSync("which",[name],{encoding:"utf8"}).trim();break;}catch{}
+}
+assert.ok(binary,"Chrome/Chromium must be installed on the disposable runner");
+const profile=await mkdtemp(join(tmpdir(),"pbx-ci-chrome-"));
+const chrome=spawn(binary,[
+  "--headless=new","--no-first-run","--no-default-browser-check",
+  "--disable-background-networking","--disable-component-update",
+  "--disable-features=WebRtcHideLocalIpsWithMdns",
+  "--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream",
+  "--autoplay-policy=no-user-gesture-required",
+  "--ignore-certificate-errors-spki-list="+pins.join(","),
+  "--remote-debugging-address=127.0.0.1","--remote-debugging-port=0",
+  "--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","ignore"]});
+let ws,seq=0;
+const pending=new Map();
+async function until(fn,description,ms=20000){
+  const deadline=Date.now()+ms;
+  while(Date.now()<deadline){
+    if(chrome.exitCode!==null)throw Error("Disposable browser exited");
+    try{const result=await fn();if(result)return result;}catch(err){
+      // A navigation can briefly destroy the execution context. Retry only
+      // CDP transient failures within this bounded wait, never the assertions.
+      if(err.message!=="CDP rejected browser fixture command")throw err;
+    }
+    await sleep(200);
+  }
+  throw Error("Timed out: "+description);
+}
+async function command(method,params={}){
+  const id=++seq;
+  const result=new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error("CDP command timed out: "+method));},15000);
+    pending.set(id,{resolve,reject,timer});
+  });
+  ws.send(JSON.stringify({id,method,params}));
+  return result;
+}
+async function evaluate(expression){
+  const response=await command("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});
+  if(response.exceptionDetails)throw Error("Browser fixture JavaScript failed");
+  return response.result?.value;
+}
+try{
+  const port=await until(async()=>{
+    try{return Number((await readFile(join(profile,"DevToolsActivePort"),"utf8")).split("\n")[0])||null;}
+    catch{return null;}
+  },"local browser DevTools port");
+  const targets=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
+  const target=targets.find(t=>t.type==="page"&&t.url==="about:blank");
+  assert.ok(target);
+  const url=new URL(target.webSocketDebuggerUrl);
+  assert.equal(url.protocol,"ws:");assert.equal(url.hostname,"127.0.0.1");assert.equal(Number(url.port),port);
+  ws=new WebSocket(url);
+  await new Promise((resolve,reject)=>{
+    ws.addEventListener("open",resolve,{once:true});ws.addEventListener("error",reject,{once:true});
+  });
+  ws.addEventListener("message",ev=>{
+    const response=JSON.parse(ev.data);
+    const entry=pending.get(response.id);if(!entry)return;
+    pending.delete(response.id);clearTimeout(entry.timer);
+    if(response.error)entry.reject(Error("CDP rejected browser fixture command"));else entry.resolve(response.result);
+  });
+  await command("Page.enable");
+  // Observe the real SIP.js peer connection without changing media or signaling.
+  await command("Page.addScriptToEvaluateOnNewDocument",{source:`
+    window.__pbxTestPeers=[];
+    const NativePC=window.RTCPeerConnection;
+    window.RTCPeerConnection=class extends NativePC {
+      constructor(...args){super(...args);window.__pbxTestPeers.push(this);}
+    };
+  `});
+  await command("Page.navigate",{url:origin});
+  await until(()=>evaluate(`location.origin===${JSON.stringify(origin)} && isSecureContext && document.readyState==="complete" && !!document.getElementById("account-login")`),"trusted PBX sign-in");
+  await evaluate(`(()=>{const f=document.getElementById("account-login");
+    f.elements.username.value=${JSON.stringify(fixture.username)};
+    f.elements.password.value=${JSON.stringify(fixture.account)};f.requestSubmit();return true;})()`);
+  await until(()=>evaluate(`(()=>{const b=document.querySelector('[data-page="webphone"]');return b&&!b.hidden&&document.getElementById("login").hidden})()`),"assigned user portal");
+  await evaluate(`document.querySelector('[data-page="webphone"]').click();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser phone profile");
+  await evaluate(`document.getElementById("webphone-password").value=${JSON.stringify(fixture.sip)};
+    document.getElementById("webphone-signin").requestSubmit();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"digest-authenticated WSS registration");
+  await evaluate(`document.getElementById("webphone-number").value="*43";document.getElementById("webphone-dial").requestSubmit();true`);
+  await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native internal echo dialog");
+  const stats=async()=>evaluate(`(async()=>{
+    const pc=window.__pbxTestPeers.at(-1);
+    if(!pc)return null;let dtls=false,rx=0,tx=0,energy=0;
+    for(const row of (await pc.getStats()).values()){
+      if(row.type==="transport"&&row.dtlsState==="connected")dtls=true;
+      if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="inbound-rtp"){rx+=row.packetsReceived||0;energy+=row.totalAudioEnergy||0;}
+      if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="outbound-rtp")tx+=row.packetsSent||0;
+    }
+    return {dtls,rx,tx,energy};
+  })()`);
+  const before=await until(async()=>{const s=await stats();return s?.dtls&&s.rx>=20&&s.tx>=20&&s.energy>0?s:null;},"DTLS and returned synthetic audio packets",30000);
+  await sleep(2000);
+  const after=await stats();
+  assert.ok(after.dtls&&after.rx-before.rx>=20&&after.tx-before.tx>=20&&after.energy>before.energy,
+    "Echo must deliver increasing inbound/outbound RTP and inbound audio energy");
+  console.log("Native browser WSS registration, connected DTLS and real echoed synthetic RTP verified",
+    {received:after.rx-before.rx,sent:after.tx-before.tx});
+  await evaluate(`document.getElementById("webphone-hangup").click();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"echo hangup");
+  await evaluate(`document.getElementById("webphone-disconnect").click();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser deregistration");
+}catch(err){
+  if(ws?.readyState===WebSocket.OPEN){
+    try{const status=await evaluate('({origin:location.origin,secure:isSecureContext,phone:document.getElementById("webphone-status")?.textContent||"",login:document.getElementById("login-error")?.textContent||""})');
+      console.log("Disposable browser state",status);
+    }catch{}
+  }
+  throw err;
+}finally{
+  if(ws)ws.close();
+  for(const entry of pending.values()){clearTimeout(entry.timer);entry.reject(Error("Browser fixture closed"));}
+  chrome.kill("SIGTERM");
+  await Promise.race([new Promise(resolve=>chrome.once("exit",resolve)),sleep(2000)]);
+  if(chrome.exitCode===null)chrome.kill("SIGKILL");
+  await rm(profile,{recursive:true,force:true});
+}

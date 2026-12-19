@@ -881,6 +881,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
+      COMPOSE_PROJECT_NAME: pbx-ci-webphone-${{ github.run_id }}-${{ github.run_attempt }}
+      PBX_DISPOSABLE_BROWSER: "1"
       PBX_WEBRTC_MEDIA_IP: 127.0.0.1
       PBX_TURN_URL: turns:relay.example.test:5349?transport=tcp
       PBX_TURN_SECRET_FILE: /tmp/pbx-ci-turn-secret
@@ -913,12 +915,17 @@ jobs:
           def call(path,method="GET",body=None,auth=token):
               req=urllib.request.Request("https://127.0.0.1:8445"+path,method=method,headers={"Authorization":"Bearer "+auth,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
               with urllib.request.urlopen(req,context=ctx,timeout=10) as res: return json.load(res)
-          cfg={"extensions":[{"number":"101","name":"Web One","password":secrets.token_hex(24)},{"number":"102","name":"Web Two","password":secrets.token_hex(24)}]}
+          sip_password=secrets.token_hex(24)
+          cfg={"extensions":[{"number":"101","name":"Web One","password":sip_password},{"number":"102","name":"Web Two","password":secrets.token_hex(24)}]}
           state=call("/api/state","PUT",{"revision":0,"config":cfg})
           call("/api/generate","POST",{"revision":state["revision"]})
           password=secrets.token_urlsafe(24)
           call("/api/accounts","POST",{"create":True,"account":{"username":"web-user","display_name":"Web user","role":"user","extension":"101","password":password}})
           login=call("/api/session/login","POST",{"username":"web-user","password":password})
+          assert not state["config"]["trunk"] and not state["config"]["inbound"] and not state["config"]["outbound"] and not state["config"]["additional_trunks"]
+          import os
+          with os.fdopen(os.open("/tmp/pbx-ci-web-echo.json",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:
+              json.dump({"username":"web-user","account":password,"sip":sip_password},f)
           profile=call("/api/portal/webphone",auth=login["token"])
           assert profile["wss_url"]=="wss://127.0.0.1:8089/ws"
           assert profile["ice_servers"]==[] and profile["ice_transport_policy"]=="all"
@@ -947,6 +954,9 @@ jobs:
                   assert b" 101 " in response.split(b"\r\n")[0],response[:100]
                   assert b"sec-websocket-protocol: sip" in response.lower(),response[:100]
           PYWS
+      - name: Verify native browser media through private WSS and DTLS-SRTP echo
+        run: |
+          node tests/ci_browser_echo.mjs
       - name: Verify optional TURN credential overlay without contacting a relay
         run: |
           docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml config --quiet
@@ -987,5 +997,6 @@ jobs:
       - name: Remove disposable WebRTC lab
         if: always()
         run: |
+          rm -f /tmp/pbx-ci-web-echo.json
           docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml down -v
           rm -f /tmp/pbx-ci-turn-secret

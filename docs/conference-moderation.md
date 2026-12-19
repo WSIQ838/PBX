@@ -65,8 +65,7 @@ to administrators. Operators still see aggregate room counts.
 
 Source tests cover native flag parsing, exact target, role boundaries,
 stale state and verified post-action status. The isolated synthetic
-SIP/RTP scenario checks muted attendee non-injection while still receiving
-host audio, then restores two-way audio with a verified unmute. CI pending;
+SIP/RTP scenario [passed](https://github.com/WSIQ838/PBX/actions/runs/50438795147): the muted attendee received 100 host frames without injecting matching audio; verified unmute restored 100 frames each way; 
 physical handset and organizational policy acceptance remain separate.
 
 

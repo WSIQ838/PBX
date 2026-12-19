@@ -16,7 +16,7 @@ async function request(path, method="GET", data) {
   }
   return body;
 }
-function showPage(page) {
+function showPage(page,directoryNumber="") {
   if(identity?.mfa_required && page!=="security")return;
   if(importCommitting&&page!=="extensions"){notice("Wait for the extension import to finish.",true);return;}
   if(page!=="auto_attendants")disposeGreetingMedia();
@@ -29,7 +29,7 @@ function showPage(page) {
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"),directoryNumber);else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -1233,7 +1233,13 @@ function renderDirectory(){
   const labels={idle:"Idle",busy:"Busy",unavailable:"Unavailable",unknown:"Unknown",private:"Private"};
   const rows=portal.directory.filter(x=>(!only||x.favorite)&&(!query||(x.name+" "+x.number).toLowerCase().includes(query)))
     .sort((a,b)=>Number(b.favorite)-Number(a.favorite)||a.name.localeCompare(b.name));
-  table("portal-directory",["Extension","Name","Phone status","Declared availability","Favorites"],rows.map(x=>[
+  const browserDial=portal.phone_profile?.transport==="WSS"&&portal.revision===portal.generated_revision&&!!window.PBXWebphone;
+  function directoryActions(x){
+    if(!browserDial||x.number===portal.extension.number||!(/^[1-9][0-9]{2,3}$/.test(x.number))||/^(911|933|112|999|988)$/.test(x.number))return [];
+    const open=button("Open in web phone",()=>showPage("webphone",x.number));
+    open.dataset.pbxDial=x.number;return [open];
+  }
+  table("portal-directory",["Extension","Name","Phone status","Declared availability","Favorites",...(browserDial?["Web phone"]:[])],rows.map(x=>[
     x.number,x.name,labels[x.presence]||"Unknown",availabilityLabel(x.declared_availability),x.number===portal.extension.number?[]:[button(x.favorite?"Remove favorite":"Add favorite",async()=>{
       if(favoriteBusy)return;favoriteBusy=true;
       try{
@@ -1241,7 +1247,7 @@ function renderDirectory(){
         for(const row of portal.directory)row.favorite=result.favorites.includes(row.number);
         renderDirectory();
       }catch(err){notice(err.message,true);}finally{favoriteBusy=false;}
-    })]]));
+    })],...(browserDial?[directoryActions(x)]:[])]));
 }
 $("directory-search").addEventListener("input",renderDirectory);
 $("directory-favorites-only").addEventListener("change",renderDirectory);

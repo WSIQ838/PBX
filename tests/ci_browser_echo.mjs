@@ -158,7 +158,10 @@ try{
     f.elements.username.value=${JSON.stringify(fixture.username)};
     f.elements.password.value=${JSON.stringify(fixture.account)};f.requestSubmit();return true;})()`);
   await until(()=>evaluate(`(()=>{const b=document.querySelector('[data-page="webphone"]');return b&&!b.hidden&&document.getElementById("login").hidden})()`),"assigned user portal");
-  await evaluate(`document.querySelector('[data-page="webphone"]').click();true`);
+  await until(()=>evaluate(`!!document.querySelector('[data-pbx-dial="102"]')`),"approved internal directory dial action");
+  await evaluate(`document.querySelector('[data-pbx-dial="102"]').click();true`);
+  await until(()=>evaluate(`document.getElementById("webphone-number").value==="102"`),"directory prefills internal extension only");
+  assert.equal(nativeContacts(),0,"Directory selection must not auto-register or place a call");
   await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser phone profile");
   await evaluate(`document.getElementById("webphone-password").value=${JSON.stringify(fixture.sip)};
     document.getElementById("webphone-signin").requestSubmit();true`);

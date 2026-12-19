@@ -5,6 +5,12 @@ export function dialTarget(value, domain) {
       /^(?:911|933|112|999|988)$/.test(n)) throw Error("Enter an internal extension or supported feature code.");
   return "sip:" + n + "@" + domain;
 }
+// Directory navigation prepares an internal extension, never a feature code,
+// emergency number, external phone or automatic call.
+export function directoryDialNumber(value,profile) {
+  if(typeof value!=="string" || !/^[1-9][0-9]{2,3}$/.test(value) || value===profile.extension)return "";
+  try{dialTarget(value,profile.sip_domain);return value;}catch{return "";}
+}
 export class Phone {
   constructor(create, update, time = 15000, closeTime = 35000) {
     this.create=create; this.update=update; this.time=time; this.closeTime=closeTime; this.epoch=0; this.ua=null; this.timer=null;

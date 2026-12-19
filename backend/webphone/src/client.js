@@ -1,5 +1,5 @@
 import { Web } from "sip.js";
-import { Phone } from "./phone-core.js";
+import { Phone, directoryDialNumber } from "./phone-core.js";
 import { MediaMonitor,mediaLabel } from "./media-monitor.js";
 const $=id=>document.getElementById(id);
 const audio=$("webphone-audio");
@@ -82,12 +82,15 @@ function close(){
   void phone.close();audio.srcObject=null;render(phone.state);
 }
 window.PBXWebphone={
-  async open(load){
+  async open(load,directoryNumber=""){
     const id=++view;profile=undefined;profileLoader=load;render(phone.state);
     $("webphone-status").textContent="Checking browser-phone availability…";
     try{
       const p=await load();if(id!==view)return;
       profile=p;renderProfile();
+      // Prefill only after the assigned user's HTTPS profile is approved.
+      // Connecting and initiating a call remain separate explicit actions.
+      if(phone.state.call==="idle")$("webphone-number").value=directoryDialNumber(directoryNumber,p);
       render(phone.state);
     }catch(err){if(id===view)$("webphone-status").textContent=err.message;}
   },close

@@ -103,6 +103,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 ## Milestone 4 — User communications
 - [x] Personal extension portal for own draft DND, ring duration, forwarding and searchable directory, per-account internal favorites and opt-in coarse phone presence.
 - [x] Private browser softphone source with WSS, DTLS-SRTP, internal dial and incoming controls, DTMF and scoped profile.
+- [x] Internal directory-to-browser-phone number preparation with HTTPS profile gate and explicit user dial action; source test and native UI assertion added.
 - [x] Private per-call live media diagnostics: observed DTLS, direct/relay path, bidirectional packet deltas, interruption/failure and hold; no raw reports or network addresses uploaded. Nine JavaScript tests and [native direct/relay UI assertions](https://github.com/WSIQ838/PBX/actions/runs/50442084691) passed.
 - [x] Optional private TURN TLS/TCP browser configuration with HTTPS-scoped expiring REST credential issuance and restricted operator-managed relay guide.
 - [x] Disposable WebRTC/TURN credential-overlay contract and mount isolation, plus combined preview/inbound message conversation ([WebRTC CI](https://github.com/WSIQ838/PBX/actions/runs/50393982387), [messaging CI](https://github.com/WSIQ838/PBX/actions/runs/50393982170)).
@@ -116,7 +117,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Separately opted-in own-mailbox native read/unread/delete for supported message IDs; verified engine response and scoped receipt.
 - [x] Optional mailbox email notifications with certificate-verified SMTP TLS and optional bounded WAV attachments.
 - [x] Optional dedicated private SMTP CA overlay; real synthetic STARTTLS and implicit TLS authentication/delivery tests, wrong-host and untrusted chain denial before AUTH.
-- [x] Added native Asterisk voicemail mailcmd private-CA STARTTLS attachment delivery fixture with exact synthetic PCM and native voicemail management; [first native run](https://github.com/WSIQ838/PBX/actions/runs/50441926944) verified the recorded audio but did not deliver SMTP. Safe failure-stage diagnostics added, rerun pending.
+- [x] Added native Asterisk voicemail mailcmd private-CA STARTTLS attachment delivery fixture with exact synthetic PCM and native voicemail management; [first native run](https://github.com/WSIQ838/PBX/actions/runs/50441926944) verified the recorded audio but did not deliver SMTP. Follow-up logs identified the disposable receiver was removed by Compose admin recreation; corrected startup ordering and dependency handling, rerun pending.
 - [x] Voxtelesys outbound SMS/MMS preview and restricted API test adapter with persisted attempt controls and status lookup.
 - [x] Independent opt-in Voxtelesys inbound MO lab receiver with bounded authenticated notifications, test allowlists and audited administrator inbox.
 - [x] Named assigned-user private external address book with bounds, search, version-checked edits and deletion, no carrier authorization.

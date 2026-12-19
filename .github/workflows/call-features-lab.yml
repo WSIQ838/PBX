@@ -102,6 +102,10 @@ jobs:
             rm -f "$folder/ca.key"
             python3 -c 'import secrets;print(secrets.token_hex(24))' > "$folder/password"
             chmod 644 "$folder/ca.crt" "$folder/password" # disposable bind files only
+            # Build the engine first. Compose may recreate the admin dependency
+            # and destroy an already-started exec receiver; never start that
+            # receiver until the engine is healthy. Admin was already healthy.
+            PBX_SMTP_HOST=admin PBX_SMTP_PORT=1587 PBX_SMTP_MODE=starttls PBX_SMTP_USERNAME=synthetic-user PBX_SMTP_FROM=pbx@example.invalid PBX_SMTP_PASSWORD_FILE="$folder/password" PBX_SMTP_CA_FILE="$folder/ca.crt" docker compose -f compose.yaml -f compose.smtp.yaml -f compose.smtp-ca.yaml up -d --no-deps --build --wait --wait-timeout 120 asterisk
             docker compose exec -T admin mkdir -m 700 /tmp/pbx-ci-native-smtp
             for name in server.crt server.key password; do
               docker compose exec -T admin sh -c "umask 077; cat > /tmp/pbx-ci-native-smtp/$name" < "$folder/$name"
@@ -115,7 +119,6 @@ jobs:
               sleep 1
             done
             docker compose exec -T admin test -f /tmp/pbx-ci-native-smtp/ready
-            PBX_SMTP_HOST=admin PBX_SMTP_PORT=1587 PBX_SMTP_MODE=starttls PBX_SMTP_USERNAME=synthetic-user PBX_SMTP_FROM=pbx@example.invalid PBX_SMTP_PASSWORD_FILE="$folder/password" PBX_SMTP_CA_FILE="$folder/ca.crt" docker compose -f compose.yaml -f compose.smtp.yaml -f compose.smtp-ca.yaml up -d --build --wait --wait-timeout 120 asterisk
           else
             docker compose up -d --build --wait --wait-timeout 120 asterisk
           fi

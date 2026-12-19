@@ -62,3 +62,5 @@ connections and unavailable statistics are distinguished from working media;
 when the profile requires a relay, an unconfirmed relay path is explicitly
 reported. The browser reads statistics locally, does not upload or persist
 them, and removes listeners and polling when the call ends or the page closes.
+
+The assigned user's internal directory can open a different extension in the web phone when the current draft is generated for the WSS deployment. This only fills in an eligible internal number after the profile loads; the user must still connect and press Call. It does not initiate calls or allow external or emergency dialing.

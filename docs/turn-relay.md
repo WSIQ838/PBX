@@ -39,7 +39,9 @@ no-dtls
 no-tcp-relay
 no-cli
 no-multicast-peers
-no-loopback-peers
+no-stun
+no-tlsv1
+no-tlsv1_1
 denied-peer-ip=0.0.0.0-255.255.255.255
 denied-peer-ip=::-ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
 allowed-peer-ip=192.0.2.20
@@ -50,7 +52,7 @@ total-quota=20
 ```
 
 Check deny/allow precedence and firewall behavior with synthetic traffic: the
-only allowed peer is the approved PBX media IP. The TURN daemon and network
+only allowed peer is the approved PBX media IP. Keep loopback peers prohibited (do not enable coturn's allow-loopback-peers option). The TURN daemon and network
 firewall must both deny all other destinations (including private infrastructure,
 loopback, DNS, metadata and link-local services), and deny other client networks.
 TURN TLS protects the browser-to-relay connection; PBX media still uses
@@ -93,7 +95,7 @@ secret on both systems together and recreate the admin container.
 ## Acceptance still required
 
 Source/API tests check policy, expiry, HMAC credential construction, assigned
-user scope and the HTTPS snapshot gate. A new disposable GitHub Actions fixture tests actual coturn TLS trust, REST allocation and release, approved/denied peer permissions, expired credentials and dedicated-UID guards for wrong destination/port. It then repeats real portal browser echo with relay-only ICE and checks the selected private relay candidate, DTLS-SRTP counters and native channel/contact removal. The [first native restricted relay workflow](https://github.com/WSIQ838/PBX/actions/runs/50441189896) passed protocol, ACL, expiry and firewall checks, but its browser relay-only dialog ended before media. The [follow-up run](https://github.com/WSIQ838/PBX/actions/runs/50441662147) independently confirmed browser ICE error 701 before SIP. The revised disposable fixture uses a true-loopback TLS listener with a distinct non-loopback relay address to avoid a possible Chromium local TCP/network-interface mismatch without disabling TLS verification; pending. Actual production relay, off-LAN connectivity, browser trust rollout, sustained workload, reconnection and rotation remain unverified. Do not use this overlay for
+user scope and the HTTPS snapshot gate. A new disposable GitHub Actions fixture tests actual coturn TLS trust, REST allocation and release, approved/denied peer permissions, expired credentials and dedicated-UID guards for wrong destination/port. It then repeats real portal browser echo with relay-only ICE and checks the selected private relay candidate, DTLS-SRTP counters and native channel/contact removal. The [first native restricted relay workflow](https://github.com/WSIQ838/PBX/actions/runs/50441189896) passed protocol, ACL, expiry and firewall checks, but its browser relay-only dialog ended before media. The [follow-up run](https://github.com/WSIQ838/PBX/actions/runs/50441662147) independently confirmed browser ICE error 701 before SIP. The [revised disposable job passed](https://github.com/WSIQ838/PBX/actions/runs/50442084691) with a true-loopback TLS listener and distinct non-loopback relay address, resolving the fixture's Chromium socket/interface failure without disabling TLS verification. The actual web phone selected a TLS TURN relay candidate, received 100 and sent 101 synthetic media packets with rising received energy, and verified native call teardown and deregistration. The receiver checks the actual selected candidate, not merely a configured TURN URL. Actual production relay, off-LAN connectivity, browser trust rollout, sustained workload, reconnection and rotation remain unverified. Do not use this overlay for
 public access, emergency calling or production operation until independently
 reviewed and accepted. No STUN fallback, public signaling, SBC, mobile push
 or general-purpose relay is included.

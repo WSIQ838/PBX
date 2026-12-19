@@ -2,9 +2,12 @@
 
 Development updates are listed here and summarized in [README.md](README.md). See [roadmap](docs/roadmap.md) for remaining scope. An entry marked Added describes implemented code, not live hardware verification or production readiness.
 
-## 0.2.0 — Unreleased development branch (December 16–18, 2026)
+## 0.2.0 — Unreleased development branch (December 16–19, 2026)
 
 ### Added
+- Browser phone microphone selection before registration, session-local exact device constraint, explicit permission probe and track cleanup, stale-permission cancellation, device-removal reset, registered-state lock and generic error text. Thirteen browser JS tests pass; actual fake-device sender assertion added to native browser acceptance.
+- [All 16 native call-feature scenarios passed](https://github.com/WSIQ838/PBX/actions/runs/50443361907), including unsolicited SIP message-waiting counts through 0/0, 1/0, 0/1, 1/0, 0/0 with unrelated mailbox unchanged, and repeat native SMTP delivery.
+- [Reinforced TURN gate](https://github.com/WSIQ838/PBX/actions/runs/50443361889) passed direct-path refusal and relay allocation checks but failed parsing the human-readable firewall counter table. Switched to exact machine-readable iptables-save counters and added two parser tests covering exact rules and malformed/out-of-scope input. Native rerun pending.
 - Added native SIP unsolicited message-waiting indicator acceptance from registered synthetic owner and unrelated mailbox contacts, asserting empty/new/read/unread/deleted counts and cross-mailbox isolation. Native CI pending; clarified already implemented opt-in web deletion in the voicemail guide.
 - [Native voicemail mailcmd scenario passed](https://github.com/WSIQ838/PBX/actions/runs/50442833994): verified 24,000 matching synthetic samples, exact attachment PCM digest, generic one-recipient notification, authenticated private-CA STARTTLS and native owner read/unread/delete receipts; no real email.
 - [Direct native browser directory-to-phone assertion and encrypted echo passed](https://github.com/WSIQ838/PBX/actions/runs/50442834034); later relay phase reported a peer-reflexive selected ICE candidate. Strengthened follow-up with direct non-relay UDP refusal, independent coturn media-egress counters, exact fixture relay allocation address/port and conservative peer-reflexive UI classification. 206 Python and 11 JS local tests plus bundle passed; revised native relay gate pending.

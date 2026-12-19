@@ -26,6 +26,7 @@ jobs:
           python3 backend/make_icons.py
           node tests/test_greeting_audio.js
           node tests/test_calendar_busy.js
+          node --test tests/ci_turn_counter.test.mjs
           (cd backend/webphone && npm ci --ignore-scripts && npm test && npm run build)
       - name: Initialize disposable lab credentials
         run: |

@@ -66,3 +66,8 @@ candidate before the status reports TURN. The tuple comparison stays local. The 
 them, and removes listeners and polling when the call ends or the page closes.
 
 The assigned user's internal directory can open a different extension in the web phone when the current draft is generated for the WSS deployment. This only fills in an eligible internal number after the profile loads; the user must still connect and press Call. It does not initiate calls or allow external or emergency dialing.
+
+
+## Microphone selection
+
+Before connecting, use **List microphones** to explicitly request microphone permission, enumerate available audio inputs and select a named headset or the system default. The temporary permission-test stream is stopped after discovery, including if the permission dialog resolves after leaving the page. Selection is locked while registered. If the selected headset disappears, disconnect and list microphones again or select the system default. The browser uses an exact selected-device constraint; it does not silently switch a failed selection to another microphone. Identifiers and labels stay in page memory only, and reset when leaving the phone. No camera is requested. Actual device compatibility remains a physical/client acceptance item.

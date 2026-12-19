@@ -1,17 +1,19 @@
 import { Web } from "sip.js";
 import { Phone, directoryDialNumber } from "./phone-core.js";
 import { MediaMonitor,mediaLabel } from "./media-monitor.js";
+import { AudioInputs } from "./audio-input.js";
 const $=id=>document.getElementById(id);
 const audio=$("webphone-audio");
 let profile, profileLoader, view=0, connecting=false;
 const monitor=new MediaMonitor(()=>renderMedia(phone.state));
+const inputs=new AudioInputs(navigator.mediaDevices,s=>{renderInputs(s);$("webphone-connect").disabled=!inputEditable()||s.busy;});
 const defaultHandler=Web.defaultSessionDescriptionHandlerFactory();
 const phone=new Phone((p,password,delegate)=>{
   const epoch=phone.epoch;
   return new Web.SimpleUser(p.wss_url,{
   aor:p.aor,delegate,reconnectionAttempts:0,
   sendDTMFUsingSessionDescriptionHandler:true,
-  media:{constraints:{audio:true,video:false},remote:{audio}},
+  media:{constraints:{audio:inputs.constraints(),video:false},remote:{audio}},
   userAgentOptions:{authorizationUsername:p.extension,authorizationPassword:password,
     logBuiltinEnabled:false,logConfiguration:false,logLevel:"error",
     sessionDescriptionHandlerFactory:(session,options)=>{
@@ -31,10 +33,23 @@ function renderMedia(s){
   const message=mediaLabel(monitor.latest,s.held,profile?.ice_transport_policy==="relay");
   if(label.textContent!==message)label.textContent=message;
 }
+function inputEditable(){return !!profile&&!connecting&&phone.state.registration==="disconnected";}
+function renderInputs(s=inputs.snapshot()){
+  const select=$("webphone-input");
+  select.replaceChildren(new Option("System default",""));
+  for(const d of s.devices)select.add(new Option(d.label,d.id));
+  select.value=s.selected;
+  select.disabled=!inputEditable()||s.busy||!s.devices.length;
+  $("webphone-input-refresh").disabled=!inputEditable()||s.busy;
+  $("webphone-input-status").textContent=s.status;
+}
+$("webphone-input-refresh").addEventListener("click",()=>{if(inputEditable())void inputs.discover();});
+$("webphone-input").addEventListener("change",e=>{if(inputEditable())inputs.select(e.target.value);});
 function render(s){
   $("webphone-status").textContent=s.status;
   const registered=s.registration==="registered", idle=s.call==="idle", active=s.call==="active";
-  $("webphone-connect").disabled=!profile||connecting||s.registration!=="disconnected";
+  $("webphone-connect").disabled=!profile||connecting||inputs.busy||s.registration!=="disconnected";
+  renderInputs();
   $("webphone-disconnect").disabled=["disconnected","disconnecting"].includes(s.registration);
   $("webphone-password").disabled=s.registration!=="disconnected";
   $("webphone-call").disabled=!registered||!idle||s.busy;
@@ -51,7 +66,7 @@ function render(s){
   renderMedia(s);
 }
 $("webphone-signin").addEventListener("submit",async e=>{
-  e.preventDefault();if(!profile||!profileLoader||connecting)return;
+  e.preventDefault();if(!profile||!profileLoader||connecting||inputs.busy)return;
   const password=$("webphone-password").value;$("webphone-password").value="";
   if(!window.isSecureContext||!navigator.mediaDevices){$("webphone-status").textContent="A trusted HTTPS browser with microphone access is required.";return;}
   const current=view;let error;connecting=true;render(phone.state);
@@ -78,12 +93,12 @@ function renderProfile(){
     +(profile.ice_transport_policy==="relay"?" · TURN relay required":profile.ice_servers?.length?" · TURN available":"");
 }
 function close(){
-  ++view;profile=undefined;profileLoader=undefined;$("webphone-password").value="";$("webphone-number").value="";
+  ++view;profile=undefined;profileLoader=undefined;inputs.reset();$("webphone-password").value="";$("webphone-number").value="";
   void phone.close();audio.srcObject=null;render(phone.state);
 }
 window.PBXWebphone={
   async open(load,directoryNumber=""){
-    const id=++view;profile=undefined;profileLoader=load;render(phone.state);
+    const id=++view;profile=undefined;profileLoader=load;inputs.reset();render(phone.state);
     $("webphone-status").textContent="Checking browser-phone availability…";
     try{
       const p=await load();if(id!==view)return;

@@ -6,6 +6,7 @@ import {mkdtemp,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import assert from "node:assert/strict";
+import {relayMediaPacketCount} from "./ci_turn_counter.mjs";
 import {createHash, createHmac, X509Certificate} from "node:crypto";
 
 const origin="https://127.0.0.1:8445";
@@ -52,10 +53,8 @@ function nativeContacts(){
   return nativeCli("pjsip show contacts").split("\n").filter(line=>/^\s*Contact:\s+101\//.test(line)).length;
 }
 function relayMediaPackets(){
-  const lines=execFileSync("sudo",["iptables","-L","PBX_CI_TURN","-n","-v","-x"],{encoding:"utf8",timeout:8000}).split("\n");
-  const counters=lines.map(line=>line.match(/^\s*(\d+)\s+\d+\s+ACCEPT\s+udp\s/)).filter(Boolean);
-  assert.equal(counters.length,2,"Expected exact relay UID media egress rules");
-  return counters.reduce((n,m)=>n+Number(m[1]),0);
+  const snapshot=execFileSync("sudo",["iptables-save","-c","-t","filter"],{encoding:"utf8",timeout:8000,maxBuffer:2_000_000});
+  return relayMediaPacketCount(snapshot);
 }
 function nativeChannels(){
   return nativeCli("core show channels count").match(/(\d+) active channels?/)?.[1];
@@ -169,10 +168,15 @@ try{
   await until(()=>evaluate(`document.getElementById("webphone-number").value==="102"`),"directory prefills internal extension only");
   assert.equal(nativeContacts(),0,"Directory selection must not auto-register or place a call");
   await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser phone profile");
+  await evaluate(`document.getElementById("webphone-input-refresh").click();true`);
+  await until(()=>evaluate(`(()=>{const s=document.getElementById("webphone-input");return !s.disabled&&s.options.length>1})()`),"explicit fake microphone discovery");
+  await evaluate(`(()=>{const s=document.getElementById("webphone-input");s.selectedIndex=1;s.dispatchEvent(new Event("change"));return true})()`);
+  assert.equal(nativeContacts(),0,"Microphone discovery must not register the phone");
   await evaluate(`document.getElementById("webphone-password").value=${JSON.stringify(fixture.sip)};
     document.getElementById("webphone-signin").requestSubmit();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"digest-authenticated WSS registration");
   await until(()=>nativeContacts()===1,"native endpoint contact");
+  assert.equal(await evaluate(`document.getElementById("webphone-input").disabled&&document.getElementById("webphone-input-refresh").disabled`),true,"Device settings must stay fixed while registered");
   await evaluate(`document.getElementById("webphone-number").value="*43";document.getElementById("webphone-dial").requestSubmit();true`);
   await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native internal echo dialog");
   const stats=async()=>evaluate(`(async()=>{
@@ -201,6 +205,8 @@ try{
   })()`);
   let lastStats=null;
   const before=await until(async()=>{const s=await stats();lastStats=s;return s?.dtls&&s.rx>=20&&s.tx>=20&&s.energy>0?s:null;},"DTLS and returned synthetic audio packets",30000).catch(err=>{console.log("Last browser media counters",lastStats);throw err;});
+  assert.equal(await evaluate(`(()=>{const selected=document.getElementById("webphone-input").value;return !!selected&&window.__pbxTestPeers.at(-1)?.getSenders().some(s=>s.track?.kind==="audio"&&s.track.getSettings().deviceId===selected)})()`),true,"Native browser sender must use the selected fake microphone");
+  console.log("Explicit microphone discovery and exact selected audio input verified");
   const relayBefore=expectRelay?relayMediaPackets():0;
   await sleep(2000);
   const after=await stats();

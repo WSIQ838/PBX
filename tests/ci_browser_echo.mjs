@@ -41,7 +41,16 @@ const chrome=spawn(binary,[
   "--remote-debugging-address=127.0.0.1","--remote-debugging-port=0",
   "--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","ignore"],detached:true});
 let ws,seq=0;
-const pending=new Map();
+const pending=new Map(),sipTrace=[];
+function nativeCli(command){
+  return execFileSync("docker",["compose","-f","compose.yaml","-f","compose.webrtc.yaml","exec","-T","asterisk","asterisk","-rx",command],{encoding:"utf8",timeout:8000});
+}
+function nativeContacts(){
+  return nativeCli("pjsip show contacts").split("\n").filter(line=>/^\s*Contact:\s+101\//.test(line)).length;
+}
+function nativeChannels(){
+  return nativeCli("core show channels count").match(/(\d+) active channels?/)?.[1];
+}
 async function until(fn,description,ms=20000){
   const deadline=Date.now()+ms;
   while(Date.now()<deadline){
@@ -85,11 +94,23 @@ try{
   });
   ws.addEventListener("message",ev=>{
     const response=JSON.parse(ev.data);
+    if(["Network.webSocketFrameSent","Network.webSocketFrameReceived"].includes(response.method)){
+      // Store only the SIP method, status and CSeq method. Never print raw
+      // frames: these can contain digest credentials or contact addresses.
+      const payload=response.params?.response?.payloadData||"";
+      const first=payload.split("\r\n")[0];
+      const method=first.match(/^(REGISTER|INVITE|ACK|BYE|CANCEL|OPTIONS|INFO) /)?.[1];
+      const status=first.match(/^SIP\/2\.0 ([0-9]{3}) /)?.[1];
+      const cseq=payload.match(/(?:^|\r\n)CSeq:\s+\d+\s+([A-Z]+)/i)?.[1];
+      if(method||status)sipTrace.push({direction:response.method.endsWith("Sent")?"out":"in",method,status,cseq});
+      if(sipTrace.length>80)sipTrace.shift();
+    }
     const entry=pending.get(response.id);if(!entry)return;
     pending.delete(response.id);clearTimeout(entry.timer);
     if(response.error)entry.reject(Error("CDP rejected browser fixture command"));else entry.resolve(response.result);
   });
   await command("Page.enable");
+  await command("Network.enable");
   // Observe the real SIP.js peer connection without changing media or signaling.
   await command("Page.addScriptToEvaluateOnNewDocument",{source:`
     window.__pbxTestPeers=[];
@@ -109,6 +130,7 @@ try{
   await evaluate(`document.getElementById("webphone-password").value=${JSON.stringify(fixture.sip)};
     document.getElementById("webphone-signin").requestSubmit();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"digest-authenticated WSS registration");
+  await until(()=>nativeContacts()===1,"native endpoint contact");
   await evaluate(`document.getElementById("webphone-number").value="*43";document.getElementById("webphone-dial").requestSubmit();true`);
   await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native internal echo dialog");
   const stats=async()=>evaluate(`(async()=>{
@@ -131,9 +153,14 @@ try{
     {received:after.rx-before.rx,sent:after.tx-before.tx});
   await evaluate(`document.getElementById("webphone-hangup").click();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"echo hangup");
+  await until(()=>nativeChannels()==="0","native echo channel teardown",45000);
   await evaluate(`document.getElementById("webphone-disconnect").click();true`);
-  await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser deregistration");
+  await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser deregistration",45000);
+  await until(()=>nativeContacts()===0,"native contact removal");
+  console.log("Native browser hangup and deregistration verified");
 }catch(err){
+  console.log("Sanitized browser SIP transaction trace",JSON.stringify(sipTrace));
+  try{console.log("Native cleanup state",{contacts:nativeContacts(),channels:nativeChannels()});}catch{}
   if(ws?.readyState===WebSocket.OPEN){
     try{const status=await evaluate('({origin:location.origin,secure:isSecureContext,phone:document.getElementById("webphone-status")?.textContent||"",login:document.getElementById("login-error")?.textContent||""})');
       console.log("Disposable browser state",status);

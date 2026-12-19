@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- [Native browser encrypted-media verification](https://github.com/WSIQ838/PBX/actions/runs/50439343679): 101 packets each direction with increasing received audio energy over connected DTLS; overall test failed on deregistration. Added independent core channel/contact teardown checks, bounded protocol timeout and sanitized SIP transaction diagnostics. Browser controller reports uncertain/failed shutdown and prevents a second registration while cleanup is uncertain; five local controller tests pass. Native teardown rerun pending.
 - Corrected initial browser media fixture after successful WSS registration/SIP answer but missing RTP verification: use runner-only private non-127 ICE mapping, matched WSS certificate, report ICE/DTLS/media statistics on failure and reliably remove the temporary Chrome profile. Native media rerun pending.
 - Actual PBX portal headless browser acceptance fixture, disposable synthetic credential and fake microphone, fixture-only certificate SPKI pins, verified DTLS and advancing bidirectional RTP/audio-energy counters on internal *43 echo, hangup and deregistration; CI pending.
 - [Native individual mute/unmute passed](https://github.com/WSIQ838/PBX/actions/runs/50438795147): 100 inbound host frames during attendee mute with no matching attendee injection; two-way 100/100 restored after unmute. Full local suite 202 tests passed.

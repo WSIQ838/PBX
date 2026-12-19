@@ -33,3 +33,22 @@ test("unacknowledged registration times out and releases connection",async()=>{
   await p.connect(profile,"password");await new Promise(r=>setTimeout(r,25));
   assert.equal(p.state.registration,"disconnected");assert.match(p.state.status,/timed out/);
 });
+
+test("unconfirmed shutdown reports uncertainty and refuses a second registration",async()=>{
+  let release, created=0, delegate;
+  const p=new Phone((_,__,d)=>{created++;delegate=d;return {connect:async()=>{},register:async()=>{},
+    disconnect:()=>new Promise(resolve=>{release=resolve})};},()=>{},100,5);
+  await p.connect(profile,"password");delegate.onRegistered();
+  const close=p.close();await new Promise(r=>setTimeout(r,25));
+  assert.equal(p.state.registration,"disconnecting");assert.match(p.state.status,/not confirmed/);
+  await p.connect(profile,"password");assert.equal(created,1);
+  release();await close;assert.equal(p.state.registration,"disconnected");
+});
+test("failed shutdown does not falsely report disconnection",async()=>{
+  let delegate,created=0;
+  const p=new Phone((_,__,d)=>{created++;delegate=d;return {connect:async()=>{},register:async()=>{},
+    disconnect:async()=>{throw Error("transport error")}};},()=>{},100,5);
+  await p.connect(profile,"password");delegate.onRegistered();await p.close();
+  assert.equal(p.state.registration,"disconnecting");assert.match(p.state.status,/Disconnect failed/);
+  await p.close();await p.connect(profile,"password");assert.equal(created,1);
+});

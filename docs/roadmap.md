@@ -105,7 +105,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Private browser softphone source with WSS, DTLS-SRTP, internal dial and incoming controls, DTMF and scoped profile.
 - [x] Optional private TURN TLS/TCP browser configuration with HTTPS-scoped expiring REST credential issuance and restricted operator-managed relay guide.
 - [x] Disposable WebRTC/TURN credential-overlay contract and mount isolation, plus combined preview/inbound message conversation ([WebRTC CI](https://github.com/WSIQ838/PBX/actions/runs/50393982387), [messaging CI](https://github.com/WSIQ838/PBX/actions/runs/50393982170)).
-- [x] Disposable headless browser actual portal, fake microphone, pinned fixture certificates, native WSS/DTLS/RTP echo and teardown acceptance fixture added; CI pending.
+- [x] Disposable headless browser actual portal, fake microphone, pinned fixture certificates, native WSS/DTLS/RTP echo and teardown acceptance fixture added. [Encrypted synthetic audio passed](https://github.com/WSIQ838/PBX/actions/runs/50439343679); deregistration failed, follow-up native channel/contact checks and shutdown hardening pending CI.
 - [ ] Browser registration and real physical/client media acceptance, mobile/background behavior, actual restricted TURN relay and remote connectivity.
 - [x] Installable standalone HTTPS web application shell for supported desktop/mobile browsers (foreground only, no private caching).
 - [x] Windows foreground desktop web-phone shell, HTTPS origin restrictions, ephemeral session, microphone-only policy, unsigned installer workflow.

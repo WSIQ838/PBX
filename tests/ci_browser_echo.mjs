@@ -184,6 +184,8 @@ try{
   assert.equal(await evaluate(`document.getElementById("webphone-input").disabled&&document.getElementById("webphone-input-refresh").disabled`),true,"Device settings must stay fixed while registered");
   await evaluate(`document.getElementById("webphone-number").value="*43";document.getElementById("webphone-dial").requestSubmit();true`);
   await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native internal echo dialog");
+  assert.equal(await evaluate(`document.getElementById("webphone-call-party").textContent==="Dialed: *43"`),true);
+  await until(()=>evaluate(`!document.getElementById("webphone-duration").hidden&&document.getElementById("webphone-duration").textContent.startsWith("Connected ")`),"connected duration visible");
   const stats=async()=>evaluate(`(async()=>{
     const pc=window.__pbxTestPeers.at(-1);
     if(!pc)return null;let dtls=false,rx=0,tx=0,energy=0,selected=null;
@@ -255,6 +257,7 @@ try{
     const ringBefore=await evaluate("window.__pbxRingStarts");
     nativeCli("channel originate PJSIP/101 application Echo");
     await until(()=>evaluate(`!document.getElementById("webphone-answer").disabled`),"native incoming call");
+    assert.equal(await evaluate(`(()=>{const p=document.getElementById("webphone-call-party");return !p.hidden&&p.textContent.startsWith("Caller ID: ")&&p.textContent.length>11&&document.getElementById("webphone-duration").hidden})()`),true,"Inbound caller label must be visible before answer");
     await until(async()=>await evaluate("window.__pbxRingStarts")>ringBefore,"foreground incoming tone");
     await evaluate(`document.getElementById("webphone-decline").click();true`);
     await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"native decline");
@@ -279,6 +282,7 @@ try{
     await evaluate(`document.getElementById("webphone-hangup").click();true`);
     await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"incoming hangup");
     await until(()=>nativeChannels()==="0","answered native channel removed",45000);
+    assert.equal(await evaluate(`document.getElementById("webphone-call-party").hidden&&document.getElementById("webphone-duration").hidden`),true,"Incoming identity and duration must clear at hangup");
     console.log("Native incoming WSS decline, answer, foreground ringtone lifecycle and encrypted echo passed",
       {received:inboundAfter.rx-inboundBefore.rx,sent:inboundAfter.tx-inboundBefore.tx});
   }

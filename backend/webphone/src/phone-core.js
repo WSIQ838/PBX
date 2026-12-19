@@ -11,10 +11,16 @@ export function directoryDialNumber(value,profile) {
   if(typeof value!=="string" || !/^[1-9][0-9]{2,3}$/.test(value) || value===profile.extension)return "";
   try{dialTarget(value,profile.sip_domain);return value;}catch{return "";}
 }
+// UI elapsed duration only, not a billing record or CDR.
+export function connectedDuration(startedAt,now){
+  const seconds=Math.max(0,Math.floor((now-startedAt)/1000));
+  const minutes=Math.floor(seconds/60);
+  return (minutes>=60?Math.floor(minutes/60)+":":"")+String(minutes%60).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");
+}
 export class Phone {
-  constructor(create, update, time = 15000, closeTime = 35000) {
-    this.create=create; this.update=update; this.time=time; this.closeTime=closeTime; this.epoch=0; this.ua=null; this.timer=null;
-    this.state={registration:"disconnected",call:"idle",held:false,muted:false,busy:false,status:"Not connected"};
+  constructor(create, update, time = 15000, closeTime = 35000, now = () => performance.now()) {
+    this.create=create; this.update=update; this.time=time; this.closeTime=closeTime; this.now=now; this.epoch=0; this.ua=null; this.timer=null;
+    this.state={registration:"disconnected",call:"idle",direction:"",peer:"",startedAt:null,held:false,muted:false,busy:false,status:"Not connected"};
   }
   patch(values){Object.assign(this.state,values);this.update({...this.state});}
   async connect(profile,password) {
@@ -27,10 +33,10 @@ export class Phone {
     const delegate={
       onRegistered:only(()=>{clearTimeout(this.timer);this.patch({registration:"registered",status:"Registered — ready"});}),
       onUnregistered:fail,onServerDisconnect:fail,
-      onCallCreated:only(()=>{if(this.state.call==="idle")this.patch({call:"incoming",status:"Incoming call"});}),
-      onCallReceived:only(()=>this.patch({call:"incoming",status:"Incoming call — answer or decline",busy:false})),
-      onCallAnswered:only(()=>this.patch({call:"active",status:"Call connected",busy:false})),
-      onCallHangup:only(()=>this.patch({call:"idle",held:false,muted:false,busy:false,status:"Call ended"})),
+      onCallCreated:only(()=>{if(this.state.call==="idle")this.patch({call:"incoming",direction:"incoming",peer:"Unknown caller",startedAt:null,status:"Incoming call"});}),
+      onCallReceived:only(peer=>this.patch({call:"incoming",direction:"incoming",peer:peer||"Unknown caller",startedAt:null,status:"Incoming call — answer or decline",busy:false})),
+      onCallAnswered:only(()=>this.patch({call:"active",startedAt:this.state.startedAt??this.now(),status:"Call connected",busy:false})),
+      onCallHangup:only(()=>this.patch({call:"idle",direction:"",peer:"",startedAt:null,held:false,muted:false,busy:false,status:"Call ended"})),
       onCallHold:only(held=>this.patch({held,status:held?"On hold":"Call connected",busy:false}))
     };
     try{
@@ -49,7 +55,7 @@ export class Phone {
     const ua=this.ua;this.ua=null;++this.epoch;
     clearTimeout(this.timer);
     if(ua){
-      this.patch({registration:"disconnecting",call:"idle",held:false,muted:false,busy:false,status:"Disconnecting…"});
+      this.patch({registration:"disconnecting",call:"idle",direction:"",peer:"",startedAt:null,held:false,muted:false,busy:false,status:"Disconnecting…"});
       for(const track of ua.localMediaStream?.getTracks()||[])track.stop();
       for(const track of ua.remoteMediaStream?.getTracks()||[])track.stop();
       // SIP.js graceful shutdown waits for the registrar and dialog
@@ -65,7 +71,7 @@ export class Phone {
       }finally{clearTimeout(deadline);this.closing=null;}
     }
     this.profile=null;
-    this.patch({registration:"disconnected",call:"idle",held:false,muted:false,busy:false,status:message});
+    this.patch({registration:"disconnected",call:"idle",direction:"",peer:"",startedAt:null,held:false,muted:false,busy:false,status:message});
   }
   async action(kind, value=""){
     const ua=this.ua,epoch=this.epoch,s=this.state;
@@ -74,7 +80,7 @@ export class Phone {
     try{
       if(kind==="call" && s.call==="idle"){
         const target=dialTarget(value,this.profile.sip_domain);
-        this.patch({call:"outgoing",status:"Dialing "+value.trim()});action=()=>ua.call(target);
+        this.patch({call:"outgoing",direction:"outgoing",peer:value.trim(),startedAt:null,status:"Dialing "+value.trim()});action=()=>ua.call(target);
       }else if(kind==="answer" && s.call==="incoming")action=()=>ua.answer();
       else if(kind==="decline" && s.call==="incoming")action=()=>ua.decline();
       else if(kind==="hangup" && ["outgoing","active"].includes(s.call))action=()=>ua.hangup();
@@ -88,7 +94,7 @@ export class Phone {
       await action();
     }catch(_){
       if(epoch===this.epoch){
-        if(kind==="call" && s.call==="outgoing")this.patch({call:"idle"});
+        if(kind==="call" && s.call==="outgoing")this.patch({call:"idle",direction:"",peer:"",startedAt:null});
         this.patch({status:kind==="call"?"Call could not start. Check the internal number, microphone permission and engine.":"Call action failed."});
       }
     }finally{if(epoch===this.epoch)this.patch({busy:false});}

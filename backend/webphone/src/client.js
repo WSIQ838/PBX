@@ -1,18 +1,19 @@
 import { Web } from "sip.js";
-import { Phone, directoryDialNumber } from "./phone-core.js";
+import { Phone, directoryDialNumber, connectedDuration } from "./phone-core.js";
 import { MediaMonitor,mediaLabel } from "./media-monitor.js";
 import { AudioInputs } from "./audio-input.js";
 import { ForegroundRinger } from "./ringer.js";
+import { SingleSessionUser } from "./session-user.js";
 const $=id=>document.getElementById(id);
 const audio=$("webphone-audio");
-let profile, profileLoader, view=0, connecting=false;
+let profile, profileLoader, view=0, connecting=false, callClock=null;
 const ringer=new ForegroundRinger(()=>new (window.AudioContext||window.webkitAudioContext)());
 const monitor=new MediaMonitor(()=>renderMedia(phone.state));
 const inputs=new AudioInputs(navigator.mediaDevices,s=>{renderInputs(s);$("webphone-connect").disabled=!inputEditable()||s.busy;});
 const defaultHandler=Web.defaultSessionDescriptionHandlerFactory();
 const phone=new Phone((p,password,delegate)=>{
   const epoch=phone.epoch;
-  return new Web.SimpleUser(p.wss_url,{
+  return new SingleSessionUser(Web.SessionManager,p.wss_url,{
   aor:p.aor,delegate,reconnectionAttempts:0,
   sendDTMFUsingSessionDescriptionHandler:true,
   media:{constraints:{audio:inputs.constraints(),video:false},remote:{audio}},
@@ -47,6 +48,21 @@ function renderInputs(s=inputs.snapshot()){
 }
 $("webphone-input-refresh").addEventListener("click",()=>{if(inputEditable())void inputs.discover();});
 $("webphone-input").addEventListener("change",e=>{if(inputEditable())inputs.select(e.target.value);});
+function renderCallDetails(s){
+  const party=$("webphone-call-party"),duration=$("webphone-duration");
+  party.hidden=s.call==="idle";
+  party.textContent=s.call==="idle"?"":(s.direction==="incoming"?"Caller ID: ":"Dialed: ")+s.peer;
+  const running=s.registration==="registered"&&s.call==="active"&&s.startedAt!==null;
+  duration.hidden=!running;
+  if(running){
+    const update=()=>duration.textContent="Connected "+connectedDuration(phone.state.startedAt,performance.now());
+    update();
+    if(callClock===null)callClock=setInterval(update,1000);
+  }else{
+    if(callClock!==null)clearInterval(callClock);
+    callClock=null;duration.textContent="";
+  }
+}
 function renderRinger(s){
   ringer.setRinging(!!profile&&s.registration==="registered"&&s.call==="incoming"&&!s.busy&&$("webphone-ringer").checked);
 }
@@ -74,6 +90,7 @@ function render(s){
   if(idle){audio.srcObject=null;}
   renderMedia(s);
   renderRinger(s);
+  renderCallDetails(s);
 }
 $("webphone-signin").addEventListener("submit",async e=>{
   e.preventDefault();if(!profile||!profileLoader||connecting||inputs.busy)return;

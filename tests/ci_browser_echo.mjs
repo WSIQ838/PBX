@@ -126,11 +126,16 @@ try{
   await command("Network.enable");
   // Observe the real SIP.js peer connection without changing media or signaling.
   await command("Page.addScriptToEvaluateOnNewDocument",{source:`
-    window.__pbxTestPeers=[];window.__pbxIceEvents=[];
+    window.__pbxTestPeers=[];window.__pbxIceEvents=[];window.__pbxRingStarts=0;
+    if(window.OscillatorNode){
+      const start=OscillatorNode.prototype.start;
+      OscillatorNode.prototype.start=function(...args){const result=start.apply(this,args);window.__pbxRingStarts++;return result;};
+    }
     const NativePC=window.RTCPeerConnection;
     window.RTCPeerConnection=class extends NativePC {
       constructor(...args){super(...args);window.__pbxTestPeers.push(this);
-        this.addEventListener("icecandidate",ev=>{if(ev.candidate)window.__pbxIceEvents.push({type:ev.candidate.type,protocol:ev.candidate.protocol});});
+        this.addEventListener("icecandidate",ev=>{if(ev.candidate)window.__pbxIceEvents.push({type:ev.candidate.type,protocol:ev.candidate.protocol,
+          approvedRelayAllocation:ev.candidate.type==="relay"&&ev.candidate.address==="10.77.88.2"&&ev.candidate.port>=49160&&ev.candidate.port<=49200});});
         this.addEventListener("icecandidateerror",ev=>window.__pbxIceEvents.push({errorCode:ev.errorCode,approvedUrl:ev.url==="turns:relay.example.test:5349?transport=tcp",
           cause:/network interface/i.test(ev.errorText)?"interface-mismatch":/certificat|ssl|tls/i.test(ev.errorText)?"tls":/lookup|resolv|dns/i.test(ev.errorText)?"dns":/timed out/i.test(ev.errorText)?"timeout":/connect/i.test(ev.errorText)?"connect":"other"}));
       }
@@ -219,7 +224,14 @@ try{
     console.log("Sanitized selected ICE path",after.selected,{relayedPackets});
     assert.ok(["relay","prflx"].includes(after.selected?.type),"Selected local ICE candidate must belong to the relay, not a direct host or server-reflexive candidate");
     assert.equal(after.selected?.address,"expected-relay","Selected candidate must belong to the private fixture relay");
-    assert.equal(after.selected?.expectedPort,true,"Selected candidate must use the private TURN allocation port range");
+    // A peer-reflexive selected candidate may have a NAT-translated port.
+    // Independently require that this call gathered a restricted allocation,
+    // selected the exact relay address, reported TLS and sent real relay traffic.
+    assert.equal(await evaluate("window.__pbxIceEvents.some(e=>e.approvedRelayAllocation)"),true,
+      "Call must gather a candidate within the exact private TURN allocation range");
+    if(after.selected.type==="relay")assert.equal(after.selected.expectedPort,true,"Selected relay candidate must be within the private allocation range");
+    assert.equal(after.selected?.relayProtocol,"tls","Selected candidate must report the TLS relay transport");
+    assert.equal(after.selected?.expectedUrl,true,"Selected candidate must report the approved TURN TLS URL");
     assert.equal(after.selected?.protocol,"udp","Asterisk media leg must be UDP");
     assert.ok(relayedPackets>=20,"Externally observed coturn UID media egress must increase with actual audio");
     console.log("Native browser used the approved TLS TURN relay with direct UDP blocked and independently observed media egress",
@@ -228,7 +240,7 @@ try{
   console.log("Native browser WSS registration, connected DTLS and real echoed synthetic RTP verified",
     {received:after.rx-before.rx,sent:after.tx-before.tx});
   await until(()=>evaluate(`(()=>{const status=document.getElementById("webphone-media");if(!status||status.hidden)return false;
-    const label=status.textContent;const relayConfirmed=${JSON.stringify(expectRelay && (after.selected.type==="relay"||after.selected.matchedRelay))};
+    const label=status.textContent;const relayConfirmed=${JSON.stringify(expectRelay && (after.selected.type==="relay"||after.selected.matchedRelay||(after.selected.expectedUrl&&after.selected.relayProtocol==="tls")))};
     if(${JSON.stringify(expectRelay)}&&!relayConfirmed)return label.includes("required relay path not confirmed");
     return label.includes("encrypted")&&label.includes("two-way packets observed")&&
     label.includes(${JSON.stringify(expectRelay?"TURN relay":"direct ICE")})})()`),
@@ -237,6 +249,39 @@ try{
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"echo hangup");
   await until(()=>nativeChannels()==="0","native echo channel teardown",45000);
   assert.equal(await evaluate(`document.getElementById("webphone-media").hidden`),true);
+  if(!expectRelay){
+    // The fixed synthetic endpoint is called from the disposable engine.
+    // No trunks, external destinations or caller credentials are involved.
+    const ringBefore=await evaluate("window.__pbxRingStarts");
+    nativeCli("channel originate PJSIP/101 application Echo");
+    await until(()=>evaluate(`!document.getElementById("webphone-answer").disabled`),"native incoming call");
+    await until(async()=>await evaluate("window.__pbxRingStarts")>ringBefore,"foreground incoming tone");
+    await evaluate(`document.getElementById("webphone-decline").click();true`);
+    await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"native decline");
+    await until(()=>nativeChannels()==="0","declined native channel removed",45000);
+    const declinedRings=await evaluate("window.__pbxRingStarts");
+    await sleep(2600);
+    assert.equal(await evaluate("window.__pbxRingStarts"),declinedRings,"Ringtone must stop after decline");
+    const previousPeers=await evaluate("window.__pbxTestPeers.length");
+    nativeCli("channel originate PJSIP/101 application Echo");
+    await until(()=>evaluate(`!document.getElementById("webphone-answer").disabled`),"second native incoming call");
+    await until(async()=>await evaluate("window.__pbxRingStarts")>declinedRings,"second incoming tone");
+    await evaluate(`document.getElementById("webphone-answer").click();true`);
+    await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native incoming answer");
+    await until(async()=>await evaluate("window.__pbxTestPeers.length")>previousPeers,"new incoming peer");
+    const answeredRings=await evaluate("window.__pbxRingStarts");
+    const inboundBefore=await until(async()=>{const s=await stats();return s?.dtls&&s.rx>=20&&s.tx>=20&&s.energy>0?s:null;},"incoming DTLS and echoed audio",30000);
+    await sleep(2700);
+    const inboundAfter=await stats();
+    assert.ok(inboundAfter.dtls&&inboundAfter.rx-inboundBefore.rx>=20&&inboundAfter.tx-inboundBefore.tx>=20&&inboundAfter.energy>inboundBefore.energy,
+      "Answered incoming call must deliver bidirectional encrypted synthetic audio");
+    assert.equal(await evaluate("window.__pbxRingStarts"),answeredRings,"Ringtone must stop after answer");
+    await evaluate(`document.getElementById("webphone-hangup").click();true`);
+    await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"incoming hangup");
+    await until(()=>nativeChannels()==="0","answered native channel removed",45000);
+    console.log("Native incoming WSS decline, answer, foreground ringtone lifecycle and encrypted echo passed",
+      {received:inboundAfter.rx-inboundBefore.rx,sent:inboundAfter.tx-inboundBefore.tx});
+  }
   await evaluate(`document.getElementById("webphone-disconnect").click();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser deregistration",45000);
   await until(()=>nativeContacts()===0,"native contact removal");

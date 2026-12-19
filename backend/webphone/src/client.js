@@ -2,9 +2,11 @@ import { Web } from "sip.js";
 import { Phone, directoryDialNumber } from "./phone-core.js";
 import { MediaMonitor,mediaLabel } from "./media-monitor.js";
 import { AudioInputs } from "./audio-input.js";
+import { ForegroundRinger } from "./ringer.js";
 const $=id=>document.getElementById(id);
 const audio=$("webphone-audio");
 let profile, profileLoader, view=0, connecting=false;
+const ringer=new ForegroundRinger(()=>new (window.AudioContext||window.webkitAudioContext)());
 const monitor=new MediaMonitor(()=>renderMedia(phone.state));
 const inputs=new AudioInputs(navigator.mediaDevices,s=>{renderInputs(s);$("webphone-connect").disabled=!inputEditable()||s.busy;});
 const defaultHandler=Web.defaultSessionDescriptionHandlerFactory();
@@ -45,6 +47,13 @@ function renderInputs(s=inputs.snapshot()){
 }
 $("webphone-input-refresh").addEventListener("click",()=>{if(inputEditable())void inputs.discover();});
 $("webphone-input").addEventListener("change",e=>{if(inputEditable())inputs.select(e.target.value);});
+function renderRinger(s){
+  ringer.setRinging(!!profile&&s.registration==="registered"&&s.call==="incoming"&&!s.busy&&$("webphone-ringer").checked);
+}
+$("webphone-ringer").addEventListener("change",()=>{
+  if($("webphone-ringer").checked)ringer.arm();
+  renderRinger(phone.state);
+});
 function render(s){
   $("webphone-status").textContent=s.status;
   const registered=s.registration==="registered", idle=s.call==="idle", active=s.call==="active";
@@ -64,12 +73,15 @@ function render(s){
   document.querySelectorAll("[data-dtmf]").forEach(b=>b.disabled=!registered||!active||s.held||s.busy);
   if(idle){audio.srcObject=null;}
   renderMedia(s);
+  renderRinger(s);
 }
 $("webphone-signin").addEventListener("submit",async e=>{
   e.preventDefault();if(!profile||!profileLoader||connecting||inputs.busy)return;
   const password=$("webphone-password").value;$("webphone-password").value="";
   if(!window.isSecureContext||!navigator.mediaDevices){$("webphone-status").textContent="A trusted HTTPS browser with microphone access is required.";return;}
-  const current=view;let error;connecting=true;render(phone.state);
+  const current=view;let error;connecting=true;
+  if($("webphone-ringer").checked)ringer.arm();
+  render(phone.state);
   try{
     const fresh=await profileLoader();
     if(current!==view)return;
@@ -93,7 +105,7 @@ function renderProfile(){
     +(profile.ice_transport_policy==="relay"?" · TURN relay required":profile.ice_servers?.length?" · TURN available":"");
 }
 function close(){
-  ++view;profile=undefined;profileLoader=undefined;inputs.reset();$("webphone-password").value="";$("webphone-number").value="";
+  ++view;profile=undefined;profileLoader=undefined;inputs.reset();ringer.close();$("webphone-ringer").checked=true;$("webphone-password").value="";$("webphone-number").value="";
   void phone.close();audio.srcObject=null;render(phone.state);
 }
 window.PBXWebphone={

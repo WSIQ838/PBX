@@ -2,13 +2,45 @@
 
 Under **Conferences**, enable administrator moderation for an individual room. It defaults to off and is independent of participant keypad controls. Save, generate and apply the snapshot in a maintenance window, then open **Conference moderation**. Administrators and operations monitors can view only enabled rooms, aggregate participant counts and whether an active room is locked. Assigned extension users cannot access this page or API.
 
-A configured room is inactive until the first participant joins. A lock affects admission into an existing room, not the participants already joined. The lock is in Asterisk runtime state and expires when the room ends; it is not a durable pre-lock for a future meeting. Current PBX user profiles grant no participant conference-administrator privileges. The page does not reveal caller ID, channel identifiers, recordings, PINs or media. Only administrators can submit the two fixed room-level actions, each confirmed in the UI, with fresh status, a matching generated revision and exact startup snapshot, current room count/lock state and independently verified private startup policy. Requests are random-ID local files, limited to eight pending globally and one per room, expire in 15 seconds, and cannot execute against a new engine boot. The engine reads only its private staged policy and validates again immediately before each native CLI command, then re-reads room state to verify the result. Audit records include actor, room, revision and requested action, not a caller's identity. A submitted or unverified receipt is not evidence of success.
+A configured room is inactive until the first participant joins. A lock affects admission into an existing room, not the participants already joined. The lock is in Asterisk runtime state and expires when the room ends; it is not a durable pre-lock for a future meeting. Current PBX user profiles grant no participant conference-administrator privileges. The page does not reveal caller ID, raw channel identifiers, recordings, PINs or media. The separately opted-in participant removal is described below. Only administrators can submit the two fixed room-level actions, each confirmed in the UI, with fresh status, a matching generated revision and exact startup snapshot, current room count/lock state and independently verified private startup policy. Requests are random-ID local files, limited to eight pending globally and one per room, expire in 15 seconds, and cannot execute against a new engine boot. The engine reads only its private staged policy and validates again immediately before each native CLI command, then re-reads room state to verify the result. Audit records include actor, room, revision and requested action, not a caller's identity. A submitted or unverified receipt is not evidence of success.
 
-Refresh before retrying if the room state changed, the room ended, or a receipt could not be verified. CLI list and lock are separate native operations; these controls are scoped to a **room number**, not a unique conference session. A room that disappears and is recreated with identical count/state in the narrow interval may still be targeted. This is not a host/participant-level authorization or session-specific moderation system and must not be used when such guarantees are needed. There is no automatic kick, mute-all, spying, recording, arbitrary CLI or network management listener.
+Refresh before retrying if the room state changed, the room ended, or a receipt could not be verified. CLI list and lock are separate native operations; these controls are scoped to a **room number**, not a unique conference session. A room that disappears and is recreated with identical count/state in the narrow interval may still be targeted. This is not a host/participant-level authorization or session-specific moderation system and must not be used when such guarantees are needed. There is no automatic kick, mute-all, spying, recording, arbitrary CLI or network management listener. Individual non-host removal is a separate explicit opt-in.
 
 The native conference moderation step [passed in run 50196375214](https://github.com/WSIQ838/PBX/actions/runs/50196375214), verifying both lock and unlock with one synthetic participant remaining connected. The isolated CI fixture starts a Local channel connected to the internal echo application and joins a configured conference profile directly, confirms lock and unlock while the participant remains present, then removes the synthetic channel. It does not validate phone PIN entry or actual conferencing audio. Physical client behavior, host permissions, scheduling and participant-specific moderation remain open.
 
 References: [Asterisk ConfBridge CLI commands](https://docs.asterisk.org/Configuration/Applications/Conferencing-Applications/ConfBridge/ConfBridge-CLI-Commands/).
+
+
+## Individual participant removal
+
+In a members-only room with **administrator moderation** enabled, optionally
+enable **Allow administrator removal of individual non-host members**. This
+is off by default; allow at most 100 configured participant positions and
+500 member assignments across these rooms. Save, generate and apply normally.
+Administrators then see the internal extension number of each eligible active
+non-host caller and can explicitly confirm removal of that specific call.
+Operations monitors still see aggregate room counts only; neither assigned
+extension users nor hosts receive this privilege. Marked hosts are excluded.
+The call can rejoin unless admission is locked or the normal PIN and member
+rules deny it.
+
+The engine maps an opaque per-boot action identity to an exact PJSIP channel,
+unique ID and bridge, and requires the approved phone context, current
+ConfBridge application/profile and applied startup policy. It rechecks the
+room and identity before the fixed local native action and verifies the
+channel's disappearance afterward. A changed channel, stale snapshot or
+different boot cannot target a replacement call. Native list and kick are
+separate operations, so verification establishes the observed end state,
+not atomic causality. No arbitrary channel input, mute-all, participant
+media or host expulsion is provided. Audit records identify actor, room,
+revision and requested operation, not the removed caller. Participant
+extension numbers are transient and administrator-only in the portal.
+
+Source/API tests cover role boundaries, host/outsider exclusion, stale
+identity and exact command verification. A dedicated native three-member
+SIP/RTP scenario checks removal of one attendee while the other attendee
+and host retain two-way audio; CI pending. Physical device, consent and
+policy acceptance remain separate gates. See the [native CLI reference](https://docs.asterisk.org/Configuration/Applications/Conferencing-Applications/ConfBridge/ConfBridge-CLI-Commands/).
 
 
 ## Members-only admission

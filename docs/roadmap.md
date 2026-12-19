@@ -54,7 +54,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Remaining advanced service behavior: other automatic/future regional holiday policies, native SIP REFER (not enabled), physical-phone group/queue transfer acceptance, external-call parking and physical-phone multi-lot acceptance.
 - [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
 - [x] Local text-to-speech greeting preview with explicit upload, basic English (US/UK) and Spanish synthetic voices, bounded PCM conversion and no script in audit.
-- [x] Dedicated no-trunk native IVR custom greeting RTP and valid/invalid-key routing fixture added; CI outcome pending.
+- [x] Dedicated no-trunk native IVR custom greeting RTP and valid/invalid-key routing fixture added; initial valid key and 99 matching greeting frames passed, fallback fixture corrected and rerun pending.
 - [ ] Browser microphone compatibility, synthetic voice pronunciation and physical/client IVR playback verification.
 - [x] Recent CDR source/destination/date/disposition filtering, record counts and audited CSV export for administrators/operators.
 - [x] Opt-in explicitly dialed internal recordings with notice, scoped approved endpoints, fixed archive quota, age retention and audited admin playback.
@@ -119,7 +119,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Default-off administrator message conversation history for exact current approved test-number pair, retained inbound and opted-in outbound text/status, bounded results and age/count pruning.
 - [x] Administrator-approved CRM CSV directory snapshot import with bounded strict input, dry-run conflicts and capacity, exact preview digest and atomic add/name-update, no deletion or call grants.
 - [x] Opt-in self-declared expiring user availability separate from engine endpoint state; account/revision and restore scoped, no routing changes.
-- [x] Native SIP voicemail deposit and assigned-user WAV retrieval, cross-mailbox denial and native read/unread/delete acceptance fixture added; CI outcome pending.
+- [x] Native SIP voicemail deposit and assigned-user WAV retrieval, cross-mailbox denial and verified native read/unread/delete [passed](https://github.com/WSIQ838/PBX/actions/runs/50437876636) with 24,160 matching recorded samples.
 - [ ] Live SMTP relay interoperability, automated calendar/presence integration, live vendor-specific CRM integrations and synchronization, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachment retrieval and full synchronized end-user messaging.
 - [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
 - [x] Opt-in live conference moderation dashboard with room-level participant count and administrator lock/unlock, native verification, operator read-only status and scoped private startup policy.
@@ -132,7 +132,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Finite repeated private room booking preview/merge with exact local and UTC dates, DST ambiguity rejection, deduplication, overlap and capacity guards; standard exclusive one-off validation on save.
 - [x] Browser-local external VFREEBUSY snapshot overlap comparison against assigned-user one-off reservations; malformed/oversized input denied, external event metadata ignored and no upload or retention.
 - [x] Isolated hosted conference native test scenario implemented for membership/PIN scope, waiting media isolation, joining host and attendee teardown [passed native CI](https://github.com/WSIQ838/PBX/actions/runs/50400883084); native open/expired/future booking gate and outsider rejection [also passed](https://github.com/WSIQ838/PBX/actions/runs/50401129290).
-- [ ] Physical hosted conference PIN/media/waiting lifecycle and exact booking-boundary acceptance, external calendar invitations and live external-calendar synchronization, indefinite recurring admission/reservation policy and actual meeting-overrun handling, participant-specific controls and broader active-call control UX.
+- [x] Opt-in individual non-host removal for administrators in private moderated rooms, opaque exact call identity and native verification; source and native fixture added, native CI pending.
+- [ ] Physical hosted conference PIN/media/waiting lifecycle and exact booking-boundary acceptance, external calendar invitations and live external-calendar synchronization, indefinite recurring admission/reservation policy and actual meeting-overrun handling, individual mute/unmute and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.

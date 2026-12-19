@@ -1,4 +1,4 @@
-"""Bounded, opt-in room-level moderation. No participant identifiers or audio."""
+"""Bounded room moderation and opt-in non-host removal; no raw channel names/audio."""
 import json
 import os
 import re
@@ -20,9 +20,16 @@ MAX_PENDING=8
 class ConferenceAction(StrictModel):
     revision:int
     room:str
-    action:Literal["lock","unlock"]
+    action:Literal["lock","unlock","kick"]
+    participant:str=""
     expected_participants:int
     expected_locked:bool
+
+    @field_validator("participant")
+    @classmethod
+    def valid_participant(cls,v):
+        if v and not ID.fullmatch(v):raise ValueError("Invalid opaque participant identity")
+        return v
 
     @field_validator("room")
     @classmethod
@@ -50,6 +57,15 @@ def read_report(path,now=None):
             if (not ROOM.fullmatch(n) or type(row)!=dict or set(row)!={"participants","locked"}
                 or type(row["participants"])!=int or not 1<=row["participants"]<=50 or type(row["locked"])!=bool):
                 raise ValueError()
+        details=p.get("participant_details",{})
+        if type(details)!=dict or len(details)>50 or not set(details)<=set(p["rooms"]):raise ValueError()
+        tokens=set()
+        for room,rows in details.items():
+            if type(rows)!=dict or len(rows)>p["rooms"][room]["participants"]:raise ValueError()
+            for token,number in rows.items():
+                if not ID.fullmatch(token) or not ROOM.fullmatch(number) or token in tokens:raise ValueError()
+                tokens.add(token)
+        if len(tokens)>100:raise ValueError()
         for k,v in p["receipts"].items():
             if not ID.fullmatch(k) or type(v)!=dict or set(v)!={"at","status"} or type(v["at"])!=int or v["status"] not in TERMINAL:
                 raise ValueError()
@@ -63,7 +79,7 @@ def current_report(store,telemetry,revision,now=None):
     if p["snapshot"]!=(store.generated/"current").resolve().name:return None
     return p
 
-def available(store,telemetry):
+def available(store,telemetry,include_participants=False):
     rev,cfg=store.read()
     p=current_report(store,telemetry,rev)
     rooms=[]
@@ -74,6 +90,10 @@ def available(store,telemetry):
                       "status":"active" if info else "inactive" if p else "unknown",
                       "participants":info["participants"] if info else 0 if p else None,
                       "locked":info["locked"] if info else None})
+        if include_participants and room.moderator_participant_removal:
+            allowed=set(room.members)-set(room.hosts)
+            details=p.get("participant_details",{}).get(room.number,{}) if p and info else {}
+            rooms[-1]["removable_participants"]=[{"id":token,"extension":n} for token,n in sorted(details.items()) if n in allowed]
     return {"revision":rev,"status":"ready" if p else "unavailable","rooms":rooms}
 
 def enqueue(store,telemetry,body,actor):
@@ -81,14 +101,20 @@ def enqueue(store,telemetry,body,actor):
     with store.connect() as c:
         c.execute("BEGIN IMMEDIATE")
         rev,cfg=store.current(c)
-        if not any(r.number==body.room and r.moderator_controls for r in cfg.conferences):
+        room=next((r for r in cfg.conferences if r.number==body.room and r.moderator_controls),None)
+        if room is None:
             raise ValueError("Conference moderation not enabled")
         p=current_report(store,telemetry,rev,now)
         if body.revision!=rev or not p:raise Conflict("Generate and apply the current draft; refresh live conference status.")
         row=p["rooms"].get(body.room)
         if row!={"participants":body.expected_participants,"locked":body.expected_locked}:
             raise Conflict("Conference state changed; refresh before moderating.")
-        if row["locked"]==(body.action=="lock"):raise Conflict("Requested state is already active.")
+        if body.action=="kick":
+            if not room.moderator_participant_removal or not body.participant:raise ValueError("Participant removal is not enabled")
+            number=p.get("participant_details",{}).get(body.room,{}).get(body.participant)
+            if number not in set(room.members)-set(room.hosts):raise Conflict("Participant changed; refresh before removal.")
+        elif body.participant:raise ValueError("Room operations cannot include a participant")
+        elif row["locked"]==(body.action=="lock"):raise Conflict("Requested state is already active.")
         if directory.is_symlink():raise ValueError("Invalid request directory")
         directory.mkdir(exist_ok=True,mode=0o755);directory.chmod(0o755)
         retained=[]
@@ -106,7 +132,7 @@ def enqueue(store,telemetry,body,actor):
             retained.append(file)
         if pending>=MAX_PENDING or len(retained)>=128:raise Conflict("Conference moderation is busy.")
         key=secrets.token_hex(16)
-        doc={"id":key,"boot":p["boot"],"snapshot":p["snapshot"],"created":now,**body.model_dump()}
+        doc={"id":key,"boot":p["boot"],"snapshot":p["snapshot"],"created":now,**body.model_dump(exclude={"participant"} if body.action!="kick" else set())}
         with tempfile.NamedTemporaryFile(dir=directory,delete=False) as f:
             tmp=Path(f.name);f.write(json.dumps(doc).encode())
         try:

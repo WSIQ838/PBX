@@ -744,7 +744,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.get("/api/conferences/live")
     def conference_state(actor: Principal=Depends(monitor)):
-        return {**conference_available(store,telemetry_path.with_name("conferences.json")),"can_control":actor.role=="admin"}
+        return {**conference_available(store,telemetry_path.with_name("conferences.json"),include_participants=actor.role=="admin"),"can_control":actor.role=="admin"}
 
     @app.post("/api/conferences/actions")
     def conference_action(body: ConferenceAction,actor: Principal=Depends(authorize)):

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate, queue-hold-music, ivr-playback, voicemail-deposit]
+        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate, queue-hold-music, ivr-playback, voicemail-deposit, conference-kick]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -43,7 +43,7 @@ jobs:
           scenario=os.environ['PBX_CI_FEATURE_SCENARIO']
           direct=scenario in ('transfer','attended-transfer','parking','second-lot','parking-timeout')
           cfg={'extensions':[{'number':str(n),'name':'Synthetic phone '+str(n),'password':passwords[n-101],
-                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate','queue-hold-music','ivr-playback','voicemail-deposit'),
+                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate','queue-hold-music','ivr-playback','voicemail-deposit','conference-kick'),
                               'pickup_group':1 if scenario=='pickup' and n in (102,103) else 0,
                               'do_not_disturb':scenario=='voicemail-deposit' and n==102} for n in range(101,108)]}
           if direct:
@@ -70,10 +70,10 @@ jobs:
           elif scenario=='voicemail-deposit':
               cfg['mailboxes']=[{'extension':'102','pin':'135790','web_access':True,'web_manage':True},
                                 {'extension':'103','pin':'246810','web_access':True}]
-          elif scenario=='hosted-conference':
+          elif scenario in ('hosted-conference','conference-kick'):
               cfg['conferences']=[{'number':'201','name':'Synthetic hosted room','pin':'135790','host_pin':'246810',
                    'access_mode':'members-only','members':['101','102','104'],'hosts':['101'],
-                   'moderator_controls':True,'participant_controls':True}]
+                   'moderator_controls':True,'participant_controls':True,'moderator_participant_removal':scenario=='conference-kick'}]
           elif scenario=='booking-gate':
               from datetime import datetime,timezone,timedelta
               now=datetime.now(timezone.utc).replace(second=0,microsecond=0)

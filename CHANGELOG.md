@@ -5,6 +5,8 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Explicit default-off administrator removal of a single authenticated non-host member in a moderated members-only conference, separate from room lock/unlock; bounded opaque engine-derived identities, current boot/snapshot/room state recheck, exact local CLI target and verified channel disappearance; role/privacy/race tests and native three-member RTP fixture.
+- Native voicemail acceptance passed with 24,160 matching recorded SIP/RTP samples, owner-only WAV read and native read/unread/delete receipts. The first IVR test accepted the greeting and valid key; corrected idle endpoint registration in fallback test, pending rerun.
 - Added native no-trunk IVR uploaded-greeting RTP/DTMF valid and invalid-key routing and voicemail SIP/RTP deposit, owner WAV retrieval, cross-mailbox denial and native read/unread/delete acceptance scenarios; CI pending.
 - Optional per-queue waiting audio from the validated uploaded WAV library, leaving existing ringback unchanged; isolated engine-owned per-queue class and digest-checked track, current/recovery reference protection, unchanged transfer/recording options, source tests (197 total) and dedicated synthetic native RTP fixture (150 matching waiting-audio frames in CI).
 - Consolidated lab-to-production operator acceptance checklist (exact release evidence, disposable Windows testing, internal endpoint and secure service tests, separately authorized provider work and controlled cutover).

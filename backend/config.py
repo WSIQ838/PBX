@@ -388,6 +388,7 @@ class Conference(Service):
     max_members: int = Field(default=10, ge=2, le=50)
     participant_controls: bool = False
     moderator_controls: bool = False
+    moderator_participant_removal: bool = False
     access_mode: Literal["pin", "members-only"] = "pin"
     members: list[str] = Field(default_factory=list, max_length=100)
     hosts: list[str] = Field(default_factory=list, max_length=100)
@@ -409,6 +410,8 @@ class Conference(Service):
             raise ValueError("Members-only conferences require at least one member; PIN-only conferences must not specify members")
         if len(set(self.members))!=len(self.members):
             raise ValueError("Conference members must be unique")
+        if self.moderator_participant_removal and (not self.moderator_controls or self.access_mode!="members-only" or not set(self.members)-set(self.hosts)):
+            raise ValueError("Participant removal requires moderated members-only rooms with non-host members")
         if len(set(self.hosts)) != len(self.hosts) or not set(self.hosts) <= set(self.members):
             raise ValueError("Conference hosts must be unique approved members")
         if self.host_pin and not self.hosts:
@@ -715,6 +718,9 @@ class Configuration(StrictModel):
                 groups.setdefault(e.pickup_group,set()).add(assigned.get(e.number))
         if any(len(group)>1 for group in groups.values()):
             raise ValueError("pickup group cannot span different parking lots or unassigned phones")
+        if (sum(r.max_members for r in self.conferences if r.moderator_participant_removal)>100
+            or sum(len(r.members) for r in self.conferences if r.moderator_participant_removal)>500):
+            raise ValueError("Participant removal supports up to 100 configured participant positions and 500 member assignments")
         private_rooms={r.number for r in self.conferences if r.access_mode=="members-only"}
         if any(not set(r.members)<=numbers for r in self.conferences):
             raise ValueError("Conference members must be existing phone extensions")

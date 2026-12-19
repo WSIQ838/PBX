@@ -40,4 +40,4 @@ An uploaded WAV may also serve as the [internal recording notice](recordings.md)
 
 ## Isolated IVR playback acceptance
 
-A dedicated native SIP/RTP CI scenario now checks the uploaded synthetic greeting audio and DTMF digit 1 routing to an approved phone plus digit 2 fallback to another phone, with two-way RTP and clean teardown. CI outcome is pending; browser microphone compatibility and physical handset playback remain separate acceptance steps.
+A dedicated native SIP/RTP CI scenario now checks the uploaded synthetic greeting audio and DTMF digit 1 routing to an approved phone plus digit 2 fallback to another phone, with two-way RTP and clean teardown. The [first native run](https://github.com/WSIQ838/PBX/actions/runs/50437876636) passed digit 1 and 99 matching greeting packets; digit 2 initially failed after the idle fixture endpoint became unavailable, and the corrected endpoint-registration fixture is pending. Browser microphone compatibility and physical handset playback remain separate acceptance steps.

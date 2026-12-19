@@ -73,12 +73,13 @@ def fixture():
             or set(boxes)!={"102","103"} or any(not m["web_access"] or m["email"] for m in boxes.values())
             or not boxes["102"]["web_manage"] or boxes["103"]["web_manage"]):
             raise RuntimeError("Unexpected voicemail deposit fixture")
-    elif scenario=="hosted-conference":
+    elif scenario in ("hosted-conference","conference-kick"):
         rooms=cfg["conferences"]
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
             or len(rooms)!=1 or rooms[0]["number"]!="201" or rooms[0]["access_mode"]!="members-only"
             or rooms[0]["members"]!=["101","102","104"] or rooms[0]["hosts"]!=["101"]
             or not rooms[0]["moderator_controls"] or not rooms[0]["participant_controls"]
+            or rooms[0]["moderator_participant_removal"]!=(scenario=="conference-kick")
             or rooms[0]["booking_only"] or rooms[0]["join_window_enabled"] or rooms[0]["join_muted"]):
             raise RuntimeError("Unexpected hosted conference fixture")
     elif scenario=="booking-gate":
@@ -204,20 +205,24 @@ def queue_hold_music(host,passwords):
 def ivr_playback(host,passwords):
     caller,member,fallback=(TestUA(host,passwords[n],n) for n in ("101","102","103"))
     try:
-        for ua in (caller,member,fallback):ua.register()
+        caller.register()
         with ThreadPoolExecutor(max_workers=1) as pool:
             for digit,agent in ((1,member),(2,fallback)):
+                # Register only the intended destination immediately before each call
+                # and service OPTIONS while the greeting plays.
+                agent.register()
+                answer=pool.submit(agent.answer)
                 remote,to=caller.start_call("210")
                 matched=matching_prompt_frames(caller,2.5)
                 if matched<20:raise RuntimeError(f"Insufficient uploaded IVR greeting RTP: {matched}")
-                answer=pool.submit(agent.answer)
                 caller.consent_digit(digit)
                 dialog,tag=answer.result(timeout=13)
                 paired_media(caller,agent,[(caller,caller.callid,caller.tag),(agent,dialog,tag)])
                 bye=pool.submit(agent.answer_bye,dialog,tag)
                 caller.end_call(remote,to);bye.result(timeout=10)
                 print(f"Native IVR uploaded greeting ({matched} matching frames) and digit {digit} reached expected phone {agent.user}")
-        for ua in (caller,member,fallback):ua.register(expires=0)
+                agent.register(expires=0)
+        caller.register(expires=0)
     finally:
         for ua in (caller,member,fallback):ua.close()
 
@@ -450,6 +455,55 @@ def hosted_conference(host,passwords):
         for ua in (h,a,b,outside):ua.close()
 
 
+def conference_kick(host,passwords):
+    h,a,b=(TestUA(host,passwords[n],n) for n in ("101","102","104"))
+    try:
+        for ua in (h,a,b):ua.register()
+        h_remote,h_to=h.start_call("201")
+        conference_pin(h,"246810#")
+        wait_room(1,[h])
+        a_remote,a_to=a.start_call("201")
+        conference_pin(a,"135790#",others=(h,))
+        wait_room(2,[h,a])
+        b_remote,b_to=b.start_call("201")
+        conference_pin(b,"135790#",others=(h,a))
+        wait_room(3,[h,a,b])
+        # The admin sees only current non-host member identities, never raw channels.
+        deadline=time.monotonic()+12
+        while time.monotonic()<deadline:
+            state=management("/api/conferences/live")
+            row=next(r for r in state["rooms"] if r["room"]=="201")
+            members={m["extension"]:m["id"] for m in row.get("removable_participants",[])}
+            if set(members)=={"102","104"}:break
+            for ua in (h,a,b):
+                ua.pump_dialog(ua.callid,ua.tag);ua.pcm(bytes([0xff])*160)
+            time.sleep(.1)
+        else:raise RuntimeError("No exact non-host participant identities")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            bye=pool.submit(b.answer_bye,b.callid,b.tag)
+            submitted=management("/api/conferences/actions",{"revision":state["revision"],"room":"201","action":"kick",
+                "participant":members["104"],"expected_participants":3,"expected_locked":row["locked"]})
+            deadline=time.monotonic()+14
+            while time.monotonic()<deadline:
+                receipt=management("/api/conferences/actions/"+submitted["id"])
+                if receipt["status"]=="verified":break
+                if receipt["status"]!="submitted":raise RuntimeError("Participant removal not verified")
+                for ua in (h,a):
+                    ua.pump_dialog(ua.callid,ua.tag);ua.pcm(bytes([0xff])*160)
+                time.sleep(.25)
+            else:raise RuntimeError("Participant removal timed out")
+            bye.result(timeout=10)
+            wait_room(2,[h,a])
+            paired_media(h,a,[(h,h.callid,h.tag),(a,a.callid,a.tag)])
+            bye=pool.submit(a.answer_bye,a.callid,a.tag)
+            h.end_call(h_remote,h_to);bye.result(timeout=10)
+        wait_room(0,[])
+        print("Native participant removal targeted only extension 104; host and remaining attendee maintained two-way RTP")
+        for ua in (h,a,b):ua.register(expires=0)
+    finally:
+        for ua in (h,a,b):ua.close()
+
+
 def booking_gate(host,passwords):
     a,b,outside=(TestUA(host,passwords[n],n) for n in ("101","102","103"))
     try:
@@ -486,6 +540,7 @@ if __name__=="__main__":
     elif scenario=="pickup":pickup(host,passwords)
     elif scenario=="parking-timeout":parking_timeout(host,passwords)
     elif scenario=="hosted-conference":hosted_conference(host,passwords)
+    elif scenario=="conference-kick":conference_kick(host,passwords)
     elif scenario=="booking-gate":booking_gate(host,passwords)
     elif scenario=="queue-hold-music":queue_hold_music(host,passwords)
     elif scenario=="ivr-playback":ivr_playback(host,passwords)

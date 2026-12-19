@@ -7,6 +7,8 @@ Generate the approved draft and apply it in the normal maintenance window. The e
 The mirror is not a backup and does not represent all voicemail. It is a bounded copy of private voice data; protect its volume and authorized administrators' Docker access. Original voicemail remains in the existing spool volume, unchanged. Use *97 to manage messages, change the greeting and delete originals. Preview does not mark a message read; the folder may reflect the last sync. Optional email notifications are described in [voicemail email](voicemail-email.md). Web deletion, transcriptions and full historical playback are not implemented. Reassignment of an extension may expose its existing messages to the new assigned user; disable web access and explicitly archive/clear old mailbox contents before reassigning the extension.
 
 ## Deferred acceptance
+The dedicated no-trunk native SIP CI scenario now deposits non-speech RTP via a real internal call, waits for the normal mirror, checks the owner WAV and denies another mailbox, then requests native read/unread/delete with verified receipts. CI evidence is pending. No physical phone or real voice recordings are used.
+
 - Leave a lab message, verify appearance and playback from its own named account, then check a different user cannot retrieve it.
 - Verify the disabled setting and generated allowlist, stale-report behavior, deletion/move from the actual handset and post-restart synchronization.
 - Verify that MIME/audio format and retention meet your organization's privacy requirements. Synthetic test WAVs, not live messages, are used in CI.

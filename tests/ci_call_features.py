@@ -3,7 +3,14 @@
 Only runs in a dedicated, disposable CI lab with fixed synthetic extensions;
 never dials or accepts a carrier, external number, or arbitrary SIP target.
 """
+import io
+import json
 import os
+import secrets
+import struct
+import urllib.request
+import urllib.error
+import wave
 import re
 import time
 from threading import Event
@@ -50,6 +57,22 @@ def fixture():
             or not re.fullmatch(r"custom-[a-f0-9]{64}",queues[0]["hold_music"])
             or queues[0]["agent_transfer"] or queues[0]["max_wait"]!=25):
             raise RuntimeError("Unexpected queue hold audio fixture")
+    elif scenario=="ivr-playback":
+        menus=cfg["auto_attendants"]
+        if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"]
+            or cfg["queues"] or cfg["conferences"] or cfg["mailboxes"] or cfg["business_hours"]
+            or len(menus)!=1 or menus[0]["number"]!="210" or menus[0]["choices"]!=[{"digit":"1","destination":"102"}]
+            or menus[0]["fallback"]!="103" or menus[0]["timeout"]!=8
+            or not re.fullmatch(r"custom-[a-f0-9]{64}",menus[0]["prompt"])):
+            raise RuntimeError("Unexpected IVR playback fixture")
+    elif scenario=="voicemail-deposit":
+        boxes={m["extension"]:m for m in cfg["mailboxes"]}
+        if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"]
+            or cfg["queues"] or cfg["conferences"] or cfg["auto_attendants"] or cfg["business_hours"]
+            or {n for n,e in phones.items() if e["do_not_disturb"]}!={"102"}
+            or set(boxes)!={"102","103"} or any(not m["web_access"] or m["email"] for m in boxes.values())
+            or not boxes["102"]["web_manage"] or boxes["103"]["web_manage"]):
+            raise RuntimeError("Unexpected voicemail deposit fixture")
     elif scenario=="hosted-conference":
         rooms=cfg["conferences"]
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
@@ -139,6 +162,24 @@ def service_transfer(host,passwords,target):
     finally:
         for u in (a,b,c):u.close()
 
+def matching_prompt_frames(caller,seconds):
+    """Count the fixed, uploaded +/-1000 PCM signature received as PCMU."""
+    matched=0
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        caller.pump_dialog(caller.callid,caller.tag)
+        caller.pcm(bytes([0xff])*160)
+        time.sleep(.02)
+        while True:
+            try:frame=caller.rtp.recv(4096)
+            except BlockingIOError:break
+            if len(frame)==172 and frame[0]==0x80 and frame[1]&0x7f==0:
+                payload=frame[12:]
+                if sum(x in (0xce,0x4e) for x in payload)>=150 and 0xce in payload and 0x4e in payload:
+                    matched+=1
+    return matched
+
+
 def queue_hold_music(host,passwords):
     """Verify custom WAV reaches a waiting caller, before an agent answers."""
     caller,agent=(TestUA(host,passwords[n],n) for n in ("101","102"))
@@ -150,20 +191,7 @@ def queue_hold_music(host,passwords):
             remote,to=caller.start_call("211")
             try:
                 if not ringing.wait(5):raise RuntimeError("Expected agent to ring")
-                matched=0
-                deadline=time.monotonic()+3
-                while time.monotonic()<deadline:
-                    caller.pump_dialog(caller.callid,caller.tag)
-                    caller.pcm(bytes([0xff])*160)
-                    time.sleep(.02)
-                    while True:
-                        try:frame=caller.rtp.recv(4096)
-                        except BlockingIOError:break
-                        # +/-1000 PCM sample pair translates to +/- PCMU 0xce/0x4e.
-                        if len(frame)==172 and frame[0]==0x80 and frame[1]&0x7f==0:
-                            payload=frame[12:]
-                            if sum(x in (0xce,0x4e) for x in payload)>=150 and 0xce in payload and 0x4e in payload:
-                                matched+=1
+                matched=matching_prompt_frames(caller,3)
                 if matched<20:raise RuntimeError(f"Insufficient custom waiting audio RTP frames: {matched}")
                 print(f"Native queue waiting caller received {matched} matching synthetic custom audio frames")
             finally:caller.end_call(remote,to)
@@ -171,6 +199,104 @@ def queue_hold_music(host,passwords):
         caller.register(expires=0);agent.register(expires=0)
     finally:
         caller.close();agent.close()
+
+
+def ivr_playback(host,passwords):
+    caller,member,fallback=(TestUA(host,passwords[n],n) for n in ("101","102","103"))
+    try:
+        for ua in (caller,member,fallback):ua.register()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for digit,agent in ((1,member),(2,fallback)):
+                remote,to=caller.start_call("210")
+                matched=matching_prompt_frames(caller,2.5)
+                if matched<20:raise RuntimeError(f"Insufficient uploaded IVR greeting RTP: {matched}")
+                answer=pool.submit(agent.answer)
+                caller.consent_digit(digit)
+                dialog,tag=answer.result(timeout=13)
+                paired_media(caller,agent,[(caller,caller.callid,caller.tag),(agent,dialog,tag)])
+                bye=pool.submit(agent.answer_bye,dialog,tag)
+                caller.end_call(remote,to);bye.result(timeout=10)
+                print(f"Native IVR uploaded greeting ({matched} matching frames) and digit {digit} reached expected phone {agent.user}")
+        for ua in (caller,member,fallback):ua.register(expires=0)
+    finally:
+        for ua in (caller,member,fallback):ua.close()
+
+
+def voicemail_deposit(host,passwords):
+    """Deposit real native synthetic SIP/RTP audio; retrieve and manage as owner."""
+    def request(path,token="",body=None,raw=False):
+        req=urllib.request.Request("http://127.0.0.1:8080"+path,
+            headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},
+            data=None if body is None else json.dumps(body).encode())
+        with urllib.request.urlopen(req,timeout=10) as response:
+            return response.read() if raw else json.load(response)
+
+    tokens={}
+    for n in ("102","103"):
+        user="synthetic-vm-"+n;password=secrets.token_urlsafe(24)
+        management("/api/accounts",{"create":True,"account":{"username":user,
+            "display_name":"Synthetic mailbox "+n,"role":"user","extension":n,"password":password}})
+        tokens[n]=request("/api/session/login",body={"username":user,"password":password})["token"]
+
+    def message(folder):
+        # Allow the normal asynchronous engine mirror/receipt loop to run.
+        deadline=time.monotonic()+80
+        while time.monotonic()<deadline:
+            data=request("/api/portal/voicemail",tokens["102"])
+            rows=data["messages"]
+            if data["status"]=="recent" and data["can_manage"]:
+                if folder is None and not rows:return None
+                if len(rows)==1 and rows[0]["folder"]==folder and rows[0]["manageable"]:return rows[0]
+            time.sleep(2)
+        raise RuntimeError("Expected native voicemail mirror not available")
+
+    caller=TestUA(host,passwords["101"],"101")
+    try:
+        caller.register()
+        remote,to=caller.start_call("102")
+        try:
+            # No artificial spool seeding: send fixed non-speech RTP through
+            # the native unavailable greeting, beep, and actual recording.
+            deadline=time.monotonic()+15
+            while time.monotonic()<deadline:
+                caller.pump_dialog(caller.callid,caller.tag)
+                caller.pcm(bytes([0xce,0x4e])*80)
+                time.sleep(.02)
+                while True:
+                    try:caller.rtp.recv(4096)
+                    except BlockingIOError:break
+        finally:caller.end_call(remote,to)
+        caller.register(expires=0)
+        row=message("INBOX")
+        path="/api/portal/voicemail/"+row["id"]
+        wav=request(path,tokens["102"],raw=True)
+        with wave.open(io.BytesIO(wav),"rb") as f:
+            if (f.getnchannels(),f.getsampwidth(),f.getframerate())!=(1,2,8000):
+                raise RuntimeError("Unexpected native voicemail format")
+            samples=f.readframes(f.getnframes())
+        count=sum(1 for (value,) in struct.iter_unpack("<h",samples) if 950<=abs(value)<=1050)
+        if count<16000:raise RuntimeError(f"Native voicemail missing synthetic RTP signature: {count} samples")
+        assert request("/api/portal/voicemail",tokens["103"])["messages"]==[]
+        try:request(path,tokens["103"],raw=True)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (403,404):raise
+        else:raise RuntimeError("Wrong mailbox accessed native voicemail")
+        print(f"Native voicemail recorded {count} synthetic audio samples; owner WAV retrieval and cross-mailbox denial verified")
+        for action,folder in (("read","Old"),("unread","INBOX"),("delete",None)):
+            response=request("/api/portal/voicemail/actions",tokens["102"],{"identifier":row["id"],"action":action})
+            deadline=time.monotonic()+35
+            while time.monotonic()<deadline:
+                receipt=request("/api/portal/voicemail/actions/"+response["id"],tokens["102"])
+                if receipt["status"]=="verified":break
+                if receipt["status"] not in ("submitted","processing"):
+                    raise RuntimeError("Native voicemail operation was not verified")
+                time.sleep(2)
+            else:raise RuntimeError("Native voicemail action timed out")
+            row=message(folder)
+        print("Native deposited voicemail moved read/unread and was deleted with verified engine receipts")
+    finally:
+        caller.close()
+        for token in tokens.values():request("/api/session/logout",token,{})
 
 
 def parking(host,passwords):
@@ -362,4 +488,6 @@ if __name__=="__main__":
     elif scenario=="hosted-conference":hosted_conference(host,passwords)
     elif scenario=="booking-gate":booking_gate(host,passwords)
     elif scenario=="queue-hold-music":queue_hold_music(host,passwords)
+    elif scenario=="ivr-playback":ivr_playback(host,passwords)
+    elif scenario=="voicemail-deposit":voicemail_deposit(host,passwords)
     else:raise SystemExit("Unknown synthetic scenario")

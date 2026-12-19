@@ -37,3 +37,7 @@ handset intelligibility remain acceptance items.
 
 
 An uploaded WAV may also serve as the [internal recording notice](recordings.md). A notice referenced by the current or previous draft cannot be removed. The engine checks the content hash and copies the required notice into private spool storage at startup.
+
+## Isolated IVR playback acceptance
+
+A dedicated native SIP/RTP CI scenario now checks the uploaded synthetic greeting audio and DTMF digit 1 routing to an approved phone plus digit 2 fallback to another phone, with two-way RTP and clean teardown. CI outcome is pending; browser microphone compatibility and physical handset playback remain separate acceptance steps.

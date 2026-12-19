@@ -39,7 +39,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
 - [x] Extension DND, configurable ring duration, cycle-checked internal forwarding and exclusion of DND group/queue members.
 - [x] Opt-in DTMF internal-only transfers for direct calls and echo test feature code.
-- [x] Optional isolated per-queue uploaded waiting audio, reference protection, existing ringback default and source tests; native fixture and real-phone playback acceptance pending.
+- [x] Optional isolated per-queue uploaded waiting audio, reference protection, existing ringback default and source tests; [native synthetic RTP passed](https://github.com/WSIQ838/PBX/actions/runs/50437677193); real-phone playback acceptance pending.
 - [x] Explicit default music-on-hold class and installed asset path, loaded class verified in the corrected native matrix.
 - [x] Optional answering-member ring-group and queue DTMF transfer to a dedicated phone-only context, all members explicitly permitted, no pickup groups, no caller transfer/redirect/parking/trunk authority; actual transfer acceptance pending.
 - [x] Overnight weekly schedule windows and explicit calendar-date holiday closure overrides.
@@ -54,7 +54,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Remaining advanced service behavior: other automatic/future regional holiday policies, native SIP REFER (not enabled), physical-phone group/queue transfer acceptance, external-call parking and physical-phone multi-lot acceptance.
 - [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
 - [x] Local text-to-speech greeting preview with explicit upload, basic English (US/UK) and Spanish synthetic voices, bounded PCM conversion and no script in audit.
-- [ ] Browser microphone compatibility, synthetic voice pronunciation and live IVR playback verification.
+- [x] Dedicated no-trunk native IVR custom greeting RTP and valid/invalid-key routing fixture added; CI outcome pending.
+- [ ] Browser microphone compatibility, synthetic voice pronunciation and physical/client IVR playback verification.
 - [x] Recent CDR source/destination/date/disposition filtering, record counts and audited CSV export for administrators/operators.
 - [x] Opt-in explicitly dialed internal recordings with notice, scoped approved endpoints, fixed archive quota, age retention and audited admin playback.
 - [x] Optional persisted bounded CDR archive with cursor/checkpoint, retention, daily UTC summary, filter pagination and audited export.
@@ -118,6 +119,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Default-off administrator message conversation history for exact current approved test-number pair, retained inbound and opted-in outbound text/status, bounded results and age/count pruning.
 - [x] Administrator-approved CRM CSV directory snapshot import with bounded strict input, dry-run conflicts and capacity, exact preview digest and atomic add/name-update, no deletion or call grants.
 - [x] Opt-in self-declared expiring user availability separate from engine endpoint state; account/revision and restore scoped, no routing changes.
+- [x] Native SIP voicemail deposit and assigned-user WAV retrieval, cross-mailbox denial and native read/unread/delete acceptance fixture added; CI outcome pending.
 - [ ] Live SMTP relay interoperability, automated calendar/presence integration, live vendor-specific CRM integrations and synchronization, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachment retrieval and full synchronized end-user messaging.
 - [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
 - [x] Opt-in live conference moderation dashboard with room-level participant count and administrator lock/unlock, native verification, operator read-only status and scoped private startup policy.

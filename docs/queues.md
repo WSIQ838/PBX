@@ -18,8 +18,7 @@ queue containing only its approved digest-verified WAV. The packaged
 default parking/conference music class is unchanged. Removing a track
 requires clearing references in both the current draft and recovery
 point; the usual encrypted backup includes referenced WAV assets.
-The source tests verify these protections. The disposable native SIP
-fixture checks synthetic waiting RTP; test listening volume, actual
+The source tests verify these protections. The [disposable native SIP fixture](https://github.com/WSIQ838/PBX/actions/runs/50437677193) passed with 150 matching synthetic waiting-audio RTP frames; test listening volume, actual
 phone playback and disclosure requirements before production use.
 
 

@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate, queue-hold-music]
+        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate, queue-hold-music, ivr-playback, voicemail-deposit]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -43,8 +43,9 @@ jobs:
           scenario=os.environ['PBX_CI_FEATURE_SCENARIO']
           direct=scenario in ('transfer','attended-transfer','parking','second-lot','parking-timeout')
           cfg={'extensions':[{'number':str(n),'name':'Synthetic phone '+str(n),'password':passwords[n-101],
-                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate','queue-hold-music'),
-                              'pickup_group':1 if scenario=='pickup' and n in (102,103) else 0} for n in range(101,108)]}
+                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate','queue-hold-music','ivr-playback','voicemail-deposit'),
+                              'pickup_group':1 if scenario=='pickup' and n in (102,103) else 0,
+                              'do_not_disturb':scenario=='voicemail-deposit' and n==102} for n in range(101,108)]}
           if direct:
               cfg.update({'parking':{'members':['104','105','106'],'timeout':30 if scenario=='parking-timeout' else 90,'fallback':'106' if scenario=='parking-timeout' else '104'},
                           'additional_parking':[{'base':720,'members':['102','107'],'timeout':90,'fallback':'102'}]})
@@ -52,7 +53,7 @@ jobs:
               cfg['ring_groups']=[{'number':'210','name':'Synthetic group transfer','members':['102'],'agent_transfer':True}]
           elif scenario=='queue-transfer':
               cfg['queues']=[{'number':'211','name':'Synthetic queue transfer','members':['102'],'max_wait':25,'agent_transfer':True}]
-          elif scenario=='queue-hold-music':
+          elif scenario in ('queue-hold-music','ivr-playback'):
               import base64,io,struct,wave
               sample=io.BytesIO()
               with wave.open(sample,'wb') as w:
@@ -60,8 +61,15 @@ jobs:
                   w.writeframes(struct.pack('<hh',1000,-1000)*8000)
               uploaded=call('/api/prompts','POST',{'label':'Synthetic waiting audio','data':base64.b64encode(sample.getvalue()).decode()})
               identifier=next(x['id'] for x in uploaded['prompts'] if x['label']=='Synthetic waiting audio')
-              cfg['queues']=[{'number':'211','name':'Synthetic waiting audio','members':['102'],
-                              'max_wait':25,'hold_music':identifier}]
+              if scenario=='queue-hold-music':
+                  cfg['queues']=[{'number':'211','name':'Synthetic waiting audio','members':['102'],
+                                  'max_wait':25,'hold_music':identifier}]
+              else:
+                  cfg['auto_attendants']=[{'number':'210','name':'Synthetic IVR','prompt':identifier,
+                      'choices':[{'digit':'1','destination':'102'}],'fallback':'103','timeout':8}]
+          elif scenario=='voicemail-deposit':
+              cfg['mailboxes']=[{'extension':'102','pin':'135790','web_access':True,'web_manage':True},
+                                {'extension':'103','pin':'246810','web_access':True}]
           elif scenario=='hosted-conference':
               cfg['conferences']=[{'number':'201','name':'Synthetic hosted room','pin':'135790','host_pin':'246810',
                    'access_mode':'members-only','members':['101','102','104'],'hosts':['101'],

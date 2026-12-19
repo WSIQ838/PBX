@@ -49,8 +49,18 @@ const pending=new Map(),sipTrace=[];
 function nativeCli(command){
   return execFileSync("docker",["compose","-f","compose.yaml","-f","compose.webrtc.yaml","exec","-T","asterisk","asterisk","-rx",command],{encoding:"utf8",timeout:8000});
 }
-function nativeContacts(){
-  return nativeCli("pjsip show contacts").split("\n").filter(line=>/^\s*Contact:\s+101\//.test(line)).length;
+function nativeContactLines(){
+  return nativeCli("pjsip show contacts").split("\n").filter(line=>/^\s*Contact:\s+101\//.test(line));
+}
+function nativeContacts(){return nativeContactLines().length;}
+function nativeContactState(){
+  const lines=nativeContactLines();
+  if(lines.length!==1)return "missing-or-duplicate";
+  return /\sAvail\s/.test(lines[0])?"available":/\sUnavail\s/.test(lines[0])?"unavailable":"unqualified";
+}
+async function qualifyBrowserContact(){
+  nativeCli("pjsip qualify 101");
+  await until(()=>nativeContactState()==="available","native WSS contact qualification",15000);
 }
 function relayMediaPackets(){
   const snapshot=execFileSync("sudo",["iptables-save","-c","-t","filter"],{encoding:"utf8",timeout:8000,maxBuffer:2_000_000});
@@ -296,6 +306,7 @@ try{
     // The fixed synthetic endpoint is called from the disposable engine.
     // No trunks, external destinations or caller credentials are involved.
     const ringBefore=await evaluate("window.__pbxRingStarts");
+    await qualifyBrowserContact();
     nativeCli("channel originate PJSIP/101 application Echo");
     await until(()=>evaluate(`!document.getElementById("webphone-answer").disabled`),"native incoming call");
     assert.equal(await evaluate(`(()=>{const p=document.getElementById("webphone-call-party");return !p.hidden&&p.textContent.startsWith("Caller ID: ")&&p.textContent.length>11&&document.getElementById("webphone-duration").hidden})()`),true,"Inbound caller label must be visible before answer");
@@ -307,6 +318,7 @@ try{
     await sleep(2600);
     assert.equal(await evaluate("window.__pbxRingStarts"),declinedRings,"Ringtone must stop after decline");
     const previousPeers=await evaluate("window.__pbxTestPeers.length");
+    await qualifyBrowserContact();
     nativeCli("channel originate PJSIP/101 application Echo");
     await until(()=>evaluate(`!document.getElementById("webphone-answer").disabled`),"second native incoming call");
     await until(async()=>await evaluate("window.__pbxRingStarts")>declinedRings,"second incoming tone");
@@ -333,7 +345,7 @@ try{
   console.log("Native browser hangup and deregistration verified");
 }catch(err){
   console.log("Sanitized browser SIP transaction trace",JSON.stringify(sipTrace));
-  try{console.log("Native cleanup state",{contacts:nativeContacts(),channels:nativeChannels()});}catch{}
+  try{console.log("Native cleanup state",{contacts:nativeContacts(),contactState:nativeContactState(),channels:nativeChannels()});}catch{}
   if(ws?.readyState===WebSocket.OPEN){
     try{const status=await evaluate('({origin:location.origin,secure:isSecureContext,phone:document.getElementById("webphone-status")?.textContent||"",login:document.getElementById("login-error")?.textContent||""})');
       console.log("Disposable browser state",status);

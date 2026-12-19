@@ -12,6 +12,7 @@ test("public session manager forwards only current dialog events and scoped acti
     getLocalMediaStream(s){return s.local;}
     getRemoteMediaStream(s){return s.remote;}
     answer(s){action=["answer",s];}
+    decline(s){action=["decline",s];}
     sendDTMF(s,d){action=["dtmf",s,d];}
     hangup(s){action=["hangup",s];}
     call(n){action=["call",n];}
@@ -30,6 +31,9 @@ test("public session manager forwards only current dialog events and scoped acti
   assert.equal(u.remoteMediaStream,a.remote);
   u.answer();assert.deepEqual(action,["answer",a]);
   u.sendDTMF("5");assert.deepEqual(action,["dtmf",a,"5"]);
+  await assert.rejects(()=>u.call("sip:103@test.invalid"),/Call already active/);
+  options.delegate.onCallCreated(b);options.delegate.onCallReceived(b);await Promise.resolve();
+  assert.deepEqual(action,["decline",b]);assert.equal(received,"Reception (102)");
   options.delegate.onCallHangup(b);
   assert.equal(hangups,0);assert.equal(u.localMediaStream,a.local);
   options.delegate.onCallHangup(a);assert.equal(hangups,1);assert.equal(u.localMediaStream,undefined);

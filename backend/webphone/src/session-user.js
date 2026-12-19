@@ -17,8 +17,15 @@ export class SingleSessionUser {
       onRegistered:()=>d.onRegistered?.(),
       onUnregistered:()=>d.onUnregistered?.(),
       onServerDisconnect:()=>d.onServerDisconnect?.(),
-      onCallCreated:s=>{this.session=s;d.onCallCreated?.();},
-      onCallReceived:s=>own(s,()=>d.onCallReceived?.(callerLabel(s.remoteIdentity))),
+      onCallCreated:s=>{
+        // Guard even if the manager reports a racing second invitation;
+        // never replace the session the user is already handling.
+        if(!this.session){this.session=s;d.onCallCreated?.();}
+      },
+      onCallReceived:s=>{
+        if(this.session!==s){void Promise.resolve().then(()=>this.manager.decline(s)).catch(()=>{});return;}
+        d.onCallReceived?.(callerLabel(s.remoteIdentity));
+      },
       onCallAnswered:s=>own(s,()=>d.onCallAnswered?.()),
       onCallHangup:s=>own(s,()=>{this.session=null;d.onCallHangup?.();}),
       onCallHold:(s,held)=>own(s,()=>d.onCallHold?.(held))
@@ -30,7 +37,7 @@ export class SingleSessionUser {
   connect(){return this.manager.connect();}
   register(){return this.manager.register();}
   disconnect(){return this.manager.disconnect();}
-  call(target){return this.manager.call(target);}
+  call(target){if(this.session)return Promise.reject(Error("Call already active"));return this.manager.call(target);}
   answer(){return this.manager.answer(this.needSession());}
   decline(){return this.manager.decline(this.needSession());}
   hangup(){return this.manager.hangup(this.needSession());}

@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–19, 2026)
 
 ### Added
+- [Caller-details native rerun](https://github.com/WSIQ838/PBX/actions/runs/50539640692) passed outgoing WSS/DTLS/RTP and timer, then Asterisk reported an invalid endpoint URI before sending the inbound INVITE. Added explicit registered-contact qualification before each fixture inbound call and sanitized reachability diagnostics; enforced one active dialog even on racing session-manager callbacks. Rerun pending.
 - [All 17 feature matrix jobs passed](https://github.com/WSIQ838/PBX/actions/runs/50539234442) including BLF, native voicemail mailcmd/MWI, recording, conference, IVR, queue waiting audio, transfers and parking.
 - Expanded native direct WebRTC fixture to verify local sender mute/unmute, actual SIP re-INVITE hold/resume, restored two-way encrypted RTP and RFC4733 keypad routing through a synthetic IVR into a PIN-protected internal conference. Native rerun pending.
 - [Native scoped BLF scenario passed](https://github.com/WSIQ838/PBX/actions/runs/50539234442): unauthorized watcher and nonsharing target refused; authorized idle, busy, idle states, paired RTP and explicit subscription termination verified.

@@ -149,7 +149,7 @@ class TestUA:
             response=parse(message)
             if not response:
                 req=parse_request(message)
-                if req and req[0]=="OPTIONS":self.response(200,"OK",req[2],secrets.token_hex(8))
+                if req:self.handle_auxiliary(req)
                 continue
             code,headers,body=response
             if headers.get("call-id")!=self.callid or headers.get("cseq","").upper()!=f"{cseq} {method}":continue
@@ -158,6 +158,9 @@ class TestUA:
                 continue
             return code,headers,body
         raise RuntimeError(f"Timed out waiting for final {method} response")
+
+    def handle_auxiliary(self,request):
+        if request[0]=="OPTIONS":self.response(200,"OK",request[2],secrets.token_hex(8))
 
     def register(self,expires=60):
         self.callid=secrets.token_hex(12)+"@pbx-ci"

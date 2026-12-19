@@ -15,7 +15,7 @@ import re
 import time
 from threading import Event
 from concurrent.futures import ThreadPoolExecutor
-from ci_sip import TestUA, check_fixture, management, paired_media
+from ci_sip import TestUA, check_fixture, management, paired_media, parse_request
 
 
 def fixture():
@@ -231,6 +231,51 @@ def ivr_playback(host,passwords):
         for ua in (caller,member,fallback):ua.close()
 
 
+class MailboxUA(TestUA):
+    """Observe native unsolicited MWI for only the two synthetic mailboxes."""
+    def __init__(self,host,password,user):
+        if user not in ("102","103"):raise ValueError("Synthetic mailbox only")
+        super().__init__(host,password,user)
+        self.notifications=[]
+
+    def handle_auxiliary(self,request):
+        method,uri,headers,body=request
+        if method!="NOTIFY":return super().handle_auxiliary(request)
+        if (uri!=self.contact[1:-1] or headers.get("event","").split(";")[0].lower()!="message-summary"
+            or headers.get("content-type","").split(";")[0].lower()!="application/simple-message-summary"):
+            raise RuntimeError("Unexpected MWI SIP envelope")
+        waiting=re.search(r"(?mi)^Messages-Waiting: *(yes|no)\r?$",body)
+        voice=re.search(r"(?mi)^Voice-Message: *([0-9]{1,3})/([0-9]{1,3})(?: *\([0-9]+/[0-9]+\))?\r?$",body)
+        if not waiting or not voice:raise RuntimeError("Malformed native MWI summary")
+        counts=tuple(map(int,voice.groups()))
+        if (waiting[1].lower()=="yes")!=(counts[0]>0):raise RuntimeError("Inconsistent MWI waiting status")
+        if len(self.notifications)>=100:raise RuntimeError("Excessive synthetic MWI notifications")
+        self.notifications.append(counts)
+        self.response(200,"OK",headers,secrets.token_hex(8))
+
+    def poll_mwi(self):
+        self.signal.setblocking(False)
+        try:
+            for _ in range(100):
+                try:packet=self.signal.recv(32768)
+                except BlockingIOError:return
+                req=parse_request(packet)
+                if req:self.handle_auxiliary(req)
+        finally:self.signal.settimeout(.5)
+
+
+def expect_mwi(owner,outsider,expected,after=0):
+    deadline=time.monotonic()+30
+    while time.monotonic()<deadline:
+        owner.poll_mwi();outsider.poll_mwi()
+        if any(v!=(0,0) for v in outsider.notifications):raise RuntimeError("Cross-mailbox MWI count leaked")
+        if len(owner.notifications)>after and owner.notifications[-1]==expected and outsider.notifications:
+            print("Native SIP mailbox MWI verified",expected,"with unrelated mailbox unchanged")
+            return len(owner.notifications)
+        time.sleep(.2)
+    raise RuntimeError(f"Native MWI summary did not reach {expected}; owner counts {owner.notifications[-8:]}; unrelated count observations {len(outsider.notifications)}")
+
+
 def voicemail_deposit(host,passwords):
     """Deposit real native synthetic SIP/RTP audio; retrieve and manage as owner."""
     def request(path,token="",body=None,raw=False):
@@ -260,7 +305,15 @@ def voicemail_deposit(host,passwords):
         raise RuntimeError("Expected native voicemail mirror not available")
 
     caller=TestUA(host,passwords["101"],"101")
+    # The email variant keeps its own independent acceptance; this scenario
+    # additionally exercises the registered SIP mailbox notification lifetime.
+    check_mwi=os.environ.get("PBX_CI_FEATURE_SCENARIO")=="voicemail-deposit"
+    owner=MailboxUA(host,passwords["102"],"102") if check_mwi else None
+    outsider=MailboxUA(host,passwords["103"],"103") if check_mwi else None
     try:
+        if check_mwi:
+            owner.register(expires=300);outsider.register(expires=300)
+            mwi_position=expect_mwi(owner,outsider,(0,0))
         caller.register()
         remote,to=caller.start_call("102")
         try:
@@ -277,6 +330,7 @@ def voicemail_deposit(host,passwords):
         finally:caller.end_call(remote,to)
         caller.register(expires=0)
         row=message("INBOX")
+        if check_mwi:mwi_position=expect_mwi(owner,outsider,(1,0),mwi_position)
         path="/api/portal/voicemail/"+row["id"]
         wav=request(path,tokens["102"],raw=True)
         with wave.open(io.BytesIO(wav),"rb") as f:
@@ -313,9 +367,16 @@ def voicemail_deposit(host,passwords):
                 time.sleep(2)
             else:raise RuntimeError("Native voicemail action timed out")
             row=message(folder)
+            if check_mwi:
+                expected={"read":(0,1),"unread":(1,0),"delete":(0,0)}[action]
+                mwi_position=expect_mwi(owner,outsider,expected,mwi_position)
         print("Native deposited voicemail moved read/unread and was deleted with verified engine receipts")
+        if check_mwi:
+            owner.register(expires=0);outsider.register(expires=0)
     finally:
         caller.close()
+        if owner:owner.close()
+        if outsider:outsider.close()
         for token in tokens.values():request("/api/session/logout",token,{})
 
 

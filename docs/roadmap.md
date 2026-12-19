@@ -127,6 +127,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Administrator-approved CRM CSV directory snapshot import with bounded strict input, dry-run conflicts and capacity, exact preview digest and atomic add/name-update, no deletion or call grants.
 - [x] Opt-in self-declared expiring user availability separate from engine endpoint state; account/revision and restore scoped, no routing changes.
 - [x] Native SIP voicemail deposit and assigned-user WAV retrieval, cross-mailbox denial and verified native read/unread/delete [passed](https://github.com/WSIQ838/PBX/actions/runs/50437876636) with 24,160 matching recorded samples.
+- [x] Added native SIP unsolicited message-waiting indicator fixture for two registered distinct mailboxes, checking exact empty/new/read/unread/deleted counts and unrelated mailbox isolation; native acceptance pending.
 - [ ] Live SMTP relay interoperability, automated calendar/presence integration, live vendor-specific CRM integrations and synchronization, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachment retrieval and full synchronized end-user messaging.
 - [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
 - [x] Opt-in live conference moderation dashboard with room-level participant count and administrator lock/unlock, native verification, operator read-only status and scoped private startup policy.

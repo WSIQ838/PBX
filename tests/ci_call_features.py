@@ -3,12 +3,19 @@
 Only runs in a dedicated, disposable CI lab with fixed synthetic extensions;
 never dials or accepts a carrier, external number, or arbitrary SIP target.
 """
+import io
+import json
 import os
+import secrets
+import struct
+import urllib.request
+import urllib.error
+import wave
 import re
 import time
 from threading import Event
 from concurrent.futures import ThreadPoolExecutor
-from ci_sip import TestUA, check_fixture, management, paired_media
+from ci_sip import TestUA, check_fixture, management, paired_media, parse_request
 
 
 def fixture():
@@ -42,12 +49,41 @@ def fixture():
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
             or {n:e["pickup_group"] for n,e in phones.items() if e["pickup_group"]}!={"102":1,"103":1}):
             raise RuntimeError("Unexpected pickup fixture")
-    elif scenario=="hosted-conference":
+    elif scenario=="queue-hold-music":
+        queues=cfg["queues"]
+        if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"]
+            or cfg["conferences"] or cfg["recording"]["queue_numbers"]
+            or len(queues)!=1 or queues[0]["number"]!="211" or queues[0]["members"]!=["102"]
+            or not re.fullmatch(r"custom-[a-f0-9]{64}",queues[0]["hold_music"])
+            or queues[0]["agent_transfer"] or queues[0]["max_wait"]!=25):
+            raise RuntimeError("Unexpected queue hold audio fixture")
+    elif scenario=="ivr-playback":
+        menus=cfg["auto_attendants"]
+        if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"]
+            or cfg["queues"] or cfg["conferences"] or cfg["mailboxes"] or cfg["business_hours"]
+            or len(menus)!=1 or menus[0]["number"]!="210" or menus[0]["choices"]!=[{"digit":"1","destination":"102"}]
+            or menus[0]["fallback"]!="103" or menus[0]["timeout"]!=8
+            or not re.fullmatch(r"custom-[a-f0-9]{64}",menus[0]["prompt"])):
+            raise RuntimeError("Unexpected IVR playback fixture")
+    elif scenario in ("voicemail-deposit","voicemail-mail"):
+        boxes={m["extension"]:m for m in cfg["mailboxes"]}
+        if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"]
+            or cfg["queues"] or cfg["conferences"] or cfg["auto_attendants"] or cfg["business_hours"]
+            or {n for n,e in phones.items() if e["do_not_disturb"]}!={"102"}
+            or set(boxes)!={"102","103"} or any(not m["web_access"] for m in boxes.values())
+            or boxes["103"]["email"] or boxes["103"]["email_attachment"]
+            or (boxes["102"]["email"] or "")!=("mailbox@example.invalid" if scenario=="voicemail-mail" else "")
+            or boxes["102"]["email_attachment"]!=(scenario=="voicemail-mail")
+            or not boxes["102"]["web_manage"] or boxes["103"]["web_manage"]):
+            raise RuntimeError("Unexpected voicemail deposit fixture")
+    elif scenario in ("hosted-conference","conference-kick","conference-audio"):
         rooms=cfg["conferences"]
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
             or len(rooms)!=1 or rooms[0]["number"]!="201" or rooms[0]["access_mode"]!="members-only"
             or rooms[0]["members"]!=["101","102","104"] or rooms[0]["hosts"]!=["101"]
             or not rooms[0]["moderator_controls"] or not rooms[0]["participant_controls"]
+            or rooms[0]["moderator_participant_removal"]!=(scenario=="conference-kick")
+            or rooms[0]["moderator_participant_audio"]!=(scenario=="conference-audio")
             or rooms[0]["booking_only"] or rooms[0]["join_window_enabled"] or rooms[0]["join_muted"]):
             raise RuntimeError("Unexpected hosted conference fixture")
     elif scenario=="booking-gate":
@@ -130,6 +166,219 @@ def service_transfer(host,passwords,target):
         for u in (a,b,c):u.register(expires=0)
     finally:
         for u in (a,b,c):u.close()
+
+def matching_prompt_frames(caller,seconds):
+    """Count the fixed, uploaded +/-1000 PCM signature received as PCMU."""
+    matched=0
+    deadline=time.monotonic()+seconds
+    while time.monotonic()<deadline:
+        caller.pump_dialog(caller.callid,caller.tag)
+        caller.pcm(bytes([0xff])*160)
+        time.sleep(.02)
+        while True:
+            try:frame=caller.rtp.recv(4096)
+            except BlockingIOError:break
+            if len(frame)==172 and frame[0]==0x80 and frame[1]&0x7f==0:
+                payload=frame[12:]
+                if sum(x in (0xce,0x4e) for x in payload)>=150 and 0xce in payload and 0x4e in payload:
+                    matched+=1
+    return matched
+
+
+def queue_hold_music(host,passwords):
+    """Verify custom WAV reaches a waiting caller, before an agent answers."""
+    caller,agent=(TestUA(host,passwords[n],n) for n in ("101","102"))
+    try:
+        caller.register();agent.register()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            ringing=Event()
+            unanswered=pool.submit(agent.ring_until_cancel,ringing)
+            remote,to=caller.start_call("211")
+            try:
+                if not ringing.wait(5):raise RuntimeError("Expected agent to ring")
+                matched=matching_prompt_frames(caller,3)
+                if matched<20:raise RuntimeError(f"Insufficient custom waiting audio RTP frames: {matched}")
+                print(f"Native queue waiting caller received {matched} matching synthetic custom audio frames")
+            finally:caller.end_call(remote,to)
+            unanswered.result(timeout=10)
+        caller.register(expires=0);agent.register(expires=0)
+    finally:
+        caller.close();agent.close()
+
+
+def ivr_playback(host,passwords):
+    caller,member,fallback=(TestUA(host,passwords[n],n) for n in ("101","102","103"))
+    try:
+        caller.register()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for digit,agent in ((1,member),(2,fallback)):
+                # Register only the intended destination immediately before each call
+                # and service OPTIONS while the greeting plays.
+                agent.register()
+                answer=pool.submit(agent.answer)
+                remote,to=caller.start_call("210")
+                matched=matching_prompt_frames(caller,2.5)
+                if matched<20:raise RuntimeError(f"Insufficient uploaded IVR greeting RTP: {matched}")
+                caller.consent_digit(digit)
+                dialog,tag=answer.result(timeout=13)
+                paired_media(caller,agent,[(caller,caller.callid,caller.tag),(agent,dialog,tag)])
+                bye=pool.submit(agent.answer_bye,dialog,tag)
+                caller.end_call(remote,to);bye.result(timeout=10)
+                print(f"Native IVR uploaded greeting ({matched} matching frames) and digit {digit} reached expected phone {agent.user}")
+                agent.register(expires=0)
+        caller.register(expires=0)
+    finally:
+        for ua in (caller,member,fallback):ua.close()
+
+
+class MailboxUA(TestUA):
+    """Observe native unsolicited MWI for only the two synthetic mailboxes."""
+    def __init__(self,host,password,user):
+        if user not in ("102","103"):raise ValueError("Synthetic mailbox only")
+        super().__init__(host,password,user)
+        self.notifications=[]
+
+    def handle_auxiliary(self,request):
+        method,uri,headers,body=request
+        if method!="NOTIFY":return super().handle_auxiliary(request)
+        if (uri!=self.contact[1:-1] or headers.get("event","").split(";")[0].lower()!="message-summary"
+            or headers.get("content-type","").split(";")[0].lower()!="application/simple-message-summary"):
+            raise RuntimeError("Unexpected MWI SIP envelope")
+        waiting=re.search(r"(?mi)^Messages-Waiting: *(yes|no)\r?$",body)
+        voice=re.search(r"(?mi)^Voice-Message: *([0-9]{1,3})/([0-9]{1,3})(?: *\([0-9]+/[0-9]+\))?\r?$",body)
+        if not waiting or not voice:raise RuntimeError("Malformed native MWI summary")
+        counts=tuple(map(int,voice.groups()))
+        if (waiting[1].lower()=="yes")!=(counts[0]>0):raise RuntimeError("Inconsistent MWI waiting status")
+        if len(self.notifications)>=100:raise RuntimeError("Excessive synthetic MWI notifications")
+        self.notifications.append(counts)
+        self.response(200,"OK",headers,secrets.token_hex(8))
+
+    def poll_mwi(self):
+        self.signal.setblocking(False)
+        try:
+            for _ in range(100):
+                try:packet=self.signal.recv(32768)
+                except BlockingIOError:return
+                req=parse_request(packet)
+                if req:self.handle_auxiliary(req)
+        finally:self.signal.settimeout(.5)
+
+
+def expect_mwi(owner,outsider,expected,after=0):
+    deadline=time.monotonic()+30
+    while time.monotonic()<deadline:
+        owner.poll_mwi();outsider.poll_mwi()
+        if any(v!=(0,0) for v in outsider.notifications):raise RuntimeError("Cross-mailbox MWI count leaked")
+        if len(owner.notifications)>after and owner.notifications[-1]==expected and outsider.notifications:
+            print("Native SIP mailbox MWI verified",expected,"with unrelated mailbox unchanged")
+            return len(owner.notifications)
+        time.sleep(.2)
+    raise RuntimeError(f"Native MWI summary did not reach {expected}; owner counts {owner.notifications[-8:]}; unrelated count observations {len(outsider.notifications)}")
+
+
+def voicemail_deposit(host,passwords):
+    """Deposit real native synthetic SIP/RTP audio; retrieve and manage as owner."""
+    def request(path,token="",body=None,raw=False):
+        req=urllib.request.Request("http://127.0.0.1:8080"+path,
+            headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},
+            data=None if body is None else json.dumps(body).encode())
+        with urllib.request.urlopen(req,timeout=10) as response:
+            return response.read() if raw else json.load(response)
+
+    tokens={}
+    for n in ("102","103"):
+        user="synthetic-vm-"+n;password=secrets.token_urlsafe(24)
+        management("/api/accounts",{"create":True,"account":{"username":user,
+            "display_name":"Synthetic mailbox "+n,"role":"user","extension":n,"password":password}})
+        tokens[n]=request("/api/session/login",body={"username":user,"password":password})["token"]
+
+    def message(folder):
+        # Allow the normal asynchronous engine mirror/receipt loop to run.
+        deadline=time.monotonic()+80
+        while time.monotonic()<deadline:
+            data=request("/api/portal/voicemail",tokens["102"])
+            rows=data["messages"]
+            if data["status"]=="recent" and data["can_manage"]:
+                if folder is None and not rows:return None
+                if len(rows)==1 and rows[0]["folder"]==folder and rows[0]["manageable"]:return rows[0]
+            time.sleep(2)
+        raise RuntimeError("Expected native voicemail mirror not available")
+
+    caller=TestUA(host,passwords["101"],"101")
+    # The email variant keeps its own independent acceptance; this scenario
+    # additionally exercises the registered SIP mailbox notification lifetime.
+    check_mwi=os.environ.get("PBX_CI_FEATURE_SCENARIO")=="voicemail-deposit"
+    owner=MailboxUA(host,passwords["102"],"102") if check_mwi else None
+    outsider=MailboxUA(host,passwords["103"],"103") if check_mwi else None
+    try:
+        if check_mwi:
+            owner.register(expires=300);outsider.register(expires=300)
+            mwi_position=expect_mwi(owner,outsider,(0,0))
+        caller.register()
+        remote,to=caller.start_call("102")
+        try:
+            # No artificial spool seeding: send fixed non-speech RTP through
+            # the native unavailable greeting, beep, and actual recording.
+            deadline=time.monotonic()+15
+            while time.monotonic()<deadline:
+                caller.pump_dialog(caller.callid,caller.tag)
+                caller.pcm(bytes([0xce,0x4e])*80)
+                time.sleep(.02)
+                while True:
+                    try:caller.rtp.recv(4096)
+                    except BlockingIOError:break
+        finally:caller.end_call(remote,to)
+        caller.register(expires=0)
+        row=message("INBOX")
+        if check_mwi:mwi_position=expect_mwi(owner,outsider,(1,0),mwi_position)
+        path="/api/portal/voicemail/"+row["id"]
+        wav=request(path,tokens["102"],raw=True)
+        with wave.open(io.BytesIO(wav),"rb") as f:
+            if (f.getnchannels(),f.getsampwidth(),f.getframerate())!=(1,2,8000):
+                raise RuntimeError("Unexpected native voicemail format")
+            samples=f.readframes(f.getnframes())
+        count=sum(1 for (value,) in struct.iter_unpack("<h",samples) if 950<=abs(value)<=1050)
+        if count<16000:raise RuntimeError(f"Native voicemail missing synthetic RTP signature: {count} samples")
+        assert request("/api/portal/voicemail",tokens["103"])["messages"]==[]
+        try:request(path,tokens["103"],raw=True)
+        except urllib.error.HTTPError as exc:
+            if exc.code not in (403,404):raise
+        else:raise RuntimeError("Wrong mailbox accessed native voicemail")
+        print(f"Native voicemail recorded {count} synthetic audio samples; owner WAV retrieval and cross-mailbox denial verified")
+        if os.environ.get("PBX_CI_FEATURE_SCENARIO")=="voicemail-mail":
+            from pathlib import Path
+            import hashlib
+            receipt=Path("/tmp/pbx-ci-native-smtp/receipt.json")
+            deadline=time.monotonic()+60
+            while not receipt.is_file() and time.monotonic()<deadline:time.sleep(1)
+            assert receipt.is_file(),"Native notification not received by the isolated TLS SMTP peer"
+            result=json.loads(receipt.read_text())
+            assert result["authenticated"] and result["starttls"] and result["generic_notice"]
+            assert result["matching_samples"]==count and result["sample_digest"]==hashlib.sha256(samples).hexdigest()
+            print("Native Asterisk mailcmd delivered the exact recorded voicemail PCM via authenticated private-CA STARTTLS")
+        for action,folder in (("read","Old"),("unread","INBOX"),("delete",None)):
+            response=request("/api/portal/voicemail/actions",tokens["102"],{"identifier":row["id"],"action":action})
+            deadline=time.monotonic()+35
+            while time.monotonic()<deadline:
+                receipt=request("/api/portal/voicemail/actions/"+response["id"],tokens["102"])
+                if receipt["status"]=="verified":break
+                if receipt["status"] not in ("submitted","processing"):
+                    raise RuntimeError("Native voicemail operation was not verified")
+                time.sleep(2)
+            else:raise RuntimeError("Native voicemail action timed out")
+            row=message(folder)
+            if check_mwi:
+                expected={"read":(0,1),"unread":(1,0),"delete":(0,0)}[action]
+                mwi_position=expect_mwi(owner,outsider,expected,mwi_position)
+        print("Native deposited voicemail moved read/unread and was deleted with verified engine receipts")
+        if check_mwi:
+            owner.register(expires=0);outsider.register(expires=0)
+    finally:
+        caller.close()
+        if owner:owner.close()
+        if outsider:outsider.close()
+        for token in tokens.values():request("/api/session/logout",token,{})
+
 
 def parking(host,passwords):
     a,b,c,outsider=(TestUA(host,passwords[n],n) for n in ("104","105","106","107"))
@@ -282,6 +531,108 @@ def hosted_conference(host,passwords):
         for ua in (h,a,b,outside):ua.close()
 
 
+def conference_kick(host,passwords):
+    h,a,b=(TestUA(host,passwords[n],n) for n in ("101","102","104"))
+    try:
+        for ua in (h,a,b):ua.register()
+        h_remote,h_to=h.start_call("201")
+        conference_pin(h,"246810#")
+        wait_room(1,[h])
+        a_remote,a_to=a.start_call("201")
+        conference_pin(a,"135790#",others=(h,))
+        wait_room(2,[h,a])
+        b_remote,b_to=b.start_call("201")
+        conference_pin(b,"135790#",others=(h,a))
+        wait_room(3,[h,a,b])
+        # The admin sees only current non-host member identities, never raw channels.
+        deadline=time.monotonic()+12
+        while time.monotonic()<deadline:
+            state=management("/api/conferences/live")
+            row=next(r for r in state["rooms"] if r["room"]=="201")
+            members={m["extension"]:m["id"] for m in row.get("removable_participants",[])}
+            if set(members)=={"102","104"}:break
+            for ua in (h,a,b):
+                ua.pump_dialog(ua.callid,ua.tag);ua.pcm(bytes([0xff])*160)
+            time.sleep(.1)
+        else:raise RuntimeError("No exact non-host participant identities")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            bye=pool.submit(b.answer_bye,b.callid,b.tag)
+            submitted=management("/api/conferences/actions",{"revision":state["revision"],"room":"201","action":"kick",
+                "participant":members["104"],"expected_participants":3,"expected_locked":row["locked"]})
+            deadline=time.monotonic()+14
+            while time.monotonic()<deadline:
+                receipt=management("/api/conferences/actions/"+submitted["id"])
+                if receipt["status"]=="verified":break
+                if receipt["status"]!="submitted":raise RuntimeError("Participant removal not verified")
+                for ua in (h,a):
+                    ua.pump_dialog(ua.callid,ua.tag);ua.pcm(bytes([0xff])*160)
+                time.sleep(.25)
+            else:raise RuntimeError("Participant removal timed out")
+            bye.result(timeout=10)
+            wait_room(2,[h,a])
+            paired_media(h,a,[(h,h.callid,h.tag),(a,a.callid,a.tag)])
+            bye=pool.submit(a.answer_bye,a.callid,a.tag)
+            h.end_call(h_remote,h_to);bye.result(timeout=10)
+        wait_room(0,[])
+        print("Native participant removal targeted only extension 104; host and remaining attendee maintained two-way RTP")
+        for ua in (h,a,b):ua.register(expires=0)
+    finally:
+        for ua in (h,a,b):ua.close()
+
+
+def conference_audio(host,passwords):
+    h,a=(TestUA(host,passwords[n],n) for n in ("101","102"))
+    def pump(seconds,drain=False):
+        deadline=time.monotonic()+seconds
+        while time.monotonic()<deadline:
+            for ua in (h,a):
+                ua.pump_dialog(ua.callid,ua.tag);ua.pcm(bytes([0xff])*160)
+                if drain:
+                    while True:
+                        try:ua.rtp.recv(4096)
+                        except BlockingIOError:break
+            time.sleep(.02)
+    def action(name,expected):
+        deadline=time.monotonic()+12
+        while time.monotonic()<deadline:
+            state=management("/api/conferences/live")
+            row=next(r for r in state["rooms"] if r["room"]=="201")
+            members=row.get("audio_participants",[])
+            if len(members)==1 and members[0]["extension"]=="102" and members[0]["muted"] is expected:
+                break
+            pump(.1)
+        else:raise RuntimeError("No exact non-host participant audio state")
+        submitted=management("/api/conferences/actions",{"revision":state["revision"],"room":"201","action":name,
+            "participant":members[0]["id"],"expected_participants":2,"expected_locked":row["locked"]})
+        deadline=time.monotonic()+14
+        while time.monotonic()<deadline:
+            status=management("/api/conferences/actions/"+submitted["id"])["status"]
+            if status=="verified":
+                pump(1.5,drain=True);return
+            if status!="submitted":raise RuntimeError("Participant audio control not verified")
+            pump(.25)
+        raise RuntimeError("Participant audio control timed out")
+    try:
+        h.register();a.register()
+        h_remote,h_to=h.start_call("201")
+        conference_pin(h,"246810#");wait_room(1,[h])
+        a_remote,a_to=a.start_call("201")
+        conference_pin(a,"135790#",others=(h,));wait_room(2,[h,a])
+        dialogs=[(h,h.callid,h.tag),(a,a.callid,a.tag)]
+        paired_media(h,a,dialogs)
+        action("mute",False)
+        paired_media(h,a,dialogs,expect_muted_callee=True)
+        action("unmute",True)
+        paired_media(h,a,dialogs)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            bye=pool.submit(a.answer_bye,a.callid,a.tag)
+            h.end_call(h_remote,h_to);bye.result(timeout=10)
+        wait_room(0,[])
+        print("Native verified administrator mute blocked attendee RTP injection; unmute restored two-way RTP")
+        h.register(expires=0);a.register(expires=0)
+    finally:h.close();a.close()
+
+
 def booking_gate(host,passwords):
     a,b,outside=(TestUA(host,passwords[n],n) for n in ("101","102","103"))
     try:
@@ -318,5 +669,10 @@ if __name__=="__main__":
     elif scenario=="pickup":pickup(host,passwords)
     elif scenario=="parking-timeout":parking_timeout(host,passwords)
     elif scenario=="hosted-conference":hosted_conference(host,passwords)
+    elif scenario=="conference-kick":conference_kick(host,passwords)
+    elif scenario=="conference-audio":conference_audio(host,passwords)
     elif scenario=="booking-gate":booking_gate(host,passwords)
+    elif scenario=="queue-hold-music":queue_hold_music(host,passwords)
+    elif scenario=="ivr-playback":ivr_playback(host,passwords)
+    elif scenario in ("voicemail-deposit","voicemail-mail"):voicemail_deposit(host,passwords)
     else:raise SystemExit("Unknown synthetic scenario")

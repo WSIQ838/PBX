@@ -1,0 +1,260 @@
+// Only disposable CI: real Chrome + PBX web UI, fake microphone, private
+// certificate SPKI pins. No production sessions, devices, trunks or network
+// targets. Verify observed DTLS connection and bidirectional RTP counters.
+import {spawn,execFileSync} from "node:child_process";
+import {mkdtemp,readFile,rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import assert from "node:assert/strict";
+import {createHash, createHmac, X509Certificate} from "node:crypto";
+
+const origin="https://127.0.0.1:8445";
+const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+if(process.env.GITHUB_ACTIONS!=="true" || process.env.PBX_DISPOSABLE_BROWSER!=="1" ||
+   !/^pbx-ci-webphone-[0-9]+-[0-9]+$/.test(process.env.COMPOSE_PROJECT_NAME||""))
+  throw Error("Refusing to run outside the disposable browser CI fixture");
+const expectRelay=process.env.PBX_BROWSER_EXPECT_RELAY==="1";
+if(expectRelay)assert.equal(process.env.PBX_TURN_URL,"turns:relay.example.test:5349?transport=tcp");
+if(typeof WebSocket!=="function")throw Error("Node built-in WebSocket support is required");
+const fixture=JSON.parse(await readFile("/tmp/pbx-ci-web-echo.json","utf8"));
+assert.deepEqual(Object.keys(fixture).sort(),["account","sip","username"]);
+assert.equal(fixture.username,"web-user");
+assert.match(fixture.account,/^[A-Za-z0-9_-]{32}$/);
+assert.match(fixture.sip,/^[a-f0-9]{48}$/);
+const pins=[];
+for(const file of ["tls/admin.crt","tls/sip.crt"]){
+  const cert=new X509Certificate(await readFile(file));
+  assert.ok(cert.checkIP(file.endsWith("admin.crt")?"127.0.0.1":"10.77.88.1"));
+  pins.push(createHash("sha256").update(cert.publicKey.export({type:"spki",format:"der"})).digest("base64"));
+}
+let binary;
+for(const name of ["google-chrome","chromium","chromium-browser"]){
+  try{binary=execFileSync("which",[name],{encoding:"utf8"}).trim();break;}catch{}
+}
+assert.ok(binary,"Chrome/Chromium must be installed on the disposable runner");
+const profile=await mkdtemp(join(tmpdir(),"pbx-ci-chrome-"));
+const chrome=spawn(binary,[
+  "--headless=new","--no-first-run","--no-default-browser-check",
+  "--disable-background-networking","--disable-component-update",
+  "--disable-features=WebRtcHideLocalIpsWithMdns",
+  ...(expectRelay?["--host-resolver-rules=MAP relay.example.test 127.0.0.1","--no-proxy-server"]:[]),
+  "--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream",
+  "--autoplay-policy=no-user-gesture-required",
+  "--ignore-certificate-errors-spki-list="+pins.join(","),
+  "--remote-debugging-address=127.0.0.1","--remote-debugging-port=0",
+  "--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","ignore"],detached:true});
+let ws,seq=0;
+const pending=new Map(),sipTrace=[];
+function nativeCli(command){
+  return execFileSync("docker",["compose","-f","compose.yaml","-f","compose.webrtc.yaml","exec","-T","asterisk","asterisk","-rx",command],{encoding:"utf8",timeout:8000});
+}
+function nativeContacts(){
+  return nativeCli("pjsip show contacts").split("\n").filter(line=>/^\s*Contact:\s+101\//.test(line)).length;
+}
+function relayMediaPackets(){
+  const lines=execFileSync("sudo",["iptables","-L","PBX_CI_TURN","-n","-v","-x"],{encoding:"utf8",timeout:8000}).split("\n");
+  const counters=lines.map(line=>line.match(/^\s*(\d+)\s+\d+\s+ACCEPT\s+udp\s/)).filter(Boolean);
+  assert.equal(counters.length,2,"Expected exact relay UID media egress rules");
+  return counters.reduce((n,m)=>n+Number(m[1]),0);
+}
+function nativeChannels(){
+  return nativeCli("core show channels count").match(/(\d+) active channels?/)?.[1];
+}
+async function until(fn,description,ms=20000){
+  const deadline=Date.now()+ms;
+  while(Date.now()<deadline){
+    if(chrome.exitCode!==null)throw Error("Disposable browser exited");
+    try{const result=await fn();if(result)return result;}catch(err){
+      // A navigation can briefly destroy the execution context. Retry only
+      // CDP transient failures within this bounded wait, never the assertions.
+      if(err.message!=="CDP rejected browser fixture command")throw err;
+    }
+    await sleep(200);
+  }
+  throw Error("Timed out: "+description);
+}
+async function command(method,params={}){
+  const id=++seq;
+  const result=new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{pending.delete(id);reject(Error("CDP command timed out: "+method));},15000);
+    pending.set(id,{resolve,reject,timer});
+  });
+  ws.send(JSON.stringify({id,method,params}));
+  return result;
+}
+async function evaluate(expression){
+  const response=await command("Runtime.evaluate",{expression,awaitPromise:true,returnByValue:true});
+  if(response.exceptionDetails)throw Error("Browser fixture JavaScript failed");
+  return response.result?.value;
+}
+try{
+  const port=await until(async()=>{
+    try{return Number((await readFile(join(profile,"DevToolsActivePort"),"utf8")).split("\n")[0])||null;}
+    catch{return null;}
+  },"local browser DevTools port");
+  const targets=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
+  const target=targets.find(t=>t.type==="page"&&t.url==="about:blank");
+  assert.ok(target);
+  const url=new URL(target.webSocketDebuggerUrl);
+  assert.equal(url.protocol,"ws:");assert.equal(url.hostname,"127.0.0.1");assert.equal(Number(url.port),port);
+  ws=new WebSocket(url);
+  await new Promise((resolve,reject)=>{
+    ws.addEventListener("open",resolve,{once:true});ws.addEventListener("error",reject,{once:true});
+  });
+  ws.addEventListener("message",ev=>{
+    const response=JSON.parse(ev.data);
+    if(["Network.webSocketFrameSent","Network.webSocketFrameReceived"].includes(response.method)){
+      // Store only the SIP method, status and CSeq method. Never print raw
+      // frames: these can contain digest credentials or contact addresses.
+      const payload=response.params?.response?.payloadData||"";
+      const first=payload.split("\r\n")[0];
+      const method=first.match(/^(REGISTER|INVITE|ACK|BYE|CANCEL|OPTIONS|INFO) /)?.[1];
+      const status=first.match(/^SIP\/2\.0 ([0-9]{3}) /)?.[1];
+      const cseq=payload.match(/(?:^|\r\n)CSeq:\s+\d+\s+([A-Z]+)/i)?.[1];
+      if(method||status){
+        const candidateTypes=[...payload.matchAll(/(?:^|\r\n)a=candidate:[^\r\n]* typ (host|srflx|prflx|relay)(?: |\r\n)/g)].map(m=>m[1]);
+        const audio=payload.match(/(?:^|\r\n)m=audio (\d+) /)?.[1];
+        sipTrace.push({direction:response.method.endsWith("Sent")?"out":"in",method,status,cseq,
+          ...(audio!==undefined?{audioRejected:audio==="0",candidateTypes}: {})});
+      }
+      if(sipTrace.length>80)sipTrace.shift();
+    }
+    const entry=pending.get(response.id);if(!entry)return;
+    pending.delete(response.id);clearTimeout(entry.timer);
+    if(response.error)entry.reject(Error("CDP rejected browser fixture command"));else entry.resolve(response.result);
+  });
+  await command("Page.enable");
+  await command("Network.enable");
+  // Observe the real SIP.js peer connection without changing media or signaling.
+  await command("Page.addScriptToEvaluateOnNewDocument",{source:`
+    window.__pbxTestPeers=[];window.__pbxIceEvents=[];
+    const NativePC=window.RTCPeerConnection;
+    window.RTCPeerConnection=class extends NativePC {
+      constructor(...args){super(...args);window.__pbxTestPeers.push(this);
+        this.addEventListener("icecandidate",ev=>{if(ev.candidate)window.__pbxIceEvents.push({type:ev.candidate.type,protocol:ev.candidate.protocol});});
+        this.addEventListener("icecandidateerror",ev=>window.__pbxIceEvents.push({errorCode:ev.errorCode,approvedUrl:ev.url==="turns:relay.example.test:5349?transport=tcp",
+          cause:/network interface/i.test(ev.errorText)?"interface-mismatch":/certificat|ssl|tls/i.test(ev.errorText)?"tls":/lookup|resolv|dns/i.test(ev.errorText)?"dns":/timed out/i.test(ev.errorText)?"timeout":/connect/i.test(ev.errorText)?"connect":"other"}));
+      }
+    };
+  `});
+  await command("Page.navigate",{url:origin});
+  await until(()=>evaluate(`location.origin===${JSON.stringify(origin)} && isSecureContext && document.readyState==="complete" && !!document.getElementById("account-login")`),"trusted PBX sign-in");
+  if(expectRelay){
+    // Independent, browser-native ICE allocation probe with the same
+    // short-lived REST scheme. No direct ICE fallback and no media sent.
+    const secret=(await readFile("/tmp/pbx-ci-turn-secret","utf8")).trim();
+    assert.match(secret,/^[A-Za-z0-9_-]{32,128}$/);
+    const username=Math.floor(Date.now()/1000+180)+":pbx-101";
+    const credential=createHmac("sha1",secret).update(username).digest("base64");
+    const probe=await evaluate(`(async()=>{
+      const pc=new RTCPeerConnection({iceTransportPolicy:"relay",iceServers:[{
+        urls:"turns:relay.example.test:5349?transport=tcp",username:${JSON.stringify(username)},credential:${JSON.stringify(credential)}}]});
+      try{
+        pc.createDataChannel("fixture-probe");await pc.setLocalDescription(await pc.createOffer());
+        await new Promise(resolve=>{if(pc.iceGatheringState==="complete"){resolve();return;}
+          const timer=setTimeout(resolve,10000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(timer);resolve();}});});
+        return {relay:/ typ relay(?: |\\r?\\n)/.test(pc.localDescription?.sdp||""),gathering:pc.iceGatheringState,events:window.__pbxIceEvents.slice(-20)};
+      }finally{pc.close();}
+    })()`);
+    console.log("Browser-only TURN gathering diagnostic",probe);
+    assert.equal(probe?.relay,true,"Browser could not allocate an authenticated TLS relay candidate");
+    await evaluate("window.__pbxTestPeers=[];window.__pbxIceEvents=[];true");
+  }
+  await evaluate(`(()=>{const f=document.getElementById("account-login");
+    f.elements.username.value=${JSON.stringify(fixture.username)};
+    f.elements.password.value=${JSON.stringify(fixture.account)};f.requestSubmit();return true;})()`);
+  await until(()=>evaluate(`(()=>{const b=document.querySelector('[data-page="webphone"]');return b&&!b.hidden&&document.getElementById("login").hidden})()`),"assigned user portal");
+  await until(()=>evaluate(`!!document.querySelector('[data-pbx-dial="102"]')`),"approved internal directory dial action");
+  await evaluate(`document.querySelector('[data-pbx-dial="102"]').click();true`);
+  await until(()=>evaluate(`document.getElementById("webphone-number").value==="102"`),"directory prefills internal extension only");
+  assert.equal(nativeContacts(),0,"Directory selection must not auto-register or place a call");
+  await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser phone profile");
+  await evaluate(`document.getElementById("webphone-password").value=${JSON.stringify(fixture.sip)};
+    document.getElementById("webphone-signin").requestSubmit();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"digest-authenticated WSS registration");
+  await until(()=>nativeContacts()===1,"native endpoint contact");
+  await evaluate(`document.getElementById("webphone-number").value="*43";document.getElementById("webphone-dial").requestSubmit();true`);
+  await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native internal echo dialog");
+  const stats=async()=>evaluate(`(async()=>{
+    const pc=window.__pbxTestPeers.at(-1);
+    if(!pc)return null;let dtls=false,rx=0,tx=0,energy=0,selected=null;
+    const report=await pc.getStats();
+    for(const row of report.values()){
+      if(row.type==="transport"&&row.dtlsState==="connected"){
+        dtls=true;
+        const pair=report.get(row.selectedCandidatePairId),local=pair&&report.get(pair.localCandidateId);
+        if(pair?.state==="succeeded" && local)selected={type:local.candidateType,protocol:local.protocol,
+          relayProtocol:local.relayProtocol,address:local.address=== "10.77.88.2"?"expected-relay":undefined,
+          expectedPort:Number.isInteger(local.port)&&local.port>=49160&&local.port<=49200,
+          matchedRelay:[...report.values()].some(c=>c.type==="local-candidate"&&c.candidateType==="relay"&&
+            c.address===local.address&&c.port===local.port&&c.protocol===local.protocol),
+          expectedUrl:local.url==="turns:relay.example.test:5349?transport=tcp"};
+      }
+      if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="inbound-rtp"){rx+=row.packetsReceived||0;energy+=row.totalAudioEnergy||0;}
+      if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="outbound-rtp")tx+=row.packetsSent||0;
+    }
+    const cfg=pc.getConfiguration();
+    return {dtls,rx,tx,energy,selected,policy:cfg.iceTransportPolicy,
+      approvedRelay:cfg.iceServers?.length===1 && [cfg.iceServers[0].urls].flat().length===1 &&
+        [cfg.iceServers[0].urls].flat()[0]==="turns:relay.example.test:5349?transport=tcp",
+      ice:pc.iceConnectionState,connection:pc.connectionState,gathering:pc.iceGatheringState};
+  })()`);
+  let lastStats=null;
+  const before=await until(async()=>{const s=await stats();lastStats=s;return s?.dtls&&s.rx>=20&&s.tx>=20&&s.energy>0?s:null;},"DTLS and returned synthetic audio packets",30000).catch(err=>{console.log("Last browser media counters",lastStats);throw err;});
+  const relayBefore=expectRelay?relayMediaPackets():0;
+  await sleep(2000);
+  const after=await stats();
+  const relayedPackets=expectRelay?relayMediaPackets()-relayBefore:0;
+  assert.ok(after.dtls&&after.rx-before.rx>=20&&after.tx-before.tx>=20&&after.energy>before.energy,
+    "Echo must deliver increasing inbound/outbound RTP and inbound audio energy");
+  if(expectRelay){
+    assert.equal(after.policy,"relay","Browser must use relay-only ICE policy");
+    assert.equal(after.approvedRelay,true,"Browser must use exactly the approved TLS TURN URL");
+    console.log("Sanitized selected ICE path",after.selected,{relayedPackets});
+    assert.ok(["relay","prflx"].includes(after.selected?.type),"Selected local ICE candidate must belong to the relay, not a direct host or server-reflexive candidate");
+    assert.equal(after.selected?.address,"expected-relay","Selected candidate must belong to the private fixture relay");
+    assert.equal(after.selected?.expectedPort,true,"Selected candidate must use the private TURN allocation port range");
+    assert.equal(after.selected?.protocol,"udp","Asterisk media leg must be UDP");
+    assert.ok(relayedPackets>=20,"Externally observed coturn UID media egress must increase with actual audio");
+    console.log("Native browser used the approved TLS TURN relay with direct UDP blocked and independently observed media egress",
+      {candidateType:after.selected.type,relayProtocol:after.selected.relayProtocol,relayedPackets});
+  }
+  console.log("Native browser WSS registration, connected DTLS and real echoed synthetic RTP verified",
+    {received:after.rx-before.rx,sent:after.tx-before.tx});
+  await until(()=>evaluate(`(()=>{const status=document.getElementById("webphone-media");if(!status||status.hidden)return false;
+    const label=status.textContent;const relayConfirmed=${JSON.stringify(expectRelay && (after.selected.type==="relay"||after.selected.matchedRelay))};
+    if(${JSON.stringify(expectRelay)}&&!relayConfirmed)return label.includes("required relay path not confirmed");
+    return label.includes("encrypted")&&label.includes("two-way packets observed")&&
+    label.includes(${JSON.stringify(expectRelay?"TURN relay":"direct ICE")})})()`),
+    "visible actual encrypted media and packet activity diagnostic");
+  await evaluate(`document.getElementById("webphone-hangup").click();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"echo hangup");
+  await until(()=>nativeChannels()==="0","native echo channel teardown",45000);
+  assert.equal(await evaluate(`document.getElementById("webphone-media").hidden`),true);
+  await evaluate(`document.getElementById("webphone-disconnect").click();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser deregistration",45000);
+  await until(()=>nativeContacts()===0,"native contact removal");
+  console.log("Native browser hangup and deregistration verified");
+}catch(err){
+  console.log("Sanitized browser SIP transaction trace",JSON.stringify(sipTrace));
+  try{console.log("Native cleanup state",{contacts:nativeContacts(),channels:nativeChannels()});}catch{}
+  if(ws?.readyState===WebSocket.OPEN){
+    try{const status=await evaluate('({origin:location.origin,secure:isSecureContext,phone:document.getElementById("webphone-status")?.textContent||"",login:document.getElementById("login-error")?.textContent||""})');
+      console.log("Disposable browser state",status);
+      console.log("Sanitized ICE events",await evaluate("window.__pbxIceEvents?.slice(-25)"));
+    }catch{}
+  }
+  throw err;
+}finally{
+  if(ws)ws.close();
+  for(const entry of pending.values()){clearTimeout(entry.timer);entry.reject(Error("Browser fixture closed"));}
+  // Stop only the private browser process group and its children. Retry
+  // profile cleanup without masking the original media verification error.
+  if(chrome.pid){
+    try{process.kill(-chrome.pid,"SIGTERM");}catch{}
+    await Promise.race([new Promise(resolve=>chrome.once("exit",resolve)),sleep(2000)]);
+    try{process.kill(-chrome.pid,"SIGKILL");}catch{}
+  }
+  try{await rm(profile,{recursive:true,force:true,maxRetries:10,retryDelay:100});}
+  catch{console.warn("Disposable Chrome profile cleanup will be completed by runner teardown");}
+}

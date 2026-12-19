@@ -1,11 +1,16 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {Phone,dialTarget} from "../src/phone-core.js";
+import {Phone,dialTarget,directoryDialNumber} from "../src/phone-core.js";
 const profile={extension:"101",sip_domain:"pbx.test",aor:"sip:101@pbx.test",wss_url:"wss://pbx.test/ws"};
 test("internal targets only",()=>{
   assert.equal(dialTarget(" 102 ","pbx.test"),"sip:102@pbx.test");
   for(const n of ["911","933","112","999","988","19095551212","sip:102@another.test","*123","1","*51911","*54211*102","*51211*1029*101"])assert.throws(()=>dialTarget(n,"pbx.test"));
   for(const n of ["*43","*97","*8","*45200","*49102","*51211*102","*52211*102","*53211*102"])assert.equal(dialTarget(n,"pbx.test"),"sip:"+n+"@pbx.test");
+});
+test("directory only prepares a different internal extension and refuses feature or emergency codes",()=>{
+  assert.equal(directoryDialNumber("102",profile),"102");
+  for(const n of ["101","911","933","112","999","988","*43","*97","19095551212"," 102 ","sip:102@other.test",null])
+    assert.equal(directoryDialNumber(n,profile),"");
 });
 test("registration and calls follow observed callbacks; cleanup stops tracks",async()=>{
   let delegate,stopped=0,dialed="",muted=false,disconnected=0;
@@ -32,4 +37,23 @@ test("unacknowledged registration times out and releases connection",async()=>{
   const p=new Phone(()=>({connect:async()=>{},register:async()=>{},disconnect:async()=>{}}),()=>{},5);
   await p.connect(profile,"password");await new Promise(r=>setTimeout(r,25));
   assert.equal(p.state.registration,"disconnected");assert.match(p.state.status,/timed out/);
+});
+
+test("unconfirmed shutdown reports uncertainty and refuses a second registration",async()=>{
+  let release, created=0, delegate;
+  const p=new Phone((_,__,d)=>{created++;delegate=d;return {connect:async()=>{},register:async()=>{},
+    disconnect:()=>new Promise(resolve=>{release=resolve})};},()=>{},100,5);
+  await p.connect(profile,"password");delegate.onRegistered();
+  const close=p.close();await new Promise(r=>setTimeout(r,25));
+  assert.equal(p.state.registration,"disconnecting");assert.match(p.state.status,/not confirmed/);
+  await p.connect(profile,"password");assert.equal(created,1);
+  release();await close;assert.equal(p.state.registration,"disconnected");
+});
+test("failed shutdown does not falsely report disconnection",async()=>{
+  let delegate,created=0;
+  const p=new Phone((_,__,d)=>{created++;delegate=d;return {connect:async()=>{},register:async()=>{},
+    disconnect:async()=>{throw Error("transport error")}};},()=>{},100,5);
+  await p.connect(profile,"password");delegate.onRegistered();await p.close();
+  assert.equal(p.state.registration,"disconnecting");assert.match(p.state.status,/Disconnect failed/);
+  await p.close();await p.connect(profile,"password");assert.equal(created,1);
 });

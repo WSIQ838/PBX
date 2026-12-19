@@ -1,0 +1,13 @@
+# Optional dedicated SMTP CA trust. Apply after compose.smtp.yaml.
+# Does not change OS, browser, SIP or any other service trust.
+services:
+  asterisk:
+    environment:
+      PBX_SMTP_PRIVATE_CA: "1"
+    volumes:
+      - type: bind
+        source: ${PBX_SMTP_CA_FILE:?Provide a protected PEM SMTP CA bundle outside the repository}
+        target: /run/pbx-smtp/ca.pem
+        read_only: true
+        bind:
+          create_host_path: false

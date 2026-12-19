@@ -15,7 +15,7 @@ Use a protected `.env.webphone` copied from the example and set:
 - `PBX_HTTPS_BIND_IP`: defaults to loopback; only use a private address with a restricted firewall for LAN testing.
 - `PBX_HTTPS_PORT` and `PBX_WSS_PORT`: default 8445 and 8089 respectively.
 
-Docker Desktop Windows host-to-container ICE mapping and same-port UDP publishing are not yet demonstrated with real media. This basic static ICE host candidate override requires appropriate private same-port NAT and client connectivity; the base overlay includes no STUN/TURN, remote access or SBC. A separate [private TURN relay overlay](turn-relay.md) supports an independently operated restricted TLS/TCP relay; actual TURN and browser-media acceptance remain pending.
+Docker Desktop Windows host-to-container ICE mapping and same-port UDP publishing are not yet demonstrated with real media. This basic static ICE host candidate override requires appropriate private same-port NAT and client connectivity; the base overlay includes no STUN/TURN, remote access or SBC. A separate [private TURN relay overlay](turn-relay.md) supports an independently operated restricted TLS/TCP relay; the [disposable Linux browser and restricted TURN relay job](https://github.com/WSIQ838/PBX/actions/runs/50442084691) passed direct and relay-only encrypted audio and native teardown. Actual Windows/off-LAN deployment remains unverified.
 
 Start only the administrator first:
 
@@ -44,3 +44,25 @@ References: [Asterisk WebRTC configuration](https://docs.asterisk.org/Configurat
 The HTTPS console includes a web app manifest, locally generated icons and a minimal service worker. Supported browsers can install it using their **Install app** or **Add to Home Screen** menu. This is the same responsive web interface in a standalone window on Windows/macOS/Linux or a supported Android/iOS browser. All sessions, user data and media remain network-only; the service worker never writes them to a cache and an offline navigation only displays a reconnect message.
 
 The installed app still requires a private HTTPS connection and foreground browser calling. It is not a native executable, Android/iOS package, remote SBC or push/background phone. Each operating system and browser installation path and live calls require acceptance testing.
+
+## Headless browser media acceptance
+
+The disposable GitHub Actions browser lab adds an actual foreground portal sign-in, WSS digest registration and internal *43 echo in a fresh headless Chrome/Chromium profile. It uses only generated synthetic credentials, an artificial microphone, fixture certificate public-key pins and the private loopback lab. Rather than treating a successful signaling handshake as media, it checks the real peer connection DTLS transport and advancing inbound/outbound RTP and inbound audio-energy counters. It then hangs up and deregisters. The fixture refuses non-CI execution and removes its synthetic credential/profile. The first run signed in, registered over WSS and reached the connected echo dialog, but media was not verified. The [corrected private ICE mapping run](https://github.com/WSIQ838/PBX/actions/runs/50439343679) verified connected DTLS, 101 returned and 101 sent synthetic audio packets, and rising inbound audio energy. Its deregistration step timed out. The [follow-up WebRTC job](https://github.com/WSIQ838/PBX/actions/runs/50439821004) passed using 100 packets in each direction, increasing received audio energy and independently observed native channel and contact removal after hangup/deregistration. The follow-up fixture checks native Asterisk channel and contact removal separately, logs only sanitized SIP transaction metadata on failure and allows bounded protocol teardown. The browser controller warns if shutdown is not confirmed and prevents reconnecting while it is uncertain. The [restricted TLS coturn browser job](https://github.com/WSIQ838/PBX/actions/runs/50442084691) also passed relay-only ICE selection, 100 received / 101 sent synthetic audio packets over DTLS-SRTP, observed UI relay status and native teardown. Actual off-LAN/Windows connectivity, mobile permissions and background operation remain separate validation.
+
+## In-call media diagnostics
+
+The SIP call status and media status are separate. During a call the media
+line reports whether an encrypted DTLS transport has been observed, whether
+the selected local ICE candidate is a TURN relay or a direct path, and whether
+audio RTP packet counters increased in each direction during the latest
+sampling interval. A connected SIP dialog does not prove audio works, and
+packet counts do not prove that a person can hear the call. Silence, hold,
+or renegotiation may temporarily stop packet counters. Failed/interrupted
+connections and unavailable statistics are distinguished from working media;
+when the profile requires a relay, an unconfirmed relay path is explicitly
+reported. A peer-reflexive ICE candidate is not assumed direct or relayed;
+its exact address, port and protocol must match a locally observed relay
+candidate before the status reports TURN. The tuple comparison stays local. The browser reads statistics locally, does not upload or persist
+them, and removes listeners and polling when the call ends or the page closes.
+
+The assigned user's internal directory can open a different extension in the web phone when the current draft is generated for the WSS deployment. This only fills in an eligible internal number after the profile loads; the user must still connect and press Call. It does not initiate calls or allow external or emergency dialing.

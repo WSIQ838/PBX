@@ -1,6 +1,10 @@
 """Voicemail mail relay tests. No external connection or mail sent."""
 from email.message import EmailMessage
 import io
+import contextlib
+import json
+import smtplib
+from types import SimpleNamespace
 from pathlib import Path
 import ssl
 import sys
@@ -11,7 +15,7 @@ import wave
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"backend"));sys.path.insert(0,str(ROOT/"asterisk"))
 from config import Configuration,Network,render
-from voicemail_mail import parse_message,relay
+from voicemail_mail import parse_message,relay,main
 from pydantic import ValidationError
 
 
@@ -38,6 +42,28 @@ class MailTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 parse_message(invalid,{"desk@example.test":True},"pbx@example.test")
 
+    def test_failure_diagnostics_are_fixed_and_never_include_private_values(self):
+        env={"PBX_SMTP_HOST":"smtp.example.test","PBX_SMTP_USERNAME":"synthetic-user",
+             "PBX_SMTP_FROM":"pbx@example.test","PBX_SMTP_PRIVATE_CA":"1"}
+        def fake_open(path,*args,**kwargs):
+            if str(path).endswith("/password"):return io.BytesIO(b"private-synthetic-password")
+            if str(path).endswith("/voicemail-email.json"):return io.BytesIO(json.dumps({"recipients":{"desk@example.test":False}}).encode())
+            raise AssertionError("Unexpected file access")
+        cases=[
+            (ssl.SSLCertVerificationError(1,"private provider certificate detail"),"TLS certificate verification"),
+            (smtplib.SMTPAuthenticationError(535,b"private provider auth detail"),"SMTP authentication"),
+            (smtplib.SMTPDataError(550,b"private provider message detail"),"SMTP message refusal"),
+        ]
+        for failure,expected in cases:
+            with self.subTest(stage=expected):
+                output=io.StringIO()
+                with patch.dict("os.environ",env,clear=True),patch("voicemail_mail.Path.open",fake_open),patch(
+                    "voicemail_mail.sys.stdin",SimpleNamespace(buffer=io.BytesIO(self.fixture()))),patch(
+                    "voicemail_mail.relay",side_effect=failure) as deliver,contextlib.redirect_stderr(output):
+                    self.assertEqual(main(),1)
+                    self.assertEqual(deliver.call_args.args[-1],Path("/run/pbx-smtp/ca.pem"))
+                self.assertEqual(output.getvalue(),f"PBX voicemail email was not delivered; failed stage: {expected}.\n")
+                self.assertNotIn("private",output.getvalue())
     def test_tls_before_auth_and_non_tls_rejected(self):
         msg=parse_message(self.fixture(),{"desk@example.test":False},"pbx@example.test")
         with patch("voicemail_mail.smtplib.SMTP") as smtp:

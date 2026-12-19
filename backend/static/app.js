@@ -16,7 +16,7 @@ async function request(path, method="GET", data) {
   }
   return body;
 }
-function showPage(page) {
+function showPage(page,directoryNumber="") {
   if(identity?.mfa_required && page!=="security")return;
   if(importCommitting&&page!=="extensions"){notice("Wait for the extension import to finish.",true);return;}
   if(page!=="auto_attendants")disposeGreetingMedia();
@@ -29,7 +29,7 @@ function showPage(page) {
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"));else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"),directoryNumber);else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -599,7 +599,7 @@ const featureSpecs = {
   ring_groups: {label:"ring group", detail:"Ring several phone extensions together or in order, then optionally fall back to another extension.",
     fields:[["number","Group extension","code"],["name","Name","text"],["members","Member extensions","members"],["strategy","Ring strategy","select",["parallel","sequential"]],["timeout","Ring time per attempt (seconds)","number",25,5,60],["agent_transfer","Allow answering members to transfer internally (all members must enable internal transfer; no pickup group)","checkbox"],["fallback","Fallback extension","optional-extension"]]},
   queues: {label:"call queue", detail:"Route callers to assigned agents. Optional dynamic membership starts logged out; agents use *47 + queue number to log in or *48 to log out. Pause/resume is separate.",
-    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["agent_transfer","Allow answering agents to transfer internally (all agents must enable internal transfer; no pickup group)","checkbox"],["dynamic_membership","Require agents to log in after engine restart","checkbox"],["supervisor_controls","Allow administrators to control assigned queue agents","checkbox"],["agent_statistics","Report aggregate agent activity to operations monitors and administrators","checkbox"],["historical_statistics","Retain daily aggregate queue statistics for 30 UTC days (agents only if separately enabled)","checkbox"],["supervision_mode","Consent-only call supervision access","select",["disabled","listen","whisper","barge"]],["supervisors","Approved supervisor phones (separate from agents; optional)","members"],["supervision_notice","Separate caller and agent supervision disclosure (uploaded)","custom-prompt"],["fallback","Fallback extension","optional-extension"]]},
+    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["agent_transfer","Allow answering agents to transfer internally (all agents must enable internal transfer; no pickup group)","checkbox"],["dynamic_membership","Require agents to log in after engine restart","checkbox"],["supervisor_controls","Allow administrators to control assigned queue agents","checkbox"],["agent_statistics","Report aggregate agent activity to operations monitors and administrators","checkbox"],["historical_statistics","Retain daily aggregate queue statistics for 30 UTC days (agents only if separately enabled)","checkbox"],["supervision_mode","Consent-only call supervision access","select",["disabled","listen","whisper","barge"]],["supervisors","Approved supervisor phones (separate from agents; optional)","members"],["supervision_notice","Separate caller and agent supervision disclosure (uploaded)","custom-prompt"],["hold_music","Waiting audio (uploaded WAV; blank = ringback)","custom-prompt"],["fallback","Fallback extension","optional-extension"]]},
   auto_attendants: {label:"auto attendant", detail:"Route a caller's DTMF key to an extension or service. Select a bundled prompt or upload your own 8 kHz, mono, 16-bit PCM WAV greeting (60 seconds max).",
     fields:[["number","Menu extension","code"],["name","Name","text"],["prompt","Greeting","prompt"],["timeout","Time to choose (seconds)","number",8,3,30],["choices","Key destinations (one per line, e.g. 1=100)","choices"],["fallback","Invalid key / no input destination","direct"]]},
   business_hours: {label:"schedule", detail:"Route calls using standard weekly hours or custom daily shifts. Overnight shifts belong to their starting day. Exact-date, annual, recurring and optional US federal observed closures override hours. The US preset follows a standard Monday–Friday office calendar; special one-off closures must be added manually. Custom mode with no shifts is closed all week.",
@@ -607,7 +607,7 @@ const featureSpecs = {
   mailboxes: {label:"mailbox", detail:"Enable voicemail after an unanswered call. From the mailbox's own phone dial *97 and enter the PIN to listen.",
     fields:[["extension","Phone extension","extension"],["pin","Voicemail PIN (6–12 digits)","pin"],["web_access","Allow assigned extension user to preview latest voicemail messages","checkbox"],["web_manage","Allow assigned user to mark messages read/unread and delete","checkbox"],["email","Approved voicemail email address (optional)","optional-email"],["email_attachment","Attach the voice message to email","checkbox"]]},
   conferences: {label:"conference", detail:"Create a PIN-protected conference bridge. Optional participant controls: *1 toggles own mute, *2 hears the participant count, *0 leaves. The individual session limit is measured from joining, not room creation. Members-only rooms require approved extensions and a PIN; direct dialing only. Optional hosts use a separate PIN, admit waiting participants on entry and end the meeting when the last host leaves. Weekly or one-off booking windows apply to new joins only.",
-    fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50],["access_mode","Admission","select",["pin","members-only"]],["members","Approved extensions (members-only; empty for PIN-only)","members"],["hosts","Meeting hosts (subset of approved members; optional)","members"],["host_pin","Separate host PIN (6–12 digits; required when enabling hosts)","optional-pin"],["join_window_enabled","Limit new joins to a weekly time window (members-only)","checkbox"],["join_start","Admission opens","time","09:00"],["join_end","Admission closes","time","17:00"],["join_weekdays","Admission days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["join_timezone","Admission time zone (IANA)","text","America/Los_Angeles"],["booking_only","Limit joins to listed one-off bookings (members-only; turn off weekly window)","checkbox"],["exclusive_bookings","Reject overlap with other one-off rooms sharing a member (booking-only)","checkbox"],["bookings","Bookings in admission time zone (start,end; one per line; end exclusive)","bookings"],["participant_controls","Enable private participant keypad controls","checkbox"],["moderator_controls","Allow administrators to lock and unlock active rooms","checkbox"],["join_muted","Join muted (requires keypad controls)","checkbox"],["session_limit_minutes","Participant session limit, minutes (0 = unlimited)","number",0,0,240]]}
+    fields:[["number","Conference extension","code"],["name","Name","text"],["pin","Conference PIN (6–12 digits)","pin"],["max_members","Maximum participants","number",10,2,50],["access_mode","Admission","select",["pin","members-only"]],["members","Approved extensions (members-only; empty for PIN-only)","members"],["hosts","Meeting hosts (subset of approved members; optional)","members"],["host_pin","Separate host PIN (6–12 digits; required when enabling hosts)","optional-pin"],["join_window_enabled","Limit new joins to a weekly time window (members-only)","checkbox"],["join_start","Admission opens","time","09:00"],["join_end","Admission closes","time","17:00"],["join_weekdays","Admission days","select",["mon-fri","mon-sat","sat-sun","sun-sat"]],["join_timezone","Admission time zone (IANA)","text","America/Los_Angeles"],["booking_only","Limit joins to listed one-off bookings (members-only; turn off weekly window)","checkbox"],["exclusive_bookings","Reject overlap with other one-off rooms sharing a member (booking-only)","checkbox"],["bookings","Bookings in admission time zone (start,end; one per line; end exclusive)","bookings"],["participant_controls","Enable private participant keypad controls","checkbox"],["moderator_controls","Allow administrators to lock and unlock active rooms","checkbox"],["moderator_participant_removal","Allow administrator removal of individual non-host members (private moderated rooms only)","checkbox"],["moderator_participant_audio","Allow administrator server-side mute/unmute of non-host members (requires participant keypad controls and disclosure)","checkbox"],["join_muted","Join muted (requires keypad controls)","checkbox"],["session_limit_minutes","Participant session limit, minutes (0 = unlimited)","number",0,0,240]]}
 };
 function allDestinations(c) {
   return [...c.extensions,...c.ring_groups,...c.queues,...c.conferences.filter(r=>r.access_mode!=="members-only"),...c.auto_attendants,...c.business_hours];
@@ -744,7 +744,7 @@ function renderFeatures(c) {
         input=document.createElement("select");
         if(type==="members"){input.multiple=true;input.size=Math.min(6,Math.max(2,c.extensions.length));}
         if(type!=="members"){
-          const opt=document.createElement("option");opt.value="";opt.textContent=type==="optional-extension"?"No fallback":"Select an option";input.append(opt);
+          const opt=document.createElement("option");opt.value="";opt.textContent=type==="optional-extension"?"No fallback":name==="hold_music"?"Ringback (default)":"Select an option";input.append(opt);
         }
         const values=type==="select"?init.map(x=>[x,x]):type==="custom-prompt"?state.prompts.map(x=>[x.id,x.label]):type==="prompt"?
           [["beep","Beep (lab)"],["vm-enter-num-to-call","Enter extension (bundled)"],["vm-extension","Extension (bundled)"],...state.prompts.map(x=>[x.id,x.label+" ("+x.seconds.toFixed(1)+" s)"])]:opts[type].map(x=>[x.number,x.number+" — "+x.name]);
@@ -1233,7 +1233,13 @@ function renderDirectory(){
   const labels={idle:"Idle",busy:"Busy",unavailable:"Unavailable",unknown:"Unknown",private:"Private"};
   const rows=portal.directory.filter(x=>(!only||x.favorite)&&(!query||(x.name+" "+x.number).toLowerCase().includes(query)))
     .sort((a,b)=>Number(b.favorite)-Number(a.favorite)||a.name.localeCompare(b.name));
-  table("portal-directory",["Extension","Name","Phone status","Declared availability","Favorites"],rows.map(x=>[
+  const browserDial=portal.phone_profile?.transport==="WSS"&&portal.revision===portal.generated_revision&&!!window.PBXWebphone;
+  function directoryActions(x){
+    if(!browserDial||x.number===portal.extension.number||!(/^[1-9][0-9]{2,3}$/.test(x.number))||/^(911|933|112|999|988)$/.test(x.number))return [];
+    const open=button("Open in web phone",()=>showPage("webphone",x.number));
+    open.dataset.pbxDial=x.number;return [open];
+  }
+  table("portal-directory",["Extension","Name","Phone status","Declared availability","Favorites",...(browserDial?["Web phone"]:[])],rows.map(x=>[
     x.number,x.name,labels[x.presence]||"Unknown",availabilityLabel(x.declared_availability),x.number===portal.extension.number?[]:[button(x.favorite?"Remove favorite":"Add favorite",async()=>{
       if(favoriteBusy)return;favoriteBusy=true;
       try{
@@ -1241,7 +1247,7 @@ function renderDirectory(){
         for(const row of portal.directory)row.favorite=result.favorites.includes(row.number);
         renderDirectory();
       }catch(err){notice(err.message,true);}finally{favoriteBusy=false;}
-    })]]));
+    })],...(browserDial?[directoryActions(x)]:[])]));
 }
 $("directory-search").addEventListener("input",renderDirectory);
 $("directory-favorites-only").addEventListener("change",renderDirectory);
@@ -1709,16 +1715,24 @@ async function loadConferenceRooms(){
       if(r.can_control&&r.status==="ready"&&row.status==="active"&&!conferenceBusy){
         const action=row.locked?"unlock":"lock";
         actions.push(button(row.locked?"Unlock room":"Lock room",()=>moderateConference(r.revision,row,action)));
+        for(const member of row.audio_participants||[]){
+          const action=member.muted?"unmute":"mute";
+          actions.push(button((member.muted?"Unmute ":"Mute ")+member.extension,()=>moderateConference(r.revision,row,action,member)));
+        }
+        for(const member of row.removable_participants||[]){
+          actions.push(button("Remove "+member.extension,()=>moderateConference(r.revision,row,"kick",member)));
+        }
       }
       return [row.name+" ("+row.room+")",row.participants??"—",row.status==="active"?(row.locked?"Locked":"Open"):row.status,actions];
     }));
   }catch(err){if(sequence===conferenceSequence&&!$("conference_live").hidden){$("conference-status").textContent=err.message;$("conference-table").replaceChildren();}}
 }
-async function moderateConference(revision,row,action){
-  if(conferenceBusy||!confirm("Confirm "+action+" for room "+row.room+"? This changes admission for the active room."))return;
+async function moderateConference(revision,row,action,member=null){
+  const prompt=member?(action==="kick"?"Remove the current call from extension "+member.extension+" in room "+row.room+"? The caller can dial back in unless admission is locked.":"Confirm server-side "+action+" of extension "+member.extension+" in room "+row.room+"? "+(action==="unmute"?"This can make their microphone audible to others. Confirm their permission.":"The participant can change their own mute state.")):"Confirm "+action+" for room "+row.room+"? This changes admission for the active room.";
+  if(conferenceBusy||!confirm(prompt))return;
   conferenceBusy=true;await loadConferenceRooms();
   try{
-    const result=await request("/api/conferences/actions","POST",{revision,room:row.room,action,expected_participants:row.participants,expected_locked:row.locked});
+    const result=await request("/api/conferences/actions","POST",{revision,room:row.room,action,expected_participants:row.participants,expected_locked:row.locked,...(member?{participant:member.id}:{})});
     $("conference-status").textContent="Operation submitted. Waiting for engine verification…";
     let status="submitted";
     for(let i=0;i<8;i++){

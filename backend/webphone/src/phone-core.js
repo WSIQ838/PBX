@@ -5,14 +5,20 @@ export function dialTarget(value, domain) {
       /^(?:911|933|112|999|988)$/.test(n)) throw Error("Enter an internal extension or supported feature code.");
   return "sip:" + n + "@" + domain;
 }
+// Directory navigation prepares an internal extension, never a feature code,
+// emergency number, external phone or automatic call.
+export function directoryDialNumber(value,profile) {
+  if(typeof value!=="string" || !/^[1-9][0-9]{2,3}$/.test(value) || value===profile.extension)return "";
+  try{dialTarget(value,profile.sip_domain);return value;}catch{return "";}
+}
 export class Phone {
-  constructor(create, update, time = 15000) {
-    this.create=create; this.update=update; this.time=time; this.epoch=0; this.ua=null; this.timer=null;
+  constructor(create, update, time = 15000, closeTime = 35000) {
+    this.create=create; this.update=update; this.time=time; this.closeTime=closeTime; this.epoch=0; this.ua=null; this.timer=null;
     this.state={registration:"disconnected",call:"idle",held:false,muted:false,busy:false,status:"Not connected"};
   }
   patch(values){Object.assign(this.state,values);this.update({...this.state});}
   async connect(profile,password) {
-    if(this.ua || this.closing || this.state.busy) return;
+    if(this.ua || this.closing || this.state.busy || this.state.registration!=="disconnected") return;
     const epoch=++this.epoch;
     this.profile=profile;
     this.patch({registration:"connecting",status:"Connecting securely…",busy:false});
@@ -38,15 +44,25 @@ export class Phone {
     }catch(_){if(epoch===this.epoch)await this.close("Could not connect or register. Check certificate trust, password and network.");}
   }
   async close(message="Disconnected") {
-    if(this.closing)return this.closing;
+    if(this.closing)return this.closing.catch(()=>{});
+    if(!this.ua && this.state.registration==="disconnecting")return;
     const ua=this.ua;this.ua=null;++this.epoch;
     clearTimeout(this.timer);
     if(ua){
       this.patch({registration:"disconnecting",call:"idle",held:false,muted:false,busy:false,status:"Disconnecting…"});
       for(const track of ua.localMediaStream?.getTracks()||[])track.stop();
       for(const track of ua.remoteMediaStream?.getTracks()||[])track.stop();
-      this.closing=Promise.resolve().then(()=>ua.disconnect()).catch(()=>{});
-      await this.closing;this.closing=null;
+      // SIP.js graceful shutdown waits for the registrar and dialog
+      // responses. Do not claim disconnection or allow a second registration
+      // while the old transport may still be alive.
+      const deadline=setTimeout(()=>this.patch({status:"Disconnect not confirmed. Close this phone page if cleanup does not finish."}),this.closeTime);
+      this.closing=Promise.resolve().then(()=>ua.disconnect());
+      try{await this.closing;}
+      catch(_){
+        this.profile=null;
+        this.patch({status:"Disconnect failed. Close this phone page before reconnecting."});
+        return;
+      }finally{clearTimeout(deadline);this.closing=null;}
     }
     this.profile=null;
     this.patch({registration:"disconnected",call:"idle",held:false,muted:false,busy:false,status:message});

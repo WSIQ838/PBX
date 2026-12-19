@@ -37,3 +37,7 @@ handset intelligibility remain acceptance items.
 
 
 An uploaded WAV may also serve as the [internal recording notice](recordings.md). A notice referenced by the current or previous draft cannot be removed. The engine checks the content hash and copies the required notice into private spool storage at startup.
+
+## Isolated IVR playback acceptance
+
+A dedicated native SIP/RTP CI scenario now checks the uploaded synthetic greeting audio and DTMF digit 1 routing to an approved phone plus digit 2 fallback to another phone, with two-way RTP and clean teardown. The [corrected native run](https://github.com/WSIQ838/PBX/actions/runs/50438281109) passed both digit 1 and digit 2, with 99 matching uploaded greeting frames on each call and two-way RTP to the expected destinations. Browser microphone compatibility and physical handset playback remain separate acceptance steps.

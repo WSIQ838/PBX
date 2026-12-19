@@ -23,7 +23,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Inbound DID routing to service numbers, including schedule → menu → queue/group/extension.
 - [x] Read-only authenticated recent CDR view (CSV, up to 200 records).
 - [x] Dedicated isolated CI matrix implemented for direct blind-DTMF transfer and native parking/retrieval, cross-lot denial and post-feature RTP ([both native checks passed](https://github.com/WSIQ838/PBX/actions/runs/50397916180)).
-- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, other automatic/future regional holiday policies, live SMTP relay and native web voicemail acceptance, richer queue reporting and supervision and physical-phone transfer/parking acceptance remain open.
+- [ ] Runtime tests for every service; browser microphone capture/preview acceptance, other automatic/future regional holiday policies, live SMTP relay and physical/client web voicemail acceptance, richer queue reporting and supervision and physical-phone transfer/parking acceptance remain open.
 - [x] Multiple SIP trunks with non-overlapping IP identification, exact per-trunk inbound routes and opt-in unavailable-channel failover.
 - [x] Voxtelesys-specific account setup guidance and optional local per-trunk outbound channel capacity limits, independent primary/failover admission. The disposable [native Asterisk admission lab](https://github.com/WSIQ838/PBX/actions/runs/50223060355) passed independent trunk-group limits and capacity release at revision `afb552a840`; no provider calls.
 - [x] Additional Twilio Elastic SIP Trunking and Telnyx account-guidance selectors, INVITE digest authentication without REGISTER and explicit provider destination validation.
@@ -39,6 +39,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
 - [x] Extension DND, configurable ring duration, cycle-checked internal forwarding and exclusion of DND group/queue members.
 - [x] Opt-in DTMF internal-only transfers for direct calls and echo test feature code.
+- [x] Optional isolated per-queue uploaded waiting audio, reference protection, existing ringback default and source tests; [native synthetic RTP passed](https://github.com/WSIQ838/PBX/actions/runs/50437677193); real-phone playback acceptance pending.
 - [x] Explicit default music-on-hold class and installed asset path, loaded class verified in the corrected native matrix.
 - [x] Optional answering-member ring-group and queue DTMF transfer to a dedicated phone-only context, all members explicitly permitted, no pickup groups, no caller transfer/redirect/parking/trunk authority; actual transfer acceptance pending.
 - [x] Overnight weekly schedule windows and explicit calendar-date holiday closure overrides.
@@ -53,7 +54,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Remaining advanced service behavior: other automatic/future regional holiday policies, native SIP REFER (not enabled), physical-phone group/queue transfer acceptance, external-call parking and physical-phone multi-lot acceptance.
 - [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
 - [x] Local text-to-speech greeting preview with explicit upload, basic English (US/UK) and Spanish synthetic voices, bounded PCM conversion and no script in audit.
-- [ ] Browser microphone compatibility, synthetic voice pronunciation and live IVR playback verification.
+- [x] Dedicated no-trunk native IVR custom greeting RTP and valid/invalid-key routing fixture added; [corrected native playback and both valid/fallback paths passed](https://github.com/WSIQ838/PBX/actions/runs/50438281109), 99 matching greeting frames per call.
+- [ ] Browser microphone compatibility, synthetic voice pronunciation and physical/client IVR playback verification.
 - [x] Recent CDR source/destination/date/disposition filtering, record counts and audited CSV export for administrators/operators.
 - [x] Opt-in explicitly dialed internal recordings with notice, scoped approved endpoints, fixed archive quota, age retention and audited admin playback.
 - [x] Optional persisted bounded CDR archive with cursor/checkpoint, retention, daily UTC summary, filter pagination and audited export.
@@ -101,15 +103,22 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 ## Milestone 4 — User communications
 - [x] Personal extension portal for own draft DND, ring duration, forwarding and searchable directory, per-account internal favorites and opt-in coarse phone presence.
 - [x] Private browser softphone source with WSS, DTLS-SRTP, internal dial and incoming controls, DTMF and scoped profile.
+- [x] Internal directory-to-browser-phone number preparation with HTTPS profile gate and explicit user dial action; source test and [native direct browser prefill and encrypted echo passed](https://github.com/WSIQ838/PBX/actions/runs/50442834034) before the independent relay-phase assertion failure.
+- [x] Private per-call live media diagnostics: observed DTLS, direct/relay path, bidirectional packet deltas, interruption/failure and hold; no raw reports or network addresses uploaded. Nine JavaScript tests and [native direct/relay UI assertions](https://github.com/WSIQ838/PBX/actions/runs/50442084691) passed.
 - [x] Optional private TURN TLS/TCP browser configuration with HTTPS-scoped expiring REST credential issuance and restricted operator-managed relay guide.
 - [x] Disposable WebRTC/TURN credential-overlay contract and mount isolation, plus combined preview/inbound message conversation ([WebRTC CI](https://github.com/WSIQ838/PBX/actions/runs/50393982387), [messaging CI](https://github.com/WSIQ838/PBX/actions/runs/50393982170)).
-- [ ] Browser registration and real media acceptance, mobile/background behavior, actual restricted TURN relay and remote connectivity.
+- [x] Disposable headless browser actual portal, fake microphone, pinned fixture certificates, native WSS/DTLS/RTP echo, and native channel/contact removal after hangup/deregistration [passed the WebRTC job](https://github.com/WSIQ838/PBX/actions/runs/50439821004).
+- [x] Disposable restricted native coturn TLS/REST allocation, deny-peer and port, expiry and actual relay-only Chrome media acceptance [passed](https://github.com/WSIQ838/PBX/actions/runs/50442084691): selected TLS relay, 100 received / 101 sent synthetic audio packets, DTLS-SRTP and native call/contact teardown.
+- [x] Revised native relay gate implemented after [Chrome peer-reflexive statistics failure](https://github.com/WSIQ838/PBX/actions/runs/50442834034): exact allocation address/port, direct non-relay UDP refusal, independently counted coturn media egress and conservative UI classification; 11 JavaScript tests pass, native rerun pending.
+- [ ] Browser registration and real physical/client media acceptance, mobile/background behavior, actual restricted TURN relay and remote connectivity.
 - [x] Installable standalone HTTPS web application shell for supported desktop/mobile browsers (foreground only, no private caching).
 - [x] Windows foreground desktop web-phone shell, HTTPS origin restrictions, ephemeral session, microphone-only policy, unsigned installer workflow.
 - [ ] Verify installation and runtime on target platforms; independent native SIP/mobile and push/background ringing.
 - [x] Opt-in assigned-user visual voicemail preview and playback through a bounded read-only dedicated mirror.
 - [x] Separately opted-in own-mailbox native read/unread/delete for supported message IDs; verified engine response and scoped receipt.
 - [x] Optional mailbox email notifications with certificate-verified SMTP TLS and optional bounded WAV attachments.
+- [x] Optional dedicated private SMTP CA overlay; real synthetic STARTTLS and implicit TLS authentication/delivery tests, wrong-host and untrusted chain denial before AUTH.
+- [x] Added native Asterisk voicemail mailcmd private-CA STARTTLS attachment delivery fixture with exact synthetic PCM and native voicemail management; [first native run](https://github.com/WSIQ838/PBX/actions/runs/50441926944) verified the recorded audio but did not deliver SMTP. Follow-up logs identified the disposable receiver was removed by Compose admin recreation; corrected startup ordering and dependency handling; [native mailcmd scenario passed](https://github.com/WSIQ838/PBX/actions/runs/50442833994) with 24,000 matching recorded samples and an exact attachment PCM digest, followed by native read/unread/delete receipts.
 - [x] Voxtelesys outbound SMS/MMS preview and restricted API test adapter with persisted attempt controls and status lookup.
 - [x] Independent opt-in Voxtelesys inbound MO lab receiver with bounded authenticated notifications, test allowlists and audited administrator inbox.
 - [x] Named assigned-user private external address book with bounds, search, version-checked edits and deletion, no carrier authorization.
@@ -117,6 +126,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Default-off administrator message conversation history for exact current approved test-number pair, retained inbound and opted-in outbound text/status, bounded results and age/count pruning.
 - [x] Administrator-approved CRM CSV directory snapshot import with bounded strict input, dry-run conflicts and capacity, exact preview digest and atomic add/name-update, no deletion or call grants.
 - [x] Opt-in self-declared expiring user availability separate from engine endpoint state; account/revision and restore scoped, no routing changes.
+- [x] Native SIP voicemail deposit and assigned-user WAV retrieval, cross-mailbox denial and verified native read/unread/delete [passed](https://github.com/WSIQ838/PBX/actions/runs/50437876636) with 24,160 matching recorded samples.
+- [x] Added native SIP unsolicited message-waiting indicator fixture for two registered distinct mailboxes, checking exact empty/new/read/unread/deleted counts and unrelated mailbox isolation; native acceptance pending.
 - [ ] Live SMTP relay interoperability, automated calendar/presence integration, live vendor-specific CRM integrations and synchronization, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachment retrieval and full synchronized end-user messaging.
 - [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
 - [x] Opt-in live conference moderation dashboard with room-level participant count and administrator lock/unlock, native verification, operator read-only status and scoped private startup policy.
@@ -129,7 +140,9 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Finite repeated private room booking preview/merge with exact local and UTC dates, DST ambiguity rejection, deduplication, overlap and capacity guards; standard exclusive one-off validation on save.
 - [x] Browser-local external VFREEBUSY snapshot overlap comparison against assigned-user one-off reservations; malformed/oversized input denied, external event metadata ignored and no upload or retention.
 - [x] Isolated hosted conference native test scenario implemented for membership/PIN scope, waiting media isolation, joining host and attendee teardown [passed native CI](https://github.com/WSIQ838/PBX/actions/runs/50400883084); native open/expired/future booking gate and outsider rejection [also passed](https://github.com/WSIQ838/PBX/actions/runs/50401129290).
-- [ ] Physical hosted conference PIN/media/waiting lifecycle and exact booking-boundary acceptance, external calendar invitations and live external-calendar synchronization, indefinite recurring admission/reservation policy and actual meeting-overrun handling, participant-specific controls and broader active-call control UX.
+- [x] Opt-in individual non-host removal for administrators in private moderated rooms, opaque exact call identity and native verification; [native targeted removal passed](https://github.com/WSIQ838/PBX/actions/runs/50438281109) with other participants retaining two-way RTP.
+- [x] Separately enabled private-room non-host individual server-side mute/unmute, participant keypad controls, consent confirmation, source tests and [native audio isolation/restoration passed](https://github.com/WSIQ838/PBX/actions/runs/50438795147).
+- [ ] Physical hosted conference PIN/media/waiting lifecycle and exact booking-boundary acceptance, external calendar invitations and live external-calendar synchronization, indefinite recurring admission/reservation policy and actual meeting-overrun handling, physical individual conference audio moderation and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
 - [x] Linux CI image builds, service configuration and disposable recovery drill.

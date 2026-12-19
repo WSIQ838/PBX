@@ -48,10 +48,22 @@ def parse_message(raw, recipients, sender):
     return result
 
 
-def relay(message,host,port,username,password,mode):
+def smtp_tls_context(ca_file=None):
+    # A dedicated private CA is explicitly selected, rather than changing
+    # host/container global trust or disabling certificate verification.
+    if ca_file is None:
+        return ssl.create_default_context()
+    with Path(ca_file).open("rb") as stream:
+        raw=stream.read(262145)
+    if not 1<=len(raw)<=262144 or b"-----BEGIN CERTIFICATE-----" not in raw or b"PRIVATE KEY" in raw:
+        raise ValueError("invalid SMTP CA bundle")
+    return ssl.create_default_context(cadata=raw.decode("ascii"))
+
+
+def relay(message,host,port,username,password,mode,ca_file=None):
     if not HOST.fullmatch(host) or not 1<=port<=65535 or not username or not password:
         raise ValueError("SMTP relay not configured")
-    context=ssl.create_default_context()
+    context=smtp_tls_context(ca_file)
     if mode=="implicit":
         with smtplib.SMTP_SSL(host,port,timeout=10,context=context) as smtp:
             smtp.login(username,password);smtp.send_message(message)
@@ -63,6 +75,7 @@ def relay(message,host,port,username,password,mode):
 
 
 def main():
+    stage="relay configuration"
     try:
         host=os.environ.get("PBX_SMTP_HOST","")
         raw=sys.stdin.buffer.read(MAX_INPUT+1)
@@ -74,18 +87,33 @@ def main():
         with Path("/run/pbx-smtp/password").open("rb") as f:
             password=f.read(4097).decode().rstrip("\r\n")
         if len(password)>4096:raise ValueError("invalid relay credential")
+        stage="recipient policy"
         with Path("/run/asterisk/pbx-active/voicemail-email.json").open("rb") as f:
             raw_policy=f.read(32769)
         if len(raw_policy)>32768:raise ValueError("invalid recipient policy")
         recipients=json.loads(raw_policy)["recipients"]
         if not isinstance(recipients,dict) or len(recipients)>100 or any(not EMAIL.fullmatch(k) or not isinstance(v,bool) for k,v in recipients.items()):
             raise ValueError("invalid recipient policy")
+        stage="message validation"
         message=parse_message(raw,recipients,sender)
-        relay(message,host,port,username,password,mode)
+        private_ca=os.environ.get("PBX_SMTP_PRIVATE_CA","0")
+        if private_ca not in ("0","1"):raise ValueError("invalid SMTP trust mode")
+        stage="TLS SMTP relay"
+        relay(message,host,port,username,password,mode,
+              Path("/run/pbx-smtp/ca.pem") if private_ca=="1" else None)
         return 0
-    except Exception:
-        # No addresses, authentication data, message content or provider error details are logged.
-        print("PBX voicemail email was not delivered; verify relay and mailbox settings.",file=sys.stderr)
+    except Exception as exc:
+        # Fixed categories only. No addresses, auth data, message content,
+        # raw exception strings, SMTP responses or provider details are logged.
+        if isinstance(exc,ssl.SSLCertVerificationError):stage="TLS certificate verification"
+        elif isinstance(exc,ssl.SSLError):stage="TLS negotiation"
+        elif isinstance(exc,smtplib.SMTPAuthenticationError):stage="SMTP authentication"
+        elif isinstance(exc,smtplib.SMTPRecipientsRefused):stage="SMTP recipient refusal"
+        elif isinstance(exc,smtplib.SMTPDataError):stage="SMTP message refusal"
+        elif isinstance(exc,smtplib.SMTPNotSupportedError):stage="SMTP required capability missing"
+        elif isinstance(exc,smtplib.SMTPServerDisconnected):stage="SMTP connection closed"
+        elif stage=="TLS SMTP relay" and isinstance(exc,OSError):stage="SMTP network or trust file"
+        print("PBX voicemail email was not delivered; failed stage: "+stage+".",file=sys.stderr)
         return 1
 
 

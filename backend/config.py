@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from calendar import monthrange
 import ipaddress
+import json
 import re
 from typing import Annotated, Literal
 from pydantic import BaseModel, Field, ConfigDict, field_validator, model_validator
@@ -296,7 +297,13 @@ class CallQueue(Service):
     supervision_mode: Literal["disabled","listen","whisper","barge"] = "disabled"
     supervisors: list[str] = Field(default_factory=list,max_length=10)
     supervision_notice: str = ""
+    hold_music: str = ""
     fallback: str = ""
+
+    @field_validator("hold_music")
+    @classmethod
+    def valid_hold_music(cls,v):
+        return matches(v,r"custom-[a-f0-9]{64}","uploaded queue hold audio") if v else ""
 
     @field_validator("supervision_notice")
     @classmethod
@@ -381,6 +388,8 @@ class Conference(Service):
     max_members: int = Field(default=10, ge=2, le=50)
     participant_controls: bool = False
     moderator_controls: bool = False
+    moderator_participant_removal: bool = False
+    moderator_participant_audio: bool = False
     access_mode: Literal["pin", "members-only"] = "pin"
     members: list[str] = Field(default_factory=list, max_length=100)
     hosts: list[str] = Field(default_factory=list, max_length=100)
@@ -402,6 +411,10 @@ class Conference(Service):
             raise ValueError("Members-only conferences require at least one member; PIN-only conferences must not specify members")
         if len(set(self.members))!=len(self.members):
             raise ValueError("Conference members must be unique")
+        if (self.moderator_participant_removal or self.moderator_participant_audio) and (not self.moderator_controls or self.access_mode!="members-only" or not set(self.members)-set(self.hosts)):
+            raise ValueError("Participant moderation requires moderated members-only rooms with non-host members")
+        if self.moderator_participant_audio and not self.participant_controls:
+            raise ValueError("Participant audio moderation requires member keypad mute controls")
         if len(set(self.hosts)) != len(self.hosts) or not set(self.hosts) <= set(self.members):
             raise ValueError("Conference hosts must be unique approved members")
         if self.host_pin and not self.hosts:
@@ -708,6 +721,11 @@ class Configuration(StrictModel):
                 groups.setdefault(e.pickup_group,set()).add(assigned.get(e.number))
         if any(len(group)>1 for group in groups.values()):
             raise ValueError("pickup group cannot span different parking lots or unassigned phones")
+        if (sum(r.max_members for r in self.conferences if r.moderator_participant_removal or r.moderator_participant_audio)>100
+            or sum(len(r.members) for r in self.conferences if r.moderator_participant_removal or r.moderator_participant_audio)>500):
+            raise ValueError("Participant moderation supports up to 100 configured participant positions and 500 member assignments")
+        if sum(r.moderator_participant_audio for r in self.conferences)>10:
+            raise ValueError("Participant audio moderation supports up to ten rooms")
         private_rooms={r.number for r in self.conferences if r.access_mode=="members-only"}
         if any(not set(r.members)<=numbers for r in self.conferences):
             raise ValueError("Conference members must be existing phone extensions")
@@ -796,6 +814,7 @@ class Configuration(StrictModel):
         custom={a.prompt for a in self.auto_attendants if a.prompt.startswith("custom-")}
         custom.update(p for p in (self.recording.prompt,self.recording.queue_consent_prompt,self.recording.queue_agent_prompt) if p)
         custom.update(q.supervision_notice for q in self.queues if q.supervision_notice)
+        custom.update(q.hold_music for q in self.queues if q.hold_music)
         return custom
 
     def recording_members(self):
@@ -1298,19 +1317,22 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                   "retry=5", "ringinuse=no", "joinempty=penalty,paused,invalid,unavailable",
                   "leavewhenempty=penalty,paused,invalid,unavailable", f"maxlen={queue.max_callers}",
                   f"wrapuptime={queue.wrapup_seconds}"])
+        if queue.hold_music:
+            q.append(f"musicclass=pbx-q-{queue.number}")
+        ringback = "" if queue.hold_music else "r"
         active = [n for n in queue.members if not phones[n].do_not_disturb]
         if not queue.dynamic_membership:
             q.extend(f"member => PJSIP/{n},{queue.member_penalties.get(n,0)}" for n in active)
         transfer_setup = ["Set(__TRANSFER_CONTEXT=pbx-service-transfer)"] if queue.agent_transfer else []
         fallback = (f"Goto(pbx-service-transfer,{queue.fallback},1)" if queue.agent_transfer and queue.fallback else fallback_action(queue.fallback))
-        queue_flags = "rit" if queue.agent_transfer else "r"
+        queue_flags = ringback + ("it" if queue.agent_transfer else "")
         if active and queue.number in config.recording.queue_numbers:
             recording=config.recording
             consent=f"/var/spool/asterisk/pbx-recordings/notice/{recording.queue_consent_prompt}"
             agent=f"/var/spool/asterisk/pbx-recordings/notice/{recording.queue_agent_prompt}"
             recording_id=f"queue-{queue.number}-${{FILTER(0-9.,${{UNIQUEID}})}}"
             required=[consent,agent]
-            queue_flags="ri"
+            queue_flags=ringback+"i"
             caller_notice,agent_notice=consent,agent
             if queue.supervision_mode!="disabled":
                 supervision=f"/var/lib/pbx-config/current/prompts/{queue.supervision_notice}"
@@ -1326,7 +1348,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
                 f"(record)Set(PBX_REC_ID={recording_id})",f"Set(TIMEOUT(absolute)={recording.queue_total_seconds})",
                 "MixMonitor(/var/spool/asterisk/pbx-recordings/in-progress/${PBX_REC_ID}.wav,bB(15),/usr/local/bin/pbx-recordings finalize ${PBX_REC_ID})",
                 f"Queue({ident},{queue_flags},,{agent_notice},{queue.max_wait})","StopMixMonitor()","Set(TIMEOUT(absolute)=0)","Goto(fallback)",
-                f"(ordinary)Queue({ident},ri,,,{queue.max_wait})", "(fallback)"+fallback])
+                f"(ordinary)Queue({ident},{ringback}i,,,{queue.max_wait})", "(fallback)"+fallback])
         else:
             append_route(queue.number, ["Answer()", *transfer_setup, f"Queue({ident},{queue_flags},,,{queue.max_wait})",
                                        fallback] if active else [fallback])
@@ -1408,7 +1430,9 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
     for queue in config.queues:
         if queue.supervision_mode!="disabled":
             d.extend(["",f"[pbx-spy-{queue.number}]",f"exten => s,1,Set(SPYGROUP=pbxq{queue.number})"," same => n,Return()"])
-    return {name: "\n".join(lines) + "\n" for name, lines in {
+    files = {name: "\n".join(lines) + "\n" for name, lines in {
         "pjsip.conf": p, "extensions.conf": d, "voicemail.conf": vm,
         "queues.conf": q, "confbridge.conf": conf, "res_parking.conf": park,
         "http-pbx.conf":http,"rtp-ice.conf":ice}.items()}
+    files["queue-hold-music.json"] = json.dumps({q.number:q.hold_music for q in config.queues if q.hold_music},sort_keys=True)
+    return files

@@ -42,6 +42,14 @@ def fixture():
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
             or {n:e["pickup_group"] for n,e in phones.items() if e["pickup_group"]}!={"102":1,"103":1}):
             raise RuntimeError("Unexpected pickup fixture")
+    elif scenario=="queue-hold-music":
+        queues=cfg["queues"]
+        if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"]
+            or cfg["conferences"] or cfg["recording"]["queue_numbers"]
+            or len(queues)!=1 or queues[0]["number"]!="211" or queues[0]["members"]!=["102"]
+            or not re.fullmatch(r"custom-[a-f0-9]{64}",queues[0]["hold_music"])
+            or queues[0]["agent_transfer"] or queues[0]["max_wait"]!=25):
+            raise RuntimeError("Unexpected queue hold audio fixture")
     elif scenario=="hosted-conference":
         rooms=cfg["conferences"]
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
@@ -130,6 +138,40 @@ def service_transfer(host,passwords,target):
         for u in (a,b,c):u.register(expires=0)
     finally:
         for u in (a,b,c):u.close()
+
+def queue_hold_music(host,passwords):
+    """Verify custom WAV reaches a waiting caller, before an agent answers."""
+    caller,agent=(TestUA(host,passwords[n],n) for n in ("101","102"))
+    try:
+        caller.register();agent.register()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            ringing=Event()
+            unanswered=pool.submit(agent.ring_until_cancel,ringing)
+            remote,to=caller.start_call("211")
+            try:
+                if not ringing.wait(5):raise RuntimeError("Expected agent to ring")
+                matched=0
+                deadline=time.monotonic()+3
+                while time.monotonic()<deadline:
+                    caller.pump_dialog(caller.callid,caller.tag)
+                    caller.pcm(bytes([0xff])*160)
+                    time.sleep(.02)
+                    while True:
+                        try:frame=caller.rtp.recv(4096)
+                        except BlockingIOError:break
+                        # +/-1000 PCM sample pair translates to +/- PCMU 0xce/0x4e.
+                        if len(frame)==172 and frame[0]==0x80 and frame[1]&0x7f==0:
+                            payload=frame[12:]
+                            if sum(x in (0xce,0x4e) for x in payload)>=150 and 0xce in payload and 0x4e in payload:
+                                matched+=1
+                if matched<20:raise RuntimeError(f"Insufficient custom waiting audio RTP frames: {matched}")
+                print(f"Native queue waiting caller received {matched} matching synthetic custom audio frames")
+            finally:caller.end_call(remote,to)
+            unanswered.result(timeout=10)
+        caller.register(expires=0);agent.register(expires=0)
+    finally:
+        caller.close();agent.close()
+
 
 def parking(host,passwords):
     a,b,c,outsider=(TestUA(host,passwords[n],n) for n in ("104","105","106","107"))
@@ -319,4 +361,5 @@ if __name__=="__main__":
     elif scenario=="parking-timeout":parking_timeout(host,passwords)
     elif scenario=="hosted-conference":hosted_conference(host,passwords)
     elif scenario=="booking-gate":booking_gate(host,passwords)
+    elif scenario=="queue-hold-music":queue_hold_music(host,passwords)
     else:raise SystemExit("Unknown synthetic scenario")

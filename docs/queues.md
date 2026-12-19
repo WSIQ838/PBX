@@ -2,6 +2,27 @@
 
 A queue uses a validated list of existing internal phone extensions, either statically logged in or eligible for dynamic login. Do-not-disturb members are excluded when generating the snapshot. Per-queue options now include maximum waiting callers (1–100), wrap-up time (0–120 seconds), member penalty (0–20, default 0; higher penalty generally tried later), and explicit agent pause/resume permission. If every member is paused, invalid or unavailable, or a queue is full or its wait limit expires, the caller follows the configured fallback (or disconnects). Busy and wrap-up agents are not treated as absent merely for being occupied.
 
+## Custom waiting audio
+
+In the admin greeting library, upload or select an audio track you have
+permission to play (mono 8 kHz, 16-bit PCM WAV; maximum 60 seconds).
+In the queue editor, choose it under **Waiting audio**. Save the draft,
+generate the configuration, then apply it with the normal controlled
+engine restart. An empty selection retains the original ringback tone.
+Each selected track loops while callers wait for that queue, including
+after a recorded queue's consent or decline path. Recording notices
+and consent requirements are not replaced by waiting audio.
+
+The active engine builds one private music class for each selected
+queue containing only its approved digest-verified WAV. The packaged
+default parking/conference music class is unchanged. Removing a track
+requires clearing references in both the current draft and recovery
+point; the usual encrypted backup includes referenced WAV assets.
+The source tests verify these protections. The disposable native SIP
+fixture checks synthetic waiting RTP; test listening volume, actual
+phone playback and disclosure requirements before production use.
+
+
 ## Agent feature codes
 Enable **Allow agents to pause/resume their own queue** in the queue editor. For queue 201, the assigned SIP phone may dial *45201 to pause, or *46201 to resume receiving new queue calls. A successful command plays a beep; failure uses the error tone. No wildcard or caller-ID-based authorization is used: codes are generated only in each assigned non-DND phone's own context, with its interface fixed by the renderer. These actions affect only the selected queue and do not hang up an active call. The extension portal lists the saved feature codes for the user's assigned phone, not live state. Administrators and operators can view a bounded queue report in Engine status; no remote command interface is exposed.
 

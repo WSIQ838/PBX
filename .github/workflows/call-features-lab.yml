@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate]
+        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate, queue-hold-music]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -43,7 +43,7 @@ jobs:
           scenario=os.environ['PBX_CI_FEATURE_SCENARIO']
           direct=scenario in ('transfer','attended-transfer','parking','second-lot','parking-timeout')
           cfg={'extensions':[{'number':str(n),'name':'Synthetic phone '+str(n),'password':passwords[n-101],
-                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate'),
+                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate','queue-hold-music'),
                               'pickup_group':1 if scenario=='pickup' and n in (102,103) else 0} for n in range(101,108)]}
           if direct:
               cfg.update({'parking':{'members':['104','105','106'],'timeout':30 if scenario=='parking-timeout' else 90,'fallback':'106' if scenario=='parking-timeout' else '104'},
@@ -52,6 +52,16 @@ jobs:
               cfg['ring_groups']=[{'number':'210','name':'Synthetic group transfer','members':['102'],'agent_transfer':True}]
           elif scenario=='queue-transfer':
               cfg['queues']=[{'number':'211','name':'Synthetic queue transfer','members':['102'],'max_wait':25,'agent_transfer':True}]
+          elif scenario=='queue-hold-music':
+              import base64,io,struct,wave
+              sample=io.BytesIO()
+              with wave.open(sample,'wb') as w:
+                  w.setparams((1,2,8000,0,'NONE','not compressed'))
+                  w.writeframes(struct.pack('<hh',1000,-1000)*8000)
+              uploaded=call('/api/prompts','POST',{'label':'Synthetic waiting audio','data':base64.b64encode(sample.getvalue()).decode()})
+              identifier=next(x['id'] for x in uploaded['prompts'] if x['label']=='Synthetic waiting audio')
+              cfg['queues']=[{'number':'211','name':'Synthetic waiting audio','members':['102'],
+                              'max_wait':25,'hold_music':identifier}]
           elif scenario=='hosted-conference':
               cfg['conferences']=[{'number':'201','name':'Synthetic hosted room','pin':'135790','host_pin':'246810',
                    'access_mode':'members-only','members':['101','102','104'],'hosts':['101'],
@@ -79,6 +89,9 @@ jobs:
           docker compose exec -T asterisk asterisk -rx 'core set verbose 5'
           docker compose exec -T asterisk asterisk -rx 'module show like res_parking.so' | grep -F 'Running'
           docker compose exec -T asterisk asterisk -rx 'moh show classes' | grep -F 'default'
+          if [ "$PBX_CI_FEATURE_SCENARIO" = queue-hold-music ]; then
+            docker compose exec -T asterisk asterisk -rx 'moh show classes' | grep -F 'pbx-q-211'
+          fi
           # Capture channel applications and parked slots only in this synthetic
           # no-trunk fixture, especially around the native timeout transition.
           (

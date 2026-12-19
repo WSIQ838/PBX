@@ -17,7 +17,7 @@ FILES = {
     "revision.json", "pjsip.conf", "extensions.conf", "voicemail.conf", "queues.conf",
     "confbridge.conf", "res_parking.conf", "http-pbx.conf", "rtp-ice.conf",
     "supervisor-policy.json", "conference-policy.json", "live-call-policy.json", "queue-agent-policy.json", "queue-history-policy.json", "voicemail-web.json", "voicemail-management.json",
-    "recording-policy.json", "voicemail-email.json"
+    "recording-policy.json", "voicemail-email.json", "queue-hold-music.json"
 }
 REQUIRED = {"revision.json", "pjsip.conf", "extensions.conf"}
 
@@ -69,6 +69,31 @@ def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False):
                     if hashlib.sha256(data).hexdigest()!=match[1]:raise ValueError("prompt integrity failed")
                     target=pending/"prompts"/path.name
                     target.write_bytes(data);target.chmod(0o600)
+            # Hold classes use only the approved digest-checked asset, not the
+            # entire shared prompt directory (which can include private notices).
+            # Derive paths and class names locally; never accept them from JSON.
+            hold_path=pending/"queue-hold-music.json"
+            hold=json.loads(read_file(hold_path,8192)) if hold_path.exists() else {}
+            if not isinstance(hold,dict) or len(hold)>50:
+                raise ValueError("invalid queue hold music policy")
+            queues=(pending/"queues.conf").read_text() if (pending/"queues.conf").exists() else ""
+            declared=re.findall(r"^musicclass=(pbx-q-[1-9][0-9]{2,3})$",queues,re.M)
+            if len(declared)!=len(set(declared)) or set(declared)!={"pbx-q-"+n for n in hold}:
+                raise ValueError("queue hold classes do not match policy")
+            lines=[]
+            for number,identifier in sorted(hold.items()):
+                if not re.fullmatch(r"[1-9][0-9]{2,3}",number) or not isinstance(identifier,str) or not PROMPT.fullmatch(identifier+".wav"):
+                    raise ValueError("invalid queue hold music reference")
+                asset=pending/"prompts"/(identifier+".wav")
+                if not asset.is_file():
+                    raise ValueError("missing queue hold music asset")
+                folder=pending/"hold-music"/number
+                folder.mkdir(mode=0o700,parents=True)
+                os.link(asset,folder/"track.wav")
+                lines.extend([f"[pbx-q-{number}]","mode=files",f"directory={runtime/'hold-music'/number}","sort=alpha",""])
+            if lines:
+                conf=pending/"queue-musiconhold.conf"
+                conf.write_text("\n".join(lines),encoding="utf-8");conf.chmod(0o600)
             # A parallel generate may have replaced or pruned the source during the copy.
             if current.resolve(strict=True)!=source:
                 raise ValueError("generated snapshot changed during startup; retry")

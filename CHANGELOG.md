@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–18, 2026)
 
 ### Added
+- Optional per-queue waiting audio from the validated uploaded WAV library, leaving existing ringback unchanged; isolated engine-owned per-queue class and digest-checked track, current/recovery reference protection, unchanged transfer/recording options, source tests and dedicated synthetic native RTP fixture.
 - Consolidated lab-to-production operator acceptance checklist (exact release evidence, disposable Windows testing, internal endpoint and secure service tests, separately authorized provider work and controlled cutover).
 - Automated build-specific declared-license inventory for container CycloneDX SBOMs and npm v3 lockfiles, bounded parsing and explicit missing-metadata count; uploaded alongside security artifacts. No project license selection or redistribution approval.
 - Opt-in temporary user-declared availability (available/away/busy/in a meeting), 15–480 minute TTL, distinct from engine phone state; current revision and assignment bound, cleared on restore and revocation, no routing or long-term availability audit.

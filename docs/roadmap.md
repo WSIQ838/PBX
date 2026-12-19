@@ -39,6 +39,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Emergency calling requirements and verified dispatchable location/provider integration.
 - [x] Extension DND, configurable ring duration, cycle-checked internal forwarding and exclusion of DND group/queue members.
 - [x] Opt-in DTMF internal-only transfers for direct calls and echo test feature code.
+- [x] Optional isolated per-queue uploaded waiting audio, reference protection, existing ringback default and source tests; native fixture and real-phone playback acceptance pending.
 - [x] Explicit default music-on-hold class and installed asset path, loaded class verified in the corrected native matrix.
 - [x] Optional answering-member ring-group and queue DTMF transfer to a dedicated phone-only context, all members explicitly permitted, no pickup groups, no caller transfer/redirect/parking/trunk authority; actual transfer acceptance pending.
 - [x] Overnight weekly schedule windows and explicit calendar-date holiday closure overrides.

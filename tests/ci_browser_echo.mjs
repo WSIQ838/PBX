@@ -37,7 +37,7 @@ const chrome=spawn(binary,[
   "--headless=new","--no-first-run","--no-default-browser-check",
   "--disable-background-networking","--disable-component-update",
   "--disable-features=WebRtcHideLocalIpsWithMdns",
-  ...(expectRelay?["--host-resolver-rules=MAP relay.example.test 10.77.88.2"]:[]),
+  ...(expectRelay?["--host-resolver-rules=MAP relay.example.test 127.0.0.1","--no-proxy-server"]:[]),
   "--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream",
   "--autoplay-policy=no-user-gesture-required",
   "--ignore-certificate-errors-spki-list="+pins.join(","),
@@ -126,7 +126,8 @@ try{
     window.RTCPeerConnection=class extends NativePC {
       constructor(...args){super(...args);window.__pbxTestPeers.push(this);
         this.addEventListener("icecandidate",ev=>{if(ev.candidate)window.__pbxIceEvents.push({type:ev.candidate.type,protocol:ev.candidate.protocol});});
-        this.addEventListener("icecandidateerror",ev=>window.__pbxIceEvents.push({errorCode:ev.errorCode,approvedUrl:ev.url==="turns:relay.example.test:5349?transport=tcp"}));
+        this.addEventListener("icecandidateerror",ev=>window.__pbxIceEvents.push({errorCode:ev.errorCode,approvedUrl:ev.url==="turns:relay.example.test:5349?transport=tcp",
+          cause:/network interface/i.test(ev.errorText)?"interface-mismatch":/certificat|ssl|tls/i.test(ev.errorText)?"tls":/lookup|resolv|dns/i.test(ev.errorText)?"dns":/timed out/i.test(ev.errorText)?"timeout":/connect/i.test(ev.errorText)?"connect":"other"}));
       }
     };
   `});

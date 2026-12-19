@@ -8,6 +8,7 @@ set -euo pipefail
   { echo 'Refusing non-disposable TURN setup' >&2; exit 1; }
 folder=/tmp/pbx-ci-turn
 relay=10.77.88.2
+listener=127.0.0.1
 peer=10.77.88.1
 case "${1:-}" in
  stop)
@@ -48,9 +49,12 @@ sudo apt-get update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends coturn libnss3-tools
 ! systemctl is-active --quiet coturn.service
 uid=$(id -u turnserver)
+# A distinct non-loopback relay address carries UDP to Asterisk. TCP/TLS
+# listens on true loopback so Chromium's TURN socket/interface consistency
+# check accepts the local TCP source rather than rejecting a synthetic alias.
 sudo ip addr add "$relay/32" dev lo
 sudo ip addr add 10.77.88.3/32 dev lo # synthetic denied peer remains runner-local
-printf '%s relay.example.test # pbx-ci-turn\n' "$relay" | sudo tee -a /etc/hosts >/dev/null
+printf '%s relay.example.test # pbx-ci-turn\n' "$listener" | sudo tee -a /etc/hosts >/dev/null
 mkdir -m 700 "$folder"
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=PBX CI TURN Root' \
   -addext 'basicConstraints=critical,CA:TRUE' -addext 'keyUsage=critical,keyCertSign,cRLSign' \
@@ -73,7 +77,7 @@ done
 # Isolate the dedicated daemon's entire IP egress at the firewall as well as
 # TURN's own peer ACL. Docker may DNAT the exact published PBX RTP port.
 sudo iptables -N PBX_CI_TURN
-sudo iptables -A PBX_CI_TURN -o lo -p tcp -s "$relay" --sport 5349 -m conntrack --ctstate ESTABLISHED -j ACCEPT
+sudo iptables -A PBX_CI_TURN -o lo -p tcp -s "$listener" --sport 5349 -m conntrack --ctstate ESTABLISHED -j ACCEPT
 sudo iptables -A PBX_CI_TURN -p udp -d "$peer" --dport 10000:10200 -j ACCEPT
 sudo iptables -A PBX_CI_TURN -p udp -d 172.29.88.10 --dport 10000:10200 -m conntrack --ctorigdst "$peer" --ctorigdstport 10000:10200 -j ACCEPT
 sudo iptables -A PBX_CI_TURN -j REJECT
@@ -96,7 +100,7 @@ secret=$(cat /tmp/pbx-ci-turn-secret)
 [[ "$secret" =~ ^[A-Za-z0-9_-]{32,128}$ ]]
 umask 077
 cat > "$folder/relay.conf" <<EOF
-listening-ip=$relay
+listening-ip=$listener
 relay-ip=$relay
 tls-listening-port=5349
 realm=relay.example.test
@@ -134,7 +138,7 @@ sudo install -d -o turnserver -m 700 "$folder/runtime"
 # Daemon is unprivileged; foreground process exits with runner cleanup.
 sudo -u turnserver turnserver -c "$folder/relay.conf" > "$folder/relay.log" 2>&1 &
 for i in $(seq 1 40); do
-  if timeout 2 openssl s_client -connect "$relay:5349" -servername relay.example.test \
+  if timeout 2 openssl s_client -connect "$listener:5349" -servername relay.example.test \
      -verify_hostname relay.example.test -verify_return_error -CAfile "$folder/ca.crt" </dev/null >/dev/null 2>&1; then
     echo 'Restricted private TURN TLS listener is ready'
     exit 0

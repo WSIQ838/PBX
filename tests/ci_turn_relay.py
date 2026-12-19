@@ -19,6 +19,7 @@ import zlib
 
 COOKIE = 0x2112A442
 HOST = "relay.example.test"
+LISTENER = "127.0.0.1"
 RELAY = "10.77.88.2"
 PEER = "10.77.88.1"
 FORBIDDEN = "10.77.88.3"
@@ -32,7 +33,7 @@ def guard():
             or os.environ.get("PBX_TURN_URL") != f"turns:{HOST}:5349?transport=tcp"):
         raise RuntimeError("Refusing non-disposable TURN fixture")
     addresses = {item[4][0] for item in socket.getaddrinfo(HOST, 5349, socket.AF_INET, socket.SOCK_STREAM)}
-    assert addresses == {RELAY}, "Unexpected relay address"
+    assert addresses == {LISTENER}, "Unexpected relay address"
 
 
 def attr(kind, value):
@@ -94,7 +95,7 @@ def xor_address(ip, port):
 def connect():
     ctx = ssl.create_default_context(cafile=str(ROOT))
     ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-    with socket.create_connection((RELAY, 5349), timeout=8) as raw:
+    with socket.create_connection((LISTENER, 5349), timeout=8) as raw:
         # Duplicate underlying socket, because the temporary context closes raw.
         return ctx.wrap_socket(raw.dup(), server_hostname=HOST)
 

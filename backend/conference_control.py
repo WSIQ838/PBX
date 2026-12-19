@@ -20,7 +20,7 @@ MAX_PENDING=8
 class ConferenceAction(StrictModel):
     revision:int
     room:str
-    action:Literal["lock","unlock","kick"]
+    action:Literal["lock","unlock","kick","mute","unmute"]
     participant:str=""
     expected_participants:int
     expected_locked:bool
@@ -66,6 +66,8 @@ def read_report(path,now=None):
                 if not ID.fullmatch(token) or not ROOM.fullmatch(number) or token in tokens:raise ValueError()
                 tokens.add(token)
         if len(tokens)>100:raise ValueError()
+        muted=p.get("participant_mute_states",{})
+        if type(muted)!=dict or not set(muted)<=tokens or any(type(v)!=bool for v in muted.values()):raise ValueError()
         for k,v in p["receipts"].items():
             if not ID.fullmatch(k) or type(v)!=dict or set(v)!={"at","status"} or type(v["at"])!=int or v["status"] not in TERMINAL:
                 raise ValueError()
@@ -90,10 +92,14 @@ def available(store,telemetry,include_participants=False):
                       "status":"active" if info else "inactive" if p else "unknown",
                       "participants":info["participants"] if info else 0 if p else None,
                       "locked":info["locked"] if info else None})
-        if include_participants and room.moderator_participant_removal:
+        if include_participants and (room.moderator_participant_removal or room.moderator_participant_audio):
             allowed=set(room.members)-set(room.hosts)
             details=p.get("participant_details",{}).get(room.number,{}) if p and info else {}
-            rooms[-1]["removable_participants"]=[{"id":token,"extension":n} for token,n in sorted(details.items()) if n in allowed]
+            if room.moderator_participant_removal:
+                rooms[-1]["removable_participants"]=[{"id":token,"extension":n} for token,n in sorted(details.items()) if n in allowed]
+            if room.moderator_participant_audio:
+                muted=p.get("participant_mute_states",{}) if p else {}
+                rooms[-1]["audio_participants"]=[{"id":token,"extension":n,"muted":muted[token]} for token,n in sorted(details.items()) if n in allowed and token in muted]
     return {"revision":rev,"status":"ready" if p else "unavailable","rooms":rooms}
 
 def enqueue(store,telemetry,body,actor):
@@ -109,10 +115,13 @@ def enqueue(store,telemetry,body,actor):
         row=p["rooms"].get(body.room)
         if row!={"participants":body.expected_participants,"locked":body.expected_locked}:
             raise Conflict("Conference state changed; refresh before moderating.")
-        if body.action=="kick":
-            if not room.moderator_participant_removal or not body.participant:raise ValueError("Participant removal is not enabled")
+        if body.action in ("kick","mute","unmute"):
+            enabled=room.moderator_participant_removal if body.action=="kick" else room.moderator_participant_audio
+            if not enabled or not body.participant:raise ValueError("Participant moderation is not enabled")
             number=p.get("participant_details",{}).get(body.room,{}).get(body.participant)
-            if number not in set(room.members)-set(room.hosts):raise Conflict("Participant changed; refresh before removal.")
+            if number not in set(room.members)-set(room.hosts):raise Conflict("Participant changed; refresh before moderation.")
+            if body.action!="kick" and p.get("participant_mute_states",{}).get(body.participant) is not (body.action=="unmute"):
+                raise Conflict("Participant mute state changed or is unavailable; refresh before moderating.")
         elif body.participant:raise ValueError("Room operations cannot include a participant")
         elif row["locked"]==(body.action=="lock"):raise Conflict("Requested state is already active.")
         if directory.is_symlink():raise ValueError("Invalid request directory")
@@ -132,7 +141,7 @@ def enqueue(store,telemetry,body,actor):
             retained.append(file)
         if pending>=MAX_PENDING or len(retained)>=128:raise Conflict("Conference moderation is busy.")
         key=secrets.token_hex(16)
-        doc={"id":key,"boot":p["boot"],"snapshot":p["snapshot"],"created":now,**body.model_dump(exclude={"participant"} if body.action!="kick" else set())}
+        doc={"id":key,"boot":p["boot"],"snapshot":p["snapshot"],"created":now,**body.model_dump(exclude={"participant"} if body.action in ("lock","unlock") else set())}
         with tempfile.NamedTemporaryFile(dir=directory,delete=False) as f:
             tmp=Path(f.name);f.write(json.dumps(doc).encode())
         try:

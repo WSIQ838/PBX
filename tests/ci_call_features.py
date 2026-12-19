@@ -73,13 +73,14 @@ def fixture():
             or set(boxes)!={"102","103"} or any(not m["web_access"] or m["email"] for m in boxes.values())
             or not boxes["102"]["web_manage"] or boxes["103"]["web_manage"]):
             raise RuntimeError("Unexpected voicemail deposit fixture")
-    elif scenario in ("hosted-conference","conference-kick"):
+    elif scenario in ("hosted-conference","conference-kick","conference-audio"):
         rooms=cfg["conferences"]
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
             or len(rooms)!=1 or rooms[0]["number"]!="201" or rooms[0]["access_mode"]!="members-only"
             or rooms[0]["members"]!=["101","102","104"] or rooms[0]["hosts"]!=["101"]
             or not rooms[0]["moderator_controls"] or not rooms[0]["participant_controls"]
             or rooms[0]["moderator_participant_removal"]!=(scenario=="conference-kick")
+            or rooms[0]["moderator_participant_audio"]!=(scenario=="conference-audio")
             or rooms[0]["booking_only"] or rooms[0]["join_window_enabled"] or rooms[0]["join_muted"]):
             raise RuntimeError("Unexpected hosted conference fixture")
     elif scenario=="booking-gate":
@@ -504,6 +505,59 @@ def conference_kick(host,passwords):
         for ua in (h,a,b):ua.close()
 
 
+def conference_audio(host,passwords):
+    h,a=(TestUA(host,passwords[n],n) for n in ("101","102"))
+    def pump(seconds,drain=False):
+        deadline=time.monotonic()+seconds
+        while time.monotonic()<deadline:
+            for ua in (h,a):
+                ua.pump_dialog(ua.callid,ua.tag);ua.pcm(bytes([0xff])*160)
+                if drain:
+                    while True:
+                        try:ua.rtp.recv(4096)
+                        except BlockingIOError:break
+            time.sleep(.02)
+    def action(name,expected):
+        deadline=time.monotonic()+12
+        while time.monotonic()<deadline:
+            state=management("/api/conferences/live")
+            row=next(r for r in state["rooms"] if r["room"]=="201")
+            members=row.get("audio_participants",[])
+            if len(members)==1 and members[0]["extension"]=="102" and members[0]["muted"] is expected:
+                break
+            pump(.1)
+        else:raise RuntimeError("No exact non-host participant audio state")
+        submitted=management("/api/conferences/actions",{"revision":state["revision"],"room":"201","action":name,
+            "participant":members[0]["id"],"expected_participants":2,"expected_locked":row["locked"]})
+        deadline=time.monotonic()+14
+        while time.monotonic()<deadline:
+            status=management("/api/conferences/actions/"+submitted["id"])["status"]
+            if status=="verified":
+                pump(1.5,drain=True);return
+            if status!="submitted":raise RuntimeError("Participant audio control not verified")
+            pump(.25)
+        raise RuntimeError("Participant audio control timed out")
+    try:
+        h.register();a.register()
+        h_remote,h_to=h.start_call("201")
+        conference_pin(h,"246810#");wait_room(1,[h])
+        a_remote,a_to=a.start_call("201")
+        conference_pin(a,"135790#",others=(h,));wait_room(2,[h,a])
+        dialogs=[(h,h.callid,h.tag),(a,a.callid,a.tag)]
+        paired_media(h,a,dialogs)
+        action("mute",False)
+        paired_media(h,a,dialogs,expect_muted_callee=True)
+        action("unmute",True)
+        paired_media(h,a,dialogs)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            bye=pool.submit(a.answer_bye,a.callid,a.tag)
+            h.end_call(h_remote,h_to);bye.result(timeout=10)
+        wait_room(0,[])
+        print("Native verified administrator mute blocked attendee RTP injection; unmute restored two-way RTP")
+        h.register(expires=0);a.register(expires=0)
+    finally:h.close();a.close()
+
+
 def booking_gate(host,passwords):
     a,b,outside=(TestUA(host,passwords[n],n) for n in ("101","102","103"))
     try:
@@ -541,6 +595,7 @@ if __name__=="__main__":
     elif scenario=="parking-timeout":parking_timeout(host,passwords)
     elif scenario=="hosted-conference":hosted_conference(host,passwords)
     elif scenario=="conference-kick":conference_kick(host,passwords)
+    elif scenario=="conference-audio":conference_audio(host,passwords)
     elif scenario=="booking-gate":booking_gate(host,passwords)
     elif scenario=="queue-hold-music":queue_hold_music(host,passwords)
     elif scenario=="ivr-playback":ivr_playback(host,passwords)

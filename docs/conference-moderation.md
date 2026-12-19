@@ -31,16 +31,43 @@ room and identity before the fixed local native action and verifies the
 channel's disappearance afterward. A changed channel, stale snapshot or
 different boot cannot target a replacement call. Native list and kick are
 separate operations, so verification establishes the observed end state,
-not atomic causality. No arbitrary channel input, mute-all, participant
-media or host expulsion is provided. Audit records identify actor, room,
+not atomic causality. No arbitrary channel input, mute-all, participant media or host expulsion is provided. The separate individual audio moderation option follows below. Audit records identify actor, room,
 revision and requested operation, not the removed caller. Participant
 extension numbers are transient and administrator-only in the portal.
 
 Source/API tests cover role boundaries, host/outsider exclusion, stale
 identity and exact command verification. A dedicated native three-member
-SIP/RTP scenario checks removal of one attendee while the other attendee
-and host retain two-way audio; CI pending. Physical device, consent and
+SIP/RTP scenario [passed](https://github.com/WSIQ838/PBX/actions/runs/50438281109), confirming removal of one attendee while the other attendee and host retain two-way audio. Physical device, consent and
 policy acceptance remain separate gates. See the [native CLI reference](https://docs.asterisk.org/Configuration/Applications/Conferencing-Applications/ConfBridge/ConfBridge-CLI-Commands/).
+
+
+## Individual audio moderation
+
+Enable **Allow administrator server-side mute/unmute of non-host members**
+separately from removal, only in approved private moderated rooms with
+participant keypad controls enabled. Default off; at most ten rooms may
+enable this option. Before enabling, disclose the moderation behavior and
+obtain the applicable participant permission. In particular, server-side
+unmute can make an attendee's active microphone audible to others; the UI
+requires explicit confirmation and permission before unmuting. It does
+not control a hardware/device microphone mute or disable self-mute.
+
+The worker cross-checks the exact current opaque identity against the
+native ConfBridge participant detail flags, refusing marked, waiting,
+unrecognized or ambiguous channels. Only administrators can request the
+fixed mute/unmute action for a non-host member; they cannot mute all,
+control hosts, or read audio. Mute state is verified from the engine after
+the action; if the attendee changes their self-mute state before the
+request runs, it is rejected. Native operations and participant keypad
+actions are not atomic, and participants may change their state afterward.
+The page displays only approved active extension numbers and mute state
+to administrators. Operators still see aggregate room counts.
+
+Source tests cover native flag parsing, exact target, role boundaries,
+stale state and verified post-action status. The isolated synthetic
+SIP/RTP scenario checks muted attendee non-injection while still receiving
+host audio, then restores two-way audio with a verified unmute. CI pending;
+physical handset and organizational policy acceptance remain separate.
 
 
 ## Members-only admission

@@ -395,7 +395,7 @@ class TestUA:
         self.signal.close();self.rtp.close()
 
 
-def paired_media(caller,callee,dialogs=None,expect_isolated=False):
+def paired_media(caller,callee,dialogs=None,expect_isolated=False,expect_muted_callee=False):
     # Two distinguishable non-speech PCMU payload streams; verify both directions.
     payload_a=bytes([0xff,0xee,0xdd,0xcc])*40
     # Avoid the PCMU negative-zero code 0x7f: a signed-linear media hook
@@ -413,6 +413,10 @@ def paired_media(caller,callee,dialogs=None,expect_isolated=False):
                 try:frame=ua.rtp.recv(4096)
                 except BlockingIOError:break
                 if len(frame)>=12 and frame[0]>>6==2 and frame[1]&0x7f==0 and frame[12:]==expected:counts[i]+=1
+    if expect_muted_callee:
+        if counts[0]!=0 or counts[1]<10:raise RuntimeError(f"Muted callee audio isolation failed: {counts}")
+        print(f"Muted conference attendee cannot inject matching audio; received {counts[1]} host frames")
+        return
     if expect_isolated:
         if any(counts):raise RuntimeError(f"Waiting participants exchanged matching RTP: {counts}")
         print("Waiting conference participants exchanged no matching synthetic media")

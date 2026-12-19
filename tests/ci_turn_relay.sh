@@ -27,8 +27,10 @@ case "${1:-}" in
    sudo ip addr del "$relay/32" dev lo 2>/dev/null || true
    sudo ip addr del 10.77.88.3/32 dev lo 2>/dev/null || true
    sudo sed -i '/# pbx-ci-turn$/d' /etc/hosts
-   if command -v certutil >/dev/null && [[ -d "$HOME/.pki/nssdb" ]]; then
-     certutil -D -d "sql:$HOME/.pki/nssdb" -n pbx-ci-turn-root 2>/dev/null || true
+   if command -v certutil >/dev/null; then
+     for db in "$HOME/.pki/nssdb" "$HOME/.local/share/pki/nssdb"; do
+       if [[ -d "$db" ]]; then certutil -D -d "sql:$db" -n pbx-ci-turn-root 2>/dev/null || true; fi
+     done
    fi
    if [[ -e /usr/local/share/ca-certificates/pbx-ci-turn.crt ]]; then
      sudo rm -f /usr/local/share/ca-certificates/pbx-ci-turn.crt
@@ -61,11 +63,13 @@ openssl x509 -req -in "$folder/relay.csr" -CA "$folder/ca.crt" -CAkey "$folder/c
 rm -f "$folder/ca.key" "$folder/ca.srl"
 sudo install -m 644 "$folder/ca.crt" /usr/local/share/ca-certificates/pbx-ci-turn.crt
 sudo update-ca-certificates >/dev/null
-mkdir -p "$HOME/.pki/nssdb"
-if [[ ! -e "$HOME/.pki/nssdb/cert9.db" ]]; then
-  certutil -N --empty-password -d "sql:$HOME/.pki/nssdb"
-fi
-certutil -A -d "sql:$HOME/.pki/nssdb" -n pbx-ci-turn-root -t 'C,,' -i "$folder/ca.crt"
+# Chromium M146+ may use the newer NSS directory; cover both supported
+# locations on this disposable runner, while leaving certificate checks on.
+for db in "$HOME/.pki/nssdb" "$HOME/.local/share/pki/nssdb"; do
+  mkdir -p "$db"
+  if [[ ! -e "$db/cert9.db" ]]; then certutil -N --empty-password -d "sql:$db"; fi
+  certutil -A -d "sql:$db" -n pbx-ci-turn-root -t 'C,,' -i "$folder/ca.crt"
+done
 # Isolate the dedicated daemon's entire IP egress at the firewall as well as
 # TURN's own peer ACL. Docker may DNAT the exact published PBX RTP port.
 sudo iptables -N PBX_CI_TURN

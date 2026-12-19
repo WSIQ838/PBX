@@ -107,7 +107,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Optional private TURN TLS/TCP browser configuration with HTTPS-scoped expiring REST credential issuance and restricted operator-managed relay guide.
 - [x] Disposable WebRTC/TURN credential-overlay contract and mount isolation, plus combined preview/inbound message conversation ([WebRTC CI](https://github.com/WSIQ838/PBX/actions/runs/50393982387), [messaging CI](https://github.com/WSIQ838/PBX/actions/runs/50393982170)).
 - [x] Disposable headless browser actual portal, fake microphone, pinned fixture certificates, native WSS/DTLS/RTP echo, and native channel/contact removal after hangup/deregistration [passed the WebRTC job](https://github.com/WSIQ838/PBX/actions/runs/50439821004).
-- [x] Disposable restricted native coturn TLS/REST allocation, deny-peer and port, expiry and actual relay-only browser media acceptance fixture added; CI pending.
+- [x] Disposable restricted native coturn TLS/REST allocation, deny-peer and port, expiry and actual relay-only browser media acceptance fixture added; [native TLS/REST, expiry and peer/firewall tests passed](https://github.com/WSIQ838/PBX/actions/runs/50441189896), first relay-only browser dialog failed before media; follow-up pending.
 - [ ] Browser registration and real physical/client media acceptance, mobile/background behavior, actual restricted TURN relay and remote connectivity.
 - [x] Installable standalone HTTPS web application shell for supported desktop/mobile browsers (foreground only, no private caching).
 - [x] Windows foreground desktop web-phone shell, HTTPS origin restrictions, ephemeral session, microphone-only policy, unsigned installer workflow.
@@ -115,6 +115,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Opt-in assigned-user visual voicemail preview and playback through a bounded read-only dedicated mirror.
 - [x] Separately opted-in own-mailbox native read/unread/delete for supported message IDs; verified engine response and scoped receipt.
 - [x] Optional mailbox email notifications with certificate-verified SMTP TLS and optional bounded WAV attachments.
+- [x] Optional dedicated private SMTP CA overlay; real synthetic STARTTLS and implicit TLS authentication/delivery tests, wrong-host and untrusted chain denial before AUTH.
 - [x] Voxtelesys outbound SMS/MMS preview and restricted API test adapter with persisted attempt controls and status lookup.
 - [x] Independent opt-in Voxtelesys inbound MO lab receiver with bounded authenticated notifications, test allowlists and audited administrator inbox.
 - [x] Named assigned-user private external address book with bounds, search, version-checked edits and deletion, no carrier authorization.

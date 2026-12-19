@@ -48,10 +48,22 @@ def parse_message(raw, recipients, sender):
     return result
 
 
-def relay(message,host,port,username,password,mode):
+def smtp_tls_context(ca_file=None):
+    # A dedicated private CA is explicitly selected, rather than changing
+    # host/container global trust or disabling certificate verification.
+    if ca_file is None:
+        return ssl.create_default_context()
+    with Path(ca_file).open("rb") as stream:
+        raw=stream.read(262145)
+    if not 1<=len(raw)<=262144 or b"-----BEGIN CERTIFICATE-----" not in raw or b"PRIVATE KEY" in raw:
+        raise ValueError("invalid SMTP CA bundle")
+    return ssl.create_default_context(cadata=raw.decode("ascii"))
+
+
+def relay(message,host,port,username,password,mode,ca_file=None):
     if not HOST.fullmatch(host) or not 1<=port<=65535 or not username or not password:
         raise ValueError("SMTP relay not configured")
-    context=ssl.create_default_context()
+    context=smtp_tls_context(ca_file)
     if mode=="implicit":
         with smtplib.SMTP_SSL(host,port,timeout=10,context=context) as smtp:
             smtp.login(username,password);smtp.send_message(message)
@@ -81,7 +93,10 @@ def main():
         if not isinstance(recipients,dict) or len(recipients)>100 or any(not EMAIL.fullmatch(k) or not isinstance(v,bool) for k,v in recipients.items()):
             raise ValueError("invalid recipient policy")
         message=parse_message(raw,recipients,sender)
-        relay(message,host,port,username,password,mode)
+        private_ca=os.environ.get("PBX_SMTP_PRIVATE_CA","0")
+        if private_ca not in ("0","1"):raise ValueError("invalid SMTP trust mode")
+        relay(message,host,port,username,password,mode,
+              Path("/run/pbx-smtp/ca.pem") if private_ca=="1" else None)
         return 0
     except Exception:
         # No addresses, authentication data, message content or provider error details are logged.

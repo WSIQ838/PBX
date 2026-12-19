@@ -38,6 +38,7 @@ jobs:
           relay_file=$(mktemp)
           chmod 600 "$relay_file"
           PBX_SMTP_HOST=smtp.example.invalid PBX_SMTP_USERNAME=lab PBX_SMTP_FROM=pbx@example.invalid PBX_SMTP_PASSWORD_FILE="$relay_file" docker compose -f compose.yaml -f compose.smtp.yaml config --quiet
+          PBX_SMTP_HOST=smtp.example.invalid PBX_SMTP_USERNAME=lab PBX_SMTP_FROM=pbx@example.invalid PBX_SMTP_PASSWORD_FILE="$relay_file" PBX_SMTP_CA_FILE="$relay_file" docker compose -f compose.yaml -f compose.smtp.yaml -f compose.smtp-ca.yaml config --quiet
           rm -f "$relay_file"
       - name: Build and start
         run: docker compose up -d --build --wait --wait-timeout 120
@@ -1010,6 +1011,15 @@ jobs:
       - name: Logs on failure
         if: failure()
         run: docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-turn.yaml logs --tail 100
+      - name: Relay diagnostic summary on failure
+        if: failure()
+        run: |
+          if test -f /tmp/pbx-ci-turn/relay.log; then
+            # Report counts only; do not display credentials, raw packets or usernames.
+            for marker in "ALLOCATE" "CREATE_PERMISSION" "TLS/TCP" "error" "denied"; do
+              echo "$marker: $(grep -ic "$marker" /tmp/pbx-ci-turn/relay.log || true)"
+            done
+          fi
       - name: Remove private TURN relay and test trust
         if: always()
         run: bash tests/ci_turn_relay.sh stop

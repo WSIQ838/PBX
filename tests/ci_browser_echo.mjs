@@ -6,7 +6,7 @@ import {mkdtemp,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import assert from "node:assert/strict";
-import {createHash, X509Certificate} from "node:crypto";
+import {createHash, createHmac, X509Certificate} from "node:crypto";
 
 const origin="https://127.0.0.1:8445";
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -37,6 +37,7 @@ const chrome=spawn(binary,[
   "--headless=new","--no-first-run","--no-default-browser-check",
   "--disable-background-networking","--disable-component-update",
   "--disable-features=WebRtcHideLocalIpsWithMdns",
+  ...(expectRelay?["--host-resolver-rules=MAP relay.example.test 10.77.88.2"]:[]),
   "--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream",
   "--autoplay-policy=no-user-gesture-required",
   "--ignore-certificate-errors-spki-list="+pins.join(","),
@@ -104,7 +105,12 @@ try{
       const method=first.match(/^(REGISTER|INVITE|ACK|BYE|CANCEL|OPTIONS|INFO) /)?.[1];
       const status=first.match(/^SIP\/2\.0 ([0-9]{3}) /)?.[1];
       const cseq=payload.match(/(?:^|\r\n)CSeq:\s+\d+\s+([A-Z]+)/i)?.[1];
-      if(method||status)sipTrace.push({direction:response.method.endsWith("Sent")?"out":"in",method,status,cseq});
+      if(method||status){
+        const candidateTypes=[...payload.matchAll(/(?:^|\r\n)a=candidate:[^\r\n]* typ (host|srflx|prflx|relay)(?: |\r\n)/g)].map(m=>m[1]);
+        const audio=payload.match(/(?:^|\r\n)m=audio (\d+) /)?.[1];
+        sipTrace.push({direction:response.method.endsWith("Sent")?"out":"in",method,status,cseq,
+          ...(audio!==undefined?{audioRejected:audio==="0",candidateTypes}: {})});
+      }
       if(sipTrace.length>80)sipTrace.shift();
     }
     const entry=pending.get(response.id);if(!entry)return;
@@ -115,14 +121,38 @@ try{
   await command("Network.enable");
   // Observe the real SIP.js peer connection without changing media or signaling.
   await command("Page.addScriptToEvaluateOnNewDocument",{source:`
-    window.__pbxTestPeers=[];
+    window.__pbxTestPeers=[];window.__pbxIceEvents=[];
     const NativePC=window.RTCPeerConnection;
     window.RTCPeerConnection=class extends NativePC {
-      constructor(...args){super(...args);window.__pbxTestPeers.push(this);}
+      constructor(...args){super(...args);window.__pbxTestPeers.push(this);
+        this.addEventListener("icecandidate",ev=>{if(ev.candidate)window.__pbxIceEvents.push({type:ev.candidate.type,protocol:ev.candidate.protocol});});
+        this.addEventListener("icecandidateerror",ev=>window.__pbxIceEvents.push({errorCode:ev.errorCode,approvedUrl:ev.url==="turns:relay.example.test:5349?transport=tcp"}));
+      }
     };
   `});
   await command("Page.navigate",{url:origin});
   await until(()=>evaluate(`location.origin===${JSON.stringify(origin)} && isSecureContext && document.readyState==="complete" && !!document.getElementById("account-login")`),"trusted PBX sign-in");
+  if(expectRelay){
+    // Independent, browser-native ICE allocation probe with the same
+    // short-lived REST scheme. No direct ICE fallback and no media sent.
+    const secret=(await readFile("/tmp/pbx-ci-turn-secret","utf8")).trim();
+    assert.match(secret,/^[A-Za-z0-9_-]{32,128}$/);
+    const username=Math.floor(Date.now()/1000+180)+":pbx-101";
+    const credential=createHmac("sha1",secret).update(username).digest("base64");
+    const probe=await evaluate(`(async()=>{
+      const pc=new RTCPeerConnection({iceTransportPolicy:"relay",iceServers:[{
+        urls:"turns:relay.example.test:5349?transport=tcp",username:${JSON.stringify(username)},credential:${JSON.stringify(credential)}}]});
+      try{
+        pc.createDataChannel("fixture-probe");await pc.setLocalDescription(await pc.createOffer());
+        await new Promise(resolve=>{if(pc.iceGatheringState==="complete"){resolve();return;}
+          const timer=setTimeout(resolve,10000);pc.addEventListener("icegatheringstatechange",()=>{if(pc.iceGatheringState==="complete"){clearTimeout(timer);resolve();}});});
+        return {relay:/ typ relay(?: |\\r?\\n)/.test(pc.localDescription?.sdp||""),gathering:pc.iceGatheringState,events:window.__pbxIceEvents.slice(-20)};
+      }finally{pc.close();}
+    })()`);
+    console.log("Browser-only TURN gathering diagnostic",probe);
+    assert.equal(probe?.relay,true,"Browser could not allocate an authenticated TLS relay candidate");
+    await evaluate("window.__pbxTestPeers=[];window.__pbxIceEvents=[];true");
+  }
   await evaluate(`(()=>{const f=document.getElementById("account-login");
     f.elements.username.value=${JSON.stringify(fixture.username)};
     f.elements.password.value=${JSON.stringify(fixture.account)};f.requestSubmit();return true;})()`);
@@ -191,6 +221,7 @@ try{
   if(ws?.readyState===WebSocket.OPEN){
     try{const status=await evaluate('({origin:location.origin,secure:isSecureContext,phone:document.getElementById("webphone-status")?.textContent||"",login:document.getElementById("login-error")?.textContent||""})');
       console.log("Disposable browser state",status);
+      console.log("Sanitized ICE events",await evaluate("window.__pbxIceEvents?.slice(-25)"));
     }catch{}
   }
   throw err;

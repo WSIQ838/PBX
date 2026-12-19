@@ -69,6 +69,8 @@ class Extension(StrictModel):
     pickup_group: int = Field(default=0, ge=0, le=63)
     do_not_disturb: bool = False
     share_presence: bool = False
+    share_blf: bool = False
+    blf_targets: list[str] = Field(default_factory=list, max_length=20)
     forward_mode: Literal["off", "always", "unanswered"] = "off"
     forward_to: str = ""
     ring_timeout: int = Field(default=25, ge=5, le=90)
@@ -80,6 +82,12 @@ class Extension(StrictModel):
         if self.forward_mode != "off" and not self.forward_to:
             raise ValueError("enabled forwarding needs an internal destination")
         return self
+
+    @field_validator("blf_targets")
+    @classmethod
+    def valid_blf_targets(cls, v):
+        if len(set(v))!=len(v):raise ValueError("BLF targets must be unique")
+        return [extension_number(n) for n in v]
 
     @field_validator("number")
     @classmethod
@@ -650,6 +658,8 @@ class Configuration(StrictModel):
         numbers = {e.number for e in self.extensions}
         if len(numbers) != len(self.extensions):
             raise ValueError("duplicate extension number")
+        if any(e.number in e.blf_targets or not set(e.blf_targets)<=numbers for e in self.extensions):
+            raise ValueError("BLF targets must be other existing phone extensions")
         if (len(self.active_call_members)==1 or len(set(self.active_call_members))!=len(self.active_call_members)
                 or not set(self.active_call_members)<=numbers):
             raise ValueError("Live call monitoring requires zero or at least two unique existing phone extensions")
@@ -985,11 +995,17 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             return checks+["Hangup(21)","(admit)"+actions[0],*actions[1:]]
         return actions
 
+    blf_sharing={e.number for e in config.extensions if e.share_blf}
+    def allowed_blf(e):
+        return sorted(set(e.blf_targets)&blf_sharing)
+
     for e in sorted(config.extensions, key=lambda e: e.number):
         n = e.number
         p.extend(["", f"[{n}]", "type=endpoint", f"transport={transport}",
                   *(["webrtc=yes","dtls_auto_generate_cert=yes","media_encryption=dtls","media_encryption_optimistic=no"] if web else ["media_encryption=sdes", "media_encryption_optimistic=no"] if tls else []),
-                  f"context=phone-{n}", "disallow=all", "allow=ulaw,alaw", "dtmf_mode=rfc4733",
+                  f"context=phone-{n}",
+                  *([f"subscribe_context=blf-{n}"] if allowed_blf(e) else []),
+                  "disallow=all", "allow=ulaw,alaw", "dtmf_mode=rfc4733",
                   f"auth=auth-{n}", f"aors={n}", f'callerid="{e.name}" <{n}>',
                   "direct_media=no", "rtp_symmetric=yes", "force_rport=yes",
                   "rewrite_contact=yes", "allow_transfer=no", "identify_by=username",
@@ -1093,6 +1109,13 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
 
     def fallback_action(target):
         return f"Goto(pbx-destinations,{target},1)" if target else "Hangup()"
+
+    # Subscriber-specific hint-only contexts: no dial priorities, no
+    # includes, no external/feature targets and no implicit shared hints.
+    for e in sorted(config.extensions,key=lambda e:e.number):
+        targets=allowed_blf(e)
+        if targets:
+            d.extend(["",f"[blf-{e.number}]",*(f"exten => {n},hint,PJSIP/{n}" for n in targets)])
 
     admission=config.outbound_admission
     for e in sorted(config.extensions, key=lambda e: e.number):

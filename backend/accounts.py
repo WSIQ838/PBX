@@ -137,6 +137,7 @@ class PortalChange(StrictModel):
     forward_to: str = ""
     ring_timeout: int = Field(ge=5, le=90)
     share_presence: bool | None = None
+    share_blf: bool | None = None
 
 
 class AvailabilityChange(StrictModel):

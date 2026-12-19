@@ -83,6 +83,9 @@
           <label>Forward to phone extension<select name="forward_to"></select></label>
           <label class="full toggle-field"><input name="do_not_disturb" type="checkbox"> Do not disturb — exclude from groups/queues; direct calls use enabled forwarding or voicemail</label>
           <label class="full toggle-field"><input name="share_presence" type="checkbox"> Share coarse phone status with internal directory users</label>
+          <label class="full toggle-field"><input name="share_blf" type="checkbox"> Share busy lamp status with individually authorized SIP watchers</label>
+          <label class="full">BLF targets for this phone (optional, comma-separated extensions)<input name="blf_targets" maxlength="99" placeholder="102,103" autocomplete="off"></label>
+          <p class="small full">Up to 20 other existing internal phones. A target is monitored only if it separately allows SIP busy lamp sharing. Save, generate and apply to change subscriptions.</p>
           <label class="full toggle-field"><input name="internal_transfer" type="checkbox"> Allow internal feature-code transfers (#1 blind, *2 attended)</label>
           <p id="ext-help" class="small full">Save the password to your own password manager before saving. It will not be shown again.</p>
           <div class="form-actions full"><button type="submit">Save extension</button><button type="button" id="ext-reset" class="secondary">Clear</button></div>
@@ -323,6 +326,7 @@
           <label>Forward to extension<select name="forward_to"></select></label>
           <label class="full toggle-field"><input name="do_not_disturb" type="checkbox"> Do not disturb</label>
           <label class="full toggle-field"><input name="share_presence" type="checkbox"> Share my phone state and optional declared availability with internal directory users</label>
+          <label class="full toggle-field"><input name="share_blf" type="checkbox"> Share busy lamp status with individually authorized SIP watchers (applies after deployment)</label>
           <div class="full"><button type="submit">Save draft preferences</button></div>
         </form><p class="small">An administrator must generate and apply the new revision. Audio, credentials and call routing permissions are not editable here.</p>
       </div><div class="panel"><div class="panel-head"><h2>Internal phone directory</h2><button id="refresh-directory" class="secondary">Refresh</button></div><label>Search directory<input id="directory-search" type="search" placeholder="Name or extension" maxlength="60"></label><label class="toggle-field"><input id="directory-favorites-only" type="checkbox"> Favorites only</label><p class="small">Phone state is opt-in and reflects periodic endpoint status. A user may separately declare temporary availability; this is not verified phone reachability or call routing.</p><div id="portal-directory"></div>
@@ -342,6 +346,7 @@
           <div class="form-actions full"><button type="submit" id="save-contact">Add contact</button><button id="clear-contact" type="button" class="secondary">Clear</button></div>
         </form><p class="small">Private address book, up to 100 contacts. Saving a number does not authorize a call, send a message or change PBX routing.</p>
       </div>
+      <div id="portal-blf-panel" class="panel" hidden><h2>Approved desk-phone BLF targets</h2><div id="portal-blf"></div><p class="small">Shows saved permission and target sharing preference, not active subscription or device compatibility. Configure an approved internal extension as a busy lamp key on your compatible phone after deployment.</p></div>
       <div class="panel"><h2>Phone connection settings</h2><div id="portal-profile"></div><p class="small">Ask your administrator for your SIP password and reachable server address. Saved credentials are not displayed here.</p></div>
       <div class="panel"><h2>Visual voicemail</h2><p id="visual-voicemail-status">Waiting for mailbox status.</p><div id="visual-voicemail-list"></div><audio controls id="visual-voicemail-audio" hidden></audio><p class="small">Preview the latest ten supported Inbox/Old messages. Message controls appear when explicitly enabled, the current engine is ready, and the message has a native ID. Use *97 for other messages.</p></div>
       <div class="panel" id="portal-supervision-panel" hidden><h2>My consented queue supervision codes</h2><p class="small">From your assigned compatible SIP phone. Only approved queue calls that accepted the recording and supervision notice qualify. Dial 0 to exit or hang up. Codes reflect saved permission, not live session availability.</p><div id="portal-supervision"></div></div>

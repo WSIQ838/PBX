@@ -77,3 +77,5 @@ Before connecting, use **List microphones** to explicitly request microphone per
 ## Incoming calls in the foreground
 
 The **Ring on incoming calls** option uses a locally synthesized tone, with the audio context initialized by clicking Connect or enabling the ringtone. It stops on answer, decline, disconnect or when leaving the page. Browser autoplay policy, the operating system audio route and volume can prevent audible ringing; the incoming call buttons and status remain visible. No notification, background ringing, microphone or audio upload is triggered by the tone. Keep the foreground phone open to receive calls.
+
+[Native foreground incoming and exact microphone tests passed](https://github.com/WSIQ838/PBX/actions/runs/50538658608): decline, answer, local tone lifecycle, actual encrypted synthetic RTP and cleanup. Physical microphone, speaker, actual device ringtone audibility and background behavior remain unverified.

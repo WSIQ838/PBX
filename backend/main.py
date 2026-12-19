@@ -524,6 +524,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
                               "presence":presence.get(e.number,"unknown") if e.share_presence else "private",
                               "declared_availability":declared.get(e.number)} for e in config.extensions],
                 "my_availability":declared.get(phone.number),
+                "blf_targets":[{"number":e.number,"name":e.name,"share_blf":e.share_blf}
+                    for e in config.extensions if e.number in phone.blf_targets],
                 "conference_bookings":conference_bookings(config,phone.number),
                 "recording_targets":[{"number":e.number,"name":e.name,"code":"*49"+e.number}
                     for e in config.extensions if phone.number in config.recording_members() and e.number in config.recording_members()-{phone.number}],

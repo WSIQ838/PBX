@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate, queue-hold-music, ivr-playback, voicemail-deposit, voicemail-mail, conference-kick, conference-audio]
+        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate, queue-hold-music, ivr-playback, voicemail-deposit, voicemail-mail, conference-kick, conference-audio, blf]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -43,10 +43,14 @@ jobs:
           scenario=os.environ['PBX_CI_FEATURE_SCENARIO']
           direct=scenario in ('transfer','attended-transfer','parking','second-lot','parking-timeout')
           cfg={'extensions':[{'number':str(n),'name':'Synthetic phone '+str(n),'password':passwords[n-101],
-                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate','queue-hold-music','ivr-playback','voicemail-deposit','voicemail-mail','conference-kick','conference-audio'),
+                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate','queue-hold-music','ivr-playback','voicemail-deposit','voicemail-mail','conference-kick','conference-audio','blf'),
                               'pickup_group':1 if scenario=='pickup' and n in (102,103) else 0,
                               'do_not_disturb':scenario in ('voicemail-deposit','voicemail-mail') and n==102} for n in range(101,108)]}
-          if direct:
+          if scenario=='blf':
+              cfg['extensions'][0]['blf_targets']=['102','103']
+              cfg['extensions'][1]['share_blf']=True
+              cfg['extensions'][2]['share_presence']=True
+          elif direct:
               cfg.update({'parking':{'members':['104','105','106'],'timeout':30 if scenario=='parking-timeout' else 90,'fallback':'106' if scenario=='parking-timeout' else '104'},
                           'additional_parking':[{'base':720,'members':['102','107'],'timeout':90,'fallback':'102'}]})
           elif scenario=='group-transfer':

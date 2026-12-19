@@ -15,7 +15,7 @@ import re
 import time
 from threading import Event
 from concurrent.futures import ThreadPoolExecutor
-from ci_sip import TestUA, check_fixture, management, paired_media, parse_request
+from ci_sip import TestUA, check_fixture, management, paired_media, parse_request, auth
 
 
 def fixture():
@@ -65,6 +65,12 @@ def fixture():
             or menus[0]["fallback"]!="103" or menus[0]["timeout"]!=8
             or not re.fullmatch(r"custom-[a-f0-9]{64}",menus[0]["prompt"])):
             raise RuntimeError("Unexpected IVR playback fixture")
+    elif scenario=="blf":
+        if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"]
+            or cfg["queues"] or cfg["conferences"] or cfg["mailboxes"] or cfg["auto_attendants"] or cfg["business_hours"]
+            or {n:e["blf_targets"] for n,e in phones.items() if e["blf_targets"]}!={"101":["102","103"]}
+            or {n for n,e in phones.items() if e["share_blf"]}!={"102"}):
+            raise RuntimeError("Unexpected BLF fixture")
     elif scenario in ("voicemail-deposit","voicemail-mail"):
         boxes={m["extension"]:m for m in cfg["mailboxes"]}
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"]
@@ -229,6 +235,115 @@ def ivr_playback(host,passwords):
         caller.register(expires=0)
     finally:
         for ua in (caller,member,fallback):ua.close()
+
+
+class BLFUA(TestUA):
+    """Authenticated dialog-info acceptance limited to disposable BLF subjects."""
+    def __init__(self,host,password,user):
+        if user not in ("101","104"):raise ValueError("Synthetic watcher only")
+        super().__init__(host,password,user)
+        self.subject=None;self.events=[];self.allowed=False;self.terminated=False
+
+    def handle_auxiliary(self,request):
+        method,uri,headers,body=request
+        if method!="NOTIFY":return super().handle_auxiliary(request)
+        if (not self.allowed or headers["call-id"]!=self.callid or uri!=self.contact[1:-1]
+            or headers.get("event","").split(";")[0].lower()!="dialog"
+            or headers.get("content-type","").split(";")[0].lower()!="application/dialog-info+xml"
+            or len(body)>12000 or "<!DOCTYPE" in body.upper()):
+            raise RuntimeError("Unexpected or unauthorized BLF notification")
+        from xml.etree import ElementTree as ET
+        root=ET.fromstring(body)
+        if root.tag.split("}")[-1]!="dialog-info" or not root.get("entity","").startswith(f"sip:{self.subject}@"):
+            raise RuntimeError("BLF notification did not describe the authorized subject")
+        states=frozenset(el.text for el in root.findall("./{*}dialog/{*}state"))
+        if not states<={"trying","proceeding","early","confirmed","terminated"}:
+            raise RuntimeError("Unknown BLF dialog state")
+        if len(self.events)>=100:raise RuntimeError("Excessive fixture BLF notifications")
+        self.events.append(states)
+        if headers.get("subscription-state","").split(";")[0]=="terminated":self.terminated=True
+        self.response(200,"OK",headers,self.tag)
+
+    def subscribe(self,subject,allowed):
+        if subject not in ("102","103") or (allowed and (self.user,subject)!=("101","102")):
+            raise ValueError("Fixture BLF subject only")
+        self.subject=subject;self.allowed=allowed;self.events=[];self.terminated=False
+        self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8)
+        uri=f"sip:{subject}@{self.host}";to=f"<{uri}>"
+        extra=("Event: dialog","Accept: application/dialog-info+xml","Expires: 120")
+        p=self.send("SUBSCRIBE",uri,1,self.branch(),to=to,extra=extra)
+        code,h,_=self.final(1,"SUBSCRIBE",p)
+        if code!=401:raise RuntimeError(f"Expected authenticated BLF subscription challenge, got {code}")
+        digest=auth(h["www-authenticate"],self.user,self.password,"SUBSCRIBE",uri)
+        p=self.send("SUBSCRIBE",uri,2,self.branch(),to=to,authorization=digest,extra=extra)
+        code,h,_=self.final(2,"SUBSCRIBE",p)
+        if allowed:
+            if code not in (200,202):raise RuntimeError(f"Approved native BLF subscription failed: {code}")
+            self.subscription_to=h["to"]
+            contact=h.get("contact","")
+            match=re.search(r"<([^>]+)>",contact)
+            self.subscription_uri=match[1] if match else contact
+            if not re.fullmatch(r"sip:(?:[A-Za-z0-9_.+~-]+@)?"+re.escape(self.host)+r"(?::5060)?(?:;transport=[uU][dD][pP])?",self.subscription_uri):
+                raise RuntimeError("Unexpected native BLF contact")
+        elif code not in (403,404):
+            raise RuntimeError(f"Private BLF subscription was not denied: {code}")
+
+    def wait_state(self,active,after=0):
+        deadline=time.monotonic()+15
+        while time.monotonic()<deadline:
+            if len(self.events)>after:
+                state=self.events[-1]
+                if (active and "confirmed" in state) or (not active and state<={"terminated"}):
+                    print("Native approved BLF state verified","busy" if active else "idle")
+                    return len(self.events)
+            try:packet=self.signal.recv(32768)
+            except TimeoutError:continue
+            req=parse_request(packet)
+            if req:self.handle_auxiliary(req)
+        raise RuntimeError(f"Expected native BLF state not observed: {active}, {self.events[-5:]}")
+
+    def unsubscribe(self):
+        uri=self.subscription_uri
+        extra=("Event: dialog","Accept: application/dialog-info+xml","Expires: 0")
+        p=self.send("SUBSCRIBE",uri,3,self.branch(),to=self.subscription_to,extra=extra)
+        code,h,_=self.final(3,"SUBSCRIBE",p)
+        if code==401:
+            digest=auth(h["www-authenticate"],self.user,self.password,"SUBSCRIBE",uri)
+            p=self.send("SUBSCRIBE",uri,4,self.branch(),to=self.subscription_to,authorization=digest,extra=extra)
+            code,h,_=self.final(4,"SUBSCRIBE",p)
+        if code not in (200,202):raise RuntimeError(f"BLF subscription termination failed: {code}")
+        deadline=time.monotonic()+8
+        while not self.terminated and time.monotonic()<deadline:
+            try:packet=self.signal.recv(32768)
+            except TimeoutError:continue
+            req=parse_request(packet)
+            if req:self.handle_auxiliary(req)
+        if not self.terminated:raise RuntimeError("Native BLF termination notification not observed")
+
+
+def blf(host,passwords):
+    watcher=BLFUA(host,passwords["101"],"101")
+    outsider=BLFUA(host,passwords["104"],"104")
+    target=TestUA(host,passwords["102"],"102")
+    peer=TestUA(host,passwords["103"],"103")
+    try:
+        for ua in (watcher,outsider,target,peer):ua.register()
+        outsider.subscribe("102",False)
+        watcher.subscribe("103",False)
+        watcher.subscribe("102",True)
+        idle=watcher.wait_state(False)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            remote,to,dialog,tag=connect(pool,target,peer,"103")
+            busy=watcher.wait_state(True,idle)
+            paired_media(target,peer,[(target,target.callid,target.tag),(peer,dialog,tag)])
+            target.end_call(remote,to)
+            peer.answer_bye(dialog,tag)
+        watcher.wait_state(False,busy)
+        watcher.unsubscribe()
+        print("Native BLF denied unrelated watcher and unshared target, verified idle/busy/idle and unsubscribe")
+        for ua in (watcher,outsider,target,peer):ua.register(expires=0)
+    finally:
+        for ua in (watcher,outsider,target,peer):ua.close()
 
 
 class MailboxUA(TestUA):
@@ -674,5 +789,6 @@ if __name__=="__main__":
     elif scenario=="booking-gate":booking_gate(host,passwords)
     elif scenario=="queue-hold-music":queue_hold_music(host,passwords)
     elif scenario=="ivr-playback":ivr_playback(host,passwords)
+    elif scenario=="blf":blf(host,passwords)
     elif scenario in ("voicemail-deposit","voicemail-mail"):voicemail_deposit(host,passwords)
     else:raise SystemExit("Unknown synthetic scenario")

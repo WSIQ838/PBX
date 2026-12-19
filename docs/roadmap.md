@@ -89,6 +89,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Initial Grandstream GXP21xx account-1 HTTPS XML enrollment lab template, strict MAC filename and mandatory TLS/SRTP.
 - [x] Initial Cisco 6800/7800/8800 MPP line-1 HTTPS flat-profile XML enrollment template, fixed TLS and required SRTP, exact MAC-oriented filename.
 - [x] Administrator device inventory, unique asset and MAC, version-checked edits, inventoried vendor enrollment matching, pending-link revocation and claim/revision status.
+- [x] Exact admin-assigned SIP BLF watcher targets and separate target sharing opt-in, dedicated hint-only contexts, own sharing toggle and approved target list; source/API tests passed, native SIP dialog-info fixture added.
+- [ ] Physical desk-phone BLF lamp behavior, subscription revocation and interoperability on target firmware.
 - [ ] Device firmware compatibility, additional vendor/model templates, discovery and scheduled reprovisioning.
 - [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
 - [ ] Validate encrypted SIP/media with real phones and secure carrier TLS/SRTP interoperability.
@@ -104,7 +106,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Personal extension portal for own draft DND, ring duration, forwarding and searchable directory, per-account internal favorites and opt-in coarse phone presence.
 - [x] Private browser softphone source with WSS, DTLS-SRTP, internal dial and incoming controls, DTMF and scoped profile.
 - [x] Explicit session-local browser microphone discovery and exact input selection before registration, immediate temporary stream cleanup, stale permission cancellation and registered-state lock; source tests and [native fake-device sender assertions in both browser paths](https://github.com/WSIQ838/PBX/actions/runs/50538307765) passed.
-- [x] Optional foreground incoming WebRTC ringtone with gesture initialization and bounded cleanup, and native incoming SIP answer/decline/two-way media fixture; 15 browser source tests passed, native rerun pending.
+- [x] Optional foreground incoming WebRTC ringtone with gesture initialization and bounded cleanup, and native incoming SIP answer/decline/two-way media fixture; 15 browser source tests and [native incoming answer/decline/ringtone/echo passed](https://github.com/WSIQ838/PBX/actions/runs/50538658608).
 - [x] Internal directory-to-browser-phone number preparation with HTTPS profile gate and explicit user dial action; source test and [native direct browser prefill and encrypted echo passed](https://github.com/WSIQ838/PBX/actions/runs/50442834034) before the independent relay-phase assertion failure.
 - [x] Private per-call live media diagnostics: observed DTLS, direct/relay path, bidirectional packet deltas, interruption/failure and hold; no raw reports or network addresses uploaded. Nine JavaScript tests and [native direct/relay UI assertions](https://github.com/WSIQ838/PBX/actions/runs/50442084691) passed.
 - [x] Optional private TURN TLS/TCP browser configuration with HTTPS-scoped expiring REST credential issuance and restricted operator-managed relay guide.

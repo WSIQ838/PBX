@@ -4,6 +4,7 @@ import { MediaMonitor,mediaLabel } from "./media-monitor.js";
 import { AudioInputs } from "./audio-input.js";
 import { ForegroundRinger } from "./ringer.js";
 import { SingleSessionUser } from "./session-user.js";
+import { signalingDiagnostic } from "./signaling-diagnostic.js";
 const $=id=>document.getElementById(id);
 const audio=$("webphone-audio");
 let profile, profileLoader, view=0, connecting=false, callClock=null;
@@ -18,7 +19,14 @@ const phone=new Phone((p,password,delegate)=>{
   sendDTMFUsingSessionDescriptionHandler:true,
   media:{constraints:{audio:inputs.constraints(),video:false},remote:{audio}},
   userAgentOptions:{authorizationUsername:p.extension,authorizationPassword:password,
-    logBuiltinEnabled:false,logConfiguration:false,logLevel:"error",
+    // Use the authenticated extension in the Contact user part instead of an
+    // unrelated random alias for Asterisk's native reachability requests.
+    contactName:p.extension,
+    logBuiltinEnabled:false,logConfiguration:false,logLevel:"warn",
+    logConnector:(level,category,_label,content)=>{
+      const code=signalingDiagnostic(level,category,content);
+      if(code)console.warn("PBX signaling diagnostic: "+code);
+    },
     sessionDescriptionHandlerFactory:(session,options)=>{
       const handler=defaultHandler(session,options);
       if(epoch===phone.epoch && phone.state.registration==="registered")monitor.attach(handler.peerConnection);

@@ -19,7 +19,7 @@ TOKEN_RE=re.compile(r"[A-Za-z0-9_-]{43}")
 class EnrollmentRequest(StrictModel):
     revision:int
     extension:str
-    format:Literal["generic","yealink-v73","grandstream-gxp21xx","cisco-mpp"]="generic"
+    format:Literal["generic","yealink-v73","grandstream-gxp21xx","cisco-mpp","poly-vvx-ucs64"]="generic"
     mac:str=Field(default="",max_length=17)
 
     @field_validator("extension")
@@ -30,7 +30,7 @@ class EnrollmentRequest(StrictModel):
     @classmethod
     def valid_mac(cls,v):
         v=v.lower().replace(":","").replace("-","")
-        if v and not re.fullmatch(r"[0-9a-f]{12}",v):raise ValueError("invalid MAC address")
+        if v and (not re.fullmatch(r"[0-9a-f]{12}",v) or int(v,16)==0 or int(v[:2],16)&1):raise ValueError("A nonzero unicast MAC address is required")
         return v
 
     @model_validator(mode="after")
@@ -54,7 +54,7 @@ class DeviceEntry(StrictModel):
     asset_tag:str=Field(min_length=1,max_length=40,pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
     model:str=Field(min_length=1,max_length=60)
     mac:str=Field(max_length=17)
-    template:Literal["manual","yealink-v73","grandstream-gxp21xx","cisco-mpp"]="manual"
+    template:Literal["manual","yealink-v73","grandstream-gxp21xx","cisco-mpp","poly-vvx-ucs64"]="manual"
 
     _extension=field_validator("extension")(extension_number)
 
@@ -88,6 +88,7 @@ def filename(kind,mac):
     if kind=="yealink-v73":return mac+".cfg"
     if kind=="grandstream-gxp21xx":return "cfg"+mac+".xml"
     if kind=="cisco-mpp":return "cisco-"+mac+".xml"
+    if kind=="poly-vvx-ucs64":return "poly-"+mac+".cfg"
     if kind=="generic":return "profile.json"
     raise ValueError("Unsupported enrollment format")
 
@@ -117,6 +118,23 @@ def render_profile(phone,network,kind):
                 "Proxy_1_":f"{network.external_host}:{network.sip_port}","Register_1_":"Yes",
                 "SIP_Transport_1_":"TLS","Secure_Call_Option_1_":"Required","Secure_Call_Serv":"Yes"}
         for key,value in values.items():ET.SubElement(root,key,ua="na").text=value
+        return ET.tostring(root,encoding="utf-8",xml_declaration=True).decode("utf-8"),"application/xml"
+    if kind=="poly-vvx-ucs64":
+        # Manual line-1 XML overrides, per Poly UC Software 6.4.0 guide.
+        # The documented explicit TLS transport uses the standard TLS port.
+        if network.sip_port!=5061:raise ValueError("Poly VVX template requires TLS port 5061")
+        root=ET.Element("PHONE_CONFIG")
+        values={
+            "reg.1.address":phone.number,"reg.1.auth.userId":phone.number,
+            "reg.1.auth.password":phone.password,"reg.1.auth.useLoginCredentials":"0",
+            "reg.1.label":phone.name,"reg.1.displayName":phone.name,
+            "reg.1.server.1.address":network.external_host,"reg.1.server.1.port":"5061",
+            "reg.1.server.1.transport":"TLS","reg.1.server.1.register":"1",
+            "reg.1.server.1.useOutboundProxy":"0",
+            "reg.1.srtp.enable":"1","reg.1.srtp.offer":"1","reg.1.srtp.require":"1",
+            "reg.1.srtp.simplifiedBestEffort":"0",
+        }
+        ET.SubElement(root,"OVERRIDES",values)
         return ET.tostring(root,encoding="utf-8",xml_declaration=True).decode("utf-8"),"application/xml"
     if kind!="yealink-v73":raise ValueError("Unsupported enrollment format")
     # Yealink V73 account-1 template. Values already have strict renderer allowlists.
@@ -199,6 +217,8 @@ class Enrollments:
     def issue(self,req,network,actor):
         if network.sip_security!="tls-srtp" or not network.external_host:
             raise ValueError("HTTPS and TLS/SRTP deployment required")
+        if req.format=="poly-vvx-ucs64" and network.sip_port!=5061:
+            raise ValueError("Poly VVX template requires TLS port 5061")
         now=int(time.time())
         raw=secrets.token_urlsafe(32)
         with self.store.connect() as c:

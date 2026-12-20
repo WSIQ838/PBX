@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
 from config import Network
+from enrollment import Enrollments, EnrollmentRequest, render_profile
 from main import create_app
 from store import Store
 from fastapi.testclient import TestClient
@@ -65,6 +66,7 @@ class EnrollmentTests(unittest.TestCase):
         res=self.client.get(path)
         self.assertEqual(res.status_code,200)
         self.assertIn("application/xml",res.headers["content-type"])
+        self.assertEqual(res.headers["content-disposition"],'attachment; filename="cfg001122334455.xml"')
         root=ET.fromstring(res.content)
         self.assertEqual(root.tag,"gs_provision")
         self.assertEqual({c.tag:c.text for c in root.find("config")},
@@ -88,6 +90,46 @@ class EnrollmentTests(unittest.TestCase):
              "Auth_ID_1_":"100","Password_1_":PASSWORD,"Proxy_1_":"pbx.example.test:5061","Register_1_":"Yes",
              "SIP_Transport_1_":"TLS","Secure_Call_Option_1_":"Required","Secure_Call_Serv":"Yes"})
         self.assertEqual(self.client.get(path).status_code,404)
+        self.assertNotIn(PASSWORD,str(self.store.audit_log()))
+
+    def test_poly_vvx_uc64_manual_cfg_and_exact_tls_port(self):
+        kind="poly-vvx-ucs64"
+        for invalid in ("","000000000000","ffffffffffff"):
+            self.assertEqual(self.issue(kind,invalid).status_code,422)
+        res=self.client.put("/api/device-inventory",headers=HEADERS,json={
+            "extension":"100","asset_tag":"POLY-1","model":"Poly VVX UCS 6.4 lab",
+            "mac":"00:11:22:33:44:55","template":kind})
+        self.assertEqual(res.status_code,200,res.text)
+        self.assertEqual(self.issue(kind,"001122334456").status_code,422)
+        self.assertEqual(self.issue("cisco-mpp","001122334455").status_code,422)
+        different=Network(external_host="pbx.example.test",sip_port=5062,sip_security="tls-srtp")
+        request=EnrollmentRequest(revision=1,extension="100",format=kind,mac="001122334455")
+        with self.assertRaises(ValueError):Enrollments(self.store).issue(request,different,"admin")
+        with self.assertRaises(ValueError):render_profile(self.store.read()[1].extensions[0],different,kind)
+        out=self.issue(kind,"001122334455");self.assertEqual(out.status_code,200,out.text)
+        path=out.json()["path"]
+        self.assertTrue(path.endswith("/poly-001122334455.cfg"))
+        self.assertEqual(self.client.get(path.replace(".cfg",".xml")).status_code,404)
+        self.assertEqual(self.client.get(path.replace("001122334455","001122334456")).status_code,404)
+        with TestClient(self.app,base_url="http://testserver") as plain:
+            self.assertEqual(plain.get(path).status_code,404)
+        response=self.client.get(path)
+        self.assertEqual(response.status_code,200)
+        self.assertEqual(response.headers["content-disposition"],'attachment; filename="poly-001122334455.cfg"')
+        self.assertEqual(response.headers["cache-control"],"no-store")
+        config=ET.fromstring(response.content)
+        self.assertEqual(config.tag,"PHONE_CONFIG")
+        self.assertEqual(len(config),1)
+        self.assertEqual(config[0].tag,"OVERRIDES")
+        self.assertEqual(config[0].attrib,{
+            "reg.1.address":"100","reg.1.auth.userId":"100","reg.1.auth.password":PASSWORD,
+            "reg.1.auth.useLoginCredentials":"0","reg.1.label":"Reception","reg.1.displayName":"Reception",
+            "reg.1.server.1.address":"pbx.example.test","reg.1.server.1.port":"5061",
+            "reg.1.server.1.transport":"TLS","reg.1.server.1.register":"1",
+            "reg.1.server.1.useOutboundProxy":"0","reg.1.srtp.enable":"1","reg.1.srtp.offer":"1",
+            "reg.1.srtp.require":"1","reg.1.srtp.simplifiedBestEffort":"0"})
+        self.assertEqual(self.client.get(path).status_code,404)
+        self.assertTrue(self.client.get("/api/device-inventory",headers=HEADERS).json()["devices"][0]["current_claim"])
         self.assertNotIn(PASSWORD,str(self.store.audit_log()))
 
     def test_revoke_expire_and_revision_invalidation(self):

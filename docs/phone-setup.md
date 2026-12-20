@@ -54,6 +54,32 @@ References: [Cisco MPP XML reference](https://www.cisco.com/c/en/us/td/docs/voic
 [Cisco MPP provisioning guide](https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/cuipph/MPP/8800/english/provisioning/p881_b_mpp-8800-provisioning-guide/p881_b_mpp-8800-provisioning-guide_chapter_00.pdf),
 [Cisco MPP administration guide](https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/cuipph/MPP/common/ag_desk_mpp_6800_7800_8800/tpcc_b_cisco-ip-desk-phone-multiplatform.pdf).
 
+### Poly VVX UC Software 6.4 (manual lab template)
+
+Select **Poly VVX UCS 6.4 line-1 manual CFG** only for an isolated, compatible
+VVX running the documented OpenSIP/UC Software registration mode, with the
+standard TLS SIP port **5061**. The profile sets the first registration's
+address, authentication, label, registrar, required TLS and required SRTP.
+It disables the line's configured outbound proxy and Microsoft-style
+best-effort SRTP negotiation, and does not modify its trust store, firmware,
+admin password, other lines or provisioning URL. Review the phone's
+existing settings, particularly other registrar/proxy entries and media
+security settings, before using the dedicated single-line lab device.
+
+Issue the one-time exact MAC-oriented `poly-<12 lowercase MAC hex digits>.cfg`
+link. Download it once with a trusted HTTPS browser, then import that
+credential-containing XML CFG via the phone's secure web administration
+configuration import. Do not enter it as a recurring provisioning-server
+URL. Keep the downloaded file private and remove unnecessary copies after
+the manual import. The one-time link is not proof of device identity. Do not
+disable certificate validation; independently verify the SIP certificate
+identity, registration, signaling and required SRTP media with the target
+firmware. No production phone or actual firmware has been tested.
+
+References: [Poly UC Software 6.4.0 Administrator Guide](https://kaas.hpcloud.hp.com/pdf-public/pdf_9122088_en-US-1.pdf)
+(registration parameters, pp. 281–297), [HP VVX manual CFG import example](https://support.hp.com/ch-de/document/ish_8728237-8723805-16?fallbackLocale=us-en&validated=true)
+(XML structure and import procedure only, not the example's service settings).
+
 ## Managed device inventory
 
 In **Phone setup**, select an extension and record its approved asset tag, model,

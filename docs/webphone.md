@@ -86,3 +86,13 @@ The **Ring on incoming calls** option uses a locally synthesized tone, with the 
 The phone shows the dialed internal target or the caller ID supplied by the native incoming SIP session. A bounded display name and numeric identity are shown when available; unknown caller details remain unknown. This indication is not authentication and never grants a call permission. A monotonic connected timer starts only after the answer callback, includes hold time and is not a billing or CDR record. Caller details and timer clear at termination and are not persisted or uploaded.
 
 The direct native browser acceptance now also checks actual sender track mute/unmute, SIP re-INVITE hold/resume and restored encrypted audio, and browser RFC4733 entry into a test IVR/conference PIN. [Native direct and relay acceptance passed](https://github.com/WSIQ838/PBX/actions/runs/50539991731), including 135 received/sent incoming packets, actual browser mute/unmute, hold/resume and conference PIN, and 100 packets each direction over the independently verified relay-only path. Physical endpoint controls remain separate.
+
+
+A later [native run](https://github.com/WSIQ838/PBX/actions/runs/50680465224)
+passed incoming internal chat UI, outgoing encrypted media, mute/hold and
+conference DTMF, then timed out during the native WSS contact qualification
+before inbound origination. The browser now sets its SIP Contact user to the
+authenticated extension via the public user-agent option, with bounded
+repeat native OPTIONS qualification checks and fixed-category sanitized
+signaling diagnostics. The native gate still requires a qualified contact
+and both inbound calls with encrypted audio and teardown. Fresh CI pending.

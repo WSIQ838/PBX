@@ -440,7 +440,7 @@ $("enrollment-form").addEventListener("submit",async e=>{
     if($("provisioning").hidden)return;
     $("enrollment-url").value=location.origin+result.path;
     $("enrollment-url-label").hidden=false;$("show-enrollment").hidden=false;
-    $("enrollment-status").textContent=fields.format==="cisco-mpp"?"Expires in ten minutes. Cisco MPP manual resync uses the complete HTTPS file URL. Remove the temporary Profile Rule after the claim.":"Expires in ten minutes. For phones that append the MAC filename, remove the last filename from the URL before entering it. Clear the phone's provisioning URL after enrollment.";
+    $("enrollment-status").textContent=fields.format==="poly-vvx-ucs64"?"Expires in ten minutes. Download the exact CFG once over trusted HTTPS and use the dedicated Poly phone’s manual configuration import. Keep and delete the credential file securely.":fields.format==="cisco-mpp"?"Expires in ten minutes. Cisco MPP manual resync uses the complete HTTPS file URL. Remove the temporary Profile Rule after the claim.":"Expires in ten minutes. For phones that append the MAC filename, remove the last filename from the URL before entering it. Clear the phone's provisioning URL after enrollment.";
     enrollmentTimer=setTimeout(clearEnrollment,600000);void loadDevices();
   }catch(err){notice(err.message,true);}finally{setBusy(false);}
 });

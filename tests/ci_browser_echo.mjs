@@ -46,7 +46,7 @@ const chrome=spawn(binary,[
   "--remote-debugging-address=127.0.0.1","--remote-debugging-port=0",
   "--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","ignore"],detached:true});
 let ws,seq=0;
-const pending=new Map(),sipTrace=[];
+const pending=new Map(),sipTrace=[],signalingTrace=[];
 function nativeCli(command){
   return execFileSync("docker",["compose","-f","compose.yaml","-f","compose.webrtc.yaml","exec","-T","asterisk","asterisk","-rx",command],{encoding:"utf8",timeout:8000});
 }
@@ -60,8 +60,14 @@ function nativeContactState(){
   return /\sAvail\s/.test(lines[0])?"available":/\sUnavail\s/.test(lines[0])?"unavailable":"unqualified";
 }
 async function qualifyBrowserContact(){
-  nativeCli("pjsip qualify 101");
-  await until(()=>nativeContactState()==="available","native WSS contact qualification",15000);
+  // A transient delayed OPTIONS response must not veto a later successful
+  // actual native qualification. Never originate against an unavailable
+  // contact; bounded repeat attempts do not skip the incoming media checks.
+  for(let attempt=0;attempt<3;attempt++){
+    nativeCli("pjsip qualify 101");
+    try{await until(()=>nativeContactState()==="available","native WSS contact qualification",6000);return;}
+    catch(err){if(err.message!=="Timed out: native WSS contact qualification"||attempt===2)throw err;}
+  }
 }
 function relayMediaPackets(){
   const snapshot=execFileSync("sudo",["iptables-save","-c","-t","filter"],{encoding:"utf8",timeout:8000,maxBuffer:2_000_000});
@@ -113,6 +119,12 @@ try{
   });
   ws.addEventListener("message",ev=>{
     const response=JSON.parse(ev.data);
+    if(response.method==="Runtime.consoleAPICalled"){
+      const match=response.params?.args?.[0]?.value?.match?.(/^PBX signaling diagnostic: ([a-z-]+)$/);
+      if(match&&["parse-rejected","agent-stopped","missing-header","via-mismatch","content-length","uri-mismatch","transport-error"].includes(match[1])){
+        signalingTrace.push(match[1]);if(signalingTrace.length>40)signalingTrace.shift();
+      }
+    }
     if(["Network.webSocketFrameSent","Network.webSocketFrameReceived"].includes(response.method)){
       // Store only the SIP method, status and CSeq method. Never print raw
       // frames: these can contain digest credentials or contact addresses.
@@ -134,6 +146,7 @@ try{
     if(response.error)entry.reject(Error("CDP rejected browser fixture command"));else entry.resolve(response.result);
   });
   await command("Page.enable");
+  await command("Runtime.enable");
   await command("Network.enable");
   // Observe the real SIP.js peer connection without changing media or signaling.
   await command("Page.addScriptToEvaluateOnNewDocument",{source:`
@@ -402,6 +415,7 @@ try{
   console.log("Native browser hangup and deregistration verified");
 }catch(err){
   console.log("Sanitized browser SIP transaction trace",JSON.stringify(sipTrace));
+  console.log("Sanitized browser signaling diagnostic codes",JSON.stringify(signalingTrace));
   try{console.log("Native cleanup state",{contacts:nativeContacts(),contactState:nativeContactState(),channels:nativeChannels()});}catch{}
   if(ws?.readyState===WebSocket.OPEN){
     try{const status=await evaluate('({origin:location.origin,secure:isSecureContext,phone:document.getElementById("webphone-status")?.textContent||"",login:document.getElementById("login-error")?.textContent||""})');

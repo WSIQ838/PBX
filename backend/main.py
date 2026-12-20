@@ -495,7 +495,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         if request.url.scheme!="https":
             raise HTTPException(403,"Enrollment is available only through HTTPS")
         try:return enrollments.issue(body,network,actor.username)
-        except ValueError:raise HTTPException(422,"TLS-only deployment and valid extension required")
+        except ValueError:raise HTTPException(422,"TLS-only deployment, supported template port and valid extension/device required")
 
     @app.post("/api/enrollments/revoke")
     def revoke_enrollment(body: EnrollmentRevoke, actor: Principal=Depends(authorize)):
@@ -508,7 +508,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(404,"Enrollment unavailable")
         try: body,mime=enrollments.claim(raw,file,network)
         except (FileNotFoundError,ValueError):raise HTTPException(404,"Enrollment unavailable")
-        return Response(body,media_type=mime,headers={"Content-Disposition":'attachment; filename="phone-config'+(".cfg" if mime=="text/plain" else ".json")+'"'})
+        # claim already compared file to the exact generated, allowlisted filename.
+        return Response(body,media_type=mime,headers={"Content-Disposition":f'attachment; filename="{file}"'})
 
     @app.get("/api/provisioning/{number}")
     def phone_setup(number: str, actor: Principal = Depends(authorize)):

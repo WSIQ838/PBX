@@ -151,7 +151,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Assigned-user upcoming private conference bookings list and tentative private iCalendar export, per-installation event identity and no PINs.
 - [x] Optional cross-room exclusive one-off booking validation for shared members using half-open UTC intervals, and privacy-scoped overlap warnings in the personal portal and calendar export.
 - [x] Finite repeated private room booking preview/merge with exact local and UTC dates, DST ambiguity rejection, deduplication, overlap and capacity guards; standard exclusive one-off validation on save.
-- [x] Administrator static UTC individual VEVENT file import with local metadata stripping, numeric-only server preview, exact room timezone conversion, deduplication, overlap/capacity validation and explicit unsaved merge. Native browser check added.
+- [x] Administrator static UTC individual VEVENT file import with local metadata stripping, numeric-only server preview, exact room timezone conversion, deduplication, overlap/capacity validation and explicit unsaved merge. [Native Chrome/HTTPS check passed](https://github.com/WSIQ838/PBX/actions/runs/50686307484/job/156403070590).
 - [x] Browser-local external VFREEBUSY snapshot overlap comparison against assigned-user one-off reservations; malformed/oversized input denied, external event metadata ignored and no upload or retention.
 - [x] Isolated hosted conference native test scenario implemented for membership/PIN scope, waiting media isolation, joining host and attendee teardown [passed native CI](https://github.com/WSIQ838/PBX/actions/runs/50400883084); native open/expired/future booking gate and outsider rejection [also passed](https://github.com/WSIQ838/PBX/actions/runs/50401129290).
 - [x] Opt-in individual non-host removal for administrators in private moderated rooms, opaque exact call identity and native verification; [native targeted removal passed](https://github.com/WSIQ838/PBX/actions/runs/50438281109) with other participants retaining two-way RTP.
@@ -173,6 +173,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Actual production signing and signed installer acceptance, target Windows runtime and browser/media verification.
 - [x] Read-only Windows JSON health probe for core/optional container readiness, deployment revision and channel count monitoring.
 - [x] Offline sanitized Prometheus textfile adapter for independent monitoring, bounded metrics, freshness and atomic publication.
+- [x] Offline exact-target Prometheus alert rules for collector failure, missing/stale metrics, unavailable/degraded probe and invalid status series; source checks and synthetic native rule test workflow.
 - [x] Controlled Windows base-service upgrade helper with exact commit, clean checkout, acknowledged backup and maintenance, preflight/idle recheck, no automatic source or draft mutation.
 - [ ] Windows preflight, health-probe and upgrade-helper real host acceptance, backup and restore, external collector setup/alert delivery and escalation.
 - [x] Generic new-extension CSV import with read-only preview, atomic revision-checked draft, one-response random credentials and previous-draft rollback.

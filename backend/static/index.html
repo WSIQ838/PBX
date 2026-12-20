@@ -51,6 +51,7 @@
       <button data-page="backup" hidden>Encrypted backup</button>
       <button data-page="portal" hidden>My extension</button>
       <button data-page="webphone" hidden>Web phone</button>
+      <button data-page="chat" hidden>Internal messages</button>
       <button data-page="security" hidden>My security</button>
     </nav>
     <div class="aside-footer"><span id="identity-label">Version 0.2.0</span> <button id="logout" class="secondary">Sign out</button></div>
@@ -406,6 +407,26 @@
         <form id="conversation-filter" class="fieldgrid"><label>Approved peer<select name="peer" required></select></label><button type="submit">View / refresh</button></form>
         <p id="conversation-status" role="status"></p><div id="conversation-table"></div></div>
       <div class="panel"><h2>Recent attempts</h2><p class="small">Message text is not shown here. Unknown or submitting status does not authorize a retry; verify delivery with the provider.</p><div id="messaging-table"></div></div>
+    </section>
+    <section id="chat" class="page" hidden>
+      <div class="panel">
+        <div class="panel-head"><h2>Internal messages</h2><button id="chat-refresh" class="secondary" type="button">Refresh</button></div>
+        <p id="chat-status" role="status">Checking availability…</p>
+        <div id="chat-consent" hidden>
+          <p>Join to exchange text messages with other opted-in extension users. Messages are stored on this PBX for up to 30 days within its storage limit. Leaving deletes conversations with you from both participants' views. This is not encrypted end-to-end and is not SMS/MMS.</p>
+          <button id="chat-join" type="button">Join internal messaging</button>
+        </div>
+        <div id="chat-active" hidden>
+          <div class="panel-head"><label class="chat-peer-label">Conversation<select id="chat-peer"><option value="">Choose an extension</option></select></label><button id="chat-leave" class="danger" type="button">Leave messaging</button></div>
+          <p id="chat-thread-status" class="small" role="status"></p>
+          <div id="chat-messages" class="chat-messages" aria-label="Conversation"></div>
+          <button id="chat-read" class="secondary" type="button" hidden>Mark displayed messages as read</button>
+          <form id="chat-form" hidden>
+            <label>Message<textarea id="chat-body" name="body" rows="3" maxlength="1000" required autocomplete="off"></textarea></label>
+            <button id="chat-send" type="submit">Send message</button>
+          </form>
+        </div>
+      </div>
     </section>
     <section id="webphone" class="page" hidden>
       <div class="panel"><h2>Web phone</h2><p id="webphone-extension">Assigned extension</p>

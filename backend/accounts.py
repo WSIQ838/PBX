@@ -300,6 +300,7 @@ class Accounts:
     def conn(self):
         c = self.store.connect()
         c.row_factory = sqlite3.Row
+        c.execute("PRAGMA secure_delete=ON")
         return c
 
     def throttle(self, name, now):

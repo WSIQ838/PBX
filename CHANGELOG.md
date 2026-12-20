@@ -2,9 +2,11 @@
 
 Development updates are listed here and summarized in [README.md](README.md). See [roadmap](docs/roadmap.md) for remaining scope. An entry marked Added describes implemented code, not live hardware verification or production readiness.
 
-## 0.2.0 — Unreleased development branch (December 16–19, 2026)
+## 0.2.0 — Unreleased development branch (December 16–20, 2026)
 
 ### Added
+- Optional private assigned-user internal messaging: explicit two-party opt-in, opaque current membership IDs, transaction-bound session/assignment checks, bounded local conversations and read receipts, literal-text portal UI and foreground refresh; revokes memberships and retained messages on account identity or assignment changes and recovery. No carrier/SIP/push messaging. Focused API tests and native browser scenario added; fresh CI pending.
+- [All seven workflow results passed](https://github.com/WSIQ838/PBX/pull/5/checks) at revision `8e7ab821bdc22d71e42de8ef7dff68417ad891a2`. [Native browser lab](https://github.com/WSIQ838/PBX/actions/runs/50539991731): exact microphone selection, actual sender mute/unmute, SIP hold/resume, IVR/PIN RFC4733, qualified incoming decline/answer and 135/135 incoming RTP packets, 100/100 relay-only RTP, 104 independently counted coturn packets, direct-path denial and teardown. No live device or provider.
 - [Caller-details native rerun](https://github.com/WSIQ838/PBX/actions/runs/50539640692) passed outgoing WSS/DTLS/RTP and timer, then Asterisk reported an invalid endpoint URI before sending the inbound INVITE. Added explicit registered-contact qualification before each fixture inbound call and sanitized reachability diagnostics; enforced one active dialog even on racing session-manager callbacks. Rerun pending.
 - [All 17 feature matrix jobs passed](https://github.com/WSIQ838/PBX/actions/runs/50539234442) including BLF, native voicemail mailcmd/MWI, recording, conference, IVR, queue waiting audio, transfers and parking.
 - Expanded native direct WebRTC fixture to verify local sender mute/unmute, actual SIP re-INVITE hold/resume, restored two-way encrypted RTP and RFC4733 keypad routing through a synthetic IVR into a PIN-protected internal conference. Native rerun pending.

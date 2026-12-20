@@ -35,6 +35,7 @@ from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, imp
 from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
 from inbox import inbox_listing
+from internal_chat import InternalChat, ChatMembership, ChatSend, ChatRead, ChatUnavailable, ChatConflict, ChatLimited
 from oidc import OIDC, OIDCConfig, Binding, Complete, read_config as read_oidc_config, read_secret as read_oidc_secret, provider_json as oidc_transport_default, COOKIE_FLOW, COOKIE_PROOF, FLOW_TTL, PROOF_TTL
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
                       PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, AvailabilityChange, ContactWrite, ContactRemove, ContactConflict, DirectoryImport, DirectoryImportApply)
@@ -92,7 +93,7 @@ class Rollback(StrictModel):
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
                mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None, turn_secret:bytes|None=None,
-               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default):
+               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default, internal_chat_enabled:bool=False):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -103,7 +104,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         raise RuntimeError("TURN URL and protected secret must be configured together")
     if turn_secret is not None:validate_turn_secret(turn_secret)
 
+    if internal_chat_enabled and network.sip_security=="udp":
+        raise RuntimeError("Internal messaging requires the secure HTTPS deployment")
     accounts = Accounts(store)
+    chat = InternalChat(store,internal_chat_enabled)
     enrollments = Enrollments(store)
     if (oidc_config is None)!=(oidc_secret is None):
         raise RuntimeError("OIDC configuration and client secret must be supplied together")
@@ -168,13 +172,23 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             try:await asyncio.to_thread(messaging.prune_history)
             except Exception:pass  # Startup, send and read also retry pruning; no message text logged.
 
+    async def prune_internal_chat():
+        while True:
+            await asyncio.sleep(3600)
+            try:await asyncio.to_thread(chat.cleanup)
+            except Exception:pass  # Retrying on access/startup; never log private content.
+
     @asynccontextmanager
     async def lifespan(_app):
         if scheduled_backup: scheduled_backup.start(store)
         if call_archive: call_archive.start()
         cleanup=asyncio.create_task(prune_message_history()) if messaging and messaging.history else None
+        chat_cleanup=asyncio.create_task(prune_internal_chat()) if chat.enabled else None
         try: yield
         finally:
+            if chat_cleanup:
+                chat_cleanup.cancel()
+                with suppress(asyncio.CancelledError):await chat_cleanup
             if cleanup:
                 cleanup.cancel()
                 with suppress(asyncio.CancelledError):await cleanup
@@ -192,6 +206,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
+        if request.url.path.startswith("/api/portal/chat") and request.method in ("POST","PUT"):
+            try:size=int(request.headers.get("content-length","-1"))
+            except ValueError:size=-1
+            if not 0 < size <= 8192:
+                return JSONResponse({"detail":"Invalid or oversized chat request"},413)
         if request.url.path == "/api/holidays/preview":
             try:
                 size=int(request.headers.get("content-length","-1"))
@@ -543,6 +562,45 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/portal")
     def get_portal(actor: Principal = Depends(personal)):
         return portal_state(actor)
+
+    def chat_access(request:Request,actor:Principal=Depends(personal)):
+        if not chat.enabled or request.url.scheme!="https":
+            raise HTTPException(403,"Internal messaging requires the enabled HTTPS deployment")
+        return actor,request.headers.get("authorization","")
+
+    @app.exception_handler(ChatUnavailable)
+    async def chat_unavailable(_request,exc):
+        return JSONResponse({"detail":str(exc)},403)
+
+    @app.exception_handler(ChatConflict)
+    async def chat_conflict(_request,exc):
+        return JSONResponse({"detail":str(exc)},409)
+
+    @app.exception_handler(ChatLimited)
+    async def chat_limited(_request,exc):
+        return JSONResponse({"detail":str(exc)},429)
+
+    @app.get("/api/portal/chat")
+    def chat_status(request:Request,actor:Principal=Depends(personal)):
+        if not chat.enabled or request.url.scheme!="https":
+            return {"enabled":False,"joined":False,"peers":[]}
+        return chat.status(actor,request.headers.get("authorization",""))
+
+    @app.put("/api/portal/chat")
+    def chat_membership(body:ChatMembership,access=Depends(chat_access)):
+        return chat.membership(*access,body.joined)
+
+    @app.get("/api/portal/chat/thread")
+    def chat_thread(peer:str=Query(...,min_length=32,max_length=32),access=Depends(chat_access)):
+        return chat.thread(*access,peer)
+
+    @app.post("/api/portal/chat/send")
+    def chat_send(body:ChatSend,access=Depends(chat_access)):
+        return chat.send(*access,body)
+
+    @app.post("/api/portal/chat/read")
+    def chat_read(body:ChatRead,access=Depends(chat_access)):
+        return chat.read(*access,body)
 
     @app.post("/api/conference-bookings/preview-repeat")
     def preview_repeat_bookings(body:RepeatBookings,actor:Principal=Depends(authorize)):
@@ -965,6 +1023,8 @@ def from_env():
                            os.environ.get("PBX_MESSAGING_RECIPIENTS","").split(","),
                            tuple(filter(None,os.environ.get("PBX_MESSAGING_MEDIA","").split("|"))),
                            Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")),history=history=="1")
+    chat_enabled=os.environ.get("PBX_INTERNAL_CHAT","0")
+    if chat_enabled not in ("0","1"):raise RuntimeError("PBX_INTERNAL_CHAT must be 0 or 1")
     oidc_enabled=os.environ.get("PBX_OIDC","0")
     if oidc_enabled not in ("0","1"):raise RuntimeError("PBX_OIDC must be 0 or 1")
     oidc_config=read_oidc_config(Path("/run/pbx-oidc/config.json")) if oidc_enabled=="1" else None
@@ -974,4 +1034,4 @@ def from_env():
         archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
                             int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
-                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret)
+                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1")

@@ -18,9 +18,10 @@ const expectRelay=process.env.PBX_BROWSER_EXPECT_RELAY==="1";
 if(expectRelay)assert.equal(process.env.PBX_TURN_URL,"turns:relay.example.test:5349?transport=tcp");
 if(typeof WebSocket!=="function")throw Error("Node built-in WebSocket support is required");
 const fixture=JSON.parse(await readFile("/tmp/pbx-ci-web-echo.json","utf8"));
-assert.deepEqual(Object.keys(fixture).sort(),["account","sip","username"]);
+assert.deepEqual(Object.keys(fixture).sort(),["account","chat_account","sip","username"]);
 assert.equal(fixture.username,"web-user");
 assert.match(fixture.account,/^[A-Za-z0-9_-]{32}$/);
+assert.match(fixture.chat_account,/^[A-Za-z0-9_-]{32}$/);
 assert.match(fixture.sip,/^[a-f0-9]{48}$/);
 const pins=[];
 for(const file of ["tls/admin.crt","tls/sip.crt"]){
@@ -178,6 +179,62 @@ try{
     f.elements.username.value=${JSON.stringify(fixture.username)};
     f.elements.password.value=${JSON.stringify(fixture.account)};f.requestSubmit();return true;})()`);
   await until(()=>evaluate(`(()=>{const b=document.querySelector('[data-page="webphone"]');return b&&!b.hidden&&document.getElementById("login").hidden})()`),"assigned user portal");
+  if(!expectRelay){
+    // The second assigned user is exercised through the real authenticated
+    // HTTPS API; the foreground browser uses only the actual portal controls.
+    await evaluate(`document.querySelector('[data-page="chat"]').click();true`);
+    await until(()=>evaluate(`!document.getElementById("chat-consent").hidden`),"internal messaging consent UI");
+    await evaluate(`document.getElementById("chat-join").click();true`);
+    await until(()=>evaluate(`!document.getElementById("chat-active").hidden`),"browser joins internal messaging");
+    assert.equal(await evaluate(`document.getElementById("chat-peer").options.length`),1,"Nonconsenting peer must be absent");
+    assert.equal(await evaluate(`(async()=>{
+      const r=await fetch("/api/session/login",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({username:"turn-user",password:${JSON.stringify(fixture.chat_account)}})});
+      if(!r.ok)return false;
+      const other=(await r.json()).token;
+      window.__pbxTestChatPeer=async(path,method="GET",body)=>{
+        const res=await fetch("/api/portal/chat"+path,{method,headers:{Authorization:"Bearer "+other,
+          ...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+        if(!res.ok)throw Error("Synthetic peer chat request rejected");
+        return res.json();
+      };
+      return (await window.__pbxTestChatPeer("","PUT",{joined:true})).joined;
+    })()`),true);
+    await evaluate(`document.getElementById("chat-refresh").click();true`);
+    await until(()=>evaluate(`document.getElementById("chat-peer").options.length===2`),"approved chat peer");
+    await evaluate(`(()=>{const s=document.getElementById("chat-peer");s.selectedIndex=1;s.dispatchEvent(new Event("change"));return true})()`);
+    await until(()=>evaluate(`!document.getElementById("chat-form").hidden`),"private conversation opens");
+    const sent="Synthetic browser <b>plain text</b>";
+    await evaluate(`document.getElementById("chat-body").value=${JSON.stringify(sent)};
+      document.getElementById("chat-form").requestSubmit();true`);
+    await until(()=>evaluate(`document.getElementById("chat-messages").textContent.includes(${JSON.stringify(sent)})`),"browser message stored");
+    assert.equal(await evaluate(`document.querySelector("#chat-messages b")===null`),true,"Chat content must remain text");
+    const received="Synthetic reply <img src=x>";
+    assert.equal(await evaluate(`(async()=>{
+      const status=await window.__pbxTestChatPeer("");
+      const peer=status.peers.find(x=>x.extension==="101");
+      if(!peer||peer.unread!==1)return false;
+      const thread=await window.__pbxTestChatPeer("/thread?peer="+peer.id);
+      if(thread.messages.length!==1||thread.messages[0].body!==${JSON.stringify(sent)})return false;
+      return (await window.__pbxTestChatPeer("/send","POST",{peer:peer.id,
+        body:${JSON.stringify(received)},request_id:crypto.randomUUID().replaceAll("-","")})).stored;
+    })()`),true);
+    await until(()=>evaluate(`document.getElementById("chat-messages").textContent.includes(${JSON.stringify(received)})`),"foreground peer reply");
+    assert.equal(await evaluate(`document.querySelector("#chat-messages img")===null`),true);
+    await evaluate(`document.getElementById("chat-read").click();true`);
+    await until(()=>evaluate(`document.getElementById("chat-read").hidden`),"displayed reply read");
+    assert.equal(await evaluate(`(async()=>{
+      const status=await window.__pbxTestChatPeer("");
+      const peer=status.peers.find(x=>x.extension==="101");
+      const thread=await window.__pbxTestChatPeer("/thread?peer="+peer.id);
+      return thread.messages.some(m=>m.direction==="outgoing"&&m.read);
+    })()`),true,"Read receipt scoped to displayed message");
+    await evaluate(`(async()=>{await window.__pbxTestChatPeer("","PUT",{joined:false});delete window.__pbxTestChatPeer;return true;})()`);
+    await until(()=>evaluate(`document.getElementById("chat-peer").options.length===1&&document.getElementById("chat-messages").textContent===""`),"opt-out clears retained thread");
+    await evaluate(`document.querySelector('[data-page="portal"]').click();true`);
+    assert.equal(await evaluate(`document.getElementById("chat-body").value===""&&document.getElementById("chat-messages").textContent===""`),true);
+    console.log("Native HTTPS browser internal chat: consent, scoped send/reply, literal text rendering, read receipt, opt-out and page cleanup passed");
+  }
   await until(()=>evaluate(`!!document.querySelector('[data-pbx-dial="102"]')`),"approved internal directory dial action");
   await evaluate(`document.querySelector('[data-pbx-dial="102"]').click();true`);
   await until(()=>evaluate(`document.getElementById("webphone-number").value==="102"`),"directory prefills internal extension only");

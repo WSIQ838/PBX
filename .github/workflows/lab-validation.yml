@@ -885,6 +885,7 @@ jobs:
     env:
       COMPOSE_PROJECT_NAME: pbx-ci-webphone-${{ github.run_id }}-${{ github.run_attempt }}
       PBX_DISPOSABLE_BROWSER: "1"
+      PBX_INTERNAL_CHAT: "1"
       # ICE should advertise a reachable private IPv4, not a loopback
       # candidate that browser ICE implementations can reject.
       PBX_WEBRTC_MEDIA_IP: 10.77.88.1
@@ -934,11 +935,13 @@ jobs:
           call("/api/generate","POST",{"revision":state["revision"]})
           password=secrets.token_urlsafe(24)
           call("/api/accounts","POST",{"create":True,"account":{"username":"web-user","display_name":"Web user","role":"user","extension":"101","password":password}})
+          chat_password=secrets.token_urlsafe(24)
+          call("/api/accounts","POST",{"create":True,"account":{"username":"turn-user","display_name":"TURN user","role":"user","extension":"102","password":chat_password}})
           login=call("/api/session/login","POST",{"username":"web-user","password":password})
           assert not state["config"]["trunk"] and not state["config"]["inbound"] and not state["config"]["outbound"] and not state["config"]["additional_trunks"]
           import os
           with os.fdopen(os.open("/tmp/pbx-ci-web-echo.json",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:
-              json.dump({"username":"web-user","account":password,"sip":sip_password},f)
+              json.dump({"username":"web-user","account":password,"sip":sip_password,"chat_account":chat_password},f)
           profile=call("/api/portal/webphone",auth=login["token"])
           assert profile["wss_url"]=="wss://10.77.88.1:8089/ws"
           assert profile["ice_servers"]==[] and profile["ice_transport_policy"]=="all"
@@ -986,8 +989,7 @@ jobs:
                   return json.load(res)
           state=call("/api/state")
           call("/api/generate","POST",{"revision":state["revision"]})
-          pw=secrets.token_urlsafe(24)
-          call("/api/accounts","POST",{"create":True,"account":{"username":"turn-user","display_name":"TURN user","role":"user","extension":"102","password":pw}})
+          pw=json.loads(Path("/tmp/pbx-ci-web-echo.json").read_text())["chat_account"]
           user=call("/api/session/login","POST",{"username":"turn-user","password":pw})["token"]
           profile=call("/api/portal/webphone",auth=user)
           ice=profile["ice_servers"][0]

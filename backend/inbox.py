@@ -11,7 +11,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from messaging import E164
+from messaging import E164, number_map
 
 MAX_BODY = 16_384
 MAX_ROWS = 5000
@@ -75,12 +75,18 @@ class Origination(BaseModel):
 
 
 class InboxWriter:
-    def __init__(self, path: Path, recipients: list[str], senders: list[str]):
+    def __init__(self, path: Path, recipients: list[str], senders: list[str], pair_policy=""):
         self.path = path
         self.recipients = frozenset(normalize_number(n) for n in recipients)
         self.senders = frozenset(normalize_number(n) for n in senders)
         if not 1 <= len(self.recipients) <= 10 or not 1 <= len(self.senders) <= 20:
             raise ValueError("Configure explicit inbound test recipients and senders")
+        self.pairs=None
+        if pair_policy:
+            pairs=number_map(pair_policy,max_lines=10,max_peers=20)
+            if set(pairs)!=self.recipients or set(n for peers in pairs.values() for n in peers)!=self.senders:
+                raise ValueError("Exact inbound pairs must match the configured recipient and sender sets")
+            self.pairs={line:frozenset(peers) for line,peers in pairs.items()}
         with closing(self.connect()) as conn, conn:
             conn.execute("""CREATE TABLE IF NOT EXISTS inbox(
                 fingerprint TEXT PRIMARY KEY, inserted INTEGER NOT NULL,
@@ -104,7 +110,8 @@ class InboxWriter:
             self._prune(conn, int(time.time()))
 
     def ingest(self, message: Origination):
-        if message.to not in self.recipients or message.from_ not in self.senders:
+        if (message.to not in self.recipients or message.from_ not in self.senders
+                or (self.pairs is not None and message.from_ not in self.pairs.get(message.to,()))):
             return False  # authenticated but outside the test allowlist; do not retain
         now = int(time.time())
         received = datetime.fromisoformat(message.received_at).timestamp()

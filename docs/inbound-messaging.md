@@ -24,3 +24,26 @@ The provider requires a publicly trusted TLS certificate for its callback. Do no
 Source tests and the disposable Docker workflow use synthetic JSON over loopback; no actual carrier or public delivery is attempted. Check provider compatibility with the strict documented MO fields and timestamp representation before live use. MMS retrieval, extension-level assignment and unified conversation/reply history are not implemented.
 
 Reference: [Voxtelesys MO schema](https://developer.voxtelesys.com/apis/message/webhooks/mo/) and [webhook token authentication](https://developer.voxtelesys.com/apis/webhooks/).
+
+## Optional exact multi-number ingress policy
+
+The legacy inbound recipient and sender lists are still required. For multiple
+receive numbers, additionally set `PBX_INBOX_PAIRS` to a JSON map of each
+canonical +1 E.164 recipient to its own list of authorized sending numbers.
+The map's recipient keys and union of sending numbers must exactly equal
+the two configured lists. Example fictional lab numbers:
+
+```dotenv
+PBX_INBOX_RECIPIENTS=+12025550102,+12025550104
+PBX_INBOX_SENDERS=+12025550101,+12025550103
+PBX_INBOX_PAIRS='{"+12025550102":["+12025550101"],"+12025550104":["+12025550103"]}'
+```
+
+In this example a message from the second sender to the first recipient is
+discarded even though both numbers appear in the respective lists. Omit
+the optional map to retain legacy list behavior. Use exact pairs for
+multi-number deployments. The policy only controls new ingress; no historical
+administrator inbox entries are silently deleted by a policy change. The
+administrator conversation API independently requires the current outgoing
+line/peer pair. Attachment URLs are never retained or fetched; the gateway
+remains isolated and loopback-bound.

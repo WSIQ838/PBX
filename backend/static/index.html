@@ -403,6 +403,7 @@
     <section id="messaging" class="page" hidden>
       <div class="panel"><h2>Voxtelesys messaging lab</h2><p id="messaging-status" role="status">Checking configuration…</p>
         <form id="messaging-form" class="fieldgrid" hidden>
+          <label>Sending number<select name="sender" required></select></label>
           <label>Authorized recipient<select name="to" required></select></label>
           <label>Approved media (optional)<select name="media"><option value="">No attachment</option></select></label>
           <label class="full">Message<textarea name="body" required maxlength="480" rows="4"></textarea></label>
@@ -425,7 +426,7 @@
         <div id="inbox-table"></div><div class="form-actions"><button id="inbox-next" type="button" hidden class="secondary">Older messages</button></div></div>
       <div class="panel" id="conversation-panel" hidden><h2>Conversation history</h2>
         <p class="small">Opt-in test history: inbound messages and new outbound attempts, not a delivery guarantee. Up to 100 per direction from retained records; attachment counts only.</p>
-        <form id="conversation-filter" class="fieldgrid"><label>Approved peer<select name="peer" required></select></label><button type="submit">View / refresh</button></form>
+        <form id="conversation-filter" class="fieldgrid"><label>Sending number<select name="sender" required></select></label><label>Approved peer<select name="peer" required></select></label><button type="submit">View / refresh</button></form>
         <p id="conversation-status" role="status"></p><div id="conversation-table"></div></div>
       <div class="panel"><h2>Recent attempts</h2><p class="small">Message text is not shown here. Unknown or submitting status does not authorize a retry; verify delivery with the provider.</p><div id="messaging-table"></div></div>
     </section>

@@ -303,18 +303,19 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         return result
 
     @app.get("/api/messaging/conversation")
-    def message_conversation(peer: str=Query(...,min_length=12,max_length=12),actor:Principal=Depends(authorize)):
+    def message_conversation(peer: str=Query(...,min_length=12,max_length=12),sender: str=Query("",max_length=12),actor:Principal=Depends(authorize)):
         if not messaging or not messaging.history:raise HTTPException(403,"Conversation history is disabled")
-        try:outbound,truncated=messaging.conversation(peer)
+        sender=sender or messaging.sender
+        try:outbound,truncated=messaging.conversation(peer,sender)
         except ValueError:raise HTTPException(422,"Select an approved conversation peer")
-        inbound=inbox_listing(inbox_path,messaging.sender,peer) if inbox_path else {"enabled":False,"ready":False,"messages":[],"next_before":None}
+        inbound=inbox_listing(inbox_path,sender,peer) if inbox_path else {"enabled":False,"ready":False,"messages":[],"next_before":None}
         rows=outbound+[{"at":m["received"],"direction":"inbound","mode":"inbound","status":"received",
                         "body":m["body"],"media_count":m["media_count"]} for m in inbound["messages"]]
         rows.sort(key=lambda x:(x["at"],x["direction"]))
         with store.connect() as c:
             revision,_=store.current(c)
             store.audit_event(c,"messaging-conversation-read",revision,actor.username)
-        return {"sender":messaging.sender,"peer":peer,"messages":rows,
+        return {"sender":sender,"peer":peer,"messages":rows,
                 "outbound_truncated":truncated,"inbound_truncated":inbound["next_before"] is not None,
                 "inbound_enabled":inbound["enabled"],"inbound_ready":inbound["ready"]}
 
@@ -324,7 +325,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:return messaging.send(body,actor.username)
         except MessageLimited:raise HTTPException(429,"Messaging attempt limit reached")
         except MessageConflict as exc:raise HTTPException(409,str(exc))
-        except ValueError:raise HTTPException(422,"Recipient or attachment is not approved")
+        except ValueError:raise HTTPException(422,"Sender, recipient or attachment is not approved")
 
     @app.post("/api/messaging/{request_id}/refresh")
     def refresh_message(request_id: str, actor: Principal = Depends(authorize)):
@@ -376,7 +377,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             return {k:result[k] for k in ("request_id","mode","status")}
         except MessageConflict as exc:raise HTTPException(409,str(exc))
         except MessageLimited:raise HTTPException(429,"Messaging attempt limit reached")
-        except ValueError:raise HTTPException(422,"Recipient or attachment is not approved")
+        except ValueError:raise HTTPException(422,"Sender, recipient or attachment is not approved")
 
     @app.get("/api/backup/schedule")
     def backup_schedule(actor: Principal = Depends(recovery_only)):
@@ -1105,7 +1106,7 @@ def from_env():
         messages=Messaging(store,mode,os.environ.get("PBX_MESSAGING_SENDER",""),
                            os.environ.get("PBX_MESSAGING_RECIPIENTS","").split(","),
                            tuple(filter(None,os.environ.get("PBX_MESSAGING_MEDIA","").split("|"))),
-                           Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")),history=history=="1")
+                           Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")),history=history=="1",additional_lines=os.environ.get("PBX_MESSAGING_ADDITIONAL_LINES") or "{}")
     personal_messaging_enabled=os.environ.get("PBX_PERSONAL_MESSAGING","0")
     if personal_messaging_enabled not in ("0","1"):raise RuntimeError("PBX_PERSONAL_MESSAGING must be 0 or 1")
     chat_enabled=os.environ.get("PBX_INTERNAL_CHAT","0")

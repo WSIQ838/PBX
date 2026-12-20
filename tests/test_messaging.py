@@ -2,6 +2,7 @@
 from pathlib import Path
 from datetime import datetime,timezone
 import time
+import json
 import sys,tempfile,unittest
 from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
@@ -109,3 +110,78 @@ class MessagingTests(unittest.TestCase):
             self.assertEqual(c.execute("SELECT COUNT(*) FROM message_text_history WHERE request_id=?",(f"{2:032x}",)).fetchone()[0],0)
         with TestClient(create_app(self.store,TOKEN,Network(),messaging=default)) as c:
             self.assertEqual(c.get(route,params={"peer":RECIPIENT},headers=h).status_code,403)
+
+
+    def test_multiple_admin_lines_exact_pairs_and_inbound_isolation(self):
+        secondary="+12025550104";other="+12025550105"
+        m=Messaging(self.store,"preview",SENDER,[RECIPIENT],history=True,
+                    additional_lines=json.dumps({secondary:[other]}),transport=lambda *_:self.fail("network in preview"))
+        inbox_path=self.root/"inbox.sqlite3"
+        writer=InboxWriter(inbox_path,[SENDER,secondary],[RECIPIENT,other],
+                           json.dumps({SENDER:[RECIPIENT],secondary:[other]}))
+        def event(line,peer,body):
+            return Origination.model_validate({"type":"mo","to":line,"from":peer,"body":body,
+                 "received_at":datetime.now(timezone.utc).isoformat()})
+        self.assertTrue(writer.ingest(event(SENDER,RECIPIENT,"primary incoming")))
+        self.assertTrue(writer.ingest(event(secondary,other,"secondary incoming")))
+        self.assertFalse(writer.ingest(event(SENDER,other,"denied cross pair")))
+        h={"Authorization":"Bearer "+TOKEN}
+        with TestClient(create_app(self.store,TOKEN,Network(),messaging=m,inbox_path=inbox_path)) as c:
+            self.assertEqual(c.get("/api/messaging",headers=h).json()["lines"],[
+                {"sender":SENDER,"recipients":[RECIPIENT],"admin_send":True},
+                {"sender":secondary,"recipients":[other],"admin_send":True}])
+            for i,line,peer,msg in ((1,SENDER,RECIPIENT,"primary outgoing"),(2,secondary,other,"secondary outgoing")):
+                r=c.post("/api/messaging/send",headers=h,json=self.request(i,sender=line,to=peer,body=msg).model_dump())
+                self.assertEqual(r.status_code,200,r.text)
+            for line,peer in ((SENDER,other),(secondary,RECIPIENT),("+12025550106",other)):
+                self.assertEqual(c.post("/api/messaging/send",headers=h,json=self.request(9,sender=line,to=peer).model_dump()).status_code,422)
+                self.assertEqual(c.get("/api/messaging/conversation",headers=h,params={"sender":line,"peer":peer}).status_code,422)
+            for line,peer,label in ((SENDER,RECIPIENT,"primary"),(secondary,other,"secondary")):
+                r=c.get("/api/messaging/conversation",headers=h,params={"sender":line,"peer":peer})
+                self.assertEqual(r.status_code,200,r.text)
+                self.assertEqual({row["body"] for row in r.json()["messages"]},{label+" incoming",label+" outgoing"})
+            self.assertEqual({row["sender"] for row in m.listing()},{SENDER,secondary})
+        for bad in ('[]','{"bad":["+12025550102"]}',json.dumps({SENDER:[other]}),
+                    json.dumps({secondary:[SENDER]}),json.dumps({secondary:[other,other]}),
+                    '{"'+secondary+'":["'+other+'"],"'+secondary+'":["'+other+'"]}'):
+            with self.assertRaises(ValueError):Messaging(self.store,"preview",SENDER,[RECIPIENT],additional_lines=bad)
+
+    def test_global_live_limit_and_exact_stored_origin_refresh(self):
+        secondary="+12025550104";other="+12025550105";calls=[];wrong=False
+        def transport(key,method,path,payload=None):
+            calls.append((method,path,payload))
+            if method=="POST":return {"id":"provider-id-"+str(len(calls)),"status":"queued"}
+            return {"id":"provider-id-2","status":"delivered","from":SENDER if wrong else secondary,"to":other}
+        m=Messaging(self.store,"live",SENDER,[RECIPIENT],key_file=self.key,transport=transport,
+                    additional_lines=json.dumps({secondary:[other]}),daily_limit=2)
+        with patch("messaging.time.time",return_value=1700000000):
+            m.send(self.request(),"admin")
+            with self.assertRaises(MessageLimited):m.send(self.request(2,sender=secondary,to=other),"admin")
+        with patch("messaging.time.time",return_value=1700000061):
+            r=m.send(self.request(2,sender=secondary,to=other),"admin")
+            self.assertEqual(calls[1][2]["from"],secondary)
+            wrong=True
+            with self.assertRaises(ValueError):m.refresh(r["request_id"])
+            wrong=False
+            self.assertEqual(m.refresh(r["request_id"])["status"],"delivered")
+        with patch("messaging.time.time",return_value=1700000122):
+            with self.assertRaises(MessageLimited):m.send(self.request(3),"admin")
+        narrowed=Messaging(self.store,"live",SENDER,[RECIPIENT],key_file=self.key,transport=transport)
+        with self.assertRaises(ValueError):narrowed.refresh(r["request_id"])
+
+    def test_legacy_attempts_origin_only_from_existing_history(self):
+        # Reconstruct the pre-multi-line database exactly, without guesswork.
+        with self.store.connect() as c:
+            c.execute("""CREATE TABLE message_attempts(request_id TEXT PRIMARY KEY,timestamp INTEGER NOT NULL,
+              actor TEXT NOT NULL,recipient TEXT NOT NULL,mode TEXT NOT NULL,kind TEXT NOT NULL,
+              provider_id TEXT NOT NULL DEFAULT '',status TEXT NOT NULL)""")
+            c.execute("CREATE TABLE message_text_history(request_id TEXT PRIMARY KEY,sender TEXT NOT NULL,body TEXT NOT NULL)")
+            for i in (1,2):
+                c.execute("INSERT INTO message_attempts VALUES(?,?,?,?,?,?,?,?)",(f"{i:032x}",int(time.time()),"admin",RECIPIENT,"live","SMS","provider-123","queued"))
+            c.execute("INSERT INTO message_text_history VALUES(?,?,?)",(f"{1:032x}",SENDER,"unambiguous recorded sender"))
+        def get(*args):return {"id":"provider-123","status":"delivered","from":SENDER,"to":RECIPIENT}
+        m=Messaging(self.store,"live",SENDER,[RECIPIENT],key_file=self.key,transport=get,history=True)
+        origins={r["request_id"]:r["sender"] for r in m.listing()}
+        self.assertEqual(origins,{f"{1:032x}":SENDER,f"{2:032x}":""})
+        self.assertEqual(m.refresh(f"{1:032x}")["status"],"delivered")
+        with self.assertRaises(ValueError):m.refresh(f"{2:032x}")

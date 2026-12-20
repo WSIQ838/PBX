@@ -69,7 +69,7 @@ try{
   });
   await command("Page.enable");await command("Runtime.enable");
   await command("Page.navigate",{url:"https://127.0.0.1:8445/"});
-  await until(()=>evaluate("Boolean(document.getElementById('account-login'))"),"login UI");
+  await until(()=>evaluate("document.readyState==='complete'&&typeof signIn==='function'&&Boolean(document.getElementById('account-login'))"),"login UI");
   await evaluate(`(()=>{const f=document.getElementById("account-login");f.elements.username.value=${JSON.stringify(fixture.username)};f.elements.password.value=${JSON.stringify(fixture.password)};f.requestSubmit();})()`);
   await until(()=>evaluate("!document.getElementById('shell').hidden"),"named user sign in");
   await evaluate("document.querySelector('[data-page=personal_sms]').click()");
@@ -92,6 +92,17 @@ try{
   assert.match(admin,/^[a-f0-9]{64}$/);
   await evaluate(`(()=>{document.getElementById("token").value=${JSON.stringify(admin)};document.getElementById("login-form").requestSubmit();})()`);
   await until(()=>evaluate("!document.getElementById('shell').hidden && !!document.querySelector('#conferences form')"),"administrator conference editor");
+  await evaluate("document.querySelector('[data-page=messaging]').click()");
+  await until(()=>evaluate("!document.getElementById('messaging-form').hidden && document.getElementById('messaging-form').elements.sender.value==='+12025550104'"),"secondary sender available while primary is assigned");
+  assert.deepEqual(await evaluate("[...document.getElementById('messaging-form').elements.sender.options].map(o=>o.value)"),["+12025550104"]);
+  assert.deepEqual(await evaluate("[...document.getElementById('messaging-form').elements.to.options].map(o=>o.value)"),["+12025550103"]);
+  await evaluate(`(()=>{const f=document.getElementById('messaging-form');f.elements.body.value='Browser secondary preview';f.elements.confirmed.checked=true;f.requestSubmit();})()`);
+  await until(()=>evaluate("document.getElementById('notice').textContent.includes('Message attempt: preview') && !document.getElementById('messaging-submit').disabled"),"secondary browser preview submitted");
+  await evaluate(`(()=>{const f=document.getElementById('conversation-filter');f.elements.sender.value='+12025550104';f.elements.sender.dispatchEvent(new Event('change'));f.requestSubmit();})()`);
+  await until(()=>evaluate("document.getElementById('conversation-table').textContent.includes('Browser secondary preview')"),"secondary exact browser conversation");
+  assert.equal(await evaluate("document.getElementById('conversation-table').textContent.includes('New synthetic incoming user message')"),false);
+  console.log("Native browser multi-line administrator: scoped sender and peer selectors, preview and exact conversation passed");
+
   await evaluate(`(()=>{
     document.querySelector('[data-page=conferences]').click();
     const form=document.querySelector('#conferences form');

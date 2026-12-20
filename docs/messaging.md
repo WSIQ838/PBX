@@ -16,17 +16,52 @@ Use the same isolated project and deployment flags; append the optional messagin
 docker compose --env-file .env.lab -p pbx-lab -f compose.yaml -f compose.messaging.yaml up -d --build --wait admin
 ```
 
-Open **Messaging** as an administrator, choose an approved recipient, enter text (up to 480 characters) and optionally choose a preapproved attachment. Preview mode records an attempt; it does not simulate delivery or make a carrier request. Outbound message text is not retained unless the separate history option below is enabled.
+Open **Messaging** as an administrator, choose an approved sending number and its approved recipient, enter text (up to 480 characters) and optionally choose a preapproved attachment. Preview mode records an attempt; it does not simulate delivery or make a carrier request. Outbound message text is not retained unless the separate history option below is enabled.
+
+## Additional administrator sending numbers
+
+The base sender remains required for backward compatibility. Optionally set
+`PBX_MESSAGING_ADDITIONAL_LINES` to a private JSON object mapping up to four
+additional SMS-enabled +1 E.164 numbers to their separate lists of one to ten
+authorized correspondents. The following fictional numbers are examples only:
+
+```dotenv
+PBX_MESSAGING_SENDER=+12025550102
+PBX_MESSAGING_RECIPIENTS=+12025550101
+PBX_MESSAGING_ADDITIONAL_LINES='{"+12025550104":["+12025550103"]}'
+```
+
+Do not reuse a configured sending number as a correspondent. Recreate the
+admin container with the same approved overlays before reading/selecting the
+new lines in **Messaging**. Existing clients that omit `sender` still select
+the primary sender. The server checks the exact selected pair on every send
+and conversation read; having permission for a peer on one line does not
+authorize that peer on another line. The single rolling live daily limit
+and 60-second minimum interval apply across **all** lines, not each number.
+Only the primary line supports the optional dedicated extension assignment;
+while assigned, its administrator send is refused. Other lines remain
+administrator-only. The assigned user cannot choose another sender.
+
+For multiple receive numbers, use the isolated inbox overlay and configure
+`PBX_INBOX_PAIRS` as an exact recipient-to-approved-sender map as described in
+[inbound messaging](inbound-messaging.md). The optional inbox is not a public
+listener. The sender choice is stored in a separate attempt metadata table
+even without message-text retention. Existing rows with recorded sender
+in retained text history are migrated without guesswork; legacy rows without
+recorded sender show **Unknown (legacy)** and cannot be refreshed from the
+provider. Changing the active pair allowlist prevents refresh of old
+out-of-scope records. No historical attempt, message body, or assignment is
+fabricated. Before rollback, preserve the stopped-state backup as usual.
 
 ## Deferred authorized live testing
 
 Before live use, confirm your Voxtelesys SMS-enabled sender, intended recipient consent, provider credentials and messaging compliance/registration, billing limits and any media requirements directly with Voxtelesys. Use a provider-approved scoped token with minimum necessary access; the messaging API supports bearer API keys or OAuth access tokens. This implementation reads an operator-supplied bearer token from a separately protected file, not automatic OAuth renewal. The file must be readable only by the intended admin container UID and host administrators.
 
-Only when approved, add `compose.messaging-live.yaml` and set `PBX_MESSAGING_TOKEN_FILE` to the separate protected credential file. No direct public API or webhook is needed for the outbound test. The backend sends exactly one HTTPS POST to `smsapi.voxtelesys.net/api/v2/sms`, with the caller-selected allowlisted recipient, fixed sender, optional approved media and attempt ID in the tag. It requires explicit confirmation, uses certificate-verified TLS, does not follow redirects and never retries automatically.
+Only when approved, add `compose.messaging-live.yaml` and set `PBX_MESSAGING_TOKEN_FILE` to the separate protected credential file. No direct public API or webhook is needed for the outbound test. The backend sends exactly one HTTPS POST to `smsapi.voxtelesys.net/api/v2/sms`, with the caller-selected allowlisted recipient, explicitly allowlisted sender/recipient pair, optional approved media and attempt ID in the tag. It requires explicit confirmation, uses certificate-verified TLS, does not follow redirects and never retries automatically.
 
-Attempt IDs, dates, recipient, actor, kind, mode, provider ID and reported status are recorded in the attempt ledger, not the text/attachment or credential. Optional text retention uses a separate scoped table. History is limited to the most recent 100 records in the interface; preview retention is capped and older records are pruned on subsequent attempts. A request ID is recorded before the provider request; timeout or restart may leave `unknown` or `submitting`. **Do not retry until the provider verifies the result**, even if the local UI times out. An accepted or queued result is not delivery. Check status manually for an existing provider ID; the retrieved record must match the original sender and recipient. The local database is not authoritative billing history. The portable config archive excludes this metadata; the offline state-volume backup includes it.
+Attempt IDs, dates, recorded sender, recipient, actor, kind, mode, provider ID and reported status are recorded in the attempt ledger, not the text/attachment or credential. Optional text retention uses a separate scoped table. History is limited to the most recent 100 records in the interface; preview retention is capped and older records are pruned on subsequent attempts. A request ID is recorded before the provider request; timeout or restart may leave `unknown` or `submitting`. **Do not retry until the provider verifies the result**, even if the local UI times out. An accepted or queued result is not delivery. Check status manually for an existing provider ID; the retrieved record must match the original sender and recipient. The local database is not authoritative billing history. The portable config archive excludes this metadata; the offline state-volume backup includes it.
 
-Live outbound delivery, actual MMS media retrieval, live inbound/webhook interoperability, contact and consent management, messaging registration/compliance, multi-number assignment, complete attachment retrieval/storage and end-user messaging and automated OAuth remain unverified/open. Do not enable live mode during development or CI. No real message is sent by automated tests.
+Live outbound delivery, actual MMS media retrieval, live inbound/webhook interoperability, contact and consent management, messaging registration/compliance, multiple end-user line assignment, complete attachment retrieval/storage and end-user messaging and automated OAuth remain unverified/open. Do not enable live mode during development or CI. No real message is sent by automated tests.
 
 Official references: [Messaging API](https://developer.voxtelesys.com/apis/message/), [send](https://developer.voxtelesys.com/apis/message/endpoints/send-a-message/), [retrieve](https://developer.voxtelesys.com/apis/message/endpoints/retrieve-a-message/), [authorization](https://developer.voxtelesys.com/apis/authorization/).
 
@@ -35,7 +70,7 @@ Official references: [Messaging API](https://developer.voxtelesys.com/apis/messa
 Set `PBX_MESSAGING_HISTORY=1` explicitly in the protected environment used
 with the messaging overlay. Default is 0; the existing attempt-only behavior
 does not retain new outbound text. Recreate the administrator using the same
-lab overlays. On Messaging, choose an approved recipient in **Conversation
+lab overlays. On Messaging, choose an approved sender and peer in **Conversation
 history** and select **View / refresh**. The authenticated administrator-only
 read path merges the last 100 retained outbound attempts for the *current*
 sender/peer pair with up to 100 matching inbound messages (if its separate
@@ -63,8 +98,8 @@ not a complete synchronized carrier record or attachment archive.
 
 ## Optional dedicated extension messaging line
 
-This is a separately enabled, **single-owner** Voxtelesys test line, not a
-multi-DID SMS platform. The assigned user can send SMS or an MMS with one
+This is a separately enabled, **single-owner** primary Voxtelesys test line, not a
+full multi-user SMS platform. Other configured numbers remain administrator-only. The assigned user can send SMS or an MMS with one
 operator-approved media URL, and read new inbound messages for the approved
 number pairs. The existing preview/live mode, fixed carrier destination,
 credential mount, daily attempt limit and live minimum interval are unchanged.

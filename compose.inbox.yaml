@@ -11,6 +11,7 @@ services:
     restart: unless-stopped
     environment:
       PBX_INBOX_RECIPIENTS: ${PBX_INBOX_RECIPIENTS:?Set the SMS-enabled test recipient numbers}
+      PBX_INBOX_PAIRS: ${PBX_INBOX_PAIRS:-}
       PBX_INBOX_SENDERS: ${PBX_INBOX_SENDERS:?Set the authorized test sender numbers}
     ports:
       - "127.0.0.1:${PBX_INBOX_PORT:-8091}:8091"

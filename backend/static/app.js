@@ -1730,7 +1730,8 @@ async function loadBackupSchedule(){
 
 let inboxSequence=0,inboxBefore=null;
 function clearInbox(){
-  clearConversation();
+  clearConversation();messagingSequence++;messagingMode="";messagingLines=[];
+  $("messaging-form").reset();$("messaging-form").hidden=true;
   inboxSequence++;inboxBefore=null;$("inbox-table").replaceChildren();$("inbox-next").hidden=true;
   $("inbox-filter").reset();$("inbox-filter").hidden=true;$("inbox-status").textContent="Checking inbox…";
 }
@@ -1757,10 +1758,10 @@ function clearConversation(){
   $("conversation-status").textContent="";$("conversation-panel").hidden=true;
 }
 async function loadConversation(){
-  const seq=++conversationSequence, peer=$("conversation-filter").elements.peer.value;
+  const seq=++conversationSequence, fields=$("conversation-filter").elements,peer=fields.peer.value,sender=fields.sender.value;
   $("conversation-table").replaceChildren();$("conversation-status").textContent="Loading history…";
   try{
-    const c=await request("/api/messaging/conversation?peer="+encodeURIComponent(peer));
+    const c=await request("/api/messaging/conversation?"+new URLSearchParams({peer,sender}));
     if(seq!==conversationSequence||$("messaging").hidden||!identity)return;
     $("conversation-status").textContent="Approved pair: "+c.sender+" ↔ "+c.peer+
       (c.inbound_ready?"":c.inbound_enabled?" · Inbound receiver not ready":" · Inbound receiver disabled")+
@@ -1770,29 +1771,52 @@ async function loadConversation(){
   }catch(err){if(seq===conversationSequence&&!$("messaging").hidden){$("conversation-status").textContent=err.message;}}
 }
 $("conversation-filter").addEventListener("submit",e=>{e.preventDefault();void loadConversation();});
-$("conversation-filter").elements.peer.addEventListener("change",()=>{
+function resetConversationView(){
   conversationSequence++;$("conversation-table").replaceChildren();$("conversation-status").textContent="Select View / refresh.";
+}
+$("conversation-filter").elements.peer.addEventListener("change",resetConversationView);
+let messagingBusy=false,messagingMode="",messagingLines=[],messagingSequence=0;
+function setLinePeer(form,peerName,lines,oldPeer=""){
+  const peer=form.elements[peerName],selected=lines.find(line=>line.sender===form.elements.sender.value);
+  const allowed=selected?.recipients||[];
+  peer.replaceChildren(...allowed.map(n=>new Option(n,n)));
+  if(allowed.includes(oldPeer))peer.value=oldPeer;
+}
+function setLineSelector(form,peerName,lines){
+  const sender=form.elements.sender,oldSender=sender.value,oldPeer=form.elements[peerName].value;
+  sender.replaceChildren(...lines.map(line=>new Option(line.sender,line.sender)));
+  if(lines.some(line=>line.sender===oldSender))sender.value=oldSender;
+  setLinePeer(form,peerName,lines,oldSender===sender.value?oldPeer:"");
+}
+$("conversation-filter").elements.sender.addEventListener("change",()=>{
+  setLinePeer($("conversation-filter"),"peer",messagingLines);resetConversationView();
 });
-
-let messagingBusy=false,messagingMode="";
+$("messaging-form").elements.sender.addEventListener("change",()=>{
+  const form=$("messaging-form");
+  setLinePeer(form,"to",messagingLines.filter(line=>line.admin_send));
+  form.elements.confirmed.checked=false;
+});
+$("messaging-form").elements.to.addEventListener("change",()=>{$("messaging-form").elements.confirmed.checked=false;});
 async function loadMessaging(){
-  void loadInbox();
+  const seq=++messagingSequence,session=token;void loadInbox();
   try{
-    const m=await request("/api/messaging");if($("messaging").hidden||!identity)return;messagingMode=m.mode||"";
+    const m=await request("/api/messaging");if(seq!==messagingSequence||session!==token||$("messaging").hidden||!identity)return;messagingMode=m.mode||"";
+    messagingLines=m.lines||[];
     clearConversation();
-    if(m.history){const peer=$("conversation-filter").elements.peer,old=peer.value;peer.replaceChildren(...m.recipients.map(n=>new Option(n,n)));if(m.recipients.includes(old))peer.value=old;$("conversation-panel").hidden=false;$("conversation-status").textContent="Select View / refresh.";}
-    $("messaging-status").textContent=m.enabled?(m.mode==="preview"?"Preview mode: no provider requests.":"Live test mode: carrier charges may apply.")+" · Sender "+m.sender+" · "+m.daily_limit+" maximum live attempts/day":"Messaging is disabled. Configure the explicit host overlay.";
-    $("messaging-form").hidden=!m.enabled;
+    if(m.history){setLineSelector($("conversation-filter"),"peer",messagingLines);$("conversation-panel").hidden=false;$("conversation-status").textContent="Select View / refresh.";}
+    $("messaging-status").textContent=m.enabled?(m.mode==="preview"?"Preview mode: no provider requests.":"Live test mode: carrier charges may apply.")+" · "+messagingLines.length+" configured line(s) · "+m.daily_limit+" maximum live attempts/day across all lines":"Messaging is disabled. Configure the explicit host overlay.";
+    const sendable=messagingLines.filter(line=>line.admin_send);
+    $("messaging-form").hidden=!m.enabled||!sendable.length;
     void loadLineOwner();
-    if(m.enabled){const form=$("messaging-form");const to=form.elements.to, media=form.elements.media;
-      const oldTo=to.value,oldMedia=media.value;
-      to.replaceChildren(...m.recipients.map(n=>new Option(n,n)));if(m.recipients.includes(oldTo))to.value=oldTo;
+    if(m.enabled){const form=$("messaging-form");const media=form.elements.media;
+      const oldMedia=media.value;
+      setLineSelector(form,"to",sendable);form.elements.confirmed.checked=false;
       media.replaceChildren(new Option("No attachment",""),...m.media.map((url,i)=>new Option("Approved attachment "+(i+1),url)));if(m.media.includes(oldMedia))media.value=oldMedia;
       $("messaging-submit").textContent=m.mode==="preview"?"Preview message":"Send authorized test";
     }
-    table("messaging-table",["Time","Recipient","Type","Mode","Status","Actions"],m.messages.map(x=>[
-      new Date(x.timestamp*1000).toLocaleString(),x.recipient,x.kind,x.mode,x.status,
-      m.mode==="live"&&x.provider_id?[button("Check status",async()=>{try{await request("/api/messaging/"+x.request_id+"/refresh","POST",{});await loadMessaging();}catch(err){notice(err.message,true);}})]:[]]));
+    table("messaging-table",["Time","Sender","Recipient","Type","Mode","Status","Actions"],(m.messages||[]).map(x=>[
+      new Date(x.timestamp*1000).toLocaleString(),x.sender||"Unknown (legacy)",x.recipient,x.kind,x.mode,x.status,
+      m.mode==="live"&&x.provider_id&&messagingLines.some(line=>line.sender===x.sender&&line.recipients.includes(x.recipient))?[button("Check status",async()=>{try{await request("/api/messaging/"+x.request_id+"/refresh","POST",{});await loadMessaging();}catch(err){notice(err.message,true);}})]:[]]));
   }catch(err){$("messaging-status").textContent=err.message;}
 }
 $("messaging-form").addEventListener("submit",async e=>{
@@ -1802,7 +1826,7 @@ $("messaging-form").addEventListener("submit",async e=>{
   const f=$("messaging-form"),values=data("messaging-form");
   const requestId=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,"0")).join("");
   try{
-    const result=await request("/api/messaging/send","POST",{request_id:requestId,to:values.to,body:values.body,media:values.media,confirmed:f.elements.confirmed.checked});
+    const result=await request("/api/messaging/send","POST",{request_id:requestId,sender:values.sender,to:values.to,body:values.body,media:values.media,confirmed:f.elements.confirmed.checked});
     f.elements.body.value="";f.elements.confirmed.checked=false;
     notice("Message attempt: "+result.status+". Check provider status before considering another attempt.");
     await loadMessaging();
@@ -1825,7 +1849,7 @@ async function loadLineOwner(){
     $("line-owner-revoke").hidden=!r.enabled||!r.grant;
     if(r.enabled){
       $("line-owner-status").textContent=r.grant?r.sender+" · "+r.grant.username+" / "+r.grant.extension+" · dedicated "+r.mode+" line":r.sender+" · No user assigned ("+r.mode+")";
-      if(r.grant)$("messaging-form").hidden=true;
+      if(r.grant){const form=$("messaging-form"),allowed=messagingLines.filter(line=>line.admin_send&&line.sender!==r.sender);setLineSelector(form,"to",allowed);form.hidden=!allowed.length;form.elements.confirmed.checked=false;}
     }
   }catch(err){if(seq===lineOwnerSequence&&session===token&&!$("messaging").hidden){$("line-owner-panel").hidden=false;$("line-owner-form").hidden=true;$("line-owner-revoke").hidden=true;$("line-owner-status").textContent=err.message;}}
 }

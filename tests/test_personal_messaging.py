@@ -1,7 +1,7 @@
 """Dedicated-line scope and lifecycle, with no carrier network activity."""
 from datetime import datetime,timezone
 from pathlib import Path
-import sys,tempfile,time,unittest
+import sys,tempfile,time,unittest,json
 from unittest.mock import patch
 from uuid import uuid4
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
@@ -36,7 +36,8 @@ class PersonalMessagingTests(unittest.TestCase):
         self.writer=InboxWriter(self.inbox,[SENDER],[PEER,OTHER])
         self.key=self.root/"key";self.key.write_text("synthetic-disposable-key-12345678")
         self.m=Messaging(self.store,"preview",SENDER,[PEER,OTHER],[MEDIA],self.key,
-                         transport=lambda *args:self.fail("Network in preview"),history=True)
+                         transport=lambda *args:self.fail("Network in preview"),history=True,
+                         additional_lines=json.dumps({"+12025550104":["+12025550105"]}))
         self.app=create_app(self.store,TOKEN,NET,messaging=self.m,inbox_path=self.inbox,personal_messaging_enabled=True)
         self.c=TestClient(self.app,base_url="https://testserver");self.addCleanup(self.c.close)
         self.auth={}
@@ -111,6 +112,19 @@ class PersonalMessagingTests(unittest.TestCase):
             self.assertNotIn("new test",str(c.execute("SELECT * FROM audit").fetchall()))
         for _ in range(9):self.assertEqual(self.send(self.owner,grant).status_code,200)
         self.assertEqual(self.send(self.owner,grant).status_code,429)
+
+    def test_primary_assignment_does_not_block_secondary_admin_line(self):
+        grant=self.assign().json()["grant"]["id"]
+        secondary="+12025550104";other="+12025550105"
+        self.assertEqual([row["admin_send"] for row in self.c.get("/api/messaging",headers=ADMIN).json()["lines"]],[False,True])
+        self.assertEqual(self.send(self.owner,grant,sender=secondary,to=other).status_code,422)
+        self.assertEqual(self.send(self.other,grant,sender=secondary,to=other).status_code,403)
+        r=self.c.post("/api/messaging/send",headers=ADMIN,json={"sender":secondary,"to":other,"body":"secondary admin preview",
+                      "confirmed":True,"request_id":uuid4().hex})
+        self.assertEqual(r.status_code,200,r.text)
+        self.assertEqual(self.thread(self.owner,grant).json()["messages"],[])
+        self.assertEqual(self.c.get(PATH,headers=self.owner).json()["recipients"],[PEER,OTHER])
+        self.assertEqual(self.c.get(PATH,headers=self.owner).json()["sender"],SENDER)
 
     def test_revocation_reassignment_credentials_and_restore(self):
         grant=self.assign().json()["grant"]["id"]

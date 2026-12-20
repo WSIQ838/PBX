@@ -16,8 +16,10 @@ jobs:
     env:
       COMPOSE_PROJECT_NAME: pbx-ci-inbox-${{ github.run_id }}-${{ github.run_attempt }}
       PBX_DISPOSABLE_MESSAGING_UI: "1"
-      PBX_INBOX_RECIPIENTS: '+12025550102'
-      PBX_INBOX_SENDERS: '+12025550101'
+      PBX_INBOX_RECIPIENTS: '+12025550102,+12025550104'
+      PBX_INBOX_SENDERS: '+12025550101,+12025550103'
+      PBX_INBOX_PAIRS: '{"+12025550102":["+12025550101"],"+12025550104":["+12025550103"]}'
+      PBX_MESSAGING_ADDITIONAL_LINES: '{"+12025550104":["+12025550103"]}'
       PBX_INBOX_TOKEN_FILE: /tmp/pbx-inbox-ci-token
       PBX_MESSAGING_SENDER: '+12025550102'
       PBX_MESSAGING_RECIPIENTS: '+12025550101'
@@ -44,7 +46,7 @@ jobs:
           from pathlib import Path
           admin=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
           gateway=Path(os.environ["PBX_INBOX_TOKEN_FILE"]).read_text()
-          message={"type":"mo","to":os.environ["PBX_INBOX_RECIPIENTS"],"from":os.environ["PBX_INBOX_SENDERS"],"body":"Disposable synthetic inbox message","media":["https://example.invalid/never-fetch"],"received_at":datetime.now(timezone.utc).isoformat()}
+          message={"type":"mo","to":os.environ["PBX_MESSAGING_SENDER"],"from":os.environ["PBX_MESSAGING_RECIPIENTS"],"body":"Disposable synthetic inbox message","media":["https://example.invalid/never-fetch"],"received_at":datetime.now(timezone.utc).isoformat()}
           def call(port,path,token,data=None,status=200):
               req=urllib.request.Request(f"http://127.0.0.1:{port}"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if data is None else json.dumps(data).encode())
               try:
@@ -79,6 +81,15 @@ jobs:
           assert "never-fetch" not in str(thread)
           call(8085,"/api/messaging/conversation?peer=%2B12025550103",admin,status=422)
           call(8085,"/api/messaging/conversation?peer="+peer,gateway,status=401)
+          secondary={**message,"to":"+12025550104","from":"+12025550103","body":"Synthetic secondary incoming"}
+          call(8091,route,gateway,secondary,204)
+          new_attempt={"request_id":"2"*32,"sender":"+12025550104","to":"+12025550103","body":"Synthetic secondary preview","confirmed":True}
+          assert call(8085,"/api/messaging/send",admin,new_attempt)["status"]=="preview"
+          call(8085,"/api/messaging/send",admin,{**new_attempt,"request_id":"3"*32,"to":"+12025550101"},422)
+          res=call(8085,"/api/messaging/conversation?"+urllib.parse.urlencode({"sender":"+12025550104","peer":"+12025550103"}),admin)
+          assert {x["body"] for x in res["messages"]}=={secondary["body"],new_attempt["body"]}
+          assert call(8085,"/api/messaging/conversation?peer="+peer,admin)==thread
+          print("Multi-line exact inbound/outbound pair and preview isolation passed")
           PY
           # BusyBox and other shell test -w implementations differ on read-only
           # mounts. Verify the kernel mount flags AND a real exclusive write probe.
@@ -144,6 +155,10 @@ jobs:
           assert call("/api/portal/sms/send",owner,send)["status"]=="preview"
           call("/api/portal/sms/send",owner,send,status=409)
           call("/api/messaging/send",admin,{k:v for k,v in send.items() if k!="grant_id"},status=409)
+          second={"request_id":secrets.token_hex(16),"sender":"+12025550104","to":"+12025550103","body":"Secondary admin during primary grant","confirmed":True}
+          assert call("/api/messaging/send",admin,second)["status"]=="preview"
+          call("/api/portal/sms/send",owner,{**second,"request_id":secrets.token_hex(16),"grant_id":grant["id"]},422)
+          assert [x["admin_send"] for x in call("/api/messaging")["lines"]]==[False,True]
           deadline=time.monotonic()+4
           while time.time()<grant["since"] and time.monotonic()<deadline:time.sleep(.2)
           assert time.time()>=grant["since"]

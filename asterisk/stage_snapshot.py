@@ -1,6 +1,7 @@
 """Freeze the published snapshot in a private, engine-owned runtime directory on startup."""
 from pathlib import Path
 import hashlib
+import ipaddress
 import json
 import os
 import re
@@ -22,9 +23,9 @@ FILES = {
 REQUIRED = {"revision.json", "pjsip.conf", "extensions.conf"}
 
 
-def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False):
+def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False,remote_phone_ip=""):
     root, runtime = Path(root), Path(runtime)
-    if mode not in ("udp","tls-srtp","wss-dtls") or (secure_carriers and mode!="tls-srtp"):
+    if mode not in ("udp","tls-srtp","wss-dtls") or (secure_carriers and mode!="tls-srtp") or (remote_phone_ip and (mode!="tls-srtp" or secure_carriers)):
         raise ValueError("invalid engine mode")
     current=root/"current"
     source=None
@@ -43,6 +44,16 @@ def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False):
             metadata=json.loads(read_file(source/"revision.json",8192))
             if type(metadata.get("revision")) is not int or metadata["revision"]<0:
                 raise ValueError("invalid snapshot revision")
+            network=metadata.get("network",{})
+            if not isinstance(network,dict) or network.get("remote_phone_ip","")!=remote_phone_ip:
+                raise ValueError("snapshot remote phone deployment identity mismatch")
+            if remote_phone_ip:
+                addr=ipaddress.IPv4Address(remote_phone_ip)
+                private=[ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")]
+                if (mode!="tls-srtp" or secure_carriers or not any(addr in n for n in private)
+                    or addr in ipaddress.ip_network(network["docker_subnet"])
+                    or network.get("external_host")!=remote_phone_ip or network.get("sip_port")!=5061):
+                    raise ValueError("invalid remote phone snapshot identity")
             if metadata.get("sip_security","udp")!=mode:
                 raise ValueError("snapshot transport does not match engine mode")
             if metadata.get("network",{}).get("allow_secure_carriers",False) is not secure_carriers:
@@ -109,7 +120,8 @@ def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False):
 
 if __name__=="__main__":
     try:
-        print(stage(mode=os.environ.get("PBX_SIP_SECURITY","udp"),secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")=="1"))
-    except (OSError,ValueError,TypeError):
+        print(stage(mode=os.environ.get("PBX_SIP_SECURITY","udp"),secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")=="1",
+                    remote_phone_ip=os.environ.get("PBX_REMOTE_PHONE_IP","")))
+    except (OSError,ValueError,TypeError,KeyError):
         print("PBX runtime snapshot could not be staged; verify generated configuration and restart.",file=sys.stderr)
         raise SystemExit(1)

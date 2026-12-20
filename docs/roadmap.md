@@ -97,7 +97,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Device firmware compatibility, additional vendor/model templates, discovery and scheduled reprovisioning.
 - [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
 - [ ] Validate encrypted SIP/media with real phones and secure carrier TLS/SRTP interoperability.
-- [ ] Remote endpoints/SBC with robust NAT traversal.
+- [x] Optional private VPN desk-phone deployment overlay, exact private TLS/SRTP bindings, loopback admin, validated generated/startup identity and read-only Windows VPN adapter preflight; isolated native TLS registration fixture added, CI pending.
+- [ ] Real VPN-connected remote endpoint media, site NAT/interruption and firewall acceptance, managed SBC with robust remote NAT traversal.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
 - [x] Optional host-enforced named-account MFA policy (privileged roles or all accounts); limit pre-enrollment sessions to identity, setup and logout.
 - [x] Optional private single-issuer OIDC source integration, explicit immutable-subject binding, PKCE and local TOTP, scoped sessions and synthetic provider tests.
@@ -139,7 +140,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Opt-in self-declared expiring user availability separate from engine endpoint state; account/revision and restore scoped, no routing changes.
 - [x] Native SIP voicemail deposit and assigned-user WAV retrieval, cross-mailbox denial and verified native read/unread/delete [passed](https://github.com/WSIQ838/PBX/actions/runs/50437876636) with 24,160 matching recorded samples.
 - [x] Added native SIP unsolicited message-waiting indicator fixture for two registered distinct mailboxes, checking exact empty/new/read/unread/deleted counts and unrelated mailbox isolation; [native MWI and all 16 feature scenarios passed](https://github.com/WSIQ838/PBX/actions/runs/50443361907).
-- [x] Optional single-owner HTTPS dedicated carrier messaging line, explicit administrator assignment and approved text/media sends, current-grant scope and inbound time boundary, foreground refresh, account/restore revocation, preview and mock live source tests. Fresh disposable HTTPS Docker and native browser UI CI pending; not general multi-DID messaging.
+- [x] Optional single-owner HTTPS dedicated carrier messaging line, explicit administrator assignment and approved text/media sends, current-grant scope and inbound time boundary, foreground refresh, account/restore revocation, preview and mock live source tests. [Disposable certificate-verified HTTPS Docker and native Chrome UI passed](https://github.com/WSIQ838/PBX/actions/runs/50684901254/job/156398634878); not general multi-DID messaging.
 - [ ] Live SMTP relay interoperability, automated calendar/presence integration, live vendor-specific CRM integrations and synchronization, real voicemail-management acceptance, verified live SMS/MMS and public webhook security, attachment retrieval and full synchronized end-user messaging.
 - [x] Conference participant-only keypad controls, optional join-muted and per-participant duration limits.
 - [x] Opt-in live conference moderation dashboard with room-level participant count and administrator lock/unlock, native verification, operator read-only status and scoped private startup policy.

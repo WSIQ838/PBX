@@ -901,6 +901,7 @@ class Network(StrictModel):
     turn_url: str = ""
     turn_relay_only: bool = False
     docker_subnet: str = "172.29.88.0/24"
+    remote_phone_ip: str = ""
 
     @field_validator("external_host")
     @classmethod
@@ -916,6 +917,13 @@ class Network(StrictModel):
 
     @model_validator(mode="after")
     def validate_webrtc_network(self):
+        if self.remote_phone_ip:
+            try:address=ipaddress.IPv4Address(self.remote_phone_ip)
+            except ipaddress.AddressValueError as exc:raise ValueError("Remote phone bind requires an RFC1918 IPv4 address") from exc
+            private=[ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")]
+            if (not any(address in n for n in private) or address in ipaddress.ip_network(self.docker_subnet)
+                or str(address)!=self.external_host or self.sip_port!=5061 or self.sip_security!="tls-srtp" or self.allow_secure_carriers):
+                raise ValueError("Remote phone lab requires internal-only TLS/SRTP on 5061 and a matching private host IP outside Docker")
         if self.allow_secure_carriers and (self.sip_security!="tls-srtp" or not self.external_host):
             raise ValueError("Secure carrier mode requires explicit TLS/SRTP deployment and advertised host")
         if self.sip_security!="wss-dtls":

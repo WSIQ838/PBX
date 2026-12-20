@@ -1080,6 +1080,7 @@ def from_env():
                   sip_security=os.environ.get("PBX_SIP_SECURITY","udp"),
                   allow_secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")=="1",
                   docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"),
+                  remote_phone_ip=os.environ.get("PBX_REMOTE_PHONE_IP",""),
                   ice_container_ip=os.environ.get("PBX_ICE_CONTAINER_IP",""),
                   ice_media_ip=os.environ.get("PBX_ICE_MEDIA_IP",""),
                   turn_url=os.environ.get("PBX_TURN_URL",""),

@@ -1,0 +1,84 @@
+name: PBX private remote phone lab
+on:
+  pull_request:
+    branches: [main]
+    paths: ['backend/**','asterisk/**','compose.yaml','compose.secure.yaml','compose.remote-phone.yaml','tests/ci_remote_phone.py','tests/test_remote_phone.py','.github/workflows/remote-phone-lab.yml']
+  push:
+    branches: [main]
+    paths: ['backend/**','asterisk/**','compose.yaml','compose.secure.yaml','compose.remote-phone.yaml','tests/ci_remote_phone.py','tests/test_remote_phone.py','.github/workflows/remote-phone-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  private-bind:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      COMPOSE_PROJECT_NAME: pbx-ci-remote-${{ github.run_id }}-${{ github.run_attempt }}
+      PBX_DISPOSABLE_REMOTE_PHONE: '1'
+      PBX_VPN_BIND_IP: 10.77.89.1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare disposable private host alias and certificates
+        run: |
+          sudo ip addr add "$PBX_VPN_BIND_IP/32" dev lo
+          mkdir tls
+          for name in admin sip; do
+            addr=127.0.0.1
+            if [ "$name" = sip ]; then addr="$PBX_VPN_BIND_IP"; fi
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$addr" -addext "subjectAltName=IP:$addr" -keyout "tls/$name.key" -out "tls/$name.crt" 2>/dev/null
+          done
+          chmod 644 tls/*.key tls/*.crt
+          python3 - <<'PY'
+          import secrets
+          from pathlib import Path
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
+          PY
+          docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml config --format json > /tmp/pbx-remote-config.json
+          python3 - <<'PY'
+          import json,os
+          services=json.load(open("/tmp/pbx-remote-config.json"))["services"]
+          ip=os.environ["PBX_VPN_BIND_IP"]
+          ports=services["asterisk"]["ports"]
+          assert {p["host_ip"] for p in ports}=={ip}
+          def expand(value):
+              first,sep,last=str(value).partition("-")
+              return list(range(int(first),int(last)+1)) if sep else [int(first)]
+          bindings=[(p["protocol"],a,b) for p in ports for a,b in zip(expand(p["published"]),expand(p["target"]),strict=True)]
+          assert sorted(bindings)==sorted([("tcp",5061,5061)]+[("udp",n,n) for n in range(10000,10201)])
+          assert len(services["admin"]["ports"])==1 and services["admin"]["ports"][0]["host_ip"]=="127.0.0.1"
+          PY
+          rm /tmp/pbx-remote-config.json
+      - name: Build private TLS-only snapshot then engine
+        run: |
+          docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml up -d --build --wait --wait-timeout 120 admin
+          python3 - <<'PY'
+          import json,os,secrets,ssl,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          context=ssl.create_default_context(cafile="tls/admin.crt")
+          headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
+          def call(path,method="GET",body=None):
+              req=urllib.request.Request("https://127.0.0.1:8445"+path,headers=headers,method=method,data=json.dumps(body).encode() if body is not None else None)
+              with urllib.request.urlopen(req,context=context,timeout=10) as res:return json.load(res)
+          state=call("/api/state")
+          assert state["network"]["remote_phone_ip"]==state["network"]["external_host"]==os.environ["PBX_VPN_BIND_IP"]
+          assert state["network"]["sip_security"]=="tls-srtp" and state["network"]["allow_secure_carriers"] is False
+          passwords={n:secrets.token_hex(24) for n in ("101","102")}
+          config={"extensions":[{"number":n,"name":"Synthetic "+n,"password":p} for n,p in passwords.items()]}
+          state=call("/api/state","PUT",{"revision":state["revision"],"config":config})
+          call("/api/generate","POST",{"revision":state["revision"]})
+          with os.fdopen(os.open("/tmp/pbx-ci-remote-phones.json",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:json.dump(passwords,f)
+          PY
+          docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml up -d --build --wait --wait-timeout 120 asterisk
+      - name: Verify host-published TLS phone registrations
+        run: python3 tests/ci_remote_phone.py
+      - name: Logs on failure
+        if: failure()
+        run: docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml logs --tail 60 asterisk
+      - name: Destroy private lab
+        if: always()
+        run: |
+          docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml down -v || true
+          sudo ip addr del "$PBX_VPN_BIND_IP/32" dev lo || true
+          rm -f /tmp/pbx-ci-remote-phones.json /tmp/pbx-remote-config.json

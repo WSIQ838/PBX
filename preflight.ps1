@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$FunctionsOnly)
+param([switch]$FunctionsOnly, [switch]$RemotePhones, [string]$VpnInterfaceAlias, [string]$EnvFile, [string]$ProjectName)
 $ErrorActionPreference = 'Stop'
 
 function Expand-PbxPortRange([string]$Range) {
@@ -63,6 +63,37 @@ function Find-PbxPortConflicts($Expected, $Existing, $Occupied, $Excluded) {
         }
     }
 }
+function Test-PbxRemotePhoneConfig($Config) {
+    $address = [string]$Config.services.admin.environment.PBX_REMOTE_PHONE_IP
+    # Only canonical RFC1918 IPv4 addresses; actual interface assignment is
+    # independently checked on the host, not inferred from private addressing.
+    $parsed = $null
+    if (-not [System.Net.IPAddress]::TryParse($address,[ref]$parsed) -or $parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork -or $parsed.ToString() -ne $address) {
+        throw 'Remote phone bind must be a canonical private IPv4 address.'
+    }
+    $b = $parsed.GetAddressBytes()
+    if (-not ($b[0] -eq 10 -or ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) -or ($b[0] -eq 192 -and $b[1] -eq 168))) {
+        throw 'Remote phone bind must be an RFC1918 address.'
+    }
+    $admin = $Config.services.admin.environment
+    $engine = $Config.services.asterisk.environment
+    if ($admin.PBX_SIP_SECURITY -ne 'tls-srtp' -or $engine.PBX_SIP_SECURITY -ne 'tls-srtp' -or
+        $admin.PBX_EXTERNAL_HOST -ne $address -or $engine.PBX_REMOTE_PHONE_IP -ne $address -or
+        [string]$admin.PBX_SIP_PORT -ne '5061' -or $admin.PBX_SECURE_CARRIERS -eq '1' -or $engine.PBX_SECURE_CARRIERS -eq '1') {
+        throw 'Remote phone lab requires matching TLS-only, internal-only configuration.'
+    }
+    $ports = @(Get-PbxPublishedPorts $Config)
+    $web = @($ports | Where-Object {$_.Service -eq 'admin'})
+    $sip = @($ports | Where-Object {$_.Service -eq 'asterisk' -and $_.Protocol -eq 'tcp'})
+    $rtp = @($ports | Where-Object {$_.Service -eq 'asterisk' -and $_.Protocol -eq 'udp'})
+    if ($ports.Count -ne 203 -or $web.Count -ne 1 -or $web[0].Address -ne '127.0.0.1' -or $web[0].Protocol -ne 'tcp' -or $web[0].Target -ne 8080 -or
+        $sip.Count -ne 1 -or $sip[0].Address -ne $address -or $sip[0].Port -ne 5061 -or $sip[0].Target -ne 5061 -or
+        $rtp.Count -ne 201 -or @($rtp | Where-Object {$_.Address -ne $address -or $_.Port -ne $_.Target -or $_.Port -lt 10000 -or $_.Port -gt 10200}).Count -ne 0 -or
+        @($rtp.Port | Sort-Object -Unique).Count -ne 201) {
+        throw 'Unexpected remote phone port mappings; keep HTTPS loopback and SIP/RTP on the explicit VPN address only.'
+    }
+    return $address
+}
 if ($FunctionsOnly) { return }
 
 if ($env:OS -ne 'Windows_NT') { throw 'Run this preflight on the Windows Docker host.' }
@@ -77,14 +108,31 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Could not determine Docker context.' }
     }
     if ("$dockerHost" -notmatch '^npipe:') { throw 'Use a local Windows Docker Desktop named-pipe context; remote engine ports cannot be checked here.' }
-    $json = docker compose config --format json
+    $composeArgs = @()
+    if ($EnvFile) {
+        if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) { throw 'Specified environment file does not exist.' }
+        $composeArgs += @('--env-file',$EnvFile)
+    }
+    if ($ProjectName) { $composeArgs += @('--project-name',$ProjectName) }
+    if ($RemotePhones) {
+        if ([string]::IsNullOrWhiteSpace($ProjectName) -or $ProjectName -eq 'pbx') { throw 'Choose an explicit separate remote-phone lab project with -ProjectName.' }
+        if ([string]::IsNullOrWhiteSpace($VpnInterfaceAlias)) { throw 'Provide the exact host VPN adapter alias using -VpnInterfaceAlias.' }
+        $composeArgs += @('-f','compose.yaml','-f','compose.secure.yaml','-f','compose.remote-phone.yaml')
+    }
+    $json = docker compose @composeArgs config --format json
     if ($LASTEXITCODE -ne 0) { throw 'Compose configuration invalid. Initialize .env privately or use install.ps1.' }
     # Resolved configuration may contain secrets; never print it.
     $config = ($json -join "`n") | ConvertFrom-Json
+    if ($RemotePhones) {
+        $vpnAddress = Test-PbxRemotePhoneConfig $config
+        $adapterAddresses = @(Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias $VpnInterfaceAlias -AddressState Preferred | Select-Object -ExpandProperty IPAddress)
+        if ($vpnAddress -notin $adapterAddresses) { throw 'The exact remote phone bind IP is not assigned to the selected VPN adapter.' }
+        Write-Host 'Private VPN adapter address and exact lab bindings verified. Review firewall and remote negative tests before enabling network access.'
+    }
     $expected = @(Get-PbxPublishedPorts $config)
     $existing = @()
     foreach ($service in @($expected.Service | Sort-Object -Unique)) {
-        $ids = @(docker compose ps --status running -q $service)
+        $ids = @(docker compose @composeArgs ps --status running -q $service)
         if ($LASTEXITCODE -ne 0) { throw 'Could not inspect running PBX services.' }
         foreach ($id in $ids) {
             if (-not $id) { continue }

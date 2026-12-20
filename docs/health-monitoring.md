@@ -61,7 +61,9 @@ On the approved monitoring server, validate the file with its own
 in the server's existing `rule_files` configuration and follow the
 administrator's normal configuration reload and notification-acceptance
 procedure. The supplied lab uses synthetic time-series and does not
-start a server or deliver notifications. Reference: [Prometheus alerting
+start a server or deliver notifications. [Native promtool 2.45.3 passed
+all six rules and twelve synthetic scenarios](https://github.com/WSIQ838/PBX/actions/runs/50686743137/job/156404444608) at code revision
+`4cc1d2ada62273c29b48b00b580c3effe091d918`. Reference: [Prometheus alerting
 rules](https://prometheus.io/docs/prometheus/latest/configuration/alerting_rules/)
 and [rule unit tests](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/).
 

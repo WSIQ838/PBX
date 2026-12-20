@@ -173,7 +173,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Actual production signing and signed installer acceptance, target Windows runtime and browser/media verification.
 - [x] Read-only Windows JSON health probe for core/optional container readiness, deployment revision and channel count monitoring.
 - [x] Offline sanitized Prometheus textfile adapter for independent monitoring, bounded metrics, freshness and atomic publication.
-- [x] Offline exact-target Prometheus alert rules for collector failure, missing/stale metrics, unavailable/degraded probe and invalid status series; source checks and synthetic native rule test workflow.
+- [x] Offline exact-target Prometheus alert rules for collector failure, missing/stale metrics, unavailable/degraded probe and invalid status series; source checks and [native rule validation of all six rules and twelve synthetic scenarios passed](https://github.com/WSIQ838/PBX/actions/runs/50686743137/job/156404444608).
 - [x] Controlled Windows base-service upgrade helper with exact commit, clean checkout, acknowledged backup and maintenance, preflight/idle recheck, no automatic source or draft mutation.
 - [ ] Windows preflight, health-probe and upgrade-helper real host acceptance, backup and restore, external collector setup/alert delivery and escalation.
 - [x] Generic new-extension CSV import with read-only preview, atomic revision-checked draft, one-response random credentials and previous-draft rollback.

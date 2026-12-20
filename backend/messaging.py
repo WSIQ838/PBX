@@ -44,7 +44,7 @@ class SendMessage(StrictModel):
     @field_validator("body")
     @classmethod
     def message_text(cls,v):
-        if not v.strip() or any(ord(c)<32 and c not in "\n\t" for c in v):raise ValueError("invalid message body")
+        if not v.strip() or any((ord(c)<32 and c not in "\n\t") or 0xD800<=ord(c)<=0xDFFF for c in v):raise ValueError("invalid message body")
         return v
 
 def media_url(url):
@@ -133,18 +133,24 @@ class Messaging:
         return {"enabled":True,"mode":self.mode,"sender":self.sender,"recipients":self.recipients,
                 "media":self.approved_media,"daily_limit":self.daily_limit,"history":self.history,"messages":self.listing()}
 
-    def send(self,request,actor):
-        if request.to not in self.recipients or (request.media and request.media not in self.approved_media):
-            raise ValueError("Recipient or media is not approved")
+    def send(self,request,actor,portal_reservation=None):
         now=int(time.time())
         with self.store.connect() as c:
             if self.history:c.execute("PRAGMA secure_delete=ON")
             c.execute("BEGIN IMMEDIATE")
+            # A dedicated assigned line cannot be used for administrator-originated
+            # messages, which could otherwise expose their replies to its owner.
+            if portal_reservation is None and c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='portal_sms_grant'").fetchone() and c.execute("SELECT 1 FROM portal_sms_grant").fetchone():
+                raise MessageConflict("The messaging line is assigned to an extension")
+            grant=portal_reservation(c,now) if portal_reservation is not None else None
+            if request.to not in self.recipients or (request.media and request.media not in self.approved_media):
+                raise ValueError("Recipient or media is not approved")
             if c.execute("SELECT 1 FROM message_attempts WHERE request_id=?",(request.request_id,)).fetchone():
                 raise MessageConflict("This request was already recorded; no retry was sent")
             if self.mode=="live":
                 count,latest=c.execute("SELECT COUNT(*),MAX(timestamp) FROM message_attempts WHERE mode='live' AND timestamp>?",(now-86400,)).fetchone()
                 if count>=self.daily_limit or (latest is not None and now-latest<60):raise MessageLimited("Messaging attempt limit reached")
+            if grant is not None:c.execute("INSERT INTO portal_sms_attempts VALUES(?,?)",(request.request_id,grant))
             # A pending attempt is persisted before network I/O. Ambiguous results are never retried.
             c.execute("INSERT INTO message_attempts VALUES(?,?,?,?,?,?,?,?)",(request.request_id,now,actor,request.to,self.mode,"MMS" if request.media else "SMS","","submitting" if self.mode=="live" else "preview"))
             c.execute("DELETE FROM message_attempts WHERE timestamp<?",(now-90*86400,))

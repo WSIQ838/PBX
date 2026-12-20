@@ -60,3 +60,71 @@ may contain copies. Review the state/volume retention policy before disposal.
 The portable configuration archive excludes message content; offline full
 volume archives can contain it. This is a bounded lab conversation view,
 not a complete synchronized carrier record or attachment archive.
+
+## Optional dedicated extension messaging line
+
+This is a separately enabled, **single-owner** Voxtelesys test line, not a
+multi-DID SMS platform. The assigned user can send SMS or an MMS with one
+operator-approved media URL, and read new inbound messages for the approved
+number pairs. The existing preview/live mode, fixed carrier destination,
+credential mount, daily attempt limit and live minimum interval are unchanged.
+Preview mode never contacts the provider.
+
+For a disposable HTTPS lab, combine the existing private TLS deployment,
+messaging and isolated inbox overlays:
+
+- `compose.yaml`, `compose.secure.yaml`, `compose.messaging.yaml`,
+  `compose.inbox.yaml`
+- Set `PBX_PERSONAL_MESSAGING=1` and `PBX_MESSAGING_HISTORY=1`, use a dedicated
+  approved test sender and correspondents, and configure the matching inbound
+  test recipient and sender lists. Use preview mode first; do not add the live
+  overlay unless authorized to incur provider charges. Do not use a shared
+  customer messaging DID. Any approved media URL must be safe for the assigned
+  user and carrier to see; do not include private credential-bearing links.
+- Use a certificate-verified HTTPS connection. No HTTP personal messaging
+  is offered, and the isolated inbox gateway still has no admin/database access.
+- In **Messaging → Dedicated user messaging line**, explicitly assign one
+  enabled named user and its current extension. The assignment is bound to
+  the current deployment's exact sender, peer/media allowlist, mode and limit.
+  Revoke the previous assignment before assigning another. An existing
+  unresolved submitting attempt prevents an assignment: reconcile provider
+  status rather than replaying or manually editing the database.
+- The user opens **SMS / MMS**, selects an approved correspondent, and
+  explicitly confirms each submission. Incoming and outbound retained
+  text refresh while the page is active. No automatic background delivery,
+  retries, address-book dialing authority, or remote attachment downloads.
+  Incoming MMS shows attachment counts only. The user does not get the
+  provider credential, provider message identifier, admin inbox or other peers'
+  conversation data. The administrator may still inspect the authorized
+  existing lab history and refresh status with the provider, but cannot
+  originate from the dedicated line until the assignment is revoked.
+
+The user sees only their current grant's own outbound attempts and exact-pair
+inbound callbacks whose provider receipt timestamp **and** local insertion
+time meet the next-second assignment boundary. Older retained messages and
+delayed old callbacks are excluded. A new callback after assignment might
+still be a reply to an earlier external conversation; PBX cannot determine
+carrier-side thread ownership, so dedicate the DID and approved contacts to
+that user and review any reassignment deliberately.
+
+Revocation, account disable/reassignment/deletion, password changes, MFA
+reset and OIDC binding changes invalidate the grant and its user-visible
+ownership records. Turning the feature off, changing the messaging policy
+and restoring portable configuration or full volumes also revoke the grant.
+This is not a deletion of retained administrator lab history or provider
+records. A submission committed just before revocation can already be
+in flight; revocation cannot cancel a carrier request.
+
+Only the current named account and session can read or reserve an attempt.
+Preview also has a ten-attempt-per-minute grant limit. Live sends are subject
+to the existing shared rolling-24-hour limit and minimum 60-second interval,
+including attempts from prior assignments. The body is excluded from audit
+entries; it remains in opt-in bounded administrator message history. Operator
+policy, consent, retention, carrier messaging registration and real live
+Voxtelesys interoperability still require separate acceptance.
+
+The separate inbox CI fixture now tests certificate-verified HTTPS assignment,
+exact account authorization, old-history exclusion, a new synthetic callback,
+explicit preview-only sending, and revocation; a native Chrome UI fixture
+tests actual portal rendering and page cleanup without any provider calls.
+Fresh CI pending.

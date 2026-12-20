@@ -65,4 +65,4 @@ levels; no caller identifiers are collected for this reporting feature.
 The disposable native queue waiting-audio scenario now requires a genuine
 caller BYE while the agent is ringing, then checks matching abandonment
 wait samples in rolling and archived period reports. The synthetic full-stack
-fixture also checks period CSV and denominators. Fresh CI pending.
+fixture also checks period CSV and denominators. The [native waiting-audio and abandonment scenario](https://github.com/WSIQ838/PBX/actions/runs/50683946566/job/156395627997) passed with 150 matching synthetic RTP frames and matching actual abandonment wait in both reports. The [full core/secure/browser lab](https://github.com/WSIQ838/PBX/actions/runs/50683946547) also passed.

@@ -18,7 +18,7 @@ have been approved.
   source security, remote access, retention, credential handling, and planned
   operational roles. Resolve approval blockers before distribution.
 - Document whether optional services (TLS/WebRTC, OIDC, recording, secure
-  carrier, SMS, mail, TURN, monitoring and audit export, internal messaging) will be deployed.
+  carrier, SMS, mail, TURN, monitoring and audit export, internal messaging, dedicated personal carrier messaging) will be deployed.
   Unused optional services should remain disabled.
 
 ## 2. Disposable Windows-host lab

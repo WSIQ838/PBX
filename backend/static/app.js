@@ -22,6 +22,8 @@ function showPage(page,directoryNumber="") {
   if(page!=="auto_attendants")disposeGreetingMedia();
   if(page!=="portal"){clearVoicePreview();clearContacts();clearCalendarBusy();}
   if(page!=="chat")closeChat();
+  if(page!=="personal_sms")closePersonalSms();
+  if(page!=="messaging")clearLineOwner();
   if(page!=="queue_report")clearQueueHistory();
   if(page!=="shared_contacts")clearSharedContacts();
   if(page!=="webphone")window.PBXWebphone?.close();
@@ -31,7 +33,7 @@ function showPage(page,directoryNumber="") {
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();clearDeviceImport();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="chat")openChat(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"),directoryNumber);else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="chat")openChat(); if(page==="personal_sms")openPersonalSms(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"),directoryNumber);else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -109,8 +111,8 @@ async function save(change){
   catch(err){notice(err.message,true);}finally{setBusy(false);}
 }
 function openConsole(){
-  const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&p!=="webphone"&&p!=="chat"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
-    identity.role==="operator"?["engine","live_calls","calls","call_archive","queue_report","conference_live","security"]:["portal","shared_contacts","webphone","chat","security"];
+  const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&p!=="webphone"&&p!=="chat"&&p!=="personal_sms"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
+    identity.role==="operator"?["engine","live_calls","calls","call_archive","queue_report","conference_live","security"]:["portal","shared_contacts","webphone","chat","personal_sms","security"];
   document.querySelectorAll("nav button").forEach(b=>b.hidden=!allowed.includes(b.dataset.page));
   $("identity-label").textContent=identity.username+" · "+identity.role;
   $("login").hidden=true;$("shell").hidden=false;
@@ -265,7 +267,7 @@ $("oidc-completion").addEventListener("submit",async e=>{
   finally{setBusy(false);}
 });
 void inspectOIDC();
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();closeChat();clearDeviceImport();clearQueueHistory();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();closeChat();clearDeviceImport();clearQueueHistory();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -1734,6 +1736,7 @@ async function loadMessaging(){
     if(m.history){const peer=$("conversation-filter").elements.peer,old=peer.value;peer.replaceChildren(...m.recipients.map(n=>new Option(n,n)));if(m.recipients.includes(old))peer.value=old;$("conversation-panel").hidden=false;$("conversation-status").textContent="Select View / refresh.";}
     $("messaging-status").textContent=m.enabled?(m.mode==="preview"?"Preview mode: no provider requests.":"Live test mode: carrier charges may apply.")+" · Sender "+m.sender+" · "+m.daily_limit+" maximum live attempts/day":"Messaging is disabled. Configure the explicit host overlay.";
     $("messaging-form").hidden=!m.enabled;
+    void loadLineOwner();
     if(m.enabled){const form=$("messaging-form");const to=form.elements.to, media=form.elements.media;
       const oldTo=to.value,oldMedia=media.value;
       to.replaceChildren(...m.recipients.map(n=>new Option(n,n)));if(m.recipients.includes(oldTo))to.value=oldTo;
@@ -1758,6 +1761,114 @@ $("messaging-form").addEventListener("submit",async e=>{
     await loadMessaging();
   }catch(err){notice(err.message+" If the result is ambiguous, verify with your provider before trying again.",true);}
   finally{messagingBusy=false;$("messaging-submit").disabled=false;}
+});
+
+let lineOwnerSequence=0,lineOwner=null;
+function clearLineOwner(){
+  lineOwnerSequence++;lineOwner=null;$("line-owner-panel").hidden=true;
+  $("line-owner-status").textContent="";$("line-owner-form").reset();
+}
+async function loadLineOwner(){
+  const seq=++lineOwnerSequence,session=token;
+  try{
+    const r=await request("/api/messaging/owner");
+    if(seq!==lineOwnerSequence||session!==token||$("messaging").hidden)return;
+    lineOwner=r;$("line-owner-panel").hidden=!r.enabled;
+    $("line-owner-form").hidden=!r.enabled||Boolean(r.grant);
+    $("line-owner-revoke").hidden=!r.enabled||!r.grant;
+    if(r.enabled){
+      $("line-owner-status").textContent=r.grant?r.sender+" · "+r.grant.username+" / "+r.grant.extension+" · dedicated "+r.mode+" line":r.sender+" · No user assigned ("+r.mode+")";
+      if(r.grant)$("messaging-form").hidden=true;
+    }
+  }catch(err){if(seq===lineOwnerSequence&&session===token&&!$("messaging").hidden){$("line-owner-panel").hidden=false;$("line-owner-form").hidden=true;$("line-owner-revoke").hidden=true;$("line-owner-status").textContent=err.message;}}
+}
+$("line-owner-form").addEventListener("submit",async e=>{
+  e.preventDefault();if(!lineOwner?.enabled||lineOwner.grant)return;
+  const session=token,seq=lineOwnerSequence,form=$("line-owner-form"),button=form.querySelector("button");
+  if(button.disabled||!form.elements.confirmed.checked)return;
+  button.disabled=true;
+  try{
+    await request("/api/messaging/owner","POST",{username:form.elements.username.value.trim(),extension:form.elements.extension.value.trim(),revision:lineOwner.revision,confirmed:true});
+    if(session===token&&seq===lineOwnerSequence&&!$("messaging").hidden){form.reset();await loadMessaging();}
+  }catch(err){if(session===token&&seq===lineOwnerSequence)notice(err.message,true);}finally{button.disabled=false;}
+});
+$("line-owner-revoke").addEventListener("click",async()=>{
+  if(!lineOwner?.grant||!confirm("Revoke this user's carrier messaging access? Already submitted delivery cannot be cancelled."))return;
+  const id=lineOwner.grant.id,session=token,seq=lineOwnerSequence,b=$("line-owner-revoke");
+  if(b.disabled)return;b.disabled=true;
+  try{await request("/api/messaging/owner/revoke","POST",{grant_id:id});if(session===token&&seq===lineOwnerSequence&&!$("messaging").hidden)await loadMessaging();}
+  catch(err){if(session===token&&seq===lineOwnerSequence)notice(err.message,true);}finally{b.disabled=false;}
+});
+
+let personalSms=null,personalSmsSequence=0,personalSmsThreadSequence=0,personalSmsTimer=null,personalSmsBusy=false;
+function closePersonalSms(){
+  personalSmsSequence++;personalSmsThreadSequence++;personalSms=null;
+  if(personalSmsTimer!==null){clearInterval(personalSmsTimer);personalSmsTimer=null;}
+  $("personal-sms-active").hidden=true;$("personal-sms-thread").replaceChildren();
+  $("personal-sms-thread-status").textContent="";$("personal-sms-status").textContent="Checking your line…";
+  $("personal-sms-form").reset();$("personal-sms-peer").replaceChildren();$("personal-sms-form").elements.media.replaceChildren();
+}
+function openPersonalSms(){
+  closePersonalSms();void loadPersonalSms();
+  personalSmsTimer=setInterval(()=>{if(!document.hidden&&!$("personal_sms").hidden&&!personalSmsBusy)void loadPersonalSms();},6000);
+}
+async function loadPersonalSms(){
+  const sequence=++personalSmsSequence,session=token;
+  try{
+    const result=await request("/api/portal/sms");
+    if(sequence!==personalSmsSequence||session!==token||$("personal_sms").hidden)return;
+    if(!result.enabled){
+      personalSms=null;personalSmsThreadSequence++;$("personal-sms-active").hidden=true;
+      $("personal-sms-form").reset();$("personal-sms-peer").replaceChildren();$("personal-sms-form").elements.media.replaceChildren();
+      $("personal-sms-thread").replaceChildren();$("personal-sms-status").textContent="No dedicated messaging line assigned.";return;
+    }
+    if(personalSms?.grant_id!==result.grant_id){
+      const peer=$("personal-sms-peer"),media=$("personal-sms-form").elements.media;
+      $("personal-sms-form").reset();$("personal-sms-thread").replaceChildren();
+      peer.replaceChildren(new Option("Choose correspondent",""),...result.recipients.map(n=>new Option(n,n)));
+      media.replaceChildren(new Option("No attachment",""),...result.media.map((u,i)=>new Option("Approved media "+(i+1),u)));
+    }
+    personalSms=result;
+    $("personal-sms-active").hidden=false;
+    $("personal-sms-status").textContent=result.sender+" · "+(result.mode==="live"?"Live carrier test · charges may apply":"Preview only · no provider delivery")+" · "+result.daily_limit+" maximum live attempts per day";
+    $("personal-sms-form").hidden=!$("personal-sms-peer").value;
+    if($("personal-sms-peer").value)void loadPersonalSmsThread();
+  }catch(err){if(sequence===personalSmsSequence&&session===token&&!$("personal_sms").hidden){
+    personalSms=null;personalSmsThreadSequence++;$("personal-sms-active").hidden=true;
+    $("personal-sms-form").reset();$("personal-sms-peer").replaceChildren();$("personal-sms-form").elements.media.replaceChildren();$("personal-sms-thread").replaceChildren();$("personal-sms-status").textContent=err.message;
+  }}
+}
+async function loadPersonalSmsThread(){
+  if(!personalSms||!$("personal-sms-peer").value)return;
+  const seq=++personalSmsThreadSequence,session=token,grant=personalSms.grant_id,peer=$("personal-sms-peer").value;
+  try{
+    const r=await request("/api/portal/sms/thread?"+new URLSearchParams({grant_id:grant,peer}));
+    if(seq!==personalSmsThreadSequence||session!==token||$("personal_sms").hidden||grant!==personalSms?.grant_id||peer!==$("personal-sms-peer").value)return;
+    $("personal-sms-thread-status").textContent=(r.inbound_ready?"":"Inbound receiver not ready. ")+(r.truncated?"Older retained records omitted.":"");
+    table("personal-sms-thread",["Time","Direction","Status","Message","Attachments"],r.messages.map(m=>[new Date(m.at).toLocaleString(),m.direction,m.mode+" · "+m.status,m.body,String(m.media_count)]));
+  }catch(err){if(seq===personalSmsThreadSequence&&session===token&&!$("personal_sms").hidden){$("personal-sms-thread").replaceChildren();$("personal-sms-thread-status").textContent=err.message;}}
+}
+$("personal-sms-refresh").addEventListener("click",()=>{if(!personalSmsBusy)void loadPersonalSms();});
+$("personal-sms-peer").addEventListener("change",()=>{
+  personalSmsThreadSequence++;$("personal-sms-thread").replaceChildren();$("personal-sms-form").reset();
+  $("personal-sms-form").hidden=!$("personal-sms-peer").value;
+  if($("personal-sms-peer").value)void loadPersonalSmsThread();
+});
+$("personal-sms-form").addEventListener("submit",async e=>{
+  e.preventDefault();if(!personalSms||personalSmsBusy)return;
+  const form=$("personal-sms-form"),peer=$("personal-sms-peer").value,grant=personalSms.grant_id,session=token;
+  if(!peer||!form.elements.confirmed.checked)return;
+  personalSmsBusy=true;$("personal-sms-send").disabled=true;$("personal-sms-peer").disabled=true;
+  try{
+    const request_id=crypto.randomUUID().replaceAll("-","");
+    const r=await request("/api/portal/sms/send","POST",{grant_id:grant,to:peer,request_id,body:form.elements.body.value,media:form.elements.media.value,confirmed:true});
+    if(session===token&&!$("personal_sms").hidden&&grant===personalSms?.grant_id){
+      form.reset();notice(r.status==="unknown"?"Delivery unknown. Verify with provider before another attempt.":r.mode+" · "+r.status,r.status==="unknown");
+      void loadPersonalSms();
+    }
+  }catch(err){if(session===token&&!$("personal_sms").hidden&&grant===personalSms?.grant_id){
+    form.elements.confirmed.checked=false;notice(err.message+" — verify status before attempting another message.",true);void loadPersonalSms();
+  }}finally{personalSmsBusy=false;$("personal-sms-send").disabled=false;$("personal-sms-peer").disabled=false;}
 });
 
 function waitThreshold(row,seconds){

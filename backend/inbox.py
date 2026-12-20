@@ -118,7 +118,7 @@ class InboxWriter:
         return True
 
 
-def inbox_listing(path: Path, recipient: str = "", sender: str = "", before: int | None = None):
+def inbox_listing(path: Path, recipient: str = "", sender: str = "", before: int | None = None, *, since: int | None=None):
     """Read-only data path for administrators, with no API access to the gateway secret."""
     if not path.is_file():
         return {"enabled":True,"ready":False,"messages":[],"next_before":None}
@@ -129,6 +129,9 @@ def inbox_listing(path: Path, recipient: str = "", sender: str = "", before: int
         clauses.append("sender = ?");params.append(normalize_number(sender))
     if before is not None:
         clauses.append("rowid < ?");params.append(before)
+    if since is not None:
+        clauses.extend(("inserted >= ?","received >= ?"))
+        params.extend((since,datetime.fromtimestamp(since,timezone.utc).isoformat(timespec="microseconds")))
     try:
         with closing(sqlite3.connect(f"file:{quote(str(path),safe='/')}?mode=ro",uri=True,timeout=4)) as conn:
             conn.row_factory = sqlite3.Row

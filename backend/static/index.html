@@ -52,6 +52,7 @@
       <button data-page="portal" hidden>My extension</button>
       <button data-page="webphone" hidden>Web phone</button>
       <button data-page="chat" hidden>Internal messages</button>
+      <button data-page="personal_sms" hidden>SMS / MMS</button>
       <button data-page="security" hidden>My security</button>
     </nav>
     <div class="aside-footer"><span id="identity-label">Version 0.2.0</span> <button id="logout" class="secondary">Sign out</button></div>
@@ -409,6 +410,16 @@
           <button type="submit" id="messaging-submit">Submit</button>
         </form>
       </div>
+      <div class="panel" id="line-owner-panel" hidden>
+        <h2>Dedicated user messaging line</h2><p id="line-owner-status" role="status"></p>
+        <form id="line-owner-form" class="fieldgrid" hidden>
+          <label>Named user account<input name="username" required maxlength="40" autocomplete="off"></label>
+          <label>Assigned extension<input name="extension" required pattern="[1-9][0-9]{2,3}" maxlength="4"></label>
+          <label class="full toggle-field"><input name="confirmed" type="checkbox" required> This line and approved correspondents are dedicated to this user. New messages may include replies to earlier carrier conversations; administrators retain authorized access to test history. I approve sending charges if live mode is enabled.</label>
+          <button type="submit">Assign dedicated line</button>
+        </form>
+        <button id="line-owner-revoke" class="danger" type="button" hidden>Revoke assignment</button>
+      </div>
       <div class="panel"><h2>Inbound test messages</h2><p id="inbox-status" role="status">Checking inbox…</p><p class="small">Only approved test numbers. Attachment counts only; no remote media is downloaded.</p>
         <form id="inbox-filter" class="fieldgrid" hidden><label>Sender (optional)<input name="sender" placeholder="+15551234567" maxlength="12"></label><label>Recipient (optional)<input name="recipient" placeholder="+15551234567" maxlength="12"></label><button type="submit">Filter / refresh</button></form>
         <div id="inbox-table"></div><div class="form-actions"><button id="inbox-next" type="button" hidden class="secondary">Older messages</button></div></div>
@@ -417,6 +428,24 @@
         <form id="conversation-filter" class="fieldgrid"><label>Approved peer<select name="peer" required></select></label><button type="submit">View / refresh</button></form>
         <p id="conversation-status" role="status"></p><div id="conversation-table"></div></div>
       <div class="panel"><h2>Recent attempts</h2><p class="small">Message text is not shown here. Unknown or submitting status does not authorize a retry; verify delivery with the provider.</p><div id="messaging-table"></div></div>
+    </section>
+    <section id="personal_sms" class="page" hidden>
+      <div class="panel">
+        <div class="panel-head"><h2>SMS / MMS</h2><button id="personal-sms-refresh" type="button" class="secondary">Refresh</button></div>
+        <p id="personal-sms-status" role="status">Checking your line…</p>
+        <div id="personal-sms-active" hidden>
+          <label>Approved correspondent<select id="personal-sms-peer"></select></label>
+          <p id="personal-sms-thread-status" class="small" role="status"></p>
+          <div id="personal-sms-thread" class="chat-messages" aria-label="Carrier conversation"></div>
+          <form id="personal-sms-form">
+            <label>Message<textarea name="body" rows="4" required maxlength="480" autocomplete="off"></textarea></label>
+            <label>Approved media (optional)<select name="media"></select></label>
+            <label class="toggle-field"><input type="checkbox" name="confirmed" required> I approve this recipient and understand live delivery may incur charges.</label>
+            <button id="personal-sms-send" type="submit">Send message</button>
+          </form>
+          <p class="small">Only assigned line messages and new approved inbound texts are visible. Administrators may inspect retained test history. Incoming attachments are shown as counts only. A preview is not transmitted. Unknown delivery is not permission to retry.</p>
+        </div>
+      </div>
     </section>
     <section id="chat" class="page" hidden>
       <div class="panel">

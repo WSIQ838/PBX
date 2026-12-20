@@ -35,6 +35,7 @@ from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, imp
 from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
 from inbox import inbox_listing
+from personal_messaging import PersonalMessaging, LineAssign, LineRevoke, LineSend, LineUnavailable
 from internal_chat import InternalChat, ChatMembership, ChatSend, ChatRead, ChatUnavailable, ChatConflict, ChatLimited
 from oidc import OIDC, OIDCConfig, Binding, Complete, read_config as read_oidc_config, read_secret as read_oidc_secret, provider_json as oidc_transport_default, COOKIE_FLOW, COOKIE_PROOF, FLOW_TTL, PROOF_TTL
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
@@ -93,7 +94,7 @@ class Rollback(StrictModel):
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
                mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None, turn_secret:bytes|None=None,
-               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default, internal_chat_enabled:bool=False):
+               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default, internal_chat_enabled:bool=False,personal_messaging_enabled:bool=False):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -104,10 +105,13 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         raise RuntimeError("TURN URL and protected secret must be configured together")
     if turn_secret is not None:validate_turn_secret(turn_secret)
 
+    if personal_messaging_enabled and network.sip_security=="udp":
+        raise RuntimeError("Personal messaging requires the secure HTTPS deployment")
     if internal_chat_enabled and network.sip_security=="udp":
         raise RuntimeError("Internal messaging requires the secure HTTPS deployment")
     accounts = Accounts(store)
     chat = InternalChat(store,internal_chat_enabled)
+    personal_line = PersonalMessaging(store,messaging,inbox_path,personal_messaging_enabled)
     enrollments = Enrollments(store)
     if (oidc_config is None)!=(oidc_secret is None):
         raise RuntimeError("OIDC configuration and client secret must be supplied together")
@@ -206,11 +210,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
-        if request.url.path.startswith("/api/portal/chat") and request.method in ("POST","PUT"):
+        if request.url.path.startswith(("/api/portal/chat","/api/portal/sms","/api/messaging/owner")) and request.method in ("POST","PUT"):
             try:size=int(request.headers.get("content-length","-1"))
             except ValueError:size=-1
             if not 0 < size <= 8192:
-                return JSONResponse({"detail":"Invalid or oversized chat request"},413)
+                return JSONResponse({"detail":"Invalid or oversized messaging request"},413)
         if request.url.path.startswith("/api/device-inventory/import/") and request.method=="POST":
             try:size=int(request.headers.get("content-length","-1"))
             except ValueError:size=-1
@@ -319,7 +323,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         if not messaging: raise HTTPException(403,"Messaging is disabled")
         try:return messaging.send(body,actor.username)
         except MessageLimited:raise HTTPException(429,"Messaging attempt limit reached")
-        except MessageConflict:raise HTTPException(409,"Request already recorded; no retry was sent")
+        except MessageConflict as exc:raise HTTPException(409,str(exc))
         except ValueError:raise HTTPException(422,"Recipient or attachment is not approved")
 
     @app.post("/api/messaging/{request_id}/refresh")
@@ -327,6 +331,52 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         if not messaging: raise HTTPException(403,"Messaging is disabled")
         try:return messaging.refresh(request_id)
         except Exception:raise HTTPException(422,"Provider status could not be verified")
+
+    def line_admin(request:Request,actor:Principal=Depends(authorize)):
+        if not personal_line.enabled or request.url.scheme!="https":
+            raise HTTPException(403,"Personal messaging requires the enabled HTTPS deployment")
+        return actor,request.headers.get("authorization","")
+
+    @app.exception_handler(LineUnavailable)
+    async def line_unavailable(_request,exc):
+        return JSONResponse({"detail":str(exc)},403)
+
+    @app.get("/api/messaging/owner")
+    def line_owner(request:Request,actor:Principal=Depends(authorize)):
+        return personal_line.admin_status() if request.url.scheme=="https" else {"enabled":False,"grant":None}
+
+    @app.post("/api/messaging/owner")
+    def assign_line(body:LineAssign,access=Depends(line_admin)):
+        try:return personal_line.assign(*access,body)
+        except MessageConflict as exc:raise HTTPException(409,str(exc))
+
+    @app.post("/api/messaging/owner/revoke")
+    def revoke_line(body:LineRevoke,access=Depends(line_admin)):
+        try:return personal_line.revoke(*access,body.grant_id)
+        except MessageConflict as exc:raise HTTPException(409,str(exc))
+
+    def line_user(request:Request,actor:Principal=Depends(personal)):
+        if not personal_line.enabled or request.url.scheme!="https":
+            raise HTTPException(403,"Personal messaging requires the enabled HTTPS deployment")
+        return actor,request.headers.get("authorization","")
+
+    @app.get("/api/portal/sms")
+    def personal_sms(request:Request,actor:Principal=Depends(personal)):
+        if request.url.scheme!="https":return {"enabled":False}
+        return personal_line.status(actor,request.headers.get("authorization",""))
+
+    @app.get("/api/portal/sms/thread")
+    def personal_sms_thread(grant_id:str=Query(...,pattern="[a-f0-9]{32}"),peer:str=Query(...,max_length=12),access=Depends(line_user)):
+        return personal_line.thread(*access,grant_id,peer)
+
+    @app.post("/api/portal/sms/send")
+    def personal_sms_send(body:LineSend,access=Depends(line_user)):
+        try:
+            result=personal_line.send(*access,body)
+            return {k:result[k] for k in ("request_id","mode","status")}
+        except MessageConflict as exc:raise HTTPException(409,str(exc))
+        except MessageLimited:raise HTTPException(429,"Messaging attempt limit reached")
+        except ValueError:raise HTTPException(422,"Recipient or attachment is not approved")
 
     @app.get("/api/backup/schedule")
     def backup_schedule(actor: Principal = Depends(recovery_only)):
@@ -1050,6 +1100,8 @@ def from_env():
                            os.environ.get("PBX_MESSAGING_RECIPIENTS","").split(","),
                            tuple(filter(None,os.environ.get("PBX_MESSAGING_MEDIA","").split("|"))),
                            Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")),history=history=="1")
+    personal_messaging_enabled=os.environ.get("PBX_PERSONAL_MESSAGING","0")
+    if personal_messaging_enabled not in ("0","1"):raise RuntimeError("PBX_PERSONAL_MESSAGING must be 0 or 1")
     chat_enabled=os.environ.get("PBX_INTERNAL_CHAT","0")
     if chat_enabled not in ("0","1"):raise RuntimeError("PBX_INTERNAL_CHAT must be 0 or 1")
     oidc_enabled=os.environ.get("PBX_OIDC","0")
@@ -1061,4 +1113,4 @@ def from_env():
         archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
                             int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
-                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1")
+                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1",personal_messaging_enabled=personal_messaging_enabled=="1")

@@ -18,7 +18,7 @@ from call_archive import CallArchive
 from engine_status import engine_status, deployment_status
 from presence import coarse_presence
 from queue_report import queue_report
-from queue_history_report import report as queue_history_report, csv_export as queue_history_csv
+from queue_history_report import report as queue_history_report, csv_export as queue_history_csv, period_csv_export as queue_period_csv
 from live_calls import Disconnect, available as live_calls_available, enqueue as live_calls_enqueue, receipt as live_calls_receipt
 from conference_control import ConferenceAction, available as conference_available, enqueue as conference_enqueue, receipt as conference_receipt
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
@@ -876,6 +876,17 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             store.audit_event(c,"queue-history-export",rev,actor.username)
         return Response(content,media_type="text/csv",headers={
             "Content-Disposition":'attachment; filename="pbx-queue-history.csv"',
+            "Cache-Control":"no-store"})
+
+    @app.get("/api/queue-history/period-export")
+    def queue_period_export(actor:Principal=Depends(monitor), result:dict=Depends(queue_history_query)):
+        try:content=queue_period_csv(result)
+        except ValueError as exc:raise HTTPException(409,str(exc))
+        with store.connect() as c:
+            rev,_=store.current(c)
+            store.audit_event(c,"queue-period-export",rev,actor.username)
+        return Response(content,media_type="text/csv",headers={
+            "Content-Disposition":'attachment; filename="pbx-queue-period.csv"',
             "Cache-Control":"no-store"})
 
     @app.get("/api/engine", dependencies=[Depends(monitor)])

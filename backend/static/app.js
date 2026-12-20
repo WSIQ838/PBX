@@ -22,6 +22,7 @@ function showPage(page,directoryNumber="") {
   if(page!=="auto_attendants")disposeGreetingMedia();
   if(page!=="portal"){clearVoicePreview();clearContacts();clearCalendarBusy();}
   if(page!=="chat")closeChat();
+  if(page!=="queue_report")clearQueueHistory();
   if(page!=="shared_contacts")clearSharedContacts();
   if(page!=="webphone")window.PBXWebphone?.close();
   if(page!=="recordings")clearRecordingPlayback();
@@ -264,7 +265,7 @@ $("oidc-completion").addEventListener("submit",async e=>{
   finally{setBusy(false);}
 });
 void inspectOIDC();
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();closeChat();clearDeviceImport();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();closeChat();clearDeviceImport();clearQueueHistory();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -1764,13 +1765,21 @@ function waitThreshold(row,seconds){
   if(!n||pct===null||pct===undefined)return "—";
   return pct.toFixed(1)+"% ("+count+"/"+n+" measured)"+(n<row.connected_wait_samples?" · partial history":"");
 }
+function abandonWait(row){
+  const n=row.abandoned_wait_samples;
+  if(!n||row.abandoned_wait_average===null||row.abandoned_wait_average===undefined)return "—";
+  return row.abandoned_wait_average+" s ("+n+"/"+row.abandoned+" measured)";
+}
+function abandonOver(row,seconds){
+  return row.abandoned_wait_samples?row["abandoned_over_"+seconds]+" / "+row.abandoned_wait_samples:"—";
+}
 async function loadQueueReport(){
   void loadSupervisor();
   void loadQueueHistory();
   try{const r=await request("/api/queue-report");
     $("queue-report-status").textContent=r.status+(r.timestamp?" · "+new Date(r.timestamp*1000).toLocaleString():"")+(r.truncated?" · partial sample (size limit)":"");
-    table("queue-report-table",["Queue","Entered","Connected","Completed","Abandoned","Timed out","Empty / key exit","Unanswered rings","Avg connected wait (s)","Connected within 30s","Connected within 60s","Avg completed talk (s)"],r.queues.map(q=>[
-      q.queue,q.entered,q.connected,q.completed,q.abandoned,q.timed_out,q.empty_exit+" / "+q.key_exit,q.ring_no_answer,
+    table("queue-report-table",["Queue","Entered","Connected","Completed","Abandoned","Avg abandoned wait","Abandoned >30s","Abandoned >60s","Timed out","Empty / key exit","Unanswered rings","Avg connected wait (s)","Connected within 30s","Connected within 60s","Avg completed talk (s)"],r.queues.map(q=>[
+      q.queue,q.entered,q.connected,q.completed,q.abandoned,abandonWait(q),abandonOver(q,30),abandonOver(q,60),q.timed_out,q.empty_exit+" / "+q.key_exit,q.ring_no_answer,
       q.connected_wait_average??"—",waitThreshold(q,30),waitThreshold(q,60),q.completed_talk_average??"—"]));
     $("agent-report-status").textContent=r.agents_truncated?"Agent sample is partial (250 queue-agent pairs maximum).":"Only queues with agent reporting enabled are shown.";
     table("agent-report-table",["Queue","Agent","Connected","Completed","Unanswered rings","Avg connected wait (s)","Connected within 30s","Connected within 60s","Avg completed talk (s)"],r.agents.map(a=>[
@@ -1778,30 +1787,45 @@ async function loadQueueReport(){
   }catch(err){$("queue-report-status").textContent=err.message;}
 }
 
+let queueHistorySequence=0;
+function clearQueueHistory(){
+  queueHistorySequence++;
+  $("queue-history-table").replaceChildren();
+  $("queue-period-table").replaceChildren();
+  $("queue-history-status").textContent="";
+  $("queue-period-status").textContent="";
+}
 async function loadQueueHistory(){
+  const sequence=++queueHistorySequence,session=token;
   const params=new URLSearchParams();
   for(const [name,value] of new FormData($("queue-history-filter")))if(value)params.set(name,value);
   try{
     const r=await request("/api/queue-history?"+params.toString());
-    if($("queue_report").hidden)return;
+    if(sequence!==queueHistorySequence||session!==token||$("queue_report").hidden)return;
     $("queue-history-status").textContent=r.status+(r.timestamp?" · "+new Date(r.timestamp*1000).toLocaleString():"")+
       (r.gaps?" · "+r.gaps+" detected stream/policy discontinuities":"")+(r.truncated?" · showing 500 newest rows; narrow the filters":"");
-    table("queue-history-table",["UTC day","Queue","Agent","Entered","Connected","Completed","Abandoned","Timed out","Unanswered rings","Avg wait (s)","Connected within 30s","Connected within 60s","Avg talk (s)"],r.rows.map(x=>[
-      x.day,x.queue,x.agent||"All agents",x.entered??"—",x.connected,x.completed,x.abandoned??"—",x.timed_out??"—",x.ring_no_answer,x.connected_wait_average??"—",waitThreshold(x,30),waitThreshold(x,60),x.completed_talk_average??"—"]));
-  }catch(err){$("queue-history-status").textContent=err.message;$("queue-history-table").replaceChildren();}
+    const columns=["Queue","Agent","Entered","Connected","Completed","Abandoned","Avg abandoned wait","Abandoned >30s","Abandoned >60s","Timed out","Unanswered rings","Avg wait (s)","Connected within 30s","Connected within 60s","Avg talk (s)"];
+    const cells=x=>[x.queue,x.agent||"All agents",x.entered??"—",x.connected,x.completed,x.abandoned??"—",abandonWait(x),abandonOver(x,30),abandonOver(x,60),x.timed_out??"—",x.ring_no_answer,x.connected_wait_average??"—",waitThreshold(x,30),waitThreshold(x,60),x.completed_talk_average??"—"];
+    $("queue-period-status").textContent=r.period_days?r.period_start+" to "+r.period_end+" UTC · "+r.period_days+" selected days · "+r.period_rows.length+" retained series":"No overlap with retained date range.";
+    table("queue-period-table",["Observed days",...columns],r.period_rows.map(x=>[x.observed_days+" / "+r.period_days,...cells(x)]));
+    table("queue-history-table",["UTC day",...columns],r.rows.map(x=>[x.day,...cells(x)]));
+  }catch(err){if(sequence!==queueHistorySequence||session!==token||$("queue_report").hidden)return;$("queue-history-status").textContent=err.message;$("queue-history-table").replaceChildren();$("queue-period-status").textContent="Unavailable";$("queue-period-table").replaceChildren();}
 }
 $("queue-history-filter").addEventListener("submit",event=>{event.preventDefault();loadQueueHistory();});
-$("export-queue-history").addEventListener("click",async()=>{
-  const button=$("export-queue-history");button.disabled=true;
+async function exportQueueHistory(period){
+  const button=$(period?"export-queue-period":"export-queue-history"),session=token;button.disabled=true;
   const params=new URLSearchParams();
   for(const [name,value] of new FormData($("queue-history-filter")))if(value)params.set(name,value);
   try{
-    const r=await fetch("/api/queue-history/export?"+params.toString(),{headers:{Authorization:"Bearer "+token}});
+    const r=await fetch("/api/queue-history/"+(period?"period-export":"export")+"?"+params.toString(),{headers:{Authorization:"Bearer "+token}});
     if(!r.ok){const error=await r.json().catch(()=>({}));throw Error(typeof error.detail==="string"?error.detail:"Queue history export unavailable");}
-    const url=URL.createObjectURL(await r.blob()),a=document.createElement("a");a.href=url;a.download="pbx-queue-history.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    const blob=await r.blob();if(session!==token||$("queue_report").hidden)return;
+    const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download=period?"pbx-queue-period.csv":"pbx-queue-history.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
     notice("Queue history downloaded. Review report status and store securely.");
   }catch(err){notice(err.message,true);}finally{button.disabled=false;}
-});
+}
+$("export-queue-history").addEventListener("click",()=>exportQueueHistory(false));
+$("export-queue-period").addEventListener("click",()=>exportQueueHistory(true));
 
 let liveCallBusy=false,liveCallSequence=0;
 function renderLiveCallPolicy(config){

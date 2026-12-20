@@ -90,6 +90,32 @@ class QueueReportTests(unittest.TestCase):
             j.write_text(json.dumps(raw))
             self.assertEqual(queue_report(j,now)["status"],"unavailable")
 
+    def test_abandoned_wait_only_valid_samples_and_legacy(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/"queue_log";now=1700000000
+            p.write_text("".join(f"{now}|private|q-201|PJSIP/101|ABANDON|1|1|{seconds}\n"
+                                 for seconds in ("0","30","31","60","61","bad","-1","86401")))
+            raw=summarize(p,now,{"201":["101"]})
+            j=Path(tmp)/"queues.json";j.write_text(json.dumps(raw))
+            result=queue_report(j,now)
+            row=result["queues"][0]
+            self.assertEqual(row["abandoned"],8)
+            self.assertEqual(row["abandoned_wait_samples"],5)
+            self.assertEqual(row["abandoned_wait_average"],36.4)
+            self.assertEqual((row["abandoned_over_30"],row["abandoned_over_60"]),(3,1))
+            self.assertEqual(result["agents"],[])
+            self.assertNotIn("private",str(result))
+            raw["queues"][0]["abandoned_over_60"]=4
+            j.write_text(json.dumps(raw))
+            self.assertEqual(queue_report(j,now)["status"],"unavailable")
+            for key in ("abandoned_wait_samples","abandoned_wait_seconds","abandoned_over_30","abandoned_over_60"):
+                raw["queues"][0].pop(key)
+            j.write_text(json.dumps(raw))
+            self.assertIsNone(queue_report(j,now)["queues"][0]["abandoned_wait_average"])
+            raw["queues"][0]["abandoned_wait_samples"]=1
+            j.write_text(json.dumps(raw))
+            self.assertEqual(queue_report(j,now)["status"],"unavailable")
+
     def test_api_auth_and_missing(self):
         with tempfile.TemporaryDirectory() as tmp:
             r=Path(tmp);store=Store(r/"state",r/"generated");token="test-"+"a"*40

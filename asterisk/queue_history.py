@@ -7,7 +7,7 @@ import re
 import tempfile
 import time
 from datetime import datetime, timezone, timedelta
-from queue_summary import EVENTS, AGENT_EVENTS, COUNTS, AGENT_FIELDS, THRESHOLD_FIELDS, read_policy, record_threshold
+from queue_summary import EVENTS, AGENT_EVENTS, COUNTS, AGENT_FIELDS, THRESHOLD_FIELDS, ABANDON_FIELDS, read_policy, record_threshold, record_abandon
 
 BATCH = 512 * 1024
 MAX_LINE = 8192
@@ -15,7 +15,7 @@ DAYS = 30
 MAX_ROWS = 9000  # 30 days * (50 queues + 250 queue/agent pairs)
 MAX_STATE = 8 * 1024 * 1024
 QUEUE_FIELDS = (*COUNTS, "connected_wait_seconds", "connected_wait_samples",
-                "completed_talk_seconds", "completed_talk_samples", *THRESHOLD_FIELDS)
+                "completed_talk_seconds", "completed_talk_samples", *THRESHOLD_FIELDS, *ABANDON_FIELDS)
 
 
 def atomic_json(path, value, mode):
@@ -137,6 +137,7 @@ def update(source, state_path, output, policy, now=None):
                             if key not in rows and len(rows)>=MAX_ROWS:continue
                             row=rows.setdefault(key,dict.fromkeys(fields,0))
                             row[EVENTS[event]]+=1
+                            if event=="ABANDON":record_abandon(row,params)
                             if duration is not None:
                                 metric="connected_wait" if event=="CONNECT" else "completed_talk"
                                 row[metric+"_seconds"]+=duration

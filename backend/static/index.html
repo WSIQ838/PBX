@@ -258,9 +258,11 @@
           <label>Queue number (optional)<input name="queue" maxlength="4" pattern="[1-9][0-9]{2,3}"></label>
           <label>From date (UTC)<input name="date_from" type="date"></label>
           <label>To date (UTC)<input name="date_to" type="date"></label>
-          <div class="form-actions"><button type="submit">Filter / refresh</button><button type="button" id="export-queue-history" class="secondary">Export CSV</button></div>
+          <div class="form-actions"><button type="submit">Filter / refresh</button><button type="button" id="export-queue-history" class="secondary">Export daily CSV</button><button type="button" id="export-queue-period" class="secondary">Export period totals CSV</button></div>
         </form>
-        <div id="queue-history-table"></div><p class="small">Opt-in daily event aggregates from the time the engine applies the policy. Queue totals include all its agents; separate agent rows require agent reporting. No individual callers. Retains 30 UTC calendar days. Missing series or discontinuities are not zero events or billing data. Historical wait thresholds count new measured samples only; old daily buckets may be partial.</p>
+        <h3>Selected period totals</h3><p id="queue-period-status" role="status"></p>
+        <div id="queue-period-table"></div><p class="small">Totals use every matching retained daily bucket; averages and percentages are weighted by measured samples. Queue rows already include agents; do not sum them together. Observed days are days with retained events, not complete coverage. Abandonment wait considers measured abandoned events only, not caller-level SLA.</p>
+        <h3>Daily breakdown</h3><div id="queue-history-table"></div><p class="small">Opt-in daily event aggregates from the time the engine applies the policy. Queue totals include all its agents; separate agent rows require agent reporting. No individual callers. Retains 30 UTC calendar days. Missing series or discontinuities are not zero events or billing data. Historical wait thresholds count new measured samples only; old daily buckets may be partial.</p>
       </div>
     </section>
     <section id="call_archive" class="page" hidden>

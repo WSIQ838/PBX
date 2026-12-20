@@ -55,7 +55,8 @@ def fixture():
             or cfg["conferences"] or cfg["recording"]["queue_numbers"]
             or len(queues)!=1 or queues[0]["number"]!="211" or queues[0]["members"]!=["102"]
             or not re.fullmatch(r"custom-[a-f0-9]{64}",queues[0]["hold_music"])
-            or queues[0]["agent_transfer"] or queues[0]["max_wait"]!=25):
+            or queues[0]["agent_transfer"] or queues[0]["max_wait"]!=25
+            or not queues[0]["historical_statistics"] or not queues[0]["agent_statistics"]):
             raise RuntimeError("Unexpected queue hold audio fixture")
     elif scenario=="ivr-playback":
         menus=cfg["auto_attendants"]
@@ -195,6 +196,12 @@ def queue_hold_music(host,passwords):
     """Verify custom WAV reaches a waiting caller, before an agent answers."""
     caller,agent=(TestUA(host,passwords[n],n) for n in ("101","102"))
     try:
+        # Require an initialized history cursor before originating the call.
+        for _ in range(24):
+            r=management("/api/queue-history?queue=211")
+            if r["status"]=="ready" and not r["rows"]:break
+            time.sleep(2)
+        else:raise RuntimeError("Native queue archive not ready before call")
         caller.register();agent.register()
         with ThreadPoolExecutor(max_workers=1) as pool:
             ringing=Event()
@@ -208,6 +215,21 @@ def queue_hold_music(host,passwords):
             finally:caller.end_call(remote,to)
             unanswered.result(timeout=10)
         caller.register(expires=0);agent.register(expires=0)
+        # A real unanswered queue call generates native ABANDON on caller BYE.
+        for _ in range(24):
+            rolling=management("/api/queue-report")
+            daily=management("/api/queue-history?queue=211")
+            q=next((q for q in rolling["queues"] if q["queue"]=="211"),{})
+            period=next((q for q in daily["period_rows"] if not q["agent"]),{})
+            if q.get("abandoned_wait_samples")==1 and period.get("abandoned_wait_samples")==1:break
+            time.sleep(2)
+        else:raise RuntimeError("Native ABANDON wait not published to both reports")
+        for r in (q,period):
+            assert r["entered"]==1 and r["connected"]==0 and r["abandoned"]==1
+            assert 1<=r["abandoned_wait_seconds"]<25
+            assert r["abandoned_over_30"]==r["abandoned_over_60"]==0
+        assert q["abandoned_wait_seconds"]==period["abandoned_wait_seconds"]
+        print("Native abandoned queue call: rolling and period wait sample matched, no agent answered")
     finally:
         caller.close();agent.close()
 

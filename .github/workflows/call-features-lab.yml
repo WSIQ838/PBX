@@ -67,7 +67,7 @@ jobs:
               identifier=next(x['id'] for x in uploaded['prompts'] if x['label']=='Synthetic waiting audio')
               if scenario=='queue-hold-music':
                   cfg['queues']=[{'number':'211','name':'Synthetic waiting audio','members':['102'],
-                                  'max_wait':25,'hold_music':identifier}]
+                                  'max_wait':25,'hold_music':identifier,'historical_statistics':True,'agent_statistics':True}]
               else:
                   cfg['auto_attendants']=[{'number':'210','name':'Synthetic IVR','prompt':identifier,
                       'choices':[{'digit':'1','destination':'102'}],'fallback':'103','timeout':8}]

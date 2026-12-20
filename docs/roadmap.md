@@ -70,6 +70,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Opt-in per-agent event aggregates for assigned agents, operations/admin only, bounded sample with no caller identifiers.
 - [x] Opt-in persistent aggregate queue/agent history with 30-day UTC retention, atomic checkpoint, draft scope, date/queue filters and discontinuity indication.
 - [x] Audited bounded daily queue/agent aggregate CSV export with explicit data freshness, discontinuity and unknown-value semantics; current-policy scope.
+- [x] Full-filter period rollup with weighted averages, observed-day coverage and separate audited CSV, plus sampled abandoned wait and counts exceeding 30/60 seconds in rolling/daily totals; legacy coverage preserved. Actual native queue abandonment acceptance added; CI pending.
 - [x] Explicit consent-only queue supervisor listen/whisper/barge exact feature-code rendering, separate uploaded disclosure, scoped agent-leg tag and supervisor portal code list.
 - [x] Native synthetic consented queue listen, whisper and barge isolation, declined-call refusal and recording verification ([CI](https://github.com/WSIQ838/PBX/actions/runs/50394304129)).
 - [ ] Physical supervisor media and actual disclosure/policy acceptance, complete reconciled contact-center reporting, broader AMI/ARI live event and active-call controls.

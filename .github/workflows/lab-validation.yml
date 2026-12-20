@@ -599,6 +599,7 @@ jobs:
               f.write(f"{now}|ci-only|q-201|NONE|ENTERQUEUE||ci-synthetic|1\n")
               f.write(f"{now}|ci-only|q-201|PJSIP/101|CONNECT|10|ci-bridge|500\n")
               f.write(f"{now}|ci-only|q-201|PJSIP/101|COMPLETECALLER|10|30|1\n")
+              f.write(f"{now}|ci-abandoned|q-201|NONE|ABANDON|1|1|61\n")
           PYQUEUE
           docker compose exec -T asterisk python3 /usr/local/bin/queue_summary.py
           python3 - <<'PYREPORT'
@@ -611,6 +612,7 @@ jobs:
           assert row["entered"]==1 and row["connected"]==1 and row["completed"]==1
           assert row["connected_wait_average"]==10 and row["completed_talk_average"]==30
           assert row["connected_threshold_samples"]==1 and row["connected_within_30_percent"]==100 and row["connected_within_60_percent"]==100
+          assert row["abandoned_wait_samples"]==1 and row["abandoned_wait_average"]==61 and row["abandoned_over_30"]==row["abandoned_over_60"]==1
           agent=next(a for a in r["agents"] if a["queue"]=="201" and a["agent"]=="101")
           assert agent["connected"]==1 and agent["completed"]==1 and agent["completed_talk_average"]==30
           assert "ci-synthetic" not in str(r)
@@ -619,12 +621,18 @@ jobs:
               req=urllib.request.Request("http://127.0.0.1:8085/api/queue-history?queue=201",headers={"Authorization":"Bearer "+token})
               archive=json.load(urllib.request.urlopen(req,timeout=10))
               rows={a["agent"]:a for a in archive["rows"]}
-              if rows.get("",{}).get("completed")==1 and rows.get("101",{}).get("completed")==1:break
+              if rows.get("",{}).get("completed")==1 and rows.get("101",{}).get("completed")==1 and rows.get("",{}).get("abandoned_wait_samples")==1:break
               time.sleep(3)
           else:raise RuntimeError("Daily queue history not published")
           assert rows[""]["entered"]==1 and rows["101"]["completed_talk_average"]==30
           assert rows["101"]["connected_threshold_samples"]==1 and rows["101"]["connected_within_30_percent"]==100
           assert rows[""]["connected_within_60_percent"]==100
+          period=next(row for row in archive["period_rows"] if not row["agent"])
+          assert period["observed_days"]==1 and period["connected"]==1 and period["abandoned_wait_average"]==61
+          import csv,io
+          req=urllib.request.Request("http://127.0.0.1:8085/api/queue-history/period-export?queue=201",headers={"Authorization":"Bearer "+token})
+          with urllib.request.urlopen(req,timeout=10) as response:export=list(csv.DictReader(io.StringIO(response.read().decode())))
+          assert len(export)==2 and any(row["scope"]=="queue" and row["abandoned_wait_samples"]=="1" for row in export)
           assert "ci-synthetic" not in str(archive) and "ci-bridge" not in str(archive)
           PYREPORT
       - name: Verify optional historical CDR archive without live calls

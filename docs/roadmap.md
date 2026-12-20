@@ -97,7 +97,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Device firmware compatibility, additional vendor/model templates, discovery and scheduled reprovisioning.
 - [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
 - [ ] Validate encrypted SIP/media with real phones and secure carrier TLS/SRTP interoperability.
-- [x] Optional private VPN desk-phone deployment overlay, exact private TLS/SRTP bindings, loopback admin, validated generated/startup identity and read-only Windows VPN adapter preflight; isolated native TLS registration fixture added, CI pending.
+- [x] Optional private VPN desk-phone deployment overlay, exact private TLS/SRTP bindings, loopback admin, validated generated/startup identity and read-only Windows VPN adapter preflight; [Isolated native TLS registration](https://github.com/WSIQ838/PBX/actions/runs/50685528723) and [Windows preflight source checks](https://github.com/WSIQ838/PBX/actions/runs/50685528714) passed.
 - [ ] Real VPN-connected remote endpoint media, site NAT/interruption and firewall acceptance, managed SBC with robust remote NAT traversal.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
 - [x] Optional host-enforced named-account MFA policy (privileged roles or all accounts); limit pre-enrollment sessions to identity, setup and logout.
@@ -151,6 +151,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Assigned-user upcoming private conference bookings list and tentative private iCalendar export, per-installation event identity and no PINs.
 - [x] Optional cross-room exclusive one-off booking validation for shared members using half-open UTC intervals, and privacy-scoped overlap warnings in the personal portal and calendar export.
 - [x] Finite repeated private room booking preview/merge with exact local and UTC dates, DST ambiguity rejection, deduplication, overlap and capacity guards; standard exclusive one-off validation on save.
+- [x] Administrator static UTC individual VEVENT file import with local metadata stripping, numeric-only server preview, exact room timezone conversion, deduplication, overlap/capacity validation and explicit unsaved merge. Native browser check added.
 - [x] Browser-local external VFREEBUSY snapshot overlap comparison against assigned-user one-off reservations; malformed/oversized input denied, external event metadata ignored and no upload or retention.
 - [x] Isolated hosted conference native test scenario implemented for membership/PIN scope, waiting media isolation, joining host and attendee teardown [passed native CI](https://github.com/WSIQ838/PBX/actions/runs/50400883084); native open/expired/future booking gate and outsider rejection [also passed](https://github.com/WSIQ838/PBX/actions/runs/50401129290).
 - [x] Opt-in individual non-host removal for administrators in private moderated rooms, opaque exact call identity and native verification; [native targeted removal passed](https://github.com/WSIQ838/PBX/actions/runs/50438281109) with other participants retaining two-way RTP.

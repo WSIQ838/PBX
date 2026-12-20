@@ -160,6 +160,7 @@ jobs:
                   json.dump({"username":"ci-owner","password":passwords["ci-owner"],"peer":peer},f)
               subprocess.run(["node","tests/ci_personal_sms_ui.mjs"],check=True,timeout=120)
           finally:fixture.unlink(missing_ok=True)
+          assert call("/api/state")["revision"]==state["revision"] and not call("/api/state")["config"]["conferences"]
           call("/api/messaging/owner/revoke",data={"grant_id":grant["id"]})
           call(thread,owner,status=403)
           assert not call("/api/portal/sms",owner)["enabled"]

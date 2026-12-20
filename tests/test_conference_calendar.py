@@ -9,7 +9,7 @@ sys.path.insert(0,str(ROOT/"backend"))
 from config import Configuration,Network
 from main import create_app
 from store import Store
-from conference_calendar import upcoming,calendar,RepeatBookings,repeat_preview
+from conference_calendar import upcoming,calendar,RepeatBookings,repeat_preview,CalendarBookingImport,calendar_import_preview
 from fastapi.testclient import TestClient
 TOKEN="calendar-test-"+"x"*40
 H={"Authorization":"Bearer "+TOKEN}
@@ -78,6 +78,57 @@ class CalendarTests(unittest.TestCase):
                 self.assertEqual(response.json(),result)
                 self.assertEqual(store.read()[0],0)
                 self.assertEqual(client.post(path,headers=H,json={**base,"count":25}).status_code,422)
+
+    def test_calendar_import_exact_conversion_and_guards(self):
+        def epoch(s):return int(datetime.fromisoformat(s).replace(tzinfo=timezone.utc).timestamp())
+        def window(start,end):return {"start":epoch(start),"end":epoch(end)}
+        first=window("2027-01-15T17:00","2027-01-15T18:00")
+        second=window("2027-01-15T18:00","2027-01-15T19:00")
+        base={"timezone":"America/Los_Angeles","windows":[second,first,first]}
+        result=calendar_import_preview(CalendarBookingImport.model_validate(base))
+        self.assertEqual(result["added"],2)
+        self.assertEqual([r["start"] for r in result["bookings"]],["2027-01-15T09:00","2027-01-15T10:00"])
+        self.assertEqual([r["utc_start"] for r in result["bookings"]],[first["start"],second["start"]])
+        existing=[{"start":"2027-01-15T09:00","end":"2027-01-15T10:00"}]
+        self.assertEqual(calendar_import_preview(CalendarBookingImport.model_validate({**base,"existing":existing}))["added"],1)
+        for data in (
+            {**base,"timezone":"Not/AZone"},
+            {**base,"windows":[window("2027-11-07T08:30","2027-11-07T10:30")]},
+            {**base,"windows":[{**first,"start":first["start"]+1}]},
+            {**base,"windows":[{**first,"end":first["start"]}]},
+            {**base,"windows":[{**first,"end":first["start"]+7*86400+60}]},
+            {**base,"windows":[first,window("2027-01-15T17:30","2027-01-15T18:30")]},
+            {**base,"existing":existing*2},
+            {**base,"windows":[{**first,"summary":"Private metadata"}]},
+            {**base,"windows":[{**first,"start":str(first["start"])}]},
+            {**base,"windows":[first]*25},
+            {**base,"existing":[{"start":f"2027-02-{d:02}T09:00","end":f"2027-02-{d:02}T10:00"} for d in range(1,24)]},
+        ):
+            with self.assertRaises(ValueError):calendar_import_preview(CalendarBookingImport.model_validate(data))
+
+    def test_calendar_import_preview_admin_only_and_no_writes(self):
+        base={"timezone":"America/Los_Angeles","windows":[{"start":1798794000,"end":1798797600}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);store=Store(root/"state",root/"generated")
+            with TestClient(create_app(store,TOKEN,Network())) as client:
+                path="/api/conference-bookings/preview-calendar"
+                self.assertEqual(client.post(path,json=base).status_code,401)
+                response=client.post(path,headers=H,json=base)
+                self.assertEqual(response.status_code,200,response.text)
+                self.assertEqual(response.json(),calendar_import_preview(CalendarBookingImport.model_validate(base)))
+                self.assertEqual(store.read()[0],0)
+                self.assertEqual(client.post(path,headers=H,json={**base,"summary":"private"}).status_code,422)
+                self.assertEqual(client.post(path,headers=H,json={**base,"summary":"x"*8192}).status_code,413)
+                cfg={"extensions":[{"number":"101","name":"Lab","password":"synthetic-phone-password"}]}
+                self.assertEqual(client.put("/api/state",headers=H,json={"revision":0,"config":cfg}).status_code,200)
+                for role in ("user","operator"):
+                    account={"username":"calendar-"+role,"display_name":"Calendar fixture","role":role,"password":PASSWORD}
+                    if role=="user":account["extension"]="101"
+                    self.assertEqual(client.post("/api/accounts",headers=H,json={"create":True,"account":account}).status_code,200)
+                    login=client.post("/api/session/login",json={"username":account["username"],"password":PASSWORD}).json()
+                    self.assertEqual(client.post(path,headers={"Authorization":"Bearer "+login["token"]},json=base).status_code,403)
+                self.assertEqual(store.read()[0],1)
+                self.assertEqual(store.read()[1].conferences,[])
 
     def test_scoped_utc_and_export(self):
         cfg={"extensions":[{"number":n,"name":n,"password":"synthetic-phone-password"} for n in ("101","102","103")],

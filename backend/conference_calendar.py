@@ -85,3 +85,41 @@ def repeat_preview(body:RepeatBookings):
     if any(a["utc_end"]>b["utc_start"] for a,b in zip(rows,rows[1:])):
         raise ValueError("Bookings overlap")
     return {"bookings":rows,"added":len(entries)-before,"timezone":body.timezone}
+
+
+class UtcBookingWindow(StrictModel):
+    start:int=Field(strict=True,ge=946684800,lt=4102444800)
+    end:int=Field(strict=True,ge=946684800,lt=4102444800)
+
+class CalendarBookingImport(StrictModel):
+    timezone:str
+    windows:list[UtcBookingWindow]=Field(min_length=1,max_length=24)
+    existing:list[ConferenceBooking]=Field(default_factory=list,max_length=24)
+    _timezone=field_validator("timezone")(validated_timezone)
+
+
+def calendar_import_preview(body:CalendarBookingImport):
+    """Only numeric UTC intervals arrive from the local calendar parser."""
+    from zoneinfo import ZoneInfo
+    zone=ZoneInfo(body.timezone)
+    entries={(b.start,b.end):b for b in body.existing}
+    before=len(entries)
+    if before!=len(body.existing):raise ValueError("Duplicate existing windows")
+    for window in body.windows:
+        if window.start%60 or window.end%60 or not 60<=window.end-window.start<=7*86400:
+            raise ValueError("Invalid UTC booking interval")
+        def local(epoch):
+            return datetime.fromtimestamp(epoch,timezone.utc).astimezone(zone).strftime("%Y-%m-%dT%H:%M")
+        b=ConferenceBooking(start=local(window.start),end=local(window.end))
+        if b.utc_interval(body.timezone)!=(window.start,window.end):
+            raise ValueError("Calendar window cannot be represented exactly in the room timezone")
+        entries[(b.start,b.end)]=b
+    if len(entries)>24:raise ValueError("At most 24 bookings")
+    rows=[]
+    for b in entries.values():
+        start,end=b.utc_interval(body.timezone)
+        rows.append({**b.model_dump(),"utc_start":start,"utc_end":end})
+    rows.sort(key=lambda r:(r["utc_start"],r["utc_end"]))
+    if any(a["utc_end"]>b["utc_start"] for a,b in zip(rows,rows[1:])):
+        raise ValueError("Bookings overlap")
+    return {"bookings":rows,"added":len(entries)-before,"timezone":body.timezone}

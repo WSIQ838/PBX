@@ -27,7 +27,7 @@ from voicemail_control import VoiceAction, ready as voice_manage_ready, enqueue 
 from recordings import recordings as recording_list, audio as recording_audio
 from speech import SpeechPreview,SpeechBusy,SpeechUnavailable,synthesize
 from holiday_import import HolidayPreview, preview_calendar
-from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar, RepeatBookings, repeat_preview
+from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar, RepeatBookings, repeat_preview, CalendarBookingImport, calendar_import_preview
 from turn_access import ice_profile,read_secret as read_turn_secret,validate_secret as validate_turn_secret
 from recording_control import DeleteRecording, status as recording_control_status, enqueue as recording_delete, receipt as recording_delete_receipt
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments, DeviceEntry, DeviceRemove, DeviceImport, DeviceImportApply
@@ -210,11 +210,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
-        if request.url.path.startswith(("/api/portal/chat","/api/portal/sms","/api/messaging/owner")) and request.method in ("POST","PUT"):
+        if request.url.path.startswith(("/api/portal/chat","/api/portal/sms","/api/messaging/owner","/api/conference-bookings/preview-calendar")) and request.method in ("POST","PUT"):
             try:size=int(request.headers.get("content-length","-1"))
             except ValueError:size=-1
             if not 0 < size <= 8192:
-                return JSONResponse({"detail":"Invalid or oversized messaging request"},413)
+                return JSONResponse({"detail":"Invalid or oversized request"},413)
         if request.url.path.startswith("/api/device-inventory/import/") and request.method=="POST":
             try:size=int(request.headers.get("content-length","-1"))
             except ValueError:size=-1
@@ -672,6 +672,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def preview_repeat_bookings(body:RepeatBookings,actor:Principal=Depends(authorize)):
         try:return repeat_preview(body)
         except ValueError:raise HTTPException(422,"Invalid, ambiguous, overlapping or over-capacity booking windows")
+
+    @app.post("/api/conference-bookings/preview-calendar")
+    def preview_calendar_bookings(body:CalendarBookingImport,actor:Principal=Depends(authorize)):
+        try:return calendar_import_preview(body)
+        except ValueError:raise HTTPException(422,"Invalid, ambiguous, overlapping or over-capacity calendar booking windows")
 
     @app.get("/api/portal/conference-bookings.ics")
     def export_conference_bookings(actor:Principal=Depends(personal)):

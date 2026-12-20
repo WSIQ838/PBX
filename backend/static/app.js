@@ -871,6 +871,50 @@ function attachRepeatedBookings(form){
   const actions=document.createElement("div");actions.className="form-actions";actions.append(preview,merge);
   panel.append(title,help,fields,actions,status,result);form.append(panel);return clear;
 }
+function attachBookingCalendarImport(form){
+  const panel=document.createElement("div");panel.className="panel full";
+  const title=document.createElement("h3");title.textContent="Import calendar booking windows";
+  const help=document.createElement("p");help.className="small";help.textContent="Choose a static .ics file with up to 24 one-off confirmed UTC events, each with explicit start/end. Only UTC intervals are sent to PBX for validation; titles, invitees and other event details remain in the browser. No live synchronization or automatic admission.";
+  const label=document.createElement("label");label.textContent="Local calendar file";
+  const file=document.createElement("input");file.type="file";file.accept=".ics,text/calendar";label.append(file);
+  const status=document.createElement("p");status.setAttribute("role","status");
+  const output=document.createElement("pre");output.className="small";
+  const source=()=>form.elements.namedItem("bookings").value;
+  const zone=()=>form.elements.namedItem("join_timezone").value;
+  let staged=null,epoch=0;
+  function clear(){epoch++;staged=null;merge.disabled=true;preview.disabled=false;status.textContent="";output.textContent="";}
+  const merge=button("Merge reviewed windows",()=>{
+    if(!staged||!form.isConnected||staged.session!==token||staged.source!==source()||staged.zone!==zone()){clear();return;}
+    form.elements.namedItem("bookings").value=staged.rows.map(r=>r.start+","+r.end).join("\n");
+    clear();file.value="";status.textContent="Merged into the editable room form. Review memberships, enable booking-only admission and save separately.";
+  });merge.disabled=true;
+  const preview=button("Preview local calendar",async()=>{
+    clear();const seq=epoch,session=token,original=source(),timezone=zone(),chosen=file.files?.[0];
+    if(!chosen||chosen.size<1||chosen.size>65536||!timezone){status.textContent="Choose a .ics calendar up to 64 KiB and enter the room timezone.";return;}
+    const existing=original.split(/\r?\n/).map(x=>x.trim()).filter(Boolean).map(line=>line.split(","));
+    if(existing.some(x=>x.length!==2)){status.textContent="Correct existing booking rows first.";return;}
+    preview.disabled=true;
+    try{
+      if(!window.PBXCalendarBusy?.parseBookings)throw Error("Calendar helper unavailable. Rebuild the admin image.");
+      // The raw file (which can contain private meeting details) never enters the request.
+      const windows=window.PBXCalendarBusy.parseBookings(new TextDecoder("utf-8",{fatal:true}).decode(await chosen.arrayBuffer()));
+      if(seq!==epoch||session!==token||!form.isConnected||original!==source()||timezone!==zone())return;
+      const result=await request("/api/conference-bookings/preview-calendar","POST",{windows,timezone,existing:existing.map(([a,b])=>({start:a.trim(),end:b.trim()}))});
+      if(seq!==epoch||session!==token||!form.isConnected||original!==source()||timezone!==zone())return;
+      staged={rows:result.bookings,source:original,zone:timezone,session};
+      output.textContent=result.bookings.map(b=>b.start+" – "+b.end+" ("+new Date(b.utc_start*1000).toISOString()+" UTC start)").join("\n");
+      status.textContent=result.added+" new window(s), "+result.bookings.length+" total in "+timezone+". Review all dates before merging.";
+      merge.disabled=!result.added;
+    }catch(err){if(seq===epoch&&session===token&&form.isConnected)status.textContent=err.message;}
+    finally{if(seq===epoch)preview.disabled=false;}
+  });
+  for(const input of [file,form.elements.namedItem("bookings"),form.elements.namedItem("join_timezone")]){
+    input.addEventListener("input",clear);input.addEventListener("change",clear);
+  }
+  const actions=document.createElement("div");actions.className="form-actions";actions.append(preview,merge);
+  panel.append(title,help,label,actions,status,output);form.append(panel);return ()=>{clear();file.value="";};
+}
+
 function renderFeatures(c) {
   disposeGreetingMedia();
   for(const [key,spec] of Object.entries(featureSpecs)) {
@@ -916,7 +960,10 @@ function renderFeatures(c) {
       }
       input.name=name;input.required=!["optional-extension","dates","penalties","checkbox","optional-email","optional-pin","shifts","bookings","custom-prompt"].includes(type)&&!(key==="conferences"&&["members","hosts"].includes(name))&&name!=="supervisors";holder.append(input);form.append(holder);
     }
-    const clearHolidayPreview=key==="business_hours"?attachCalendarImport(form):key==="conferences"?attachRepeatedBookings(form):()=>{};
+    const clearHolidayPreview=key==="business_hours"?attachCalendarImport(form):key==="conferences"?(()=>{
+      const clearRepeat=attachRepeatedBookings(form),clearCalendar=attachBookingCalendarImport(form);
+      return ()=>{clearRepeat();clearCalendar();};
+    })():()=>{};
     const help=document.createElement("p");help.className="small full";help.textContent="PINs are not displayed after saving. Referenced services cannot be removed until their routes are updated.";
     const actions=document.createElement("div");actions.className="form-actions full";
     const commit=document.createElement("button");commit.type="submit";commit.textContent="Save "+spec.label;

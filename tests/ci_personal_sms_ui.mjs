@@ -84,8 +84,35 @@ try{
   await evaluate("document.querySelector('[data-page=portal]').click()");
   assert.equal(await evaluate("document.getElementById('personal-sms-active').hidden && document.getElementById('personal-sms-thread').textContent==='' && document.getElementById('personal-sms-form').elements.body.value===''"),true);
   await evaluate("document.getElementById('logout').click()");
-  await until(()=>evaluate("Boolean(document.getElementById('login'))&&!document.getElementById('login').hidden"),"logout");
+  await until(()=>evaluate("document.readyState==='complete'&&Boolean(document.getElementById('login'))&&!document.getElementById('login').hidden"),"logout");
   console.log("Native browser dedicated SMS preview: named user UI, exact correspondent, literal inbound/outbound display, explicit submission and page cleanup passed");
+  // Reuse the disposable HTTPS browser for the administrator's static
+  // booking import. Inspect only the exact synthetic preview request body.
+  const admin=(await readFile(".env","utf8")).split(/\r?\n/).find(x=>x.startsWith("PBX_ADMIN_TOKEN="))?.slice("PBX_ADMIN_TOKEN=".length);
+  assert.match(admin,/^[a-f0-9]{64}$/);
+  await evaluate(`(()=>{document.getElementById("token").value=${JSON.stringify(admin)};document.getElementById("login-form").requestSubmit();})()`);
+  await until(()=>evaluate("!document.getElementById('shell').hidden && !!document.querySelector('#conferences form')"),"administrator conference editor");
+  await evaluate(`(()=>{
+    document.querySelector('[data-page=conferences]').click();
+    const form=document.querySelector('#conferences form');
+    form.elements.join_timezone.value='America/Los_Angeles';
+    const raw=window.fetch.bind(window);
+    window.ciCalendarPayload=null;
+    window.fetch=(path,options)=>{if(path==='/api/conference-bookings/preview-calendar')window.ciCalendarPayload=JSON.parse(options.body);return raw(path,options);};
+    const content=['BEGIN:VCALENDAR','VERSION:2.0','PRODID:-//Synthetic//EN','BEGIN:VEVENT','UID:private-fixture','SUMMARY:Private synthetic event title','ATTENDEE:mailto:private@example.invalid','DTSTART:20270115T170000Z','DTEND:20270115T180000Z','END:VEVENT','END:VCALENDAR'].join(String.fromCharCode(13,10));
+    const transfer=new DataTransfer();transfer.items.add(new File([content],'synthetic.ics',{type:'text/calendar'}));
+    const panel=[...form.querySelectorAll('.panel')].find(p=>p.querySelector('h3')?.textContent==='Import calendar booking windows');
+    const file=panel.querySelector('input[type=file]');file.files=transfer.files;file.dispatchEvent(new Event('change'));
+    [...panel.querySelectorAll('button')].find(b=>b.textContent==='Preview local calendar').click();
+  })()`);
+  await until(()=>evaluate("[...document.querySelectorAll('#conferences button')].some(b=>b.textContent==='Merge reviewed windows'&&!b.disabled)"),"reviewed booking preview");
+  assert.deepEqual(await evaluate("window.ciCalendarPayload"),{windows:[{start:Date.parse("2027-01-15T17:00Z")/1000,end:Date.parse("2027-01-15T18:00Z")/1000}],timezone:"America/Los_Angeles",existing:[]});
+  assert.equal(await evaluate("document.querySelector('#conferences form').elements.bookings.value"),"");
+  await evaluate("[...document.querySelectorAll('#conferences button')].find(b=>b.textContent==='Merge reviewed windows').click()");
+  assert.equal(await evaluate("document.querySelector('#conferences form').elements.bookings.value"),"2027-01-15T09:00,2027-01-15T10:00");
+  await evaluate("document.getElementById('logout').click()");
+  console.log("Native browser booking import: exact UTC-only preview payload, local-time review, explicit merge into unsaved form and no metadata upload passed");
+
 }finally{
   if(ws)ws.close();
   for(const x of pending.values())clearTimeout(x.timer);

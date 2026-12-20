@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-const {parse,compare}=require("../backend/static/calendar-busy.js");
+const {parse,compare,parseBookings}=require("../backend/static/calendar-busy.js");
 const snapshot=(...lines)=>["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Synthetic lab//EN","BEGIN:VFREEBUSY","UID:private-id","ATTENDEE:mailto:private@example.invalid",...lines,"END:VFREEBUSY","END:VCALENDAR",""].join("\r\n");
 const p=parse(snapshot(
   "FREEBUSY:20270101T090000Z/20270101T100000Z,",
@@ -37,3 +37,19 @@ for(const invalid of [
 assert.deepEqual(compare(rows,parse(snapshot("FREEBUSY;FBTYPE=FREE:20270101T080000Z/PT4H"))),[]);
 assert.throws(()=>compare([{start:0,end:0}],p));
 console.log("Local VFREEBUSY comparison passed UTC, duration, folded lines, privacy, boundary and malformed-input checks.");
+
+const bookingFile=(...events)=>["BEGIN:VCALENDAR","VERSION:2.0","PRODID:-//Synthetic local export//EN",...events.flatMap(event=>["BEGIN:VEVENT",...event,"END:VEVENT"]),"END:VCALENDAR",""].join("\r\n");
+const simple=["UID:private-uid","SUMMARY:Private title","ATTENDEE:mailto:private@example.invalid","DTSTART:20270101T090000Z","DTEND:20270101T100000Z"];
+assert.deepEqual(parseBookings(bookingFile(simple)),[{start:t("09:00"),end:t("10:00")}]);
+assert(!JSON.stringify(parseBookings(bookingFile(simple))).includes("private"));
+assert.equal(parseBookings(bookingFile(simple,simple)).length,2);
+for(const bad of [
+  bookingFile([...simple,"RRULE:FREQ=WEEKLY"]), bookingFile([...simple,"RECURRENCE-ID:20270101T090000Z"]),
+  bookingFile([...simple,"STATUS:CONFIRMED","STATUS:CONFIRMED"]),bookingFile([...simple,"MYSTERY:unsupported"]),bookingFile([...simple,"STATUS:CANCELLED"]),bookingFile([...simple,"STATUS:TENTATIVE"]),bookingFile([...simple,"TRANSP:TRANSPARENT"]),
+  bookingFile([...simple,"DTEND:20270101T110000Z"]),bookingFile(simple.map(x=>x.startsWith("DTSTART")?"DTSTART;TZID=America/Los_Angeles:20270101T090000":x)),
+  bookingFile(simple.map(x=>x.startsWith("DTEND")?"DTEND:20270101T100001Z":x)),
+  bookingFile(simple.map(x=>x.startsWith("DTEND")?"DTEND:20270109T100000Z":x)),
+  bookingFile(simple.filter(x=>!x.startsWith("DTEND"))),bookingFile(...Array(25).fill(simple)),
+  bookingFile(simple).replace("VERSION:2.0","VERSION:2.0\r\nMETHOD:REQUEST"),bookingFile(simple).replace("VERSION:2.0","VERSION:2.0\r\nCALSCALE:UNKNOWN"),bookingFile([...simple,"BEGIN:VALARM","END:VALARM"]),bookingFile([...simple,"COMMENT:"+"x".repeat(65536)])
+])assert.throws(()=>parseBookings(bad));
+console.log("Local one-off UTC booking import: exact windows, metadata privacy and unsupported calendar denial passed.");

@@ -79,7 +79,7 @@ docker compose --env-file .env.remote -p pbx-remote-lab -f compose.yaml -f compo
 The disposable automated test uses a Linux runner-only private host alias,
 not a real VPN. It checks exact published mappings, certificate verification,
 wrong-password denial, two authenticated TLS SIP registrations and
-deregistrations and the native mandatory SRTP endpoint policy. No carrier
+deregistrations and the native mandatory SRTP endpoint policy. [The isolated native test](https://github.com/WSIQ838/PBX/actions/runs/50685528723) and [Windows preflight source checks](https://github.com/WSIQ838/PBX/actions/runs/50685528714) passed at revision `4f19cd39bb8c23d46e84c13b2c249ec9aaf5d0b6`. No carrier
 calls or physical device actions are involved.
 
 On the actual Windows host and authorized remote sites, still verify:

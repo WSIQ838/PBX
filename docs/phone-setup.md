@@ -114,3 +114,32 @@ In **Extensions**, an administrator may assign a list of up to 20 other existing
 Save, generate and apply the current configuration. The generated PJSIP endpoint has a subscriber-specific `subscribe_context` for its exact approved targets, and that context contains only hints, with no dialing priorities or includes. A watcher configures each approved internal extension as a SIP BLF/line key on a compatible phone. Status, display, subscription behavior and firmware support vary; actual devices must be tested. A target disabling sharing or an administrator removing authorization requires a controlled apply to revoke the engine permission, so do not treat a saved draft as an immediate live revocation. Existing SIP voicemail MWI is separate.
 
 [Native isolated SIP dialog-info acceptance passed](https://github.com/WSIQ838/PBX/actions/runs/50539234442) with exact authorized idle/busy/idle transitions, denied unrelated watcher/unshared target, actual paired RTP and explicit terminated subscription. Actual hardware acceptance and real-host controlled revocation remain pending. Asterisk 22 reference: [PJSIP endpoint subscribe_context option](https://docs.asterisk.org/Asterisk_22_Documentation/API_Documentation/Module_Configuration/res_pjsip/#subscribe_context).
+
+### Bulk inventory import
+
+In **Phone setup → Bulk device inventory import**, paste a UTF-8 CSV of
+reviewed device metadata with exactly this header:
+
+```csv
+extension,asset_tag,model,mac,template
+100,DESK-001,Poly VVX,001122334455,poly-vvx-ucs64
+101,DESK-002,Yealink,001122334456,yealink-v73
+```
+
+Templates: `manual`, `yealink-v73`, `grandstream-gxp21xx`, `cisco-mpp`,
+`poly-vvx-ucs64`. Existing extensions must already be configured. The
+import is administrator-only, bounded to 500 rows/64 KiB, normalizes unicast
+MACs, and detects duplicate extensions, MACs and case-insensitive asset tags
+both inside the CSV and against the existing inventory. Identical existing
+records are unchanged; different existing records, unknown extensions and
+capacity overflow block the entire operation (there is no update/delete mode).
+Preview shows additions, conflicts, and outstanding links that would be
+revoked. Apply is explicit and atomic, bound to the current configuration
+revision, exact previewed rows, existing inventory versions and affected
+stored enrollment state. If a relevant pending link changes, preview again.
+
+Import creates inventory metadata only, revokes outstanding enrollment
+links for newly inventoried extensions, and cannot expose or change SIP
+passwords, call routes, carrier permissions or actual devices. This is a
+private migration/administration workflow, not network discovery,
+continuous provisioning or login to devices.

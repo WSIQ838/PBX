@@ -1,6 +1,8 @@
 """Short-lived HTTPS-only credential enrollment. Store digests, not raw URLs."""
 from __future__ import annotations
+import csv
 import hashlib
+import io
 import json
 import re
 import secrets
@@ -78,6 +80,33 @@ class DeviceRemove(StrictModel):
     extension:str
     version:int=Field(ge=1,le=2**31-1)
     _extension=field_validator("extension")(extension_number)
+
+
+class DeviceImport(StrictModel):
+    revision:int=Field(ge=0)
+    csv_text:str=Field(min_length=1,max_length=65536)
+
+    def entries(self):
+        if len(self.csv_text.encode("utf-8"))>65536:raise ValueError("CSV exceeds 64 KiB")
+        header=["extension","asset_tag","model","mac","template"]
+        reader=csv.reader(io.StringIO(self.csv_text.removeprefix("\ufeff"),newline=""),strict=True)
+        rows=[];extensions=set();assets=set();macs=set()
+        try:
+            if next(reader,None)!=header:raise ValueError("Incorrect device CSV header")
+            for row in reader:
+                if len(row)!=len(header) or len(rows)>=500:raise ValueError("Invalid or over-capacity device CSV")
+                entry=DeviceEntry.model_validate(dict(zip(header,row)))
+                asset=entry.asset_tag.lower()
+                if entry.extension in extensions or asset in assets or entry.mac in macs:
+                    raise ValueError("Duplicate extension, asset or MAC in device CSV")
+                extensions.add(entry.extension);assets.add(asset);macs.add(entry.mac);rows.append(entry)
+        except csv.Error as exc:raise ValueError("Malformed device CSV") from exc
+        if not rows:raise ValueError("Device CSV has no rows")
+        return rows
+
+
+class DeviceImportApply(DeviceImport):
+    digest:str=Field(pattern=r"^[a-f0-9]{64}$")
 
 
 def digest(token):
@@ -183,6 +212,68 @@ class Enrollments:
                 rows.append(entry)
             if len(rows)>500:raise ValueError("Inventory capacity exceeded")
             return {"revision":rev,"devices":rows}
+
+    def _import_plan(self,c,body,entries):
+        revision,config=self.store.current(c)
+        if revision!=body.revision:raise Conflict("Configuration changed; refresh and preview again")
+        existing=c.execute("""SELECT extension,version,asset_tag,model,mac,template
+                             FROM device_inventory ORDER BY extension""").fetchall()
+        if len(existing)>500:raise ValueError("Existing device capacity exceeded")
+        inventory={r[0]:r for r in existing}
+        assets={r[2].lower():r[0] for r in existing};macs={r[4]:r[0] for r in existing}
+        valid={e.number for e in config.extensions}
+        # The digest includes pending links for affected extensions without
+        # returning any bearer/digest to the caller. New/replaced links require
+        # preview again before a bulk import can revoke them.
+        links=[r for r in c.execute("SELECT extension,digest,revision,kind,mac,expires FROM enrollments ORDER BY extension")
+               if r[0] in {e.extension for e in entries}]
+        linked={r[0] for r in links}
+        rows=[];add=[];counts={"add":0,"unchanged":0,"conflict":0}
+        for entry in entries:
+            n=entry.extension;old=inventory.get(n)
+            data=entry.model_dump(exclude={"version"})
+            if n not in valid:
+                action,reason="conflict","Extension does not exist"
+            elif old and old[2:]==(entry.asset_tag,entry.model,entry.mac,entry.template):
+                action,reason="unchanged","Exact record already exists"
+            elif old:
+                action,reason="conflict","Extension already has a different device"
+            elif entry.asset_tag.lower() in assets or entry.mac in macs:
+                action,reason="conflict","Asset tag or MAC is already assigned"
+            else:
+                action,reason="add","New inventory record";add.append(entry)
+            counts[action]+=1
+            rows.append({**data,"action":action,"reason":reason,"revokes_link":action=="add" and n in linked})
+        over=len(existing)+len(add)>500
+        # Bind approval to canonical CSV data, exact config revision, inventory
+        # versions and outstanding relevant enrollment state.
+        evidence={"revision":revision,"entries":[e.model_dump() for e in entries],
+                  "inventory":existing,"links":links}
+        digest=hashlib.sha256(json.dumps(evidence,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        return {"revision":revision,"digest":digest,"rows":rows,"counts":counts,
+                "capacity_exceeded":over,"can_apply":bool(add) and not counts["conflict"] and not over},add
+
+    def preview_import(self,body):
+        entries=body.entries()
+        with self.store.connect() as c:
+            c.execute("BEGIN")
+            plan,_=self._import_plan(c,body,entries)
+        return plan
+
+    def apply_import(self,body,actor):
+        entries=body.entries()
+        with self.store.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            plan,add=self._import_plan(c,body,entries)
+            if not secrets.compare_digest(plan["digest"],body.digest):
+                raise Conflict("Inventory or enrollment changed; preview again")
+            if not plan["can_apply"]:raise ValueError("Import has conflicts, no additions or exceeds capacity")
+            c.executemany("""INSERT INTO device_inventory(extension,version,asset_tag,model,mac,template,claimed_at,claimed_revision)
+                             VALUES(?,1,?,?,?,?,NULL,NULL)""",
+                          [(e.extension,e.asset_tag,e.model,e.mac,e.template) for e in add])
+            c.executemany("DELETE FROM enrollments WHERE extension=?",[(e.extension,) for e in add])
+            self.store.audit_event(c,"device-inventory-import",body.revision,actor,str(len(add)))
+        return {"added":len(add),"revision":body.revision}
 
     def save_device(self,body,actor):
         with self.store.connect() as c:

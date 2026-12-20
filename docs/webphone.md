@@ -96,3 +96,16 @@ authenticated extension via the public user-agent option, with bounded
 repeat native OPTIONS qualification checks and fixed-category sanitized
 signaling diagnostics. The native gate still requires a qualified contact
 and both inbound calls with encrypted audio and teardown. Fresh CI pending.
+
+
+The [next run](https://github.com/WSIQ838/PBX/actions/runs/50681025362)
+confirmed SIP parser rejection during native OPTIONS, after successful chat
+and outgoing-call checks. A new local SIP.js grammar regression demonstrates
+that a digit-leading single-label Docker hostname is invalid in a SIP From
+URI, while an explicit advertised host and stable hostname parse correctly.
+The Asterisk container now uses a stable hostname and browser endpoint
+configuration explicitly uses the advertised From domain. The native
+qualification assertion also requires an observed browser 200 OPTIONS
+response rather than relying on a previously available contact. Safe fixed
+header-category diagnostics assist further investigation without raw SIP
+content. Full native rerun pending.

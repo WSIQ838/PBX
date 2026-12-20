@@ -28,6 +28,8 @@ services:
       retries: 5
       start_period: 10s
   asterisk:
+    # Stable SIP-compatible hostname rather than a random hexadecimal container ID.
+    hostname: asterisk
     build: ./asterisk
     restart: unless-stopped
     depends_on:

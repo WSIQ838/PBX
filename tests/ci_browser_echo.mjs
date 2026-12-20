@@ -47,6 +47,7 @@ const chrome=spawn(binary,[
   "--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","ignore"],detached:true});
 let ws,seq=0;
 const pending=new Map(),sipTrace=[],signalingTrace=[];
+let optionsAnswered=0;
 function nativeCli(command){
   return execFileSync("docker",["compose","-f","compose.yaml","-f","compose.webrtc.yaml","exec","-T","asterisk","asterisk","-rx",command],{encoding:"utf8",timeout:8000});
 }
@@ -64,8 +65,9 @@ async function qualifyBrowserContact(){
   // actual native qualification. Never originate against an unavailable
   // contact; bounded repeat attempts do not skip the incoming media checks.
   for(let attempt=0;attempt<3;attempt++){
+    const before=optionsAnswered;
     nativeCli("pjsip qualify 101");
-    try{await until(()=>nativeContactState()==="available","native WSS contact qualification",6000);return;}
+    try{await until(()=>optionsAnswered>before&&nativeContactState()==="available","native WSS contact qualification",6000);return;}
     catch(err){if(err.message!=="Timed out: native WSS contact qualification"||attempt===2)throw err;}
   }
 }
@@ -121,7 +123,7 @@ try{
     const response=JSON.parse(ev.data);
     if(response.method==="Runtime.consoleAPICalled"){
       const match=response.params?.args?.[0]?.value?.match?.(/^PBX signaling diagnostic: ([a-z-]+)$/);
-      if(match&&["parse-rejected","agent-stopped","missing-header","via-mismatch","content-length","uri-mismatch","transport-error"].includes(match[1])){
+      if(match&&["parse-rejected","parse-start-line","parse-framing","parse-header-via","parse-header-from","parse-header-to","parse-header-contact","parse-header-record-route","parse-header-call-id","parse-header-cseq","parse-header-max-forwards","parse-header-content-length","parse-header-content-type","parse-header-www-authenticate","parse-header-proxy-authenticate","parse-header-refer-to","agent-stopped","missing-header","via-mismatch","content-length","uri-mismatch","transport-error"].includes(match[1])){
         signalingTrace.push(match[1]);if(signalingTrace.length>40)signalingTrace.shift();
       }
     }
@@ -133,11 +135,16 @@ try{
       const method=first.match(/^(REGISTER|INVITE|ACK|BYE|CANCEL|OPTIONS|INFO) /)?.[1];
       const status=first.match(/^SIP\/2\.0 ([0-9]{3}) /)?.[1];
       const cseq=payload.match(/(?:^|\r\n)CSeq:\s+\d+\s+([A-Z]+)/i)?.[1];
+      if(response.method==="Network.webSocketFrameSent"&&status==="200"&&cseq==="OPTIONS")optionsAnswered++;
       if(method||status){
+        // Inspect only the shape of OPTIONS From host for fixture diagnosis.
+        const fromHost=method==="OPTIONS"?payload.match(/(?:^|\r\n)From:[^\r\n]*?sip:[^@\r\n]*@([A-Za-z0-9.-]+)/i)?.[1]:undefined;
+        const fromShape=fromHost?(/^\d[A-Za-z0-9-]*$/.test(fromHost)?"digit-leading-single-label":fromHost==="10.77.88.1"?"advertised-host":"other-host"):"unknown";
         const candidateTypes=[...payload.matchAll(/(?:^|\r\n)a=candidate:[^\r\n]* typ (host|srflx|prflx|relay)(?: |\r\n)/g)].map(m=>m[1]);
         const audio=payload.match(/(?:^|\r\n)m=audio (\d+) /)?.[1];
         sipTrace.push({direction:response.method.endsWith("Sent")?"out":"in",method,status,cseq,
-          ...(audio!==undefined?{audioRejected:audio==="0",candidateTypes}: {})});
+          ...(audio!==undefined?{audioRejected:audio==="0",candidateTypes}: {}),
+          ...(method==="OPTIONS"?{fromShape}:{})});
       }
       if(sipTrace.length>80)sipTrace.shift();
     }
@@ -415,7 +422,7 @@ try{
   console.log("Native browser hangup and deregistration verified");
 }catch(err){
   console.log("Sanitized browser SIP transaction trace",JSON.stringify(sipTrace));
-  console.log("Sanitized browser signaling diagnostic codes",JSON.stringify(signalingTrace));
+  console.log("Sanitized browser signaling diagnostic codes",JSON.stringify(signalingTrace),{optionsAnswered});
   try{console.log("Native cleanup state",{contacts:nativeContacts(),contactState:nativeContactState(),channels:nativeChannels()});}catch{}
   if(ws?.readyState===WebSocket.OPEN){
     try{const status=await evaluate('({origin:location.origin,secure:isSecureContext,phone:document.getElementById("webphone-status")?.textContent||"",login:document.getElementById("login-error")?.textContent||""})');

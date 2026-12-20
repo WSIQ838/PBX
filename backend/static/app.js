@@ -27,7 +27,7 @@ function showPage(page,directoryNumber="") {
   if(page!=="recordings")clearRecordingPlayback();
   if(page!=="messaging")clearInbox();
   if(page!=="extensions"){clearImportSecrets();clearImportPreview();}
-  if(page!=="provisioning"){clearSipSecret();clearEnrollment();}
+  if(page!=="provisioning"){clearSipSecret();clearEnrollment();clearDeviceImport();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
   $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="chat")openChat(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"),directoryNumber);else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
@@ -264,7 +264,7 @@ $("oidc-completion").addEventListener("submit",async e=>{
   finally{setBusy(false);}
 });
 void inspectOIDC();
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();closeChat();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();closeChat();clearDeviceImport();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -457,6 +457,7 @@ function clearSipSecret(){
 }
 let deviceRows=[],deviceSeq=0,deviceBusy=false;
 function renderDeviceInventory(){
+  if(deviceImportPlan){invalidateDeviceImport();$("device-import-status").textContent="Inventory refreshed; preview again before applying.";}
   const selected=$("setup-extension").value;
   const row=deviceRows.find(x=>x.extension===selected);
   $("device-inventory-form").reset();
@@ -502,6 +503,50 @@ $("device-inventory-form").addEventListener("submit",event=>{
   if(!extension||deviceBusy)return;
   if(!confirm("Save device metadata and invalidate any pending enrollment for this extension?"))return;
   void writeDevice("/api/device-inventory","PUT",{...data("device-inventory-form"),extension,version:row?.version||0});
+});
+
+let deviceImportPlan=null,deviceImportSeq=0,deviceImportBusy=false;
+function invalidateDeviceImport(){
+  deviceImportSeq++;deviceImportPlan=null;
+  $("device-import-results").replaceChildren();$("device-import-apply").disabled=true;
+}
+function clearDeviceImport(){
+  invalidateDeviceImport();$("device-import-text").value="";$("device-import-status").textContent="";
+}
+$("device-import-clear").addEventListener("click",()=>{if(!deviceImportBusy)clearDeviceImport();});
+$("device-import-text").addEventListener("input",()=>{invalidateDeviceImport();$("device-import-status").textContent="Preview the current CSV before applying.";});
+$("device-import-form").addEventListener("submit",async event=>{
+  event.preventDefault();if(deviceImportBusy||deviceBusy||setupRevision===null)return;
+  invalidateDeviceImport();const seq=deviceImportSeq,session=token;
+  const body={revision:setupRevision,csv_text:$("device-import-text").value};
+  deviceImportBusy=true;
+  try{
+    const plan=await request("/api/device-inventory/import/preview","POST",body);
+    if(seq!==deviceImportSeq||session!==token||$("provisioning").hidden)return;
+    deviceImportPlan={...body,digest:plan.digest,canApply:plan.can_apply,count:plan.counts.add};
+    $("device-import-status").textContent=plan.counts.add+" new, "+plan.counts.unchanged+" unchanged, "+plan.counts.conflict+" conflicts"+(plan.capacity_exceeded?" · capacity exceeded":"")+".";
+    table("device-import-results",["Extension","Asset","Model","MAC","Template","Action","Pending link"],plan.rows.map(r=>[
+      r.extension,r.asset_tag,r.model,r.mac,r.template,r.action+" — "+r.reason,r.revokes_link?"Will be revoked":"—"
+    ]));
+    $("device-import-apply").disabled=!plan.can_apply;
+  }catch(err){if(seq===deviceImportSeq&&session===token&&!$("provisioning").hidden)$("device-import-status").textContent=err.message;}
+  finally{deviceImportBusy=false;}
+});
+$("device-import-apply").addEventListener("click",async()=>{
+  if(deviceImportBusy||deviceBusy||!deviceImportPlan?.canApply)return;
+  if(!confirm("Add "+deviceImportPlan.count+" device inventory records and revoke the listed pending enrollment links? No SIP credentials or routes will change."))return;
+  const {revision,csv_text,digest}=deviceImportPlan,seq=deviceImportSeq,session=token;
+  deviceImportBusy=true;deviceBusy=true;$("device-import-apply").disabled=true;
+  try{
+    const res=await request("/api/device-inventory/import/apply","POST",{revision,csv_text,digest});
+    if(seq!==deviceImportSeq||session!==token||$("provisioning").hidden)return;
+    invalidateDeviceImport();$("device-import-text").value="";clearEnrollment();
+    $("device-import-status").textContent=res.added+" device inventory records added.";
+  }catch(err){
+    if(seq===deviceImportSeq&&session===token&&!$("provisioning").hidden){
+      invalidateDeviceImport();$("device-import-status").textContent=err.message+" Preview again.";
+    }
+  }finally{deviceImportBusy=false;deviceBusy=false;if(session===token&&!$("provisioning").hidden)void loadDevices();}
 });
 
 function profileRows(p){return [["Extension",p.extension],["Display name",p.display_name],["Authentication username",p.auth_username],["Advertised host (verify reachability)",p.advertised_host||"Not configured"],["SIP port",String(p.port)],["Transport",p.transport],["Media encryption",p.media_security],["Codecs",p.codecs.join(", ")],["DTMF",p.dtmf],["Maximum registered contacts",String(p.max_contacts)]];}

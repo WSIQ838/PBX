@@ -30,7 +30,7 @@ from holiday_import import HolidayPreview, preview_calendar
 from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar, RepeatBookings, repeat_preview
 from turn_access import ice_profile,read_secret as read_turn_secret,validate_secret as validate_turn_secret
 from recording_control import DeleteRecording, status as recording_control_status, enqueue as recording_delete, receipt as recording_delete_receipt
-from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments, DeviceEntry, DeviceRemove
+from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments, DeviceEntry, DeviceRemove, DeviceImport, DeviceImportApply
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
 from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
@@ -211,6 +211,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             except ValueError:size=-1
             if not 0 < size <= 8192:
                 return JSONResponse({"detail":"Invalid or oversized chat request"},413)
+        if request.url.path.startswith("/api/device-inventory/import/") and request.method=="POST":
+            try:size=int(request.headers.get("content-length","-1"))
+            except ValueError:size=-1
+            if not 0 < size <= 512_000:
+                return JSONResponse({"detail":"Invalid or oversized inventory import request"},413)
         if request.url.path == "/api/holidays/preview":
             try:
                 size=int(request.headers.get("content-length","-1"))
@@ -484,6 +489,16 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             enrollments.save_device(body,actor.username)
             return enrollments.inventory(network)
         except ValueError:raise HTTPException(422,"Invalid extension, duplicate asset/MAC or inventory capacity reached")
+
+    @app.post("/api/device-inventory/import/preview")
+    def preview_device_import(body:DeviceImport,actor:Principal=Depends(authorize)):
+        try:return enrollments.preview_import(body)
+        except ValueError:raise HTTPException(422,"Invalid CSV, field or duplicate; use the exact header and at most 500 rows within 64 KiB")
+
+    @app.post("/api/device-inventory/import/apply")
+    def apply_device_import(body:DeviceImportApply,actor:Principal=Depends(authorize)):
+        try:return enrollments.apply_import(body,actor.username)
+        except ValueError:raise HTTPException(422,"Import has conflicts, invalid data, no additions or exceeds inventory capacity")
 
     @app.post("/api/device-inventory/remove")
     def remove_device_inventory(body:DeviceRemove,actor:Principal=Depends(authorize)):

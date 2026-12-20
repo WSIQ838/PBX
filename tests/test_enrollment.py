@@ -132,6 +132,65 @@ class EnrollmentTests(unittest.TestCase):
         self.assertTrue(self.client.get("/api/device-inventory",headers=HEADERS).json()["devices"][0]["current_claim"])
         self.assertNotIn(PASSWORD,str(self.store.audit_log()))
 
+    def test_bulk_inventory_import_preview_atomicity_and_pending_link_lease(self):
+        self.cfg["extensions"].append({"number":"101","name":"Other","password":PASSWORD})
+        self.assertEqual(self.client.put("/api/state",headers=HEADERS,json={"revision":1,"config":self.cfg}).status_code,200)
+        self.assertEqual(self.client.post("/api/generate",headers=HEADERS,json={"revision":2}).status_code,200)
+        preview="/api/device-inventory/import/preview";apply="/api/device-inventory/import/apply"
+        header="extension,asset_tag,model,mac,template\n"
+        body={"revision":2,"csv_text":header+'100,Desk-1,"Poly, VVX",00:11:22:33:44:55,poly-vvx-ucs64\n101,Desk-2,Yealink,001122334456,yealink-v73\n'}
+        first=self.issue(revision=2).json()["path"]
+        self.assertEqual(self.client.post(preview,json=body).status_code,401)
+        plan=self.client.post(preview,headers=HEADERS,json=body).json()
+        self.assertEqual(plan["counts"],{"add":2,"unchanged":0,"conflict":0})
+        self.assertTrue(plan["can_apply"])
+        self.assertTrue(plan["rows"][0]["revokes_link"])
+        self.assertNotIn(first,str(plan));self.assertNotIn(PASSWORD,str(plan))
+        self.assertEqual(self.client.get("/api/device-inventory",headers=HEADERS).json()["devices"],[])
+        replacement=self.issue(revision=2).json()["path"]
+        self.assertEqual(self.client.post(apply,headers=HEADERS,json={**body,"digest":plan["digest"]}).status_code,409)
+        self.assertEqual(self.client.get("/api/device-inventory",headers=HEADERS).json()["devices"],[])
+        plan=self.client.post(preview,headers=HEADERS,json=body).json()
+        bad={**body,"csv_text":body["csv_text"].replace("Desk-2","Desk-3")}
+        self.assertEqual(self.client.post(apply,headers=HEADERS,json={**bad,"digest":plan["digest"]}).status_code,409)
+        result=self.client.post(apply,headers=HEADERS,json={**body,"digest":plan["digest"]})
+        self.assertEqual(result.status_code,200,result.text)
+        self.assertEqual(result.json(),{"added":2,"revision":2})
+        self.assertEqual(self.client.get(replacement).status_code,404)
+        devices=self.client.get("/api/device-inventory",headers=HEADERS).json()["devices"]
+        self.assertEqual([d["version"] for d in devices],[1,1])
+        self.assertEqual([d["template"] for d in devices],["poly-vvx-ucs64","yealink-v73"])
+        self.assertEqual(self.store.read()[0],2)
+        self.assertEqual(self.store.read()[1].extensions[0].password,PASSWORD)
+        same=self.client.post(preview,headers=HEADERS,json=body).json()
+        self.assertEqual(same["counts"],{"add":0,"unchanged":2,"conflict":0})
+        self.assertFalse(same["can_apply"])
+        different={**body,"csv_text":body["csv_text"].replace("Desk-2","Desk-X")}
+        plan=self.client.post(preview,headers=HEADERS,json=different).json()
+        self.assertEqual(plan["counts"],{"add":0,"unchanged":1,"conflict":1})
+        self.assertEqual(self.client.post(apply,headers=HEADERS,json={**different,"digest":plan["digest"]}).status_code,422)
+        self.assertEqual(self.client.get("/api/device-inventory",headers=HEADERS).json()["devices"],devices)
+        self.assertNotIn("001122334455",str(self.store.audit_log()))
+
+    def test_bulk_device_csv_rejects_duplicates_unknown_extensions_and_capacity(self):
+        preview="/api/device-inventory/import/preview"
+        header="extension,asset_tag,model,mac,template\n"
+        one="100,Asset,Model,001122334455,manual\n"
+        for invalid in ("name,number\n",header,header+one+"100,Other,Model,001122334456,manual\n",
+                       header+one+"101,asset,Other,001122334456,manual\n",
+                       header+one+"101,Other,Model,00:11:22:33:44:55,manual\n",
+                       header+"100,Asset,Model,ffffffffffff,manual\n",
+                       header+"100,Asset,Model,001122334455,unknown\n"):
+            self.assertEqual(self.client.post(preview,headers=HEADERS,json={"revision":1,"csv_text":invalid}).status_code,422)
+        unknown=self.client.post(preview,headers=HEADERS,json={"revision":1,"csv_text":header+one+"199,Other,Model,001122334456,manual\n"}).json()
+        self.assertEqual(unknown["counts"],{"add":1,"unchanged":0,"conflict":1})
+        self.assertFalse(unknown["can_apply"])
+        with self.store.connect() as c:
+            c.executemany("INSERT INTO device_inventory VALUES(?,1,?,?,?,'manual',NULL,NULL)",
+                          [(str(i+2000),f"Old-{i}","Old",f"00110000{i:04x}") for i in range(500)])
+        plan=self.client.post(preview,headers=HEADERS,json={"revision":1,"csv_text":header+one}).json()
+        self.assertTrue(plan["capacity_exceeded"]);self.assertFalse(plan["can_apply"])
+
     def test_revoke_expire_and_revision_invalidation(self):
         a=self.issue().json()["path"]
         b=self.issue().json()["path"]

@@ -24,7 +24,7 @@ class WebphoneTests(unittest.TestCase):
     def test_render_auth_and_encryption(self):
         cfg=Configuration.model_validate({"extensions":[{"number":"101","name":"Desk","password":SIP}]})
         f=render(cfg,Network(**NET))
-        for value in ("protocol=wss","webrtc=yes","media_encryption=dtls","media_encryption_optimistic=no","dtls_auto_generate_cert=yes"):
+        for value in ("protocol=wss","webrtc=yes","media_encryption=dtls","media_encryption_optimistic=no","dtls_auto_generate_cert=yes","from_domain=pbx.example.test"):
             self.assertIn(value,f["pjsip.conf"])
         self.assertNotIn("protocol=udp",f["pjsip.conf"])
         self.assertIn("tlsbindaddr=0.0.0.0:8089",f["http-pbx.conf"])

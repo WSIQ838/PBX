@@ -18,7 +18,7 @@ have been approved.
   source security, remote access, retention, credential handling, and planned
   operational roles. Resolve approval blockers before distribution.
 - Document whether optional services (TLS/WebRTC, OIDC, recording, secure
-  carrier, SMS, mail, TURN, monitoring and audit export) will be deployed.
+  carrier, SMS, mail, TURN, monitoring and audit export, internal messaging) will be deployed.
   Unused optional services should remain disabled.
 
 ## 2. Disposable Windows-host lab
@@ -34,7 +34,7 @@ have been approved.
 - Use the Windows install/upgrade/health scripts under an approved maintenance
   plan. Verify rollback and a fresh-host volume restore, including account MFA,
   approved directory and saved dialplan, with old issued sessions/enrollment
-  links invalidated. See [Windows lab](windows-lab.md), [upgrade](windows-upgrade.md)
+  links invalidated. If private internal messages were enabled, verify that restored chat memberships and retained conversations are cleared and require new opt-in. See [Windows lab](windows-lab.md), [upgrade](windows-upgrade.md)
   and [volume recovery](volume-recovery.md).
 
 ## 3. Real internal endpoint lab
@@ -51,11 +51,13 @@ have been approved.
 - If enabled, test trusted HTTPS/TLS/SRTP, certificate identity validation,
   WebRTC browser microphone and two-way media, restricted TURN and remote
   connectivity. Verify intended vendor firmware and one-time setup profiles.
-  Do not bypass certificate checks.
+  Do not bypass certificate checks. If bulk device import is used, preview approved metadata, verify conflict and stale-preview denial, explicitly apply additions and verify only intended outstanding enrollment links are revoked; test compatible firmware manually.
 - If enabled, run a real OIDC provider acceptance with an approved confidential
   client and explicit immutable subject mappings; verify MFA, revocation,
   issuer restrictions and recovery access. The synthetic RS256 fixture is not
   real IdP compatibility evidence.
+
+- If private internal messaging is enabled, verify both consenting assigned accounts, cross-user isolation, read receipts, literal-text rendering, membership reset on identity changes, opt-out deletion and retention; review host access and privacy policy. This is not carrier SMS/MMS. [Internal messaging](internal-messaging.md).
 
 ## 4. Carrier acceptance (separate operator authorization)
 

@@ -67,5 +67,5 @@ The isolated HTTPS API tests cover consent, sender and recipient scope, stale
 sessions, exact read receipts, duplicate and malformed requests, rate/age
 limits, disabling, reassignment and recovery. The disposable browser lab also
 exercises actual portal join, peer selection, send/reply, literal-text display,
-read receipt and opt-out. The [native browser chat assertions passed](https://github.com/WSIQ838/PBX/actions/runs/50680465224). That job subsequently failed the unrelated native WSS contact-qualification gate before incoming call acceptance. Full fresh CI remains pending. No live
+read receipt and opt-out. The [native browser chat assertions passed](https://github.com/WSIQ838/PBX/actions/runs/50680465224). That job subsequently failed the unrelated native WSS contact-qualification gate before incoming call acceptance. The [follow-up native browser job passed completely](https://github.com/WSIQ838/PBX/actions/runs/50681563020), including the incoming and relay-only phone checks after the signaling correction. No live
 carrier traffic or real account data is used.

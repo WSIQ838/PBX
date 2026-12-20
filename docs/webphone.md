@@ -108,4 +108,4 @@ configuration explicitly uses the advertised From domain. The native
 qualification assertion also requires an observed browser 200 OPTIONS
 response rather than relying on a previously available contact. Safe fixed
 header-category diagnostics assist further investigation without raw SIP
-content. Full native rerun pending.
+content. [The corrected full native direct/relay browser job passed](https://github.com/WSIQ838/PBX/actions/runs/50681563020): actual OPTIONS responses and qualified inbound origination, incoming 135/135 RTP, outgoing 100/100 RTP, controls and relay-only 101/101 RTP with 104 independently counted relay packets and direct UDP denied, and native teardown. Real remote networks, Windows and physical endpoint acceptance remain open.

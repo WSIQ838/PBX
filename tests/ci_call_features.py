@@ -56,7 +56,7 @@ def fixture():
             or len(queues)!=1 or queues[0]["number"]!="211" or queues[0]["members"]!=["102"]
             or not re.fullmatch(r"custom-[a-f0-9]{64}",queues[0]["hold_music"])
             or queues[0]["agent_transfer"] or queues[0]["max_wait"]!=25
-            or not queues[0]["historical_statistics"] or not queues[0]["agent_statistics"]):
+            or not queues[0]["historical_statistics"] or not queues[0]["agent_statistics"] or not queues[0]["live_wallboard"]):
             raise RuntimeError("Unexpected queue hold audio fixture")
     elif scenario=="ivr-playback":
         menus=cfg["auto_attendants"]
@@ -199,7 +199,11 @@ def queue_hold_music(host,passwords):
         # Require an initialized history cursor before originating the call.
         for _ in range(24):
             r=management("/api/queue-history?queue=211")
-            if r["status"]=="ready" and not r["rows"]:break
+            wall=management("/api/queue-wallboard")
+            if r["status"]=="ready" and not r["rows"] and wall["status"]=="ready":
+                assert len(wall["queues"])==1 and wall["queues"][0]["queue"]=="211"
+                assert wall["queues"][0]["waiting"]==wall["queues"][0]["longest_wait_seconds"]==0
+                break
             time.sleep(2)
         else:raise RuntimeError("Native queue archive not ready before call")
         caller.register();agent.register()
@@ -212,8 +216,24 @@ def queue_hold_music(host,passwords):
                 matched=matching_prompt_frames(caller,3)
                 if matched<20:raise RuntimeError(f"Insufficient custom waiting audio RTP frames: {matched}")
                 print(f"Native queue waiting caller received {matched} matching synthetic custom audio frames")
+                for _ in range(8):
+                    wall=management("/api/queue-wallboard")
+                    row=wall["queues"][0] if wall["status"]=="ready" and len(wall["queues"])==1 else {}
+                    if row.get("waiting")==1 and row.get("longest_wait_seconds",0)>=1:break
+                    matching_prompt_frames(caller,1)
+                else:raise RuntimeError("Native wallboard missed the waiting caller")
+                assert 1<=row["longest_wait_seconds"]<25 and sum(row["agents"].values())==1
+                assert set(row)=={"queue","name","waiting","longest_wait_seconds","agents"}
+                assert "PJSIP/" not in json.dumps(wall)
+                print("Native aggregate wallboard observed one waiting caller, measured wait and one agent state; no channel identity")
             finally:caller.end_call(remote,to)
             unanswered.result(timeout=10)
+        for _ in range(10):
+            wall=management("/api/queue-wallboard")
+            if wall["status"]=="ready" and wall["queues"][0]["waiting"]==wall["queues"][0]["longest_wait_seconds"]==0:break
+            time.sleep(1)
+        else:raise RuntimeError("Native wallboard did not clear the waiting caller")
+        print("Native queue wallboard cleared after caller hangup")
         caller.register(expires=0);agent.register(expires=0)
         # A real unanswered queue call generates native ABANDON on caller BYE.
         for _ in range(24):

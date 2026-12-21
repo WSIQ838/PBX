@@ -302,6 +302,7 @@ class CallQueue(Service):
     supervisor_controls: bool = False
     agent_statistics: bool = False
     historical_statistics: bool = False
+    live_wallboard: bool = False
     supervision_mode: Literal["disabled","listen","whisper","barge"] = "disabled"
     supervisors: list[str] = Field(default_factory=list,max_length=10)
     supervision_notice: str = ""

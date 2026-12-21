@@ -11,6 +11,7 @@ COPY asterisk.conf pjsip.conf extensions.conf rtp.conf modules.conf logger.conf 
 COPY start.sh /usr/local/bin/pbx-start
 COPY stage_snapshot.py /usr/local/bin/stage_snapshot.py
 COPY voice_mirror.py /usr/local/bin/voice_mirror.py
+COPY queue_wallboard_worker.py /usr/local/bin/queue_wallboard_worker.py
 COPY queue_summary.py /usr/local/bin/queue_summary.py
 COPY queue_history.py /usr/local/bin/queue_history.py
 COPY supervisor_worker.py /usr/local/bin/supervisor_worker.py

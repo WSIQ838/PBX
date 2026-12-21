@@ -18,6 +18,7 @@ from call_archive import CallArchive
 from engine_status import engine_status, deployment_status
 from presence import coarse_presence
 from queue_report import queue_report
+from queue_wallboard import report as queue_wallboard_report
 from queue_history_report import report as queue_history_report, csv_export as queue_history_csv, period_csv_export as queue_period_csv
 from live_calls import Disconnect, available as live_calls_available, enqueue as live_calls_enqueue, receipt as live_calls_receipt
 from conference_control import ConferenceAction, available as conference_available, enqueue as conference_enqueue, receipt as conference_receipt
@@ -901,6 +902,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def supervisor_action_status(identifier:str,actor: Principal=Depends(authorize)):
         try:return supervisor_receipt(store,telemetry_path.with_name("supervisor.json"),identifier)
         except FileNotFoundError:raise HTTPException(404,"Queue operation not available")
+
+    @app.get("/api/queue-wallboard", dependencies=[Depends(monitor)])
+    def queue_wallboard():
+        return JSONResponse(queue_wallboard_report(store,telemetry_path.with_name("queue-wallboard.json")),
+                            headers={"Cache-Control":"no-store"})
 
     @app.get("/api/queue-report", dependencies=[Depends(monitor)])
     def queue_statistics():

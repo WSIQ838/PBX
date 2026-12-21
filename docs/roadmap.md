@@ -73,6 +73,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Full-filter period rollup with weighted averages, observed-day coverage and separate audited CSV, plus sampled abandoned wait and counts exceeding 30/60 seconds in rolling/daily totals; legacy coverage preserved. [Actual native queue abandonment acceptance passed](https://github.com/WSIQ838/PBX/actions/runs/50683946566/job/156395627997).
 - [x] Explicit consent-only queue supervisor listen/whisper/barge exact feature-code rendering, separate uploaded disclosure, scoped agent-leg tag and supervisor portal code list.
 - [x] Native synthetic consented queue listen, whisper and barge isolation, declined-call refusal and recording verification ([CI](https://github.com/WSIQ838/PBX/actions/runs/50394304129)).
+- [x] Opt-in aggregate read-only live queue wallboard, waiting count and longest wait, aggregate device/membership counts, exact snapshot freshness, privacy scope and foreground refresh; source/API tests and expanded native waiting/teardown fixture.
 - [ ] Physical supervisor media and actual disclosure/policy acceptance, complete reconciled contact-center reporting, broader AMI/ARI live event and active-call controls.
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
 - [x] Encrypted portable configuration/account/greeting backup and revision-checked draft restoration, with session revocation.

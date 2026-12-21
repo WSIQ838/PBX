@@ -110,3 +110,39 @@ and disclosure first, then remove the queue from recording policy.
 [Native synthetic media tests](https://github.com/WSIQ838/PBX/actions/runs/50394304129) passed listening without injection, agent-only whisper, two-party barge and refusal of declined calls. Real-device media, notice playback
 and actual operational acceptance remain necessary.
 Reference: [Asterisk ChanSpy](https://docs.asterisk.org/Latest_API/API_Documentation/Dialplan_Applications/ChanSpy/).
+
+
+## Live aggregate contact-center wallboard
+
+Enable **Show live aggregate queue wallboard to administrators and operators**
+for each intended queue in Call queues. Save, generate and apply the matching
+configuration. The default is off, independent of history, agent reporting
+and supervisor-control permissions. The Queue analytics page displays the
+live wallboard; it requests a fresh snapshot approximately every five seconds
+while visible and clears it on navigation, logout, hidden tab or failed
+refresh. No control actions or arbitrary Asterisk commands are added.
+
+The private engine worker reads the native `queue show` status and produces
+only the selected queue number, waiting count, longest measured wait (seconds)
+and aggregate membership/device counts: idle, busy/ringing, paused,
+unavailable/invalid, unknown and logged out. DND-excluded members do not
+count. Paused members take precedence over device state and an in-call member
+counts as busy even if the device reports idle. Idle is **not** a guarantee of
+eligibility to receive the next call: wrap-up, penalty, queue policy and the
+current device state can affect delivery. Dynamic members who are absent from
+the current verified queue are counted as logged out; unexpected static or
+unapproved member rows invalidate the report. An empty queue has a waiting
+count of zero and no active wait.
+
+The worker is read-only, uses the engine's private startup policy, publishes
+a bounded sanitized snapshot atomically and stops reporting ready when the
+generated snapshot changes. The API verifies the exact active revision and
+snapshot, a 15-second freshness window, exact configured queue scope, count
+consistency and bounded fields. An incomplete or unrecognized native report
+fails closed instead of showing false zeroes. No raw channel names, caller
+numbers, individual agent numbers or media are published by this feature.
+Existing operator roles can see only the aggregate wallboard; ordinary
+extension users cannot access it. No external dashboard or public endpoint
+is configured. Synthetic source/API tests exercise parser and scope; the
+expanded native queue waiting-audio scenario additionally checks waiting
+count, measured wait and teardown in CI.

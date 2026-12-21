@@ -24,7 +24,7 @@ function showPage(page,directoryNumber="") {
   if(page!=="chat")closeChat();
   if(page!=="personal_sms")closePersonalSms();
   if(page!=="messaging")clearLineOwner();
-  if(page!=="queue_report")clearQueueHistory();
+  if(page!=="queue_report"){clearQueueHistory();clearQueueWallboard();}
   if(page!=="shared_contacts")clearSharedContacts();
   if(page!=="webphone")window.PBXWebphone?.close();
   if(page!=="recordings")clearRecordingPlayback();
@@ -267,7 +267,7 @@ $("oidc-completion").addEventListener("submit",async e=>{
   finally{setBusy(false);}
 });
 void inspectOIDC();
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();closeChat();clearDeviceImport();clearQueueHistory();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();closeChat();clearDeviceImport();clearQueueHistory();clearQueueWallboard();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -750,7 +750,7 @@ const featureSpecs = {
   ring_groups: {label:"ring group", detail:"Ring several phone extensions together or in order, then optionally fall back to another extension.",
     fields:[["number","Group extension","code"],["name","Name","text"],["members","Member extensions","members"],["strategy","Ring strategy","select",["parallel","sequential"]],["timeout","Ring time per attempt (seconds)","number",25,5,60],["agent_transfer","Allow answering members to transfer internally (all members must enable internal transfer; no pickup group)","checkbox"],["fallback","Fallback extension","optional-extension"]]},
   queues: {label:"call queue", detail:"Route callers to assigned agents. Optional dynamic membership starts logged out; agents use *47 + queue number to log in or *48 to log out. Pause/resume is separate.",
-    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["agent_transfer","Allow answering agents to transfer internally (all agents must enable internal transfer; no pickup group)","checkbox"],["dynamic_membership","Require agents to log in after engine restart","checkbox"],["supervisor_controls","Allow administrators to control assigned queue agents","checkbox"],["agent_statistics","Report aggregate agent activity to operations monitors and administrators","checkbox"],["historical_statistics","Retain daily aggregate queue statistics for 30 UTC days (agents only if separately enabled)","checkbox"],["supervision_mode","Consent-only call supervision access","select",["disabled","listen","whisper","barge"]],["supervisors","Approved supervisor phones (separate from agents; optional)","members"],["supervision_notice","Separate caller and agent supervision disclosure (uploaded)","custom-prompt"],["hold_music","Waiting audio (uploaded WAV; blank = ringback)","custom-prompt"],["fallback","Fallback extension","optional-extension"]]},
+    fields:[["number","Queue extension","code"],["name","Name","text"],["members","Agent extensions","members"],["strategy","Distribution","select",["rrmemory","ringall","leastrecent","fewestcalls"]],["ring_timeout","Agent ring time (seconds)","number",15,5,45],["max_wait","Maximum wait (seconds)","number",90,10,600],["max_callers","Maximum waiting callers","number",30,1,100],["wrapup_seconds","After-call wrap-up (seconds)","number",0,0,120],["member_penalties","Member priorities (extension=penalty 0–20, one per line)","penalties"],["agent_controls","Allow agents to pause/resume their own queue","checkbox"],["agent_transfer","Allow answering agents to transfer internally (all agents must enable internal transfer; no pickup group)","checkbox"],["dynamic_membership","Require agents to log in after engine restart","checkbox"],["supervisor_controls","Allow administrators to control assigned queue agents","checkbox"],["agent_statistics","Report aggregate agent activity to operations monitors and administrators","checkbox"],["historical_statistics","Retain daily aggregate queue statistics for 30 UTC days (agents only if separately enabled)","checkbox"],["live_wallboard","Show live aggregate queue wallboard to administrators and operators","checkbox"],["supervision_mode","Consent-only call supervision access","select",["disabled","listen","whisper","barge"]],["supervisors","Approved supervisor phones (separate from agents; optional)","members"],["supervision_notice","Separate caller and agent supervision disclosure (uploaded)","custom-prompt"],["hold_music","Waiting audio (uploaded WAV; blank = ringback)","custom-prompt"],["fallback","Fallback extension","optional-extension"]]},
   auto_attendants: {label:"auto attendant", detail:"Route a caller's DTMF key to an extension or service. Select a bundled prompt or upload your own 8 kHz, mono, 16-bit PCM WAV greeting (60 seconds max).",
     fields:[["number","Menu extension","code"],["name","Name","text"],["prompt","Greeting","prompt"],["timeout","Time to choose (seconds)","number",8,3,30],["choices","Key destinations (one per line, e.g. 1=100)","choices"],["fallback","Invalid key / no input destination","direct"]]},
   business_hours: {label:"schedule", detail:"Route calls using standard weekly hours or custom daily shifts. Overnight shifts belong to their starting day. Exact-date, annual, recurring and optional US federal observed closures override hours. The US preset follows a standard Monday–Friday office calendar; special one-off closures must be added manually. Custom mode with no shifts is closed all week.",
@@ -1972,6 +1972,7 @@ function abandonOver(row,seconds){
   return row.abandoned_wait_samples?row["abandoned_over_"+seconds]+" / "+row.abandoned_wait_samples:"—";
 }
 async function loadQueueReport(){
+  openQueueWallboard();
   void loadSupervisor();
   void loadQueueHistory();
   try{const r=await request("/api/queue-report");
@@ -1984,6 +1985,60 @@ async function loadQueueReport(){
       a.queue,a.agent,a.connected,a.completed,a.ring_no_answer,a.connected_wait_average??"—",waitThreshold(a,30),waitThreshold(a,60),a.completed_talk_average??"—"]));
   }catch(err){$("queue-report-status").textContent=err.message;}
 }
+
+let wallboardEpoch=0,wallboardTimer=null,wallboardAbort=null;
+function clearQueueWallboard(){
+  wallboardEpoch++;
+  if(wallboardTimer!==null)clearTimeout(wallboardTimer);
+  wallboardTimer=null;wallboardAbort?.abort();wallboardAbort=null;
+  $("queue-wallboard-table").replaceChildren();
+  $("queue-wallboard-status").textContent="";
+}
+function openQueueWallboard(){
+  clearQueueWallboard();
+  if($("queue_report").hidden||!token)return;
+  const epoch=wallboardEpoch,session=token;
+  const current=()=>epoch===wallboardEpoch&&session===token&&!$("queue_report").hidden;
+  async function tick(){
+    if(!current())return;
+    if(document.hidden){
+      $("queue-wallboard-table").replaceChildren();
+      $("queue-wallboard-status").textContent="Paused while tab is hidden.";
+      if(current())wallboardTimer=setTimeout(tick,3000);return;
+    }
+    const controller=new AbortController();wallboardAbort=controller;
+    const timeout=setTimeout(()=>controller.abort(),4500);
+    try{
+      const response=await fetch("/api/queue-wallboard",{headers:{Authorization:"Bearer "+session},signal:controller.signal,cache:"no-store"});
+      const r=await response.json();
+      if(!current())return;
+      if(!response.ok||r.status!=="ready"){
+        $("queue-wallboard-table").replaceChildren();
+        $("queue-wallboard-status").textContent=response.ok&&r.status==="disabled"?"Enable the live wallboard on a queue.":"Live queue status unavailable; generate and apply current configuration.";
+      }else{
+        $("queue-wallboard-status").textContent="Observed "+new Date(r.timestamp*1000).toLocaleTimeString()+" · refreshes every 5 seconds";
+        table("queue-wallboard-table",["Queue","Waiting","Longest wait","Idle device","Busy / ringing","Paused","Unavailable","Unknown","Logged out"],
+          r.queues.map(q=>[q.queue+" · "+q.name,q.waiting,q.waiting?q.longest_wait_seconds+" s":"—",
+            q.agents.idle,q.agents.busy,q.agents.paused,q.agents.unavailable,q.agents.unknown,q.agents.logged_out]));
+      }
+    }catch(_){
+      if(current()){$("queue-wallboard-table").replaceChildren();$("queue-wallboard-status").textContent="Live queue status unavailable.";}
+    }finally{
+      clearTimeout(timeout);
+      if(wallboardAbort===controller)wallboardAbort=null;
+      if(current())wallboardTimer=setTimeout(tick,5000);
+    }
+  }
+  void tick();
+}
+$("refresh-queue-wallboard").addEventListener("click",openQueueWallboard);
+document.addEventListener("visibilitychange",()=>{
+  if(!$("queue_report").hidden&&token){
+    if(document.hidden){clearQueueWallboard();$("queue-wallboard-status").textContent="Paused while tab is hidden.";}
+    else openQueueWallboard();
+  }
+});
+window.addEventListener("pagehide",clearQueueWallboard);
 
 let queueHistorySequence=0;
 function clearQueueHistory(){

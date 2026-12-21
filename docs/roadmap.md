@@ -99,12 +99,15 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Exact admin-assigned SIP BLF watcher targets and separate target sharing opt-in, dedicated hint-only contexts, own sharing toggle and approved target list; source/API tests and [native SIP dialog-info scenario passed](https://github.com/WSIQ838/PBX/actions/runs/50539234442) with denied unrelated watcher/unshared target, idle/busy/idle, actual two-way RTP and termination notification.
 - [x] Bulk add-only device inventory CSV preview/atomic apply with version/link-bound approval, exact MAC/template validation and conflict/capacity/no-credential controls; nine enrollment/import tests passed.
 - [ ] Physical desk-phone BLF lamp behavior, subscription revocation and interoperability on target firmware.
+- [ ] Native bulk SIP rotation acceptance before/after planned apply (fixture added; CI pending).
 - [x] Administrator bulk SIP credential rotation of 2–100 exact existing extensions, revision/selection digest, explicit confirmation, transactional replacement, one-time bounded display, one previous draft and no automatic apply; focused API regression passed.
 - [ ] Device firmware compatibility, additional vendor/model templates, discovery and scheduled reprovisioning.
 - [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
 - [ ] Validate encrypted SIP/media with real phones and secure carrier TLS/SRTP interoperability.
 - [x] Optional private VPN desk-phone deployment overlay, exact private TLS/SRTP bindings, loopback admin, validated generated/startup identity and read-only Windows VPN adapter preflight; [Isolated native TLS registration](https://github.com/WSIQ838/PBX/actions/runs/50685528723) and [Windows preflight source checks](https://github.com/WSIQ838/PBX/actions/runs/50685528714) passed.
 - [x] [Native published private-bind SDES-SRTP echo and plaintext rejection passed](https://github.com/WSIQ838/PBX/actions/runs/50704848733/job/156461893333) (100 authenticated synthetic frames, channel/contact removal).
+- [x] Standalone branch gateway read-only aggregate health probe, exact operator-provided extension scope and five focused tests.
+- [ ] Native gateway health probe acceptance (wrong CA, desk changes, active call and teardown; CI added).
 - [x] Private Linux branch gateway source and separate Compose appliance, per-desk upstream registrations, fixed TLS/SRTP LAN/VPN binds and exact internal target routing, source tests and [dedicated native two-engine CI passed](https://github.com/WSIQ838/PBX/actions/runs/50710924215/job/156481004812) with 120 authenticated SRTP frames each way and both engines cleared; [wrong-CA native rejection and trusted-path rerun passed](https://github.com/WSIQ838/PBX/actions/runs/50711937875/job/156484178699).
 - [ ] Real VPN-connected remote endpoint media, site NAT/interruption and firewall acceptance, centralized branch lifecycle management and robust public NAT traversal/SBC acceptance.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.

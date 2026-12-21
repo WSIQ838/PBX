@@ -41,6 +41,9 @@ the new snapshot, and use a planned maintenance apply. Manually update
 the affected phones (or issue new approved one-time credentials) and verify
 that each new registration works and the old secrets no longer authorize
 registration after apply. Check the unselected phones still operate.
+The disposable native SIP lab now automates those old/new credential checks,
+third-phone isolation, two-way media and final deregistration after an
+explicit generation and restart. Native CI result is pending.
 Restoring the preceding draft can reintroduce old credentials; do not
 apply a compromised rollback without rotating again. No physical device
 reprovisioning or automatic restart is performed.

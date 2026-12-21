@@ -14,6 +14,15 @@ import time
 from pylibsrtp import Policy, Session
 from ci_sip import auth, parse
 
+
+def health(expected_code, expected_status, desks, upstream, idle=None):
+    result=subprocess.run(["/usr/bin/python3","tools/branch_health.py","--project","pbx-ci-branch","--extensions","101","102"],capture_output=True,text=True,timeout=40)
+    report=json.loads(result.stdout)
+    assert result.returncode==expected_code and report["status"]==expected_status, report
+    assert report["desk_contacts"]==desks and report["upstream_registered"]==upstream, report
+    if idle is not None:assert (report["active_channels"]==0)==idle,report
+    return report
+
 CORE="10.77.89.1"
 VPN="10.77.90.1"
 LAN="10.77.91.1"
@@ -199,12 +208,14 @@ def contacts():
 
 wait(lambda:registrations() and contacts(),55)
 print("Native branch registered two distinct upstream extensions through private TLS")
+health(1,"degraded",0,2,idle=True)
 bad=Desk("101")
 try:bad.register(wrong=True)
 finally:bad.close()
 a,b=Desk("101"),Desk("102")
 try:
     a.register();b.register()
+    health(0,"healthy",2,2,idle=True)
     a.call("103",denied=404)
     a.call("102",encrypted=False,denied=488)
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
@@ -219,8 +230,11 @@ try:
             a.send_pcm(pa);b.send_pcm(pb);time.sleep(.02)
             counts[0]+=a.receive(pb);counts[1]+=b.receive(pa)
         assert min(counts)>=40,f"Insufficient authenticated end-to-end audio: {counts}"
+        health(0,"healthy",2,2,idle=False)
         done=pool.submit(b.wait_bye);a.bye();done.result(timeout=12)
     wait(lambda:"0 active channels" in core("core show channels count") and "0 active channels" in branch("core show channels count"))
     a.register(expiry=0);b.register(expiry=0)
+    health(1,"degraded",0,2,idle=True)
+    print("Aggregate gateway probe verified absent desks, registered desks, active channels and clean teardown")
     print("Native gateway verified exact central routing, wrong credential/unknown destination/plaintext denial, authenticated SRTP both directions: "+str(counts)+"; both engines clean")
 finally:a.close();b.close()

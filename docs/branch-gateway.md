@@ -105,6 +105,29 @@ docker compose -f compose.branch-gateway.yaml exec gateway asterisk -rx "pjsip s
 docker compose -f compose.branch-gateway.yaml exec gateway asterisk -rx "core show channels count"
 ```
 
+For routine local monitoring, supply the exact expected extension set (no
+passwords or protected config input) to the read-only aggregate probe:
+
+```bash
+python3 tools/branch_health.py --extensions 101 102
+```
+
+Use `--project` for an explicitly named standalone branch Compose project.
+The command queries only the dedicated gateway, returns a timestamp,
+project, expected phone count, registered upstream count, present desk
+contact count and active call/channel counts, and does not print extension
+identities, SIP URIs, raw CLI output or secrets. Exit 0 means all configured
+upstream registrations and desk contacts are present; exit 1 means some
+are absent/rejected; exit 2 means an observation is unavailable, incomplete
+or outside the expected scope. A phone switched off will cause a degraded
+result intentionally. Separate sequential CLI observations are not an
+atomic sample, and a contact is not proof of reachability, healthy media,
+TLS certificate expiry, firewall policy or real emergency service. Keep
+the output local or forward it through an independently secured monitor.
+This command does not apply config or restart anything. Five source tests
+pass; native wrong-CA, registered desk, in-call and clean-teardown
+acceptance checks were added and are awaiting CI.
+
 Verify exact upstream registrations and local contacts. Reject wrong desk
 credentials, unlisted extension destinations, plaintext media, wrong
 central certificate and connections beyond the approved interfaces; validate

@@ -84,6 +84,56 @@ jobs:
           diagnostics_pid=$!
           trap 'kill "$diagnostics_pid" 2>/dev/null || true' EXIT
           docker compose exec -T -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_SIP_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SUPERVISOR_PASSWORD="$(sed -n '3p' /tmp/pbx-ci-sip-password)" admin python - < tests/ci_sip.py
+      - name: Verify bulk rotation does not affect applied SIP credentials until restart
+        run: |
+          set -euo pipefail
+          docker compose exec -T asterisk asterisk -rx 'core show channels count' | grep -E '^0 active channels'
+          docker compose exec -T asterisk asterisk -rx 'pjsip show contacts' | grep -F 'No objects found'
+          python3 - <<'PY'
+          import json,os,urllib.request
+          from pathlib import Path
+          token=next(x.split('=',1)[1] for x in Path('.env').read_text().splitlines() if x.startswith('PBX_ADMIN_TOKEN='))
+          def call(path,body=None):
+              req=urllib.request.Request('http://127.0.0.1:8085'+path,data=json.dumps(body).encode() if body is not None else None,
+                      headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'})
+              with urllib.request.urlopen(req,timeout=15) as response:return json.load(response)
+          state=call('/api/state');revision=state['revision']
+          assert state['generated_revision']==revision
+          cfg=state['config']
+          assert {e['number'] for e in cfg['extensions']}=={'101','102','103'}
+          assert cfg['trunk'] is None and not cfg['additional_trunks'] and not cfg['inbound'] and not cfg['outbound']
+          body={'revision':revision,'extensions':['101','102']}
+          preview=call('/api/provisioning/bulk-rotation/preview',body)
+          result=call('/api/provisioning/bulk-rotation',{**body,'preview_digest':preview['preview_digest'],'confirmed':True})
+          assert result['revision']==revision+1
+          credentials={r['number']:r['password'] for r in result['credentials']}
+          assert set(credentials)=={'101','102'}
+          check=call('/api/state')
+          assert check['revision']==revision+1 and check['generated_revision']==revision
+          with os.fdopen(os.open('/tmp/pbx-ci-sip-new-password',os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),'w') as f:
+              f.write(credentials['101']+'\n'+credentials['102']+'\n')
+          PY
+          docker compose exec -T -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_SIP_ROTATION_STAGE=before -e PBX_CI_SIP_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SUPERVISOR_PASSWORD="$(sed -n '3p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_NEW_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-sip-new-password)" -e PBX_CI_SIP_NEW_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-sip-new-password)" admin python - < tests/ci_sip.py
+          docker compose exec -T asterisk asterisk -rx 'core show channels count' | grep -E '^0 active channels'
+          docker compose exec -T asterisk asterisk -rx 'pjsip show contacts' | grep -F 'No objects found'
+          python3 - <<'PY'
+          import json,urllib.request
+          from pathlib import Path
+          token=next(x.split('=',1)[1] for x in Path('.env').read_text().splitlines() if x.startswith('PBX_ADMIN_TOKEN='))
+          headers={'Authorization':'Bearer '+token,'Content-Type':'application/json'}
+          with urllib.request.urlopen(urllib.request.Request('http://127.0.0.1:8085/api/state',headers=headers),timeout=15) as response:state=json.load(response)
+          request=urllib.request.Request('http://127.0.0.1:8085/api/generate',data=json.dumps({'revision':state['revision']}).encode(),headers=headers)
+          with urllib.request.urlopen(request,timeout=15) as response:generated=json.load(response)
+          assert generated['revision']==generated['generated_revision']==state['revision']
+          PY
+          docker compose restart asterisk
+          docker compose up -d --wait --wait-timeout 120 asterisk
+      - name: Verify rotated native credentials and two-way RTP after planned apply
+        run: |
+          set -euo pipefail
+          docker compose exec -T -e GITHUB_ACTIONS=true -e PBX_DISPOSABLE_SIP=1 -e COMPOSE_PROJECT_NAME="$COMPOSE_PROJECT_NAME" -e PBX_CI_SIP_ROTATION_STAGE=after -e PBX_CI_SIP_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_SUPERVISOR_PASSWORD="$(sed -n '3p' /tmp/pbx-ci-sip-password)" -e PBX_CI_SIP_NEW_PASSWORD="$(sed -n '1p' /tmp/pbx-ci-sip-new-password)" -e PBX_CI_SIP_NEW_SECOND_PASSWORD="$(sed -n '2p' /tmp/pbx-ci-sip-new-password)" admin python - < tests/ci_sip.py
+          docker compose exec -T asterisk asterisk -rx 'core show channels count' | grep -E '^0 active channels'
+          docker compose exec -T asterisk asterisk -rx 'pjsip show contacts' | grep -F 'No objects found'
       - name: Logs on failure
         if: failure()
         run: |
@@ -92,5 +142,5 @@ jobs:
       - name: Remove isolated stack and synthetic secret
         if: always()
         run: |
-          rm -f /tmp/pbx-ci-sip-password
+          rm -f /tmp/pbx-ci-sip-password /tmp/pbx-ci-sip-new-password
           docker compose down -v

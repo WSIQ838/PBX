@@ -259,10 +259,122 @@ metadata and credential hashes, so keep it protected.
 
 Five focused fleet API tests and five publisher tests (including actual
 loopback TLS, wrong CA/hostname refusal before sending credentials, and
-redirect refusal) passed. Native branch publication/revocation and HTTPS
-browser lifecycle checks are included in CI and await execution. Actual
+redirect refusal) passed. [Native branch publication/revocation](https://github.com/WSIQ838/PBX/actions/runs/50753749834) and [HTTPS browser lifecycle checks](https://github.com/WSIQ838/PBX/actions/runs/50753749863) passed on the merged baseline. Actual
 VPN/tunnel availability, unattended scheduling and physical branch
 operations still require target acceptance.
+
+## Encrypted central configuration delivery (optional)
+
+This is an administrator-approved **pull-to-stage** workflow, not a remote
+shell, public SBC, central automatic apply, or a SIP credential rotation
+mechanism. It depends on the private fleet and the independently managed HTTPS
+loopback tunnel described above. An administrator runs the preparation CLI on
+a protected Linux workstation; a local branch operator retrieves and verifies
+the package. Neither operation restarts Docker. Enable both host settings
+`PBX_BRANCH_FLEET=1` and `PBX_BRANCH_DELIVERY=1` only in the private HTTPS
+deployment, then deliberately recreate the admin service in a maintenance
+window. Delivery is disabled by default.
+
+Install the repository's pinned `cryptography` dependency in a dedicated
+operator-side Python virtual environment. The delivery tool intentionally
+stores key files, retrieval tokens, configuration input and encrypted package
+files as owner-only regular files; do not pass secrets in command-line
+arguments, log them or commit them to Git. Store files outside the checkout in
+an owner-only local directory. Use independent X25519 recipient keys per site
+and an independently verified Ed25519 signing public key. The signing
+private key stays on the approved workstation, the recipient private key
+stays on the approved branch; only the verified public keys cross between
+them. Do not use the TLS private key for either purpose.
+
+### Prepare and publish
+
+The examples use shell variables pointing to existing protected files and the
+actual site identifier from the fleet. Copy only the public key files using
+an independently authenticated channel and verify their fingerprints.
+Run **keygen** on the indicated separate machines, not on the center:
+
+```bash
+# Branch operator: generate the private recipient key and public copy.
+python3 tools/branch_config_delivery.py keygen --kind recipient \
+  --private "$BRANCH_RECIPIENT_KEY" --public "$BRANCH_RECIPIENT_PUBLIC"
+# Approved workstation: generate signing key and public copy.
+python3 tools/branch_config_delivery.py keygen --kind signer \
+  --private "$SIGNING_KEY" --public "$SIGNING_PUBLIC"
+```
+
+Use the protected current admin/recovery bearer credential in a file, never
+on the command line. The central admin console stays bound to loopback.
+`ORIGIN` is your explicit locally forwarded HTTPS origin.
+
+```bash
+# List current fleet/delivery versions (metadata only).
+python3 tools/branch_config_delivery.py list --origin "$ORIGIN" \
+  --ca-file "$CA_FILE" --credential-file "$ADMIN_TOKEN_FILE"
+# Enroll: use the exact site version and current delivery revision (0 initially).
+python3 tools/branch_config_delivery.py enroll --origin "$ORIGIN" \
+  --ca-file "$CA_FILE" --credential-file "$ADMIN_TOKEN_FILE" \
+  --site "$SITE_ID" --site-version "$SITE_VERSION" --revision 0 \
+  --recipient "$BRANCH_RECIPIENT_PUBLIC" --signer "$SIGNING_PUBLIC" \
+  --output "$RETRIEVAL_TOKEN_FILE" --confirm
+# Obtain the current local selection generation from the branch's lifecycle status.
+# Seal the reviewed protected gateway JSON (never sent in plaintext).
+python3 tools/branch_config_delivery.py seal --config "$REVIEWED_CONFIG" \
+  --site "$SITE_ID" --generation "$LOCAL_GENERATION" \
+  --recipient "$BRANCH_RECIPIENT_PUBLIC" --signer "$SIGNING_KEY" \
+  --ttl 3600 --output "$CAPSULE_FILE"
+# Stage the encrypted artifact at the exact delivery revision returned by enroll.
+python3 tools/branch_config_delivery.py stage --origin "$ORIGIN" \
+  --ca-file "$CA_FILE" --credential-file "$ADMIN_TOKEN_FILE" \
+  --site "$SITE_ID" --site-version "$SITE_VERSION" --revision 1 \
+  --capsule "$CAPSULE_FILE" --confirm
+```
+
+Transfer the retrieval token to the designated branch through an independently
+protected channel, with the pinned signer public key. It is separate from the
+write-only fleet reporting credential and cannot read admin state or another
+site. Central stores one signed ciphertext per site (96 KB maximum capsule,
+64 KiB maximum plaintext, expiration at most 24 hours and never beyond the
+enrollment). It checks the enrolled keys, phone count and site before
+publishing. The signature authenticates the encrypted payload and metadata;
+the central server has no private recipient key and cannot decrypt it.
+
+### Retrieve and select locally
+
+```bash
+python3 tools/branch_config_delivery.py pull --origin "$ORIGIN" \
+  --ca-file "$CA_FILE" --credential-file "$RETRIEVAL_TOKEN_FILE" \
+  --site "$SITE_ID" --phones "$EXPECTED_PHONES" --root "$LIFECYCLE_ROOT" \
+  --recipient "$BRANCH_RECIPIENT_KEY" --signer "$SIGNING_PUBLIC" --confirm
+python3 tools/branch_lifecycle.py --root "$LIFECYCLE_ROOT" status
+```
+
+Pull verifies the exact loopback TLS origin, certificate, independent
+authorized signer, recipient, site, expected phone count, timestamp, and
+configuration generation; it refuses proxy and redirect use. Decrypted JSON
+exists transiently in memory and is validated/rendered to protected Asterisk
+configuration files without plaintext temporary JSON. The capsule identifier
+becomes the snapshot ID; repeat retrieval of the same current package is
+idempotent. A changed local selection generation or expired signed package
+cannot be newly selected. To apply, independently review the new staged
+configuration, confirm idle channels and coordinated upstream credentials,
+then follow the explicit `select` and Compose recreation procedure above.
+An explicitly selected prior snapshot can be rolled back locally even after
+its original package expiry. Withdrawal/revocation cannot delete or
+deactivate a package already retrieved; do not confuse central delivery
+availability with a native engine receipt.
+
+Admin **Branch gateways → Encrypted configuration delivery** displays only
+delivery metadata and supports withdrawal and retrieval revocation. Use the
+CLI with the exact current revision and explicit confirmation to rotate keys
+or stage another capsule. A new or rotated fleet enrollment, feature disable,
+portable restore and full-volume restore invalidate grants and clear central
+queued packages. On recovery re-enroll the site and issue fresh retrieval
+credentials. Encrypted backups or historical storage may retain ciphertext
+and hashes; protect them. The implementation does not rotate desk/core SIP
+credentials, provide automated deployment orchestration or certify real site
+network or production acceptance. Use only in a controlled private lab until
+reviewed. Eight focused tests and all 307 local Python tests passed. [Native two-engine
+delivery and rollback](https://github.com/WSIQ838/PBX/actions/runs/50851565683/job/156949694351) and [browser grant metadata/revocation](https://github.com/WSIQ838/PBX/actions/runs/50851565618/job/156949694714) passed on the initial delivery revision. The corrected unrelated secure-carrier fixture requires its own native rerun.
 
 Verify exact upstream registrations and local contacts. Reject wrong desk
 credentials, unlisted extension destinations, plaintext media, wrong

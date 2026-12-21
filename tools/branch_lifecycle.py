@@ -24,7 +24,7 @@ try:
 except ImportError:
     fcntl=None
 
-from build_branch_gateway import write
+from build_branch_gateway import write,render
 
 ID=re.compile(r"[a-f0-9]{32}")
 HASH=re.compile(r"[a-f0-9]{64}")
@@ -131,8 +131,16 @@ class Lifecycle:
         if {p.name for p in folder.iterdir()}!={*FILES,"manifest.json"}:
             raise ValueError("Incomplete or extra snapshot files")
         meta=parse_json(read_file(folder/"manifest.json",4096))
-        if (type(meta) is not dict or set(meta)!={"format","identifier","created_at","phones","hashes"}
-                or type(meta["format"]) is not int or meta["format"]!=1 or meta["identifier"]!=identifier
+        fields={"format","identifier","created_at","phones","hashes"}
+        if type(meta) is not dict or type(meta.get("format")) is not int or meta["format"] not in (1,2):
+            raise ValueError("Invalid snapshot format")
+        if meta["format"]==2:
+            fields.update(("source_generation","source_expires"))
+            if type(meta.get("source_expires")) is not int or not 1<=meta["source_expires"]<=2**40:
+                raise ValueError("Invalid snapshot expiration binding")
+            if type(meta.get("source_generation")) is not int or not 0<=meta["source_generation"]<2**31-1:
+                raise ValueError("Invalid snapshot generation binding")
+        if (set(meta)!=fields or meta["identifier"]!=identifier
                 or type(meta["created_at"]) is not int or not 1<=meta["created_at"]<=2**40
                 or type(meta["phones"]) is not int or not 1<=meta["phones"]<=25
                 or type(meta["hashes"]) is not dict or set(meta["hashes"])!=set(FILES)):
@@ -145,19 +153,43 @@ class Lifecycle:
         return meta
 
     def stage(self,source):
+        return self.stage_document(None,source=source)
+
+    def stage_document(self,config,identifier=None,expected_generation=None,expires_at=None,*,source=None):
+        # Capsule imports use a signed package ID and generation binding. The
+        # same valid package is idempotent while unselected; the local operator
+        # still has to explicitly select it against that exact generation.
+        if len({identifier is None,expected_generation is None,expires_at is None})!=1:
+            raise ValueError("Incomplete capsule binding")
         with self.locked(create=True):
-            self.state()  # refuse staging into corrupt lifecycle state
-            if sum(1 for _ in self.snapshots.iterdir())>=MAX_SNAPSHOTS:raise ValueError("Snapshot capacity reached")
-            config=parse_json(read_file(Path(source),65536))
-            identifier=secrets.token_hex(16)
+            state=self.state()
+            if source is not None:
+                if config is not None or identifier is not None:raise ValueError("Ambiguous stage source")
+                config=parse_json(read_file(Path(source),65536))
+            remote=identifier is not None
+            if remote:
+                self.compare_generation(state,expected_generation)
+                self.ident(identifier)
+                if type(expires_at) is not int or not int(time.time())<expires_at<=int(time.time())+86410:
+                    raise ValueError("Capsule staging expired")
+            else:identifier=secrets.token_hex(16)
             folder=self.snapshots/identifier
+            if remote and (folder.exists() or folder.is_symlink()):
+                meta=self.manifest(identifier)
+                expected={name:hashlib.sha256(value.encode("ascii")).hexdigest() for name,value in render(config).items()}
+                if meta["format"]!=2 or meta["source_generation"]!=expected_generation or meta["source_expires"]!=expires_at or meta["hashes"]!=expected:
+                    raise ValueError("Existing snapshot does not match capsule")
+                return {"snapshot":identifier,"phones":meta["phones"],"status":"already-staged"}
+            if sum(1 for _ in self.snapshots.iterdir())>=MAX_SNAPSHOTS:raise ValueError("Snapshot capacity reached")
             # The generator validates all fields and writes exclusively. Never
             # persist the original source JSON or print the resulting secrets.
             phones=write(config,folder)
             try:
                 hashes={file:hashlib.sha256(read_file(folder/file,MAX_FILE)).hexdigest() for file in FILES}
-                atomic_json(folder/"manifest.json",{"format":1,"identifier":identifier,
-                            "created_at":int(time.time()),"phones":phones,"hashes":hashes})
+                meta={"format":2 if remote else 1,"identifier":identifier,
+                      "created_at":int(time.time()),"phones":phones,"hashes":hashes}
+                if remote:meta.update(source_generation=expected_generation,source_expires=expires_at)
+                atomic_json(folder/"manifest.json",meta)
                 self.manifest(identifier);sync_dir(self.snapshots)
             except BaseException:
                 shutil.rmtree(folder)
@@ -172,7 +204,9 @@ class Lifecycle:
         if not confirmed:raise ValueError("Explicit selection confirmation required")
         with self.locked():
             state=self.state();self.compare_generation(state,expected)
-            self.manifest(identifier)
+            meta=self.manifest(identifier)
+            if meta["format"]==2 and (meta["source_generation"]!=expected or meta["source_expires"]<=int(time.time())):
+                raise ValueError("Capsule selection generation changed or expired")
             if state["current"]==identifier:raise ValueError("Snapshot already selected")
             if state["current"]:self.manifest(state["current"])
             next_state={"format":1,"generation":expected+1,"current":identifier,"previous":state["current"]}
@@ -201,7 +235,7 @@ class Lifecycle:
                 if not ID.fullmatch(folder.name):raise ValueError("Unknown entry in snapshot directory")
                 try:
                     meta=self.manifest(folder.name)
-                    rows.append({"identifier":folder.name,"valid":True,"phones":meta["phones"],"created_at":meta["created_at"]})
+                    rows.append({"identifier":folder.name,"valid":True,"phones":meta["phones"],"created_at":meta["created_at"],"source_generation":meta.get("source_generation"),"source_expires":meta.get("source_expires")})
                 except (OSError,ValueError,TypeError):
                     rows.append({"identifier":folder.name,"valid":False,"phones":None,"created_at":None})
             valid={r["identifier"] for r in rows if r["valid"]}

@@ -1760,7 +1760,10 @@ function stopFleetPoll(){
 function clearFleet(){
   fleetEpoch++;fleetBusy=false;fleetReadBusy=false;stopFleetPoll();clearFleetSecret();resetFleetEdit();
   $("fleet-table").replaceChildren();$("fleet-status").textContent="";$("fleet-editor").hidden=true;
-  $("fleet-submit").disabled=false;
+  $("fleet-submit").disabled=false;clearDelivery();
+}
+function clearDelivery(){
+  $("delivery-panel").hidden=true;$("delivery-table").replaceChildren();$("delivery-status").textContent="";
 }
 function fleetActive(epoch,session){
   return epoch===fleetEpoch&&session===token&&!document.hidden&&!$("branch_fleet").hidden;
@@ -1787,15 +1790,48 @@ function renderFleet(data){
     ...(admin?[[button("Edit / rotate",()=>edit(site)),button("Revoke",()=>fleetAction(site,"revoke"),"danger"),button("Remove",()=>fleetAction(site,"remove"),"danger")]]:[])
   ]));
 }
+function renderDelivery(data){
+  clearDelivery();
+  if(identity?.role!=="admin"||!data.enabled)return;
+  $("delivery-panel").hidden=false;
+  $("delivery-status").textContent="Encrypted packages only. Local approval and engine recreation remain separate.";
+  table("delivery-table",["Site","Retrieval grant","Package","Expires","Delivery revision","Actions"],data.sites.map(site=>[
+    site.name,site.status==="active"?"Active":"Unavailable",
+    site.package||"—",site.package_expires?new Date(site.package_expires*1000).toLocaleString():"—",
+    String(site.revision),site.status==="active"?[
+      ...(site.package?[button("Withdraw",()=>deliveryAction(site,"withdraw"),"danger")]:[]),
+      button("Revoke retrieval",()=>deliveryAction(site,"revoke"),"danger")
+    ]:"—"
+  ]));
+}
+async function deliveryAction(site,action){
+  if(fleetBusy||identity?.role!=="admin"||!["withdraw","revoke"].includes(action))return;
+  if(!confirm((action==="revoke"?"Revoke future package retrieval for ":"Withdraw the available package for ")+site.name+"? This does not roll back any locally staged or applied configuration."))return;
+  fleetBusy=true;fleetReadBusy=false;clearFleetSecret();const epoch=++fleetEpoch,session=token;
+  $("fleet-submit").disabled=true;
+  try{
+    await request("/api/branch-delivery/"+action,"POST",{identifier:site.identifier,site_version:site.site_version,revision:site.revision,confirmed:true});
+    if(fleetActive(epoch,session))notice(action==="revoke"?"Delivery grant revoked.":"Available package withdrawn.");
+  }catch(err){if(fleetActive(epoch,session))notice(err.message,true);}
+  finally{if(epoch===fleetEpoch&&session===token){fleetBusy=false;$("fleet-submit").disabled=false;void loadFleet();}}
+}
 async function loadFleet(){
   if(fleetBusy||fleetReadBusy||document.hidden||$("branch_fleet").hidden)return;
   fleetReadBusy=true;const epoch=fleetEpoch,session=token;
   try{
     const data=await request("/api/branch-fleet");
     if(fleetActive(epoch,session)&&!fleetBusy)renderFleet(data);
+    if(fleetActive(epoch,session)&&!fleetBusy&&identity?.role==="admin"&&data.enabled){
+      try{
+        const delivery=await request("/api/branch-delivery");
+        if(fleetActive(epoch,session)&&!fleetBusy)renderDelivery(delivery);
+      }catch{
+        if(fleetActive(epoch,session)&&!fleetBusy){clearDelivery();$("delivery-panel").hidden=false;$("delivery-status").textContent="Delivery status unavailable.";}
+      }
+    }else if(fleetActive(epoch,session))clearDelivery();
   }catch(err){
     if(fleetActive(epoch,session)){
-      $("fleet-table").replaceChildren();$("fleet-editor").hidden=true;clearFleetSecret();
+      $("fleet-table").replaceChildren();$("fleet-editor").hidden=true;clearFleetSecret();clearDelivery();
       $("fleet-status").textContent=err.message;
     }
   }finally{if(epoch===fleetEpoch&&session===token)fleetReadBusy=false;}

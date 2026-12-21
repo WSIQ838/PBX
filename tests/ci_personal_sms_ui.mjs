@@ -4,7 +4,7 @@ import {mkdtemp,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import assert from "node:assert/strict";
-import {createHash,X509Certificate} from "node:crypto";
+import {createHash,X509Certificate,generateKeyPairSync} from "node:crypto";
 
 if(process.env.GITHUB_ACTIONS!=="true"||process.env.PBX_DISPOSABLE_MESSAGING_UI!=="1"||
    !/^pbx-ci-inbox-[0-9]+-[0-9]+$/.test(process.env.COMPOSE_PROJECT_NAME||"")||
@@ -119,9 +119,20 @@ try{
   await evaluate("document.getElementById('fleet-reveal').click()");
   assert.equal(await evaluate("document.getElementById('fleet-secret').type==='text'"),true);
   await evaluate("document.querySelector('[data-page=overview]').click()");
-  assert.equal(await evaluate("document.getElementById('fleet-secret').value===''&&document.getElementById('fleet-secret-panel').hidden"),true);
+  assert.equal(await evaluate("document.getElementById('fleet-secret').value===''&&document.getElementById('fleet-secret-panel').hidden&&document.getElementById('delivery-panel').hidden"),true);
   await evaluate("document.querySelector('[data-page=branch_fleet]').click()");
   await until(()=>evaluate("document.getElementById('fleet-table').textContent.includes('Healthy')"),"branch fleet reload");
+  await until(()=>evaluate("!document.getElementById('delivery-panel').hidden&&document.getElementById('delivery-table').textContent.includes('Synthetic browser branch')"),"delivery metadata panel");
+  const recipientPub=generateKeyPairSync("x25519").publicKey.export({type:"spki",format:"der"}).subarray(-32).toString("base64url");
+  const signerPub=generateKeyPairSync("ed25519").publicKey.export({type:"spki",format:"der"}).subarray(-32).toString("base64url");
+  assert.equal(await evaluate(`(async()=>{const data=await request('/api/branch-delivery');const site=data.sites.find(s=>s.name==='Synthetic browser branch');
+    const grant=await request('/api/branch-delivery/enroll','POST',{identifier:site.identifier,site_version:site.site_version,revision:site.revision,recipient:${JSON.stringify(recipientPub)},signer:${JSON.stringify(signerPub)},confirmed:true});
+    return /^pbxdelivery_[A-Za-z0-9_-]{43}$/.test(grant.credential)&&!document.getElementById('delivery-panel').textContent.includes(grant.credential);})()`),true);
+  await evaluate("document.getElementById('fleet-refresh').click()");
+  await until(()=>evaluate("Boolean([...document.querySelectorAll('#delivery-table button')].find(x=>x.textContent==='Revoke retrieval'))"),"active delivery grant shown");
+  await evaluate(`(()=>{const b=[...document.querySelectorAll('#delivery-table button')].find(x=>x.textContent==='Revoke retrieval');const old=window.confirm;window.confirm=()=>true;b.click();window.confirm=old;})()`);
+  await until(()=>evaluate("document.getElementById('delivery-table').textContent.includes('Unavailable')&&!document.querySelector('#delivery-table button')"),"delivery grant revoked");
+  console.log("Native browser encrypted delivery metadata, separate grant and revoke passed");
   await evaluate(`(()=>{const b=[...document.querySelectorAll('#fleet-table button')].find(x=>x.textContent==='Revoke');const old=window.confirm;window.confirm=()=>true;b.click();window.confirm=old;})()`);
   await until(()=>evaluate("document.getElementById('fleet-table').textContent.includes('Credential revoked')"),"branch credential revoked");
   console.log("Native browser branch enrollment, masked credential, aggregate health, navigation cleanup and revocation passed");

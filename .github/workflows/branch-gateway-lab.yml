@@ -2,10 +2,10 @@ name: PBX private branch gateway lab
 on:
   pull_request:
     branches: [main]
-    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','backend/branch_fleet.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
+    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tests/test_branch_lifecycle.py','backend/branch_fleet.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
   push:
     branches: [main]
-    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','backend/branch_fleet.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
+    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tests/test_branch_lifecycle.py','backend/branch_fleet.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -48,6 +48,7 @@ jobs:
           chmod 644 "$PBX_BRANCH_CONFIG_DIR"/*.conf
           python3 -m unittest discover -s tests -p test_branch_gateway.py -v
           python3 -m unittest discover -s tests -p test_branch_health.py -v
+          python3 -m unittest discover -s tests -p test_branch_lifecycle.py -v
       - name: Build central PBX without trunks
         run: |
           docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml up -d --build --wait --wait-timeout 120 admin
@@ -142,6 +143,50 @@ jobs:
               print("Native branch fleet: live aggregate, verified TLS, wrong CA refusal, credential revocation passed")
           finally:secret_path.unlink(missing_ok=True)
           PY
+      - name: Stage, select, explicitly recreate and roll back the idle gateway
+        run: |
+          set -euo pipefail
+          root=/tmp/pbx-ci-branch-lifecycle
+          gateway_gid="$(docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway id -g)"
+          [[ "$gateway_gid" =~ ^[0-9]+$ ]]
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'core show channels count' | grep -E '^0 active channels'
+          python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          config=json.loads(Path("/tmp/pbx-ci-branch-input.json").read_text())
+          config["phones"][0]["allowed_targets"].append("103")
+          with os.fdopen(os.open("/tmp/pbx-ci-branch-next.json",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:json.dump(config,f)
+          PY
+          first="$(python3 tools/branch_lifecycle.py --root "$root" stage --config /tmp/pbx-ci-branch-input.json | python3 -c 'import sys,json;print(json.load(sys.stdin)["snapshot"])')"
+          second="$(python3 tools/branch_lifecycle.py --root "$root" stage --config /tmp/pbx-ci-branch-next.json | python3 -c 'import sys,json;print(json.load(sys.stdin)["snapshot"])')"
+          test "$first" != "$second"
+          for id in "$first" "$second"; do
+            sudo chgrp "$gateway_gid" "$root/snapshots/$id/"*.conf
+            chmod 640 "$root/snapshots/$id/"*.conf
+          done
+          pick() {
+            python3 tools/branch_lifecycle.py --root "$root" "$@" --confirm
+            local chosen
+            chosen="$(python3 tools/branch_lifecycle.py --root "$root" current-path)"
+            export PBX_BRANCH_CONFIG_DIR="$chosen"
+            docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml up -d --force-recreate --wait --wait-timeout 120 gateway
+          }
+          show_dialplan() {
+            docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'dialplan show desk-101'
+          }
+          pick select --snapshot "$first" --generation 0
+          show_dialplan | grep -F 'PJSIP/102@core-101'
+          if show_dialplan | grep -F 'PJSIP/103@core-101'; then exit 1; fi
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'core show channels count' | grep -E '^0 active channels'
+          pick select --snapshot "$second" --generation 1
+          show_dialplan | grep -F 'PJSIP/103@core-101'
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'core show channels count' | grep -E '^0 active channels'
+          pick rollback --generation 2
+          show_dialplan | grep -F 'PJSIP/102@core-101'
+          if show_dialplan | grep -F 'PJSIP/103@core-101'; then exit 1; fi
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'core show channels count' | grep -E '^0 active channels'
+          python3 tools/branch_lifecycle.py --root "$root" status | python3 -c 'import json,sys;v=json.load(sys.stdin);assert v["generation"]==3 and v["current_verified"] and v["previous_verified"] and not v["running_engine_verified"]'
+          echo "Selected branch snapshots loaded only after explicit recreation; prior exact dialplan restored"
       - name: Failure diagnostics
         if: failure()
         run: |
@@ -155,4 +200,4 @@ jobs:
           docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml down -v || true
           docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml down -v || true
           for ip in 10.77.89.1 10.77.90.1 10.77.91.1 10.77.91.2; do sudo ip addr del "$ip/32" dev lo || true; done
-          rm -rf /tmp/pbx-ci-branch-fleet-token /tmp/pbx-ci-branch-input.json "$PBX_BRANCH_CONFIG_DIR" "$PBX_BRANCH_TLS_DIR"
+          rm -rf /tmp/pbx-ci-branch-lifecycle /tmp/pbx-ci-branch-next.json /tmp/pbx-ci-branch-fleet-token /tmp/pbx-ci-branch-input.json "$PBX_BRANCH_CONFIG_DIR" "$PBX_BRANCH_TLS_DIR"

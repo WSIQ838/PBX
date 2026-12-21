@@ -128,6 +128,69 @@ This command does not apply config or restart anything. Five source tests
 pass; native wrong-CA, registered desk, in-call and clean-teardown
 acceptance checks were added and are awaiting CI.
 
+## Stage and roll back a local branch configuration
+
+For repeatable local changes use the protected Linux lifecycle helper
+instead of overwriting a mounted configuration. It creates up to 50
+independent revisions with exclusive, restrictive files and an integrity
+manifest. It never copies the original input JSON into the revision,
+returns a credential, calls Docker or contacts the core. Snapshot IDs are
+random. The local checksum protects against accidental file changes; it is
+not a signature against a malicious privileged host administrator.
+
+```bash
+# Review and stage a new operator-owned 0600 branch configuration.
+python3 tools/branch_lifecycle.py --root /srv/pbx-private/branch-revisions stage --config /srv/pbx-private/branch.json
+python3 tools/branch_lifecycle.py --root /srv/pbx-private/branch-revisions status
+# Use the exact snapshot ID and current selection generation printed by status.
+python3 tools/branch_lifecycle.py --root /srv/pbx-private/branch-revisions select --snapshot SNAPSHOT_ID --generation 0 --confirm
+```
+
+Selecting a verified snapshot only changes the local selection. It does
+**not** change a running gateway. Review the files privately and give the
+image's Asterisk runtime group/ACL read-only access to the selected
+`pjsip.conf` and `extensions.conf` (such as 0640 with the approved group);
+keep the operator as owner and never make the files world-readable.
+State, manifests and input JSON must stay owner-only. Inspect the just-selected
+directory and verify the current central SIP assignment. Ensure a planned
+maintenance window, prevent new calls independently and verify no native
+active channels before explicitly recreating the gateway:
+
+```bash
+selected="$(python3 tools/branch_lifecycle.py --root /srv/pbx-private/branch-revisions current-path)" && export PBX_BRANCH_CONFIG_DIR="$selected"
+docker compose -f compose.branch-gateway.yaml config --quiet
+docker compose -f compose.branch-gateway.yaml up -d --force-recreate --wait gateway
+python3 tools/branch_health.py --extensions 101 102
+```
+
+Recheck actual engine status and real two-way encrypted calls; neither
+selection nor Compose's uptime check proves the new configuration works.
+If a candidate fails, reselect the immediately previous verified snapshot
+with the current generation (example below assumes generation 2), then
+explicitly recreate again in a maintenance window and retest.
+
+```bash
+python3 tools/branch_lifecycle.py --root /srv/pbx-private/branch-revisions rollback --generation 2 --confirm
+selected="$(python3 tools/branch_lifecycle.py --root /srv/pbx-private/branch-revisions current-path)" && export PBX_BRANCH_CONFIG_DIR="$selected"
+docker compose -f compose.branch-gateway.yaml up -d --force-recreate --wait gateway
+```
+
+A newer operator selection invalidates a stale generation. Invalid
+manifests, changed bytes, symlinks, unprotected permissions and paths
+outside the approved snapshot scope are refused. If the running selection
+is corrupt, rollback may recover a verified previous revision without
+preserving the corrupt one as another rollback target. Only explicitly
+remove validated, unselected and non-rollback snapshots; old credentials
+may still exist in other revisions or backups, so coordinate central and
+desk credential rotation/reprovisioning and protect retained generations.
+Removing a revision is logical deletion, not guaranteed forensic erasure.
+
+The six lifecycle source tests passed. A disposable native CI sequence
+now selects two configs, explicitly recreates the idle gateway, verifies
+an exact added internal route in the native dialplan and restores the prior
+dialplan via rollback. Native CI result and real-branch maintenance
+acceptance are pending.
+
 ## Central branch fleet (optional)
 
 The central PBX can maintain up to 50 private branch sites and show the

@@ -19,6 +19,7 @@ from engine_status import engine_status, deployment_status
 from presence import coarse_presence
 from calendar_presence import CalendarPresence,CalendarConsent,CalendarSignal,CalendarDenied,CalendarLimited
 from branch_fleet import BranchFleet,SiteWrite,SiteAction,BranchReport,FleetDenied,FleetLimited
+from branch_delivery import BranchDelivery,DeliveryIssue,DeliveryStage,DeliveryAction
 from queue_report import queue_report
 from queue_wallboard import report as queue_wallboard_report
 from queue_history_report import report as queue_history_report, csv_export as queue_history_csv, period_csv_export as queue_period_csv
@@ -113,7 +114,7 @@ class Rollback(StrictModel):
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
                mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None, turn_secret:bytes|None=None,
-               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default, internal_chat_enabled:bool=False,personal_messaging_enabled:bool=False,calendar_presence_enabled:bool=False,branch_fleet_enabled:bool=False):
+               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default, internal_chat_enabled:bool=False,personal_messaging_enabled:bool=False,calendar_presence_enabled:bool=False,branch_fleet_enabled:bool=False,branch_delivery_enabled:bool=False):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -132,8 +133,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         raise RuntimeError("Calendar presence requires the secure HTTPS deployment")
     if branch_fleet_enabled and network.sip_security=="udp":
         raise RuntimeError("Branch fleet requires the secure HTTPS deployment")
+    if branch_delivery_enabled and not branch_fleet_enabled:
+        raise RuntimeError("Branch delivery requires enabled private branch fleet")
     accounts = Accounts(store)
     branch_fleet=BranchFleet(store,branch_fleet_enabled,mfa_policy)
+    branch_delivery=BranchDelivery(store,branch_fleet,branch_delivery_enabled)
     calendar_presence=CalendarPresence(store,calendar_presence_enabled,mfa_policy)
     chat = InternalChat(store,internal_chat_enabled)
     personal_line = PersonalMessaging(store,messaging,inbox_path,personal_messaging_enabled)
@@ -250,6 +254,12 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             except ValueError:size=-1
             if not 0 < size <= 8192:
                 return JSONResponse({"detail":"Invalid or oversized request"},413)
+        if request.url.path.startswith("/api/branch-delivery/") and request.method=="POST":
+            try:size=int(request.headers.get("content-length","-1"))
+            except ValueError:size=-1
+            limit=100000 if request.url.path=="/api/branch-delivery/stage" else 8192
+            if not 0<size<=limit:
+                return JSONResponse({"detail":"Invalid or oversized delivery request"},413)
         if request.url.path.startswith(("/api/device-inventory/import/","/api/portal/contacts/import/")) and request.method=="POST":
             try:size=int(request.headers.get("content-length","-1"))
             except ValueError:size=-1
@@ -358,6 +368,44 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:return branch_fleet.publish(request.headers.get("authorization",""),body)
         except FleetLimited:raise HTTPException(429,"Wait before publishing another branch observation",headers={"Retry-After":"15"})
         except ValueError:raise HTTPException(422,"Invalid branch report or scope")
+
+    @app.get("/api/branch-delivery")
+    def delivery_list(request:Request,actor:Principal=Depends(authorize)):
+        fleet_https(request)
+        try:return branch_delivery.listing(actor,request.headers.get("authorization",""))
+        except FleetDenied:raise HTTPException(403,"Branch delivery unavailable")
+
+    @app.post("/api/branch-delivery/enroll")
+    def delivery_enroll(body:DeliveryIssue,request:Request,actor:Principal=Depends(authorize)):
+        fleet_https(request)
+        try:return branch_delivery.issue(actor,request.headers.get("authorization",""),body)
+        except FleetDenied:raise HTTPException(403,"Branch delivery unavailable or confirmation missing")
+        except ValueError:raise HTTPException(422,"Invalid delivery enrollment")
+
+    @app.post("/api/branch-delivery/stage")
+    def delivery_stage(body:DeliveryStage,request:Request,actor:Principal=Depends(authorize)):
+        fleet_https(request)
+        try:return branch_delivery.stage(actor,request.headers.get("authorization",""),body)
+        except FleetDenied:raise HTTPException(403,"Branch delivery unavailable or confirmation missing")
+        except (ValueError,TypeError,KeyError,RecursionError):raise HTTPException(422,"Invalid delivery package")
+
+    @app.post("/api/branch-delivery/withdraw")
+    def delivery_withdraw(body:DeliveryAction,request:Request,actor:Principal=Depends(authorize)):
+        fleet_https(request)
+        try:return branch_delivery.action(actor,request.headers.get("authorization",""),body)
+        except FleetDenied:raise HTTPException(403,"Branch delivery unavailable or confirmation missing")
+
+    @app.post("/api/branch-delivery/revoke")
+    def delivery_revoke(body:DeliveryAction,request:Request,actor:Principal=Depends(authorize)):
+        fleet_https(request)
+        try:return branch_delivery.action(actor,request.headers.get("authorization",""),body,revoke=True)
+        except FleetDenied:raise HTTPException(403,"Branch delivery unavailable or confirmation missing")
+
+    @app.get("/api/branch-delivery/pull")
+    def delivery_pull(request:Request):
+        fleet_https(request)
+        try:return branch_delivery.pull(request.headers.get("authorization",""))
+        except FleetDenied:raise HTTPException(403,"Branch delivery unavailable")
 
     @app.get("/api/messaging")
     def list_messages(actor: Principal = Depends(authorize)):
@@ -1250,6 +1298,8 @@ def from_env():
     if chat_enabled not in ("0","1"):raise RuntimeError("PBX_INTERNAL_CHAT must be 0 or 1")
     fleet_enabled=os.environ.get("PBX_BRANCH_FLEET","0")
     if fleet_enabled not in ("0","1"):raise RuntimeError("PBX_BRANCH_FLEET must be 0 or 1")
+    delivery_enabled=os.environ.get("PBX_BRANCH_DELIVERY","0")
+    if delivery_enabled not in ("0","1"):raise RuntimeError("PBX_BRANCH_DELIVERY must be 0 or 1")
     calendar_enabled=os.environ.get("PBX_CALENDAR_PRESENCE","0")
     if calendar_enabled not in ("0","1"):raise RuntimeError("PBX_CALENDAR_PRESENCE must be 0 or 1")
     oidc_enabled=os.environ.get("PBX_OIDC","0")
@@ -1261,4 +1311,4 @@ def from_env():
         archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
                             int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
-                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1",personal_messaging_enabled=personal_messaging_enabled=="1",calendar_presence_enabled=calendar_enabled=="1",branch_fleet_enabled=fleet_enabled=="1")
+                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1",personal_messaging_enabled=personal_messaging_enabled=="1",calendar_presence_enabled=calendar_enabled=="1",branch_fleet_enabled=fleet_enabled=="1",branch_delivery_enabled=delivery_enabled=="1")

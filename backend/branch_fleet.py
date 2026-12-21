@@ -177,6 +177,7 @@ class BranchFleet:
                        expected_phones=excluded.expected_phones,version=excluded.version,digest=excluded.digest,
                        expires=excluded.expires,last_seen=0,sampled_at=0,report=''""",
                       (identifier,body.name,body.expected_phones,version,session_digest(raw),now+LIFETIME))
+            self._clear_delivery(c,identifier)
             revision,_=self.store.current(c)
             self.store.audit_event(c,"branch-enroll" if not existing else "branch-rotate",revision,actor.username,identifier)
             return {"identifier":identifier,"version":version,"credential":raw,"credential_expires":now+LIFETIME}
@@ -193,9 +194,15 @@ class BranchFleet:
                 if body.version>=2**31-1:raise ValueError("Site version limit reached")
                 c.execute("""UPDATE branch_fleet_sites SET version=version+1,digest=NULL,expires=0,
                           last_seen=0,sampled_at=0,report='' WHERE identifier=?""",(body.identifier,))
+            self._clear_delivery(c,body.identifier)
             revision,_=self.store.current(c)
             self.store.audit_event(c,"branch-remove" if remove else "branch-revoke",revision,actor.username,body.identifier)
         return {"accepted":True}
+
+    @staticmethod
+    def _clear_delivery(c,identifier):
+        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='branch_delivery_sites'").fetchone():
+            c.execute("DELETE FROM branch_delivery_sites WHERE identifier=?",(identifier,))
 
     def publish(self,authorization,body):
         raw=authorization[7:] if authorization.startswith("Bearer ") else ""

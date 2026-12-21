@@ -10,6 +10,7 @@ import re
 import secrets
 import shutil
 import sqlite3
+from schema import identity as core_schema_identity
 import tarfile
 import tempfile
 
@@ -109,6 +110,7 @@ def sanitize_restored_state(root):
     # Persist real state but never revive previously issued web sessions, MFA enrollment or phone links.
     path=root/"state"/"pbx.sqlite3"
     with sqlite3.connect(path) as conn:
+        core_schema_identity(conn)
         if conn.execute("PRAGMA quick_check").fetchone()!=("ok",):
             raise ValueError("Restored SQLite integrity check failed")
         tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}

@@ -14,6 +14,7 @@ from pathlib import Path
 from config import Configuration, Network, render
 from prompts import canonical_prompt, MAX_PROMPTS, MAX_WAV_BYTES
 from onboarding import parse_extensions,plan
+from schema import migrate_core
 
 
 class Conflict(Exception):
@@ -31,17 +32,10 @@ class Store:
         self.prompts = directory / "prompts"
         self.prompts.mkdir(exist_ok=True, mode=0o700)
         with self.connect() as c:
-            c.execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL)")
-            c.execute("INSERT OR IGNORE INTO settings VALUES (1, 0, ?)", (Configuration().model_dump_json(),))
-            c.execute("CREATE TABLE IF NOT EXISTS previous_settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL)")
-            c.execute("CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, revision INTEGER NOT NULL)")
-            columns={row[1] for row in c.execute("PRAGMA table_info(audit)")}
-            for column in ("actor", "subject"):
-                if column not in columns:
-                    c.execute(f"ALTER TABLE audit ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
-            c.execute("CREATE TABLE IF NOT EXISTS prompts (id TEXT PRIMARY KEY, label TEXT NOT NULL, seconds REAL NOT NULL)")
-            c.execute("CREATE TABLE IF NOT EXISTS calendar_identity (id INTEGER PRIMARY KEY CHECK(id=1), namespace TEXT NOT NULL)")
-            c.execute("INSERT OR IGNORE INTO calendar_identity VALUES (1,?)",(secrets.token_hex(16),))
+            migrate_core(c,Configuration().model_dump_json())
+            # Fail before startup if a legacy/current configuration cannot be
+            # loaded; rollback all schema changes on this path.
+            self.current(c)
         self.path.chmod(0o600)
 
     def connect(self):

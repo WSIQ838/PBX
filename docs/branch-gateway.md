@@ -118,7 +118,7 @@ The disposable native CI fixture prepares two separate TLS/SRTP Asterisk
 engines with private host aliases, two upstream registrations, approved
 internal routing across both engines, denied targets, and authenticated
 synthetic media. The four source tests and YAML/shell syntax pass locally.
-Native CI/real branch testing is required before use. This implementation
+[Native two-engine CI passed](https://github.com/WSIQ838/PBX/actions/runs/50710924215/job/156481004812): two upstream registrations, rejection of wrong desk credential, unknown destination and plaintext media, actual central call routing, 120 authenticated matching SRTP frames in each direction and zero channels on both engines. A separately injected untrusted central certificate test is added for the next run. Real branch/VPN testing is still required before use. This implementation
 does not automatically install the VPN, manage fleet transport, provision
 firewall rules, support a public NAT traversal solution, provide HA,
 or claim operational SBC equivalence.

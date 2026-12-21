@@ -66,6 +66,25 @@ jobs:
           call("/api/generate","POST",{"revision":state["revision"]})
           PY
           docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml up -d --build --wait --wait-timeout 120 asterisk
+      - name: Refuse untrusted upstream central certificate
+        run: |
+          set -euo pipefail
+          # Deliberately substitute a different disposable trust root.
+          cp "$PBX_BRANCH_TLS_DIR/core-ca.pem" "$PBX_BRANCH_TLS_DIR/core-ca.correct"
+          cp "$PBX_BRANCH_TLS_DIR/branch.crt" "$PBX_BRANCH_TLS_DIR/core-ca.pem"
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml up -d --build --wait --wait-timeout 120
+          for i in $(seq 1 15); do
+            if docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml logs gateway 2>&1 | grep -Eiq 'certificate verify failed|certificate verification failed|unable to get local issuer certificate|self.signed certificate'; then break; fi
+            sleep 1
+          done
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml logs gateway 2>&1 | grep -Ei 'certificate verify failed|certificate verification failed|unable to get local issuer certificate|self.signed certificate'
+          if docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'pjsip show registrations' | grep -Eq '\bRegistered\b'; then
+            echo "Untrusted central certificate was accepted"; exit 1
+          fi
+          docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml exec -T asterisk asterisk -rx 'pjsip show contacts' | grep -F 'No objects found'
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml down -v
+          mv "$PBX_BRANCH_TLS_DIR/core-ca.correct" "$PBX_BRANCH_TLS_DIR/core-ca.pem"
+          echo "Native gateway refused an untrusted central TLS certificate and created no central contacts"
       - name: Start independent Linux gateway
         run: |
           docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml config --format json | python3 -c 'import sys,json;s=json.load(sys.stdin)["services"]["gateway"];assert s["network_mode"]=="host" and not s.get("ports") and all(v["read_only"] for v in s["volumes"])'

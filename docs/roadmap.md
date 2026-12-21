@@ -51,7 +51,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Internal parking, member-only spaces and bounded timeout; group-scoped ringing call pickup.
 - [x] Additional eight isolated static internal parking lots with disjoint ranges, exclusive phone membership, lot-specific timeout destination and cross-lot pickup rejection; native DTMF/retrieval acceptance pending.
 - [x] Dedicated isolated ring-group and queue answering-agent transfer scenarios [passed](https://github.com/WSIQ838/PBX/actions/runs/50398777257); attended transfer, second-lot retrieval and ordinary group pickup passed; negative pickup and native timeout return to configured fallback [also passed](https://github.com/WSIQ838/PBX/actions/runs/50400591056).
-- [x] Default-off isolated direct-call native SIP REFER source/configuration policy with exact internal route context, negative-case source tests and native blind-transfer fixture; CI pending.
+- [x] Default-off isolated direct-call native SIP REFER source/configuration policy with exact internal route context, negative-case source tests and native blind-transfer fixture [passed](https://github.com/WSIQ838/PBX/actions/runs/50710924152/job/156481004954) with confirmed 200 NOTIFY, exact surviving-channel count and 100 matching frames each way.
 - [ ] Remaining advanced service behavior: other automatic/future regional holiday policies, broader native SIP REFER service/production policy and attended handset acceptance, physical-phone group/queue transfer acceptance, external-call parking and physical-phone multi-lot acceptance.
 - [x] Authenticated IVR greeting WAV upload, browser capture/encoding, preview, reference-checked removal and generated assets.
 - [x] Local text-to-speech greeting preview with explicit upload, basic English (US/UK) and Spanish synthetic voices, bounded PCM conversion and no script in audit.
@@ -86,7 +86,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Offline signed Ed25519 audit checkpoint and independent overlap comparison with protected operator-held signing key and read-only state mount.
 - [x] Independent off-host signed checkpoint archive reference tool, explicit baseline and independently retained tip receipt, fresh overlapping append transactions, full receipt-chain verification, stale anchor/rollback/truncation rejection and four source tests; [native Docker signed-output step passed](https://github.com/WSIQ838/PBX/actions/runs/50708533333/job/156473519914). Actual remote transport, continuous operation and retention-locked storage remain open.
 - [ ] Real Windows apply/rollback drills, live service checks, real scheduled full-volume disaster recovery operation and fresh-host restoration, continuously off-host anchored/append-only audit and independent centralized monitoring.
-- [ ] PostgreSQL migration and schema migrations when appropriate.
+- [x] Versioned transactional SQLite core migration and forward-version/application identity guard, legacy preservation, startup rollback and future full-volume refusal.
+- [ ] PostgreSQL runtime compatibility, cross-engine schema/data migration and high availability.
 
 ## Milestone 3 — Endpoint administration
 - [x] Manual generic SIP setup profiles and administrator-only credential rotation with limited disclosure.
@@ -103,7 +104,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Validate encrypted SIP/media with real phones and secure carrier TLS/SRTP interoperability.
 - [x] Optional private VPN desk-phone deployment overlay, exact private TLS/SRTP bindings, loopback admin, validated generated/startup identity and read-only Windows VPN adapter preflight; [Isolated native TLS registration](https://github.com/WSIQ838/PBX/actions/runs/50685528723) and [Windows preflight source checks](https://github.com/WSIQ838/PBX/actions/runs/50685528714) passed.
 - [x] [Native published private-bind SDES-SRTP echo and plaintext rejection passed](https://github.com/WSIQ838/PBX/actions/runs/50704848733/job/156461893333) (100 authenticated synthetic frames, channel/contact removal).
-- [x] Private Linux branch gateway source and separate Compose appliance, per-desk upstream registrations, fixed TLS/SRTP LAN/VPN binds and exact internal target routing, source tests and dedicated native two-engine CI pending.
+- [x] Private Linux branch gateway source and separate Compose appliance, per-desk upstream registrations, fixed TLS/SRTP LAN/VPN binds and exact internal target routing, source tests and [dedicated native two-engine CI passed](https://github.com/WSIQ838/PBX/actions/runs/50710924215/job/156481004812) with 120 authenticated SRTP frames each way and both engines cleared.
 - [ ] Real VPN-connected remote endpoint media, site NAT/interruption and firewall acceptance, centralized branch lifecycle management and robust public NAT traversal/SBC acceptance.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
 - [x] Optional host-enforced named-account MFA policy (privileged roles or all accounts); limit pre-enrollment sessions to identity, setup and logout.

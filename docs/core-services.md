@@ -156,3 +156,5 @@ feature-code blind/attended transfer implementation remains available in
 ordinary configurations. [Asterisk remote attended-transfer behavior and
 TRANSFER_CONTEXT](https://docs.asterisk.org/Configuration/Channel-Drivers/SIP/Configuring-res_pjsip/res_pjsip-Remote-Attended-Transfers/)
 explains why external replacements are not enabled in this first mode.
+
+The [corrected native blind REFER scenario passed](https://github.com/WSIQ838/PBX/actions/runs/50710924152/job/156481004954): unapproved endpoint and unknown number denied, observed NOTIFY 100/180/200, independently reported only the two surviving engine channels, matching original-callee-to-target PCMU (100 frames per direction), and verified zero native channels after teardown. The fixture did not observe transferor BYE; independent native channel count proved departure.

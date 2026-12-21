@@ -89,3 +89,5 @@ account assignment, disabling the account or restoring backups also invalidates
 it. No user-provided status message, history or external distribution is
 implemented. Refresh the directory to see current values; availability expiry is
 also interpreted when the UI renders. Private presence settings remain private.
+
+Optional [calendar availability connector](calendar-presence.md) permits an explicitly consenting assigned user to issue a revocable, write-only, short-lived busy/free capability. Separate from both declared availability and SIP device state; no routing effects, calendar identities or meeting contents.

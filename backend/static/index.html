@@ -352,6 +352,18 @@
           <label>Expires after (minutes)<input name="minutes" type="number" min="15" max="480" value="60" required></label>
           <div class="form-actions full"><button type="submit" id="save-availability">Share status</button><button type="button" id="clear-availability" class="secondary">Clear status</button></div>
         </form><p id="availability-status" role="status"></p>
+        <div id="calendar-presence-panel" hidden>
+          <h3>Calendar availability connector</h3>
+          <p class="small">Share only a short-lived busy/free signal from an approved external calendar connector. No event names, invitees or call routing changes. Requires saved directory presence sharing.</p>
+          <p id="calendar-presence-status" role="status"></p>
+          <label class="toggle-field"><input id="calendar-presence-consent" type="checkbox"> Allow this integration to publish my calendar busy/free status to the internal directory.</label>
+          <div class="form-actions"><button id="calendar-presence-issue" type="button">Create / rotate connector token</button><button id="calendar-presence-revoke" type="button" class="secondary">Revoke connector</button></div>
+          <div id="calendar-presence-secret-panel" hidden>
+            <label>One-time connector token<input id="calendar-presence-secret" type="text" readonly autocomplete="off" spellcheck="false"></label>
+            <p class="small">Copy into the trusted connector's secret storage. The token expires in seven days or after any saved PBX configuration change. This display clears after two minutes or when leaving the page.</p>
+            <button id="calendar-presence-hide-secret" class="secondary" type="button">Hide token</button>
+          </div>
+        </div>
       </div>
       <div class="panel"><div class="panel-head"><h2>My external contacts</h2><button id="refresh-contacts" type="button" class="secondary">Refresh</button></div>
         <label>Search contacts<input id="contact-search" type="search" maxlength="60" placeholder="Name or number"></label>

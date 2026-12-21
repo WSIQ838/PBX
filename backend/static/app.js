@@ -20,7 +20,7 @@ function showPage(page,directoryNumber="") {
   if(identity?.mfa_required && page!=="security")return;
   if(importCommitting&&page!=="extensions"){notice("Wait for the extension import to finish.",true);return;}
   if(page!=="auto_attendants")disposeGreetingMedia();
-  if(page!=="portal"){clearVoicePreview();clearContacts();clearCalendarBusy();}
+  if(page!=="portal"){clearVoicePreview();clearContacts();clearCalendarBusy();clearCalendarPresence();}
   if(page!=="chat")closeChat();
   if(page!=="personal_sms")closePersonalSms();
   if(page!=="messaging")clearLineOwner();
@@ -267,7 +267,7 @@ $("oidc-completion").addEventListener("submit",async e=>{
   finally{setBusy(false);}
 });
 void inspectOIDC();
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();closeChat();clearDeviceImport();clearQueueHistory();clearQueueWallboard();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();closeChat();clearDeviceImport();clearQueueHistory();clearQueueWallboard();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -1424,6 +1424,118 @@ $("availability-form").addEventListener("submit",e=>{
   updateAvailability({status:fields.status,minutes:Number(fields.minutes)});
 });
 $("clear-availability").addEventListener("click",()=>updateAvailability({status:"clear"}));
+let calendarPresenceEpoch=0,calendarPresenceTimer=null,calendarPresenceState=null,calendarPresenceBusy=false;
+function hideCalendarPresenceSecret(){
+  if(calendarPresenceTimer!==null)clearTimeout(calendarPresenceTimer);
+  calendarPresenceTimer=null;
+  $("calendar-presence-secret").value="";
+  $("calendar-presence-secret-panel").hidden=true;
+}
+function clearCalendarPresence(){
+  stopCalendarDirectory();
+  calendarPresenceEpoch++;calendarPresenceState=null;calendarPresenceBusy=false;hideCalendarPresenceSecret();
+  $("calendar-presence-consent").disabled=false;
+  $("calendar-presence-consent").checked=false;
+  $("calendar-presence-status").textContent="";
+  $("calendar-presence-panel").hidden=true;
+}
+function renderCalendarPresenceStatus(r){
+  calendarPresenceState=r;
+  $("calendar-presence-panel").hidden=false;
+  $("calendar-presence-status").textContent=!r.eligible?"Enable saved directory presence sharing first.":r.connected?
+    "Connector active until "+new Date(r.token_expires*1000).toLocaleString()+" · "+(r.status==="busy"?"Calendar busy":r.status==="free"?"Calendar free":"No fresh calendar signal"):
+    "No active calendar connector.";
+  $("calendar-presence-issue").disabled=!r.eligible||!$("calendar-presence-consent").checked;
+  $("calendar-presence-revoke").disabled=!r.connected;
+}
+async function openCalendarPresence(){
+  clearCalendarPresence();
+  if(!portal?.calendar_presence_enabled||$("portal").hidden)return;
+  const epoch=calendarPresenceEpoch,session=token;
+  startCalendarDirectory();
+  $("calendar-presence-panel").hidden=false;
+  $("calendar-presence-issue").disabled=true;$("calendar-presence-revoke").disabled=true;
+  try{
+    const r=await request("/api/portal/calendar-presence");
+    if(epoch===calendarPresenceEpoch&&session===token&&!$("portal").hidden)renderCalendarPresenceStatus(r);
+  }catch(err){if(epoch===calendarPresenceEpoch&&session===token&&!$("portal").hidden)$("calendar-presence-status").textContent=err.message;}
+}
+async function changeCalendarPresence(issue){
+  if(calendarPresenceBusy||!calendarPresenceState||$("portal").hidden)return;
+  if(issue&&(!$("calendar-presence-consent").checked||!calendarPresenceState.eligible))return;
+  const epoch=++calendarPresenceEpoch,session=token;
+  calendarPresenceBusy=true;$("calendar-presence-consent").disabled=true;
+  hideCalendarPresenceSecret();
+  $("calendar-presence-issue").disabled=true;$("calendar-presence-revoke").disabled=true;
+  try{
+    const r=await request("/api/portal/calendar-presence/"+(issue?"issue":"revoke"),"POST",issue?{confirmed:true}:{});
+    if(epoch!==calendarPresenceEpoch||session!==token||$("portal").hidden)return;
+    const {token:issued,...safe}=r;
+    $("calendar-presence-consent").checked=false;renderCalendarPresenceStatus(safe);
+    if(issue&&issued){
+      $("calendar-presence-secret").value=issued;$("calendar-presence-secret-panel").hidden=false;
+      if(document.hidden)hideCalendarPresenceSecret();
+      else calendarPresenceTimer=setTimeout(hideCalendarPresenceSecret,120000);
+    }
+    const mine=portal.directory.find(x=>x.number===portal.extension.number);
+    if(mine)mine.calendar_availability=null;
+    renderDirectory();startCalendarDirectory();
+  }catch(err){
+    if(epoch===calendarPresenceEpoch&&session===token&&!$("portal").hidden){
+      $("calendar-presence-consent").checked=false;renderCalendarPresenceStatus(calendarPresenceState);
+      $("calendar-presence-status").textContent=err.message;
+    }
+  }finally{if(epoch===calendarPresenceEpoch&&session===token){calendarPresenceBusy=false;$("calendar-presence-consent").disabled=false;}}
+}
+$("calendar-presence-consent").addEventListener("change",()=>{
+  if(calendarPresenceState&&!calendarPresenceBusy)$("calendar-presence-issue").disabled=!calendarPresenceState.eligible||!$("calendar-presence-consent").checked;
+});
+$("calendar-presence-issue").addEventListener("click",()=>changeCalendarPresence(true));
+$("calendar-presence-revoke").addEventListener("click",()=>changeCalendarPresence(false));
+$("calendar-presence-hide-secret").addEventListener("click",hideCalendarPresenceSecret);
+let calendarDirectoryEpoch=0,calendarDirectoryTimer=null,calendarDirectoryAbort=null;
+function stopCalendarDirectory(){
+  calendarDirectoryEpoch++;
+  if(calendarDirectoryTimer!==null)clearTimeout(calendarDirectoryTimer);
+  calendarDirectoryTimer=null;calendarDirectoryAbort?.abort();calendarDirectoryAbort=null;
+  setCalendarSignals({});
+}
+function setCalendarSignals(signals){
+  let changed=false;
+  if(portal?.directory)for(const entry of portal.directory){
+    const next=["busy","free"].includes(signals[entry.number])?signals[entry.number]:null;
+    if(entry.calendar_availability!==next){entry.calendar_availability=next;changed=true;}
+  }
+  if(changed&&portal&&!$("portal").hidden)renderDirectory();
+}
+function startCalendarDirectory(){
+  stopCalendarDirectory();
+  if(!portal?.calendar_presence_enabled||$("portal").hidden||document.hidden)return;
+  const epoch=calendarDirectoryEpoch,session=token;
+  const current=()=>epoch===calendarDirectoryEpoch&&session===token&&!$("portal").hidden&&!document.hidden;
+  async function tick(){
+    if(!current())return;
+    const controller=new AbortController();calendarDirectoryAbort=controller;
+    const timeout=setTimeout(()=>controller.abort(),4500);
+    try{
+      const response=await fetch("/api/portal/calendar-presence/directory",{headers:{Authorization:"Bearer "+session},signal:controller.signal,cache:"no-store"});
+      const r=await response.json();
+      if(!current())return;
+      if(!response.ok||r.revision!==portal.revision)throw Error("Calendar status unavailable");
+      setCalendarSignals(r.signals||{});
+    }catch(_){if(current())setCalendarSignals({});}
+    finally{
+      clearTimeout(timeout);if(calendarDirectoryAbort===controller)calendarDirectoryAbort=null;
+      if(current())calendarDirectoryTimer=setTimeout(tick,15000);
+    }
+  }
+  void tick();
+}
+window.addEventListener("pagehide",clearCalendarPresence);
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden){hideCalendarPresenceSecret();stopCalendarDirectory();}
+  else if(!$("portal").hidden&&token)startCalendarDirectory();
+});
 let favoriteBusy=false;
 function renderDirectory(){
   if(!portal)return;
@@ -1437,8 +1549,8 @@ function renderDirectory(){
     const open=button("Open in web phone",()=>showPage("webphone",x.number));
     open.dataset.pbxDial=x.number;return [open];
   }
-  table("portal-directory",["Extension","Name","Phone status","Declared availability","Favorites",...(browserDial?["Web phone"]:[])],rows.map(x=>[
-    x.number,x.name,labels[x.presence]||"Unknown",availabilityLabel(x.declared_availability),x.number===portal.extension.number?[]:[button(x.favorite?"Remove favorite":"Add favorite",async()=>{
+  table("portal-directory",["Extension","Name","Phone status","Declared availability",...(portal.calendar_presence_enabled?["Calendar"]:[]),"Favorites",...(browserDial?["Web phone"]:[])],rows.map(x=>[
+    x.number,x.name,labels[x.presence]||"Unknown",availabilityLabel(x.declared_availability),...(portal.calendar_presence_enabled?[({busy:"Busy",free:"Free"})[x.calendar_availability]||"—"]:[]),x.number===portal.extension.number?[]:[button(x.favorite?"Remove favorite":"Add favorite",async()=>{
       if(favoriteBusy)return;favoriteBusy=true;
       try{
         const result=await request("/api/portal/favorites","PUT",{number:x.number,favorite:!x.favorite});
@@ -1450,7 +1562,7 @@ function renderDirectory(){
 $("directory-search").addEventListener("input",renderDirectory);
 $("directory-favorites-only").addEventListener("change",renderDirectory);
 $("refresh-directory").addEventListener("click",async()=>{
-  try{const result=await request("/api/portal");if($("portal").hidden)return;portal.directory=result.directory;portal.my_availability=result.my_availability;renderDirectory();renderAvailability();}
+  try{const result=await request("/api/portal");if($("portal").hidden)return;portal.directory=result.directory;portal.my_availability=result.my_availability;portal.calendar_presence_enabled=result.calendar_presence_enabled;renderDirectory();renderAvailability();void openCalendarPresence();}
   catch(err){notice(err.message,true);}
 });
 let contacts=[],contactEdit=null,contactsGeneration=0,contactsBusy=false;
@@ -1618,7 +1730,7 @@ async function loadPortal(){
     extensionSelect($("portal-form").elements.forward_to,portal.directory.filter(x=>x.number!==e.number),"No forwarding");
     set("portal-form",e);$("portal-form").elements.do_not_disturb.checked=e.do_not_disturb;$("portal-form").elements.share_presence.checked=e.share_presence;$("portal-form").elements.share_blf.checked=e.share_blf;
     $("portal-blf-panel").hidden=!portal.blf_targets?.length;table("portal-blf",["Extension","Name","Saved sharing"],(portal.blf_targets||[]).map(n=>[n.number,n.name,n.share_blf?"Allowed":"Not shared"]));
-    renderDirectory();renderAvailability();
+    renderDirectory();renderAvailability();void openCalendarPresence();
     $("portal-supervision-panel").hidden=!portal.supervision_codes.length;
     table("portal-supervision",["Queue","Agent","Listen","Whisper","Join"],portal.supervision_codes.map(x=>[x.queue+" — "+x.queue_name,x.agent+" — "+x.agent_name,x.listen_code,x.whisper_code||"—",x.barge_code||"—"]));
     table("portal-queues",["Queue","Log in","Log out","Pause","Resume"],portal.queue_controls.map(x=>[x.number+" — "+x.name,x.login_code||"—",x.logout_code||"—",x.pause_code||"—",x.resume_code||"—"]));

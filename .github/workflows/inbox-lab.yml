@@ -115,7 +115,7 @@ jobs:
           mkdir -p tls
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' -keyout tls/admin.key -out tls/admin.crt
           chmod 644 tls/admin.key tls/admin.crt
-          PBX_PERSONAL_MESSAGING=1 docker compose -f compose.yaml -f compose.secure.yaml -f compose.inbox.yaml -f compose.messaging.yaml up -d --wait --wait-timeout 120 admin inbox
+          PBX_PERSONAL_MESSAGING=1 PBX_CALENDAR_PRESENCE=1 docker compose -f compose.yaml -f compose.secure.yaml -f compose.inbox.yaml -f compose.messaging.yaml up -d --wait --wait-timeout 120 admin inbox
           python3 - <<'PYOWNER'
           import json,os,secrets,ssl,time,urllib.request,urllib.error,urllib.parse
           from datetime import datetime,timezone
@@ -135,7 +135,7 @@ jobs:
               except urllib.error.HTTPError as e:assert e.code==status,e.code
           state=call("/api/state")
           assert state["network"]["sip_security"]=="tls-srtp"
-          config={"extensions":[{"number":n,"name":"Synthetic "+n,"password":secrets.token_hex(24)} for n in ("101","102")]}
+          config={"extensions":[{"number":n,"name":"Synthetic "+n,"password":secrets.token_hex(24),"share_presence":True} for n in ("101","102")]}
           state=call("/api/state",data={"revision":state["revision"],"config":config},method="PUT")
           users={};passwords={}
           for name,extension in (("ci-owner","101"),("ci-other","102")):
@@ -176,6 +176,11 @@ jobs:
               subprocess.run(["node","tests/ci_personal_sms_ui.mjs"],check=True,timeout=120)
           finally:fixture.unlink(missing_ok=True)
           assert call("/api/state")["revision"]==state["revision"] and not call("/api/state")["config"]["conferences"]
+          assert call("/api/portal/calendar-presence/directory",other)["signals"]=={"101":"busy"}
+          assert not call("/api/portal/calendar-presence",other)["connected"]
+          call("/api/portal/calendar-presence/revoke",owner,{})
+          assert call("/api/portal/calendar-presence/directory",other)["signals"]=={}
+          print("HTTPS calendar connector: scoped busy signal, no second-user credential and explicit revocation passed")
           owners=call("/api/messaging/owner")
           secondary=owners["lines"][1]["grant"]
           assert secondary and secondary["username"]=="ci-other" and secondary["extension"]=="102"

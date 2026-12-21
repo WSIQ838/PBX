@@ -114,14 +114,14 @@ def sanitize_restored_state(root):
         tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "settings" not in tables:raise ValueError("PBX settings missing")
         conn.execute("PRAGMA secure_delete=ON")
-        for name in ("account_sessions","login_attempts","enrollments","oidc_bindings","declared_availability","chat_messages","chat_members","portal_sms_attempts","portal_sms_grant","portal_sms_secondary_grants"):
+        for name in ("account_sessions","login_attempts","enrollments","oidc_bindings","declared_availability","calendar_signal_grants","chat_messages","chat_members","portal_sms_attempts","portal_sms_grant","portal_sms_secondary_grants"):
             if name in tables:conn.execute("DELETE FROM "+name)
         if "device_inventory" in tables:
             conn.execute("UPDATE device_inventory SET claimed_at=NULL,claimed_revision=NULL")
         if "accounts" in tables:
             conn.execute("UPDATE accounts SET mfa_pending='',mfa_pending_until=0")
     # These are derived reports, not original customer voicemail/CDR. Never serve restored telemetry as live.
-    for name in ("status.txt","queues.json","queue-history.json","supervisor.json","conferences.json",
+    for name in ("status.txt","queues.json","queue-wallboard.json","queue-history.json","supervisor.json","conferences.json",
                  "live-calls.json","voicemail-actions.json","recording-control.json"):
         (root/"telemetry"/name).unlink(missing_ok=True)
     # Restored commands have no valid worker boot and must not be offered for

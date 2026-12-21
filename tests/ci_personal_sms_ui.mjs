@@ -84,6 +84,18 @@ try{
   await until(()=>evaluate("document.getElementById('personal-sms-thread').textContent.includes('Browser-only synthetic preview')"),"explicit UI preview appears");
   await evaluate("document.querySelector('[data-page=portal]').click()");
   assert.equal(await evaluate("document.getElementById('personal-sms-active').hidden && document.getElementById('personal-sms-thread').textContent==='' && document.getElementById('personal-sms-form').elements.body.value===''"),true);
+  await until(()=>evaluate("!document.getElementById('calendar-presence-panel').hidden && document.getElementById('calendar-presence-status').textContent==='No active calendar connector.'"),"calendar connector available");
+  await evaluate("document.getElementById('calendar-presence-consent').click();document.getElementById('calendar-presence-issue').click()");
+  await until(()=>evaluate("!document.getElementById('calendar-presence-secret-panel').hidden && /^pbxcal_[A-Za-z0-9_-]{43}$/.test(document.getElementById('calendar-presence-secret').value)"),"one-time calendar credential");
+  const publishResult=await evaluate(`(async()=>{
+    const raw=document.getElementById('calendar-presence-secret').value;
+    const response=await fetch('/api/calendar-presence',{method:'POST',headers:{Authorization:'Bearer '+raw,'Content-Type':'application/json'},body:JSON.stringify({status:'busy',ttl_seconds:900})});
+    return {status:response.status,result:await response.json()};
+  })()`);
+  assert.deepEqual(publishResult,{status:200,result:{accepted:true}});
+  await evaluate("document.querySelector('[data-page=personal_sms]').click()");
+  assert.equal(await evaluate("document.getElementById('calendar-presence-secret').value===''&&document.getElementById('calendar-presence-secret-panel').hidden"),true);
+  console.log("Native browser calendar connector: explicit consent, scoped one-time token, busy signal and navigation cleanup passed");
   await evaluate("document.getElementById('logout').click()");
   await until(()=>evaluate("document.readyState==='complete'&&Boolean(document.getElementById('login'))&&!document.getElementById('login').hidden"),"logout");
   console.log("Native browser dedicated SMS preview: named user UI, exact correspondent, literal inbound/outbound display, explicit submission and page cleanup passed");
@@ -131,6 +143,10 @@ try{
   await until(()=>evaluate("document.readyState==='complete'&&typeof signIn==='function'&&!document.getElementById('login').hidden"),"administrator logout");
   await evaluate(`(()=>{const f=document.getElementById('account-login');f.elements.username.value='ci-other';f.elements.password.value=${JSON.stringify(fixture.otherPassword)};f.requestSubmit();})()`);
   await until(()=>evaluate("!document.getElementById('shell').hidden"),"secondary user login");
+  await evaluate("document.querySelector('[data-page=portal]').click()");
+  await until(()=>evaluate("Array.from(document.querySelectorAll('#portal-directory tbody tr')).some(row=>row.cells[0].textContent==='101'&&row.cells[4].textContent==='Busy')"),"second user's scoped calendar busy status");
+  await until(()=>evaluate("document.getElementById('calendar-presence-status').textContent==='No active calendar connector.'"),"second user has no connector");
+  assert.equal(await evaluate("document.getElementById('calendar-presence-secret').value"),"");
   await evaluate("document.querySelector('[data-page=personal_sms]').click()");
   await until(()=>evaluate("!document.getElementById('personal-sms-active').hidden && document.getElementById('personal-sms-status').textContent.includes('+12025550104')"),"secondary user's dedicated line");
   assert.deepEqual(await evaluate("[...document.getElementById('personal-sms-peer').options].map(o=>o.value)"),["","+12025550103"]);

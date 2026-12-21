@@ -17,6 +17,7 @@ from history import recent_calls, filter_calls, csv_report
 from call_archive import CallArchive
 from engine_status import engine_status, deployment_status
 from presence import coarse_presence
+from calendar_presence import CalendarPresence,CalendarConsent,CalendarSignal,CalendarDenied,CalendarLimited
 from queue_report import queue_report
 from queue_wallboard import report as queue_wallboard_report
 from queue_history_report import report as queue_history_report, csv_export as queue_history_csv, period_csv_export as queue_period_csv
@@ -95,7 +96,7 @@ class Rollback(StrictModel):
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
                mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None, turn_secret:bytes|None=None,
-               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default, internal_chat_enabled:bool=False,personal_messaging_enabled:bool=False):
+               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default, internal_chat_enabled:bool=False,personal_messaging_enabled:bool=False,calendar_presence_enabled:bool=False):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -110,7 +111,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         raise RuntimeError("Personal messaging requires the secure HTTPS deployment")
     if internal_chat_enabled and network.sip_security=="udp":
         raise RuntimeError("Internal messaging requires the secure HTTPS deployment")
+    if calendar_presence_enabled and network.sip_security=="udp":
+        raise RuntimeError("Calendar presence requires the secure HTTPS deployment")
     accounts = Accounts(store)
+    calendar_presence=CalendarPresence(store,calendar_presence_enabled,mfa_policy)
     chat = InternalChat(store,internal_chat_enabled)
     personal_line = PersonalMessaging(store,messaging,inbox_path,personal_messaging_enabled)
     enrollments = Enrollments(store)
@@ -183,14 +187,24 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             try:await asyncio.to_thread(chat.cleanup)
             except Exception:pass  # Retrying on access/startup; never log private content.
 
+    async def prune_calendar_presence():
+        while True:
+            await asyncio.sleep(60)
+            try:await asyncio.to_thread(calendar_presence.cleanup)
+            except Exception:pass
+
     @asynccontextmanager
     async def lifespan(_app):
         if scheduled_backup: scheduled_backup.start(store)
         if call_archive: call_archive.start()
         cleanup=asyncio.create_task(prune_message_history()) if messaging and messaging.history else None
         chat_cleanup=asyncio.create_task(prune_internal_chat()) if chat.enabled else None
+        calendar_cleanup=asyncio.create_task(prune_calendar_presence()) if calendar_presence.enabled else None
         try: yield
         finally:
+            if calendar_cleanup:
+                calendar_cleanup.cancel()
+                with suppress(asyncio.CancelledError):await calendar_cleanup
             if chat_cleanup:
                 chat_cleanup.cancel()
                 with suppress(asyncio.CancelledError):await chat_cleanup
@@ -211,7 +225,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
-        if request.url.path.startswith(("/api/portal/chat","/api/portal/sms","/api/messaging/owner","/api/conference-bookings/preview-calendar")) and request.method in ("POST","PUT"):
+        if request.url.path.startswith(("/api/portal/chat","/api/portal/sms","/api/messaging/owner","/api/conference-bookings/preview-calendar","/api/portal/calendar-presence","/api/calendar-presence")) and request.method in ("POST","PUT"):
             try:size=int(request.headers.get("content-length","-1"))
             except ValueError:size=-1
             if not 0 < size <= 8192:
@@ -594,7 +608,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(404,"Phone extension not found")
         return {"revision":rev,"extension":body.extension,"password":password,"status":"draft-rotated"}
 
-    def portal_state(actor):
+    def portal_state(actor,secure=False,authorization=""):
         rev, config = store.read()
         phone = next((e for e in config.extensions if e.number==actor.extension),None)
         if not phone:
@@ -604,13 +618,14 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:
             favorites=accounts.own_favorites(actor)
             declared=accounts.availability(actor,rev)
-        except (ValueError,ContactConflict):raise HTTPException(409,"Account or configuration changed; refresh")
+            calendar_signals=calendar_presence.directory(actor,authorization,rev) if secure else {}
+        except (ValueError,ContactConflict,CalendarDenied):raise HTTPException(409,"Account or configuration changed; refresh")
         return {"revision":rev,"generated_revision":store.generated_revision(),
                 "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone), "web_voicemail":any(m.extension==phone.number and m.web_access for m in config.mailboxes),
                 "directory":[{"number":e.number,"name":e.name,"favorite":e.number in favorites,
                               "presence":presence.get(e.number,"unknown") if e.share_presence else "private",
-                              "declared_availability":declared.get(e.number)} for e in config.extensions],
-                "my_availability":declared.get(phone.number),
+                              "declared_availability":declared.get(e.number),"calendar_availability":calendar_signals.get(e.number)} for e in config.extensions],
+                "my_availability":declared.get(phone.number),"calendar_presence_enabled":bool(secure and calendar_presence.enabled),
                 "blf_targets":[{"number":e.number,"name":e.name,"share_blf":e.share_blf}
                     for e in config.extensions if e.number in phone.blf_targets],
                 "conference_bookings":conference_bookings(config,phone.number),
@@ -628,8 +643,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
                                   for q in config.queues if (q.agent_controls or q.dynamic_membership) and phone.number in q.members and not phone.do_not_disturb]}
 
     @app.get("/api/portal")
-    def get_portal(actor: Principal = Depends(personal)):
-        return portal_state(actor)
+    def get_portal(request:Request,actor: Principal = Depends(personal)):
+        return portal_state(actor,request.url.scheme=="https",request.headers.get("authorization",""))
 
     def chat_access(request:Request,actor:Principal=Depends(personal)):
         if not chat.enabled or request.url.scheme!="https":
@@ -696,6 +711,42 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def update_directory_favorite(body:FavoriteChange,actor:Principal=Depends(personal)):
         try:return {"favorites":accounts.update_favorite(actor,body)}
         except ValueError:raise HTTPException(422,"Choose an existing other internal extension")
+
+    def calendar_access(request:Request,actor:Principal=Depends(personal)):
+        if not calendar_presence.enabled or request.url.scheme!="https":
+            raise HTTPException(403,"Calendar presence requires the enabled HTTPS deployment")
+        return actor,request.headers.get("authorization","")
+
+    @app.exception_handler(CalendarDenied)
+    async def calendar_denied(_request,exc):
+        return JSONResponse({"detail":str(exc)},403)
+
+    @app.exception_handler(CalendarLimited)
+    async def calendar_limited(_request,exc):
+        return JSONResponse({"detail":str(exc)},429,headers={"Retry-After":"15"})
+
+    @app.get("/api/portal/calendar-presence")
+    def calendar_presence_status(access=Depends(calendar_access)):
+        return calendar_presence.status(*access)
+
+    @app.get("/api/portal/calendar-presence/directory")
+    def calendar_presence_directory(access=Depends(calendar_access)):
+        rev,_=store.read()
+        return {"revision":rev,"signals":calendar_presence.directory(*access,rev)}
+
+    @app.post("/api/portal/calendar-presence/issue")
+    def calendar_presence_issue(body:CalendarConsent,access=Depends(calendar_access)):
+        return calendar_presence.issue(*access,body.confirmed)
+
+    @app.post("/api/portal/calendar-presence/revoke")
+    def calendar_presence_revoke(access=Depends(calendar_access)):
+        return calendar_presence.revoke(*access)
+
+    @app.post("/api/calendar-presence")
+    def calendar_presence_publish(body:CalendarSignal,request:Request):
+        if not calendar_presence.enabled or request.url.scheme!="https":
+            raise HTTPException(403,"Calendar presence requires the enabled HTTPS deployment")
+        return calendar_presence.publish(request.headers.get("authorization",""),body)
 
     @app.put("/api/portal/availability")
     def set_availability(body:AvailabilityChange,actor:Principal=Depends(personal)):
@@ -808,12 +859,12 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         return Response(data,media_type="audio/wav")
 
     @app.put("/api/portal")
-    def save_portal(body: PortalChange, actor: Principal = Depends(personal)):
+    def save_portal(body: PortalChange, request:Request, actor: Principal = Depends(personal)):
         try:
             store.update_portal(actor,body)
         except (ValueError,ValidationError):
             raise HTTPException(422,"Invalid forwarding, ring time or extension assignment")
-        return portal_state(actor)
+        return portal_state(actor,request.url.scheme=="https",request.headers.get("authorization",""))
 
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()
@@ -1117,6 +1168,8 @@ def from_env():
     if personal_messaging_enabled not in ("0","1"):raise RuntimeError("PBX_PERSONAL_MESSAGING must be 0 or 1")
     chat_enabled=os.environ.get("PBX_INTERNAL_CHAT","0")
     if chat_enabled not in ("0","1"):raise RuntimeError("PBX_INTERNAL_CHAT must be 0 or 1")
+    calendar_enabled=os.environ.get("PBX_CALENDAR_PRESENCE","0")
+    if calendar_enabled not in ("0","1"):raise RuntimeError("PBX_CALENDAR_PRESENCE must be 0 or 1")
     oidc_enabled=os.environ.get("PBX_OIDC","0")
     if oidc_enabled not in ("0","1"):raise RuntimeError("PBX_OIDC must be 0 or 1")
     oidc_config=read_oidc_config(Path("/run/pbx-oidc/config.json")) if oidc_enabled=="1" else None
@@ -1126,4 +1179,4 @@ def from_env():
         archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
                             int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
-                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1",personal_messaging_enabled=personal_messaging_enabled=="1")
+                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1",personal_messaging_enabled=personal_messaging_enabled=="1",calendar_presence_enabled=calendar_enabled=="1")

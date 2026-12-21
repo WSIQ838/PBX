@@ -6,6 +6,7 @@ services:
     environment:
       PBX_ADMIN_TOKEN: ${PBX_ADMIN_TOKEN:?Run install.ps1 to initialize the admin token}
       PBX_MFA_POLICY: ${PBX_MFA_POLICY:-optional}
+      PBX_CALENDAR_PRESENCE: ${PBX_CALENDAR_PRESENCE:-0}
       PBX_INTERNAL_CHAT: ${PBX_INTERNAL_CHAT:-0}
       PBX_EXTERNAL_HOST: ${PBX_EXTERNAL_HOST:-127.0.0.1}
       PBX_SIP_PORT: ${PBX_SIP_PORT:-5060}

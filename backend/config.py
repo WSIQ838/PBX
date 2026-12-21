@@ -1011,6 +1011,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         n = e.number
         p.extend(["", f"[{n}]", "type=endpoint", f"transport={transport}",
                   *(["webrtc=yes","dtls_auto_generate_cert=yes","media_encryption=dtls","media_encryption_optimistic=no",f"from_domain={network.external_host}"] if web else ["media_encryption=sdes", "media_encryption_optimistic=no"] if tls else []),
+                  *([f"media_address={network.remote_phone_ip}", "bind_rtp_to_media_address=no"] if network.remote_phone_ip else []),
                   f"context=phone-{n}",
                   *([f"subscribe_context=blf-{n}"] if allowed_blf(e) else []),
                   "disallow=all", "allow=ulaw,alaw", "dtmf_mode=rfc4733",

@@ -98,6 +98,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
 - [ ] Validate encrypted SIP/media with real phones and secure carrier TLS/SRTP interoperability.
 - [x] Optional private VPN desk-phone deployment overlay, exact private TLS/SRTP bindings, loopback admin, validated generated/startup identity and read-only Windows VPN adapter preflight; [Isolated native TLS registration](https://github.com/WSIQ838/PBX/actions/runs/50685528723) and [Windows preflight source checks](https://github.com/WSIQ838/PBX/actions/runs/50685528714) passed.
+- [ ] Native published private-bind SDES-SRTP echo and plaintext rejection: source fixture added, pending native CI.
 - [ ] Real VPN-connected remote endpoint media, site NAT/interruption and firewall acceptance, managed SBC with robust remote NAT traversal.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
 - [x] Optional host-enforced named-account MFA policy (privileged roles or all accounts); limit pre-enrollment sessions to identity, setup and logout.

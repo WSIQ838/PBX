@@ -20,6 +20,11 @@ class RemotePhoneTests(unittest.TestCase):
         self.assertIn("external_signaling_port=5061",p)
         self.assertIn("media_encryption=sdes",p)
         self.assertIn("media_encryption_optimistic=no",p)
+        self.assertIn("media_address="+IP,p.split("[101]",1)[1])
+        self.assertIn("bind_rtp_to_media_address=no",p)
+        ordinary=render(cfg,Network(external_host="127.0.0.1",sip_port=5061,sip_security="tls-srtp"))["pjsip.conf"]
+        self.assertNotIn("\nmedia_address=",ordinary)
+        self.assertNotIn("bind_rtp_to_media_address=",ordinary)
         self.assertNotIn("protocol=udp",p)
         for changes in ({"external_host":"10.77.89.2"},{"sip_port":5060},{"sip_security":"udp"},{"allow_secure_carriers":True},
                         {"remote_phone_ip":"127.0.0.1","external_host":"127.0.0.1"},{"remote_phone_ip":"0.0.0.0","external_host":"0.0.0.0"},

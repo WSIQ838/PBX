@@ -71,8 +71,12 @@ jobs:
           with os.fdopen(os.open("/tmp/pbx-ci-remote-phones.json",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:json.dump(passwords,f)
           PY
           docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml up -d --build --wait --wait-timeout 120 asterisk
-      - name: Verify host-published TLS phone registrations
-        run: python3 tests/ci_remote_phone.py
+      - name: Install distro SRTP test client dependency
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-pylibsrtp
+      - name: Verify host-published TLS registration and encrypted audio
+        run: /usr/bin/python3 tests/ci_remote_phone.py
       - name: Logs on failure
         if: failure()
         run: docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml logs --tail 60 asterisk

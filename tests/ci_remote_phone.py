@@ -1,8 +1,9 @@
-"""Certificate-verified SIP digest registration through a private published bind.
+"""Certificate-verified SIP digest, mandatory SDES and encrypted echo through a private bind.
 
 Disposable host-alias fixture; no real VPN, public connection or carrier calls.
 """
-import json,os,re,secrets,socket,ssl,subprocess,time
+import base64,json,os,re,secrets,socket,ssl,struct,subprocess,time
+from pylibsrtp import Policy,Session
 from pathlib import Path
 from ci_sip import auth,parse,parse_request
 
@@ -65,20 +66,116 @@ class TLSUA:
         if authorization:lines.append("Authorization: "+authorization)
         lines.extend(["Content-Length: 0","",""])
         self.signal.sendall("\r\n".join(lines).encode("ascii"))
-        while True:
+        code,headers,_=self.final(self.callid,self.cseq,"REGISTER")
+        return code,headers
+    def auxiliary(self,message):
+        request=parse_request(message)
+        if request and request[0]=="OPTIONS":
+            headers=request[2]
+            to=headers["to"] if ";tag=" in headers["to"] else headers["to"]+";tag="+secrets.token_hex(8)
+            response=["SIP/2.0 200 OK","Via: "+headers["via"],"From: "+headers["from"],"To: "+to,
+                      "Call-ID: "+headers["call-id"],"CSeq: "+headers["cseq"],"Content-Length: 0","",""]
+            self.signal.sendall("\r\n".join(response).encode("ascii"))
+    def final(self,callid,cseq,method):
+        deadline=time.monotonic()+10
+        while time.monotonic()<deadline:
             message=self.recv()
             result=parse(message)
             if result:
-                code,headers,_=result
-                if headers.get("call-id")==self.callid and headers.get("cseq","").upper()==f"{self.cseq} REGISTER" and code>=200:return code,headers
-                continue
-            request=parse_request(message)
-            if request and request[0]=="OPTIONS":
-                headers=request[2]
-                to=headers["to"] if ";tag=" in headers["to"] else headers["to"]+";tag="+secrets.token_hex(8)
-                response=["SIP/2.0 200 OK","Via: "+headers["via"],"From: "+headers["from"],"To: "+to,
-                          "Call-ID: "+headers["call-id"],"CSeq: "+headers["cseq"],"Content-Length: 0","",""]
-                self.signal.sendall("\r\n".join(response).encode("ascii"))
+                code,headers,body=result
+                if headers.get("call-id")==callid and headers.get("cseq","").upper()==f"{cseq} {method}" and code>=200:
+                    return code,headers,body
+            else:self.auxiliary(message)
+        raise RuntimeError(f"No final {method} response")
+    @staticmethod
+    def branch():return "z9hG4bK"+secrets.token_hex(12)
+    def dialog_send(self,method,uri,callid,tag,cseq,branch,to,body="",authorization=None):
+        lines=[f"{method} {uri} SIP/2.0",f"Via: SIP/2.0/TLS {self.local};branch={branch};rport",
+               f"From: <{self.address}>;tag={tag}",f"To: {to}",f"Call-ID: {callid}",
+               f"CSeq: {cseq} {method}",f"Contact: {self.contact}","Max-Forwards: 70",
+               "User-Agent: PBX-Remote-Disposable"]
+        if authorization:lines.append("Authorization: "+authorization)
+        if body:lines.append("Content-Type: application/sdp")
+        data=body.encode("ascii")
+        lines.append(f"Content-Length: {len(data)}")
+        self.signal.sendall(("\r\n".join(lines)+"\r\n\r\n").encode("ascii")+data)
+    def bye(self,uri,callid,tag,to):
+        self.dialog_send("BYE",uri,callid,tag,3,self.branch(),to)
+        code,h,_=self.final(callid,3,"BYE")
+        if code==401:
+            digest=auth(h["www-authenticate"],self.user,self.password,"BYE",uri)
+            self.dialog_send("BYE",uri,callid,tag,4,self.branch(),to,authorization=digest)
+            code,_,_=self.final(callid,4,"BYE")
+        assert code==200,f"Echo BYE failed: {code}"
+    def echo(self,encrypted=True):
+        # Fixed internal echo route, fresh key and SSRC for every call.
+        callid=secrets.token_hex(16)+"@pbx-ci-remote";tag=secrets.token_hex(8)
+        uri=f"sip:*43@{HOST}:{PORT}";to=f"<{uri}>"
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as media:
+            media.bind((HOST,0))
+            key=secrets.token_bytes(30)
+            profile="RTP/SAVP" if encrypted else "RTP/AVP"
+            lines=["v=0",f"o=pbxci 1 1 IN IP4 {HOST}","s=PBX synthetic",
+                   f"c=IN IP4 {HOST}","t=0 0",f"m=audio {media.getsockname()[1]} {profile} 0",
+                   "a=rtpmap:0 PCMU/8000","a=ptime:20","a=sendrecv"]
+            if encrypted:lines.append("a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:"+base64.b64encode(key).decode("ascii"))
+            offer="\r\n".join(lines+[""])
+            branch=self.branch()
+            self.dialog_send("INVITE",uri,callid,tag,1,branch,to,offer)
+            code,h,_=self.final(callid,1,"INVITE")
+            assert code==401,f"Expected INVITE digest challenge, got {code}"
+            self.dialog_send("ACK",uri,callid,tag,1,branch,h["to"])
+            digest=auth(h["www-authenticate"],self.user,self.password,"INVITE",uri)
+            branch=self.branch()
+            self.dialog_send("INVITE",uri,callid,tag,2,branch,to,offer,digest)
+            code,h,answer=self.final(callid,2,"INVITE")
+            if code>=300:
+                self.dialog_send("ACK",uri,callid,tag,2,branch,h["to"])
+                assert not encrypted and code==488,f"Unexpected echo offer response: {code}"
+                return 0
+            assert code==200,f"Expected echo answer, got {code}"
+            match=re.search(r"<((?:sip|sips):[^>]+)>",h["contact"])
+            assert match and not re.search(r"[\r\n ]",match[1]),"Invalid echo contact"
+            # Route dialog requests on the already certificate-verified TLS stream.
+            remote=match[1]
+            self.dialog_send("ACK",remote,callid,tag,2,self.branch(),h["to"])
+            try:
+                assert encrypted,"Mandatory SRTP accepted an unsecured offer"
+                addr=re.search(r"(?m)^c=IN IP4 ([0-9.]+)\r?$",answer)
+                m=re.search(r"(?m)^m=audio ([0-9]+) RTP/SAVP ([0-9 ]+)\r?$",answer)
+                crypto=re.search(r"(?m)^a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:([A-Za-z0-9+/=]+)\r?$",answer)
+                assert addr and addr[1]==HOST and m and "0" in m[2].split(),"Wrong advertised secure audio address or codec"
+                assert 10000<=int(m[1])<=10200 and crypto,"Wrong secure audio port or crypto suite"
+                answer_key=base64.b64decode(crypto[1],validate=True)
+                assert len(answer_key)==30,"Unexpected SRTP key size"
+                tx=Session(policy=Policy(key=key,ssrc_type=Policy.SSRC_ANY_OUTBOUND))
+                rx=Session(policy=Policy(key=answer_key,ssrc_type=Policy.SSRC_ANY_INBOUND))
+                media.connect((HOST,int(m[1])));media.setblocking(False)
+                ssrc=secrets.randbits(32);frames=set();received=set()
+                def drain():
+                    while True:
+                        try:packet=media.recv(2048)
+                        except BlockingIOError:return
+                        if len(packet)<12 or packet[1]&127!=0:continue
+                        # Authentication must succeed; plaintext or tampered packets fail.
+                        decoded=rx.unprotect(packet)
+                        assert len(packet)==len(decoded)+10,"Missing SRTP authentication tag"
+                        payload=decoded[12:]
+                        if payload in frames:received.add(payload)
+                for seq in range(1,101):
+                    # Distinct, deterministic synthetic mu-law frames; no recorded speech.
+                    payload=bytes(32+((seq*7+i*13)%192) for i in range(160))
+                    frames.add(payload)
+                    plain=struct.pack("!BBHII",0x80,0,seq,seq*160,ssrc)+payload
+                    cipher=tx.protect(plain)
+                    assert len(cipher)==len(plain)+10 and cipher[12:172]!=payload
+                    media.send(cipher);time.sleep(.02);drain()
+                deadline=time.monotonic()+1
+                while time.monotonic()<deadline:
+                    drain();time.sleep(.02)
+                assert len(received)>=30,f"Insufficient authenticated synthetic echo frames: {len(received)}"
+                return len(received)
+            finally:self.bye(remote,callid,tag,h["to"])
     def register(self,expiry=120,wrong=False):
         code,h=self.send_register(expiry)
         assert code==401, f"Expected REGISTER digest challenge, got {code}"
@@ -108,8 +205,14 @@ try:
         assert re.search(r"(?m)^\s*Contact:\s+"+n+r"/",contacts),f"Missing native TLS contact for {n}"
         endpoint=native("pjsip show endpoint "+n)
         assert "transport-tls" in endpoint and re.search(r"media_encryption\s*:\s*sdes",endpoint)
+    clients[0].echo(encrypted=False)
+    echoed=clients[0].echo()
+    for attempt in range(10):
+        if re.search(r"(?m)^0 active channels",native("core show channels count")):break
+        time.sleep(.5)
+    else:raise AssertionError("Native echo channel remained after BYE")
     for client in clients:client.register(expiry=0)
     assert "No objects found" in native("pjsip show contacts")
-    print("Private published TLS/SRTP policy verified: wrong certificate/password refused, two digest registrations and deregistrations passed")
+    print("Private published TLS/SRTP policy verified: wrong certificate/password refused, two digest registrations and deregistrations passed; plaintext offer rejected; "+str(echoed)+" authenticated SRTP echo frames; channel removed")
 finally:
     for client in clients:client.close()

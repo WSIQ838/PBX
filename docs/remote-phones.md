@@ -20,7 +20,9 @@ its separate deployment. The base loopback PBX is unchanged.
    bridge address. This overlay fixes SIP TLS at 5061 and the RTP range at
    UDP 10000–10200 on that exact address. The HTTPS administrator is bound
    only to 127.0.0.1 TCP 8445 (or the selected local HTTPS port). The same
-   private VPN IP is advertised in SIP and SDP. The application validates
+   private VPN IP is configured as the SIP external address and explicitly
+   advertised by the remote endpoint SDP profile; the RTP socket remains
+   bound to a container-local interface. The application validates
    the secure deployment identity, private IP and non-overlap with Docker
    and refuses secure-carrier mode; Asterisk also rejects a snapshot
    generated for a different VPN bind or the ordinary TLS deployment.
@@ -80,7 +82,10 @@ The disposable automated test uses a Linux runner-only private host alias,
 not a real VPN. It checks exact published mappings, certificate verification,
 wrong-password denial, two authenticated TLS SIP registrations and
 deregistrations and the native mandatory SRTP endpoint policy. [The isolated native test](https://github.com/WSIQ838/PBX/actions/runs/50685528723) and [Windows preflight source checks](https://github.com/WSIQ838/PBX/actions/runs/50685528714) passed at revision `4f19cd39bb8c23d46e84c13b2c249ec9aaf5d0b6`. No carrier
-calls or physical device actions are involved.
+calls or physical device actions are involved. The expanded fixture also
+rejects plaintext-only SDP, tests actual authenticated encrypted PCMU echo
+using the distro SRTP library, and requires native channel teardown; this
+new native run is pending.
 
 On the actual Windows host and authorized remote sites, still verify:
 

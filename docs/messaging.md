@@ -150,7 +150,7 @@ that user and review any reassignment deliberately.
 
 Revocation, account disable/reassignment/deletion, password changes, MFA
 reset and OIDC binding changes invalidate the grant and its user-visible
-ownership records. Turning the feature off, changing its messaging policy or removing its number revoke that line grant.
+ownership records. Changing a line’s messaging policy or removing its number revokes that line grant.
 Turning off personal messaging, or restoring portable configuration or full
 volumes, revokes every grant.
 This is not a deletion of retained administrator lab history or provider

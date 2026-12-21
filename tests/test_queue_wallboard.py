@@ -68,9 +68,17 @@ class WallboardTests(unittest.TestCase):
                 wallboard.tick();self.assertEqual(calls,["queue show"])
                 response=client.get(url,headers=H)
                 self.assertEqual(response.status_code,200);self.assertEqual(response.headers["Cache-Control"],"no-store")
-                rows=response.json()["queues"];self.assertEqual(len(rows),1);self.assertEqual(rows[0]["queue"],"201")
-                self.assertEqual(rows[0]["longest_wait_seconds"],62)
-                self.assertNotIn("private",response.text);self.assertNotIn("101",response.text)
+                result=response.json()
+                self.assertEqual(set(result),{"status","timestamp","revision","queues"})
+                self.assertEqual(result["status"],"ready")
+                self.assertEqual(result["revision"],1)
+                self.assertIs(type(result["timestamp"]),int)
+                # Exact schema and aggregate values prove that caller/agent IDs
+                # are absent; searching raw JSON for digits of an extension is
+                # incorrect because an epoch timestamp can contain them.
+                self.assertEqual(result["queues"],[{"queue":"201","name":"Wallboard","waiting":2,
+                    "longest_wait_seconds":62,"agents":{"idle":1,"busy":1,"paused":1,"unavailable":1,"unknown":0,"logged_out":1}}])
+                self.assertNotIn("private",response.text)
                 self.assertEqual(client.get(url).status_code,401)
                 for role in ("operator","user"):
                     account={"username":"wallboard-"+role,"display_name":"Wallboard "+role,"role":role,"password":"wallboard-test-password"}

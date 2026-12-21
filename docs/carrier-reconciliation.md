@@ -39,3 +39,99 @@ The new JSON report contains exact decimal charge totals, uniquely paired charge
 - Exit 1: rejected input or filesystem error; no existing report overwritten.
 
 Each input is limited to 8 MiB and 20,000 data rows. IDs must be unique in their source, phone numbers international format, duration 0–604800 seconds, USD amounts nonnegative plain decimal up to six fractional digits. Credits, taxes, recurring fees, other currencies, billing increments, multi-leg reconciliation and real Voxtelesys interoperability are explicitly out of scope. No records are uploaded, and the report never places calls.
+
+## Explicit mapping and preview helper
+
+The optional `tools/normalize_carrier_cdr.py` converts a bounded source
+export to the exact reconciliation CSV format using an operator-reviewed
+JSON mapping. For Voxtelesys, the [provider portal call-record export guide](https://voxtelesys.com/tutorial/voxtelesys-portal-view-call-records)
+describes obtaining a CSV for a selected date range and trunk group.
+Do not assume any source header, billing meaning or data format from this
+guide: a real provider export must be reviewed and mapped locally. The
+helper is offline and does not retrieve the export or authenticate to a
+provider.
+
+Use separate approved maps for the PBX and carrier exports. The following
+example is **synthetic**, not an assertion of Voxtelesys column names:
+
+```json
+{
+  "kind": "carrier",
+  "header": ["record", "started", "called", "connected_ms", "amount", "direction", "trunk", "result", "currency"],
+  "columns": {
+    "id": "record",
+    "start_utc": "started",
+    "destination": "called",
+    "answered_seconds": "connected_ms",
+    "charge_usd": "amount"
+  },
+  "selectors": {
+    "direction": {"column": "direction", "value": "OUT"},
+    "trunk": {"column": "trunk", "value": "approved-test-trunk"},
+    "disposition": {"column": "result", "value": "CONNECTED"},
+    "currency": {"column": "currency", "value": "USD"}
+  },
+  "time_format": "offset-rfc3339",
+  "duration_format": "milliseconds-exact",
+  "number_format": "international-digits",
+  "start_utc": "2026-12-20T00:00:00Z",
+  "end_utc": "2026-12-21T00:00:00Z",
+  "currency": "USD"
+}
+```
+
+Copy **every** source header exactly in order, including unused columns.
+Map each output field to a distinct source column. Select exact documented
+outbound, approved trunk and answered status values using three separate
+source columns. A carrier map explicitly declares USD and may additionally
+select a USD currency column; omit the currency selector only if the
+original export is known to contain exclusively USD per-call charges. A PBX
+map uses `"kind": "pbx"`, `"currency": null`, and omits the
+`charge_usd` field and any currency selector. If your export does not
+contain enough information to validate these selections, use the existing
+manually reviewed normalized format instead.
+
+Allowed conversions:
+
+- `offset-rfc3339`: whole-second ISO timestamp with explicit Z or numeric
+  offset; converted to UTC. `declared-utc-space` accepts
+  YYYY-MM-DD HH:MM:SS **only** when the source is independently documented
+  to be UTC. No local timezone or DST inference.
+- `seconds`, `milliseconds-exact`, `hh:mm:ss`: exact connected seconds.
+  Nonintegral milliseconds are rejected; never map billed units or rounded
+  minutes as connected duration.
+- `e164` or `international-digits`: the latter merely prefixes + to a
+  known complete country-code-inclusive number. Never use it to guess the
+  country of a national/local number.
+- Nonnegative USD per-call decimals remain exact. No exchange rates, credits,
+  fees, taxes or charge estimation.
+
+Preview, inspecting the selected and excluded row counts against the source
+and the exact half-open UTC interval (up to 31 days):
+
+```powershell
+python .\tools\normalize_carrier_cdr.py --source C:\Protected\carrier-original.csv --mapping C:\Protected\carrier-map.json
+```
+
+The command outputs only counts and a SHA-256 preview digest. No output file
+is created. If the mapping scope and counts are correct, supply the actual
+digest from that preview:
+
+```powershell
+python .\tools\normalize_carrier_cdr.py --source C:\Protected\carrier-original.csv --mapping C:\Protected\carrier-map.json --output C:\Protected\carrier-normalized.csv --expected-digest $reviewedPreviewDigest
+```
+
+Any source byte or mapping byte change invalidates the digest, even if
+unselected metadata changes. The exact source header, selected interval,
+unique IDs and validated normalized rows are checked again, and the output
+is created exclusively (never overwritten). No selected data or customer
+identity is printed to stdout. As before, retain originals independently and
+review discrepancies through the comparison tool; protect all CSVs and maps
+with restricted local ACLs. The helper does not certify that a mapped field
+really represents the claimed accounting concept. Real Voxtelesys schema,
+completeness, charge and multi-leg acceptance still require operator review.
+
+Synthetic tests cover exact filtering, offset-to-UTC conversion, strict
+duration and number formats, mapped PBX and carrier output through the
+existing comparison parser, duplicate/empty/out-of-period refusal, changed
+preview refusal and non-overwriting output.

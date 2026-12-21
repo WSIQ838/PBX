@@ -117,3 +117,5 @@ detect deliberate truncation or reconstruction, and merely verifying a
 collector's own current tip is not independent evidence. Production
 immutable/retention-locked storage, monitoring, key custody, clock monitoring
 and off-host operations acceptance are still required.
+
+The independent archive's four source tests passed, as did a local signer-to-collector CLI smoke using a disposable audit database. The [native Docker signed-checkpoint and independent archive step](https://github.com/WSIQ838/PBX/actions/runs/50708533333/job/156473519914) also passed at revision `0f888880`: the signed outputs were accepted, the receipt chain was verified and a stale anchor was denied. The broader workflow was still running at the time of this observation.

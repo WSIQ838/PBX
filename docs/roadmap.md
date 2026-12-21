@@ -60,6 +60,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Opt-in explicitly dialed internal recordings with notice, scoped approved endpoints, fixed archive quota, age retention and audited admin playback.
 - [x] Optional persisted bounded CDR archive with cursor/checkpoint, retention, daily UTC summary, filter pagination and audited export.
 - [x] Offline conservative normalized PBX/carrier CDR comparison with mutual unique candidate matching, exact USD charge aggregation and discrepancy report; no provider integration.
+- [x] Explicit offline PBX/carrier CSV map and scoped normalization preview, exact filters/UTC interval/units, digest-gated exclusive normalized file and existing reconciliation contract; real provider-specific approved mappings and charge semantics remain open.
 - [x] Explicit caller-consented opt-in queue recording, separate agent notice and approved agents, no service transfer, bounded total duration, private queue recording identifiers and existing retention/export/deletion workflow.
 - [ ] Full carrier reconciliation and original log retention, production consent/policy review, direct external recording and actual queue/recorded-call verification.
 - [x] Audited completed-recording WAV export and opt-in individual deletion, applied-policy and digest checks, verified removal receipts, and invalidated recovery control state.
@@ -82,7 +83,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Optional automatic encrypted configuration/account/greeting archives with interval, retention and recovery administrator status.
 - [x] Private runtime snapshot staging, exact startup identity status and operator-run Windows apply helper with active-call refusal and explicit restart confirmation.
 - [x] Offline signed Ed25519 audit checkpoint and independent overlap comparison with protected operator-held signing key and read-only state mount.
-- [x] Independent off-host signed checkpoint archive reference tool, explicit baseline and independently retained tip receipt, fresh overlapping append transactions, full receipt-chain verification, stale anchor/rollback/truncation rejection and four source tests; actual remote transport, continuous operation and retention-locked storage remain open.
+- [x] Independent off-host signed checkpoint archive reference tool, explicit baseline and independently retained tip receipt, fresh overlapping append transactions, full receipt-chain verification, stale anchor/rollback/truncation rejection and four source tests; [native Docker signed-output step passed](https://github.com/WSIQ838/PBX/actions/runs/50708533333/job/156473519914). Actual remote transport, continuous operation and retention-locked storage remain open.
 - [ ] Real Windows apply/rollback drills, live service checks, real scheduled full-volume disaster recovery operation and fresh-host restoration, continuously off-host anchored/append-only audit and independent centralized monitoring.
 - [ ] PostgreSQL migration and schema migrations when appropriate.
 

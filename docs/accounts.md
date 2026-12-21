@@ -74,7 +74,7 @@ This is a single-organization PBX, not a tenant-scoped CRM. Publish only informa
 
 The [private OIDC integration](oidc.md) allows explicitly mapped named accounts with an already enrolled local authenticator to authenticate via a reviewed identity provider, then verify a fresh PBX TOTP code. Local password and recovery-token access remain available; organization identity does not assign PBX roles or extensions.
 
-Administrators may also import an approved UTF-8 CSV snapshot from a CRM through the [directory import workflow](directory-import.md). Assigned users cannot import or modify shared contacts.
+Administrators may also import an approved UTF-8 CSV snapshot from a CRM through the [directory import workflow](directory-import.md), including an optional [read-only HubSpot snapshot connector](hubspot-directory.md). Assigned users cannot import or modify shared contacts.
 
 ### Temporary declared availability
 

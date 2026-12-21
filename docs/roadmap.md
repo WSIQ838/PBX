@@ -98,7 +98,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
 - [ ] Validate encrypted SIP/media with real phones and secure carrier TLS/SRTP interoperability.
 - [x] Optional private VPN desk-phone deployment overlay, exact private TLS/SRTP bindings, loopback admin, validated generated/startup identity and read-only Windows VPN adapter preflight; [Isolated native TLS registration](https://github.com/WSIQ838/PBX/actions/runs/50685528723) and [Windows preflight source checks](https://github.com/WSIQ838/PBX/actions/runs/50685528714) passed.
-- [ ] Native published private-bind SDES-SRTP echo and plaintext rejection: source fixture added, pending native CI.
+- [x] [Native published private-bind SDES-SRTP echo and plaintext rejection passed](https://github.com/WSIQ838/PBX/actions/runs/50704848733/job/156461893333) (100 authenticated synthetic frames, channel/contact removal).
 - [ ] Real VPN-connected remote endpoint media, site NAT/interruption and firewall acceptance, managed SBC with robust remote NAT traversal.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
 - [x] Optional host-enforced named-account MFA policy (privileged roles or all accounts); limit pre-enrollment sessions to identity, setup and logout.
@@ -159,6 +159,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Isolated hosted conference native test scenario implemented for membership/PIN scope, waiting media isolation, joining host and attendee teardown [passed native CI](https://github.com/WSIQ838/PBX/actions/runs/50400883084); native open/expired/future booking gate and outsider rejection [also passed](https://github.com/WSIQ838/PBX/actions/runs/50401129290).
 - [x] Opt-in individual non-host removal for administrators in private moderated rooms, opaque exact call identity and native verification; [native targeted removal passed](https://github.com/WSIQ838/PBX/actions/runs/50438281109) with other participants retaining two-way RTP.
 - [x] Separately enabled private-room non-host individual server-side mute/unmute, participant keypad controls, consent confirmation, source tests and [native audio isolation/restoration passed](https://github.com/WSIQ838/PBX/actions/runs/50438795147).
+- [x] Bounded weekly UTC calendar file recurrence expansion into up to 24 explicitly reviewed windows; no indefinite recurrence or live synchronization.
 - [ ] Physical hosted conference PIN/media/waiting lifecycle and exact booking-boundary acceptance, external calendar invitations and live external-calendar synchronization, indefinite recurring admission/reservation policy and actual meeting-overrun handling, physical individual conference audio moderation and broader active-call control UX.
 
 ## Milestone 5 — Release engineering

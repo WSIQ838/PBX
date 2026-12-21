@@ -79,7 +79,7 @@
         busy:conflicts.filter(p=>!p.tentative).length,tentative:conflicts.filter(p=>p.tentative).length}];
     });
   }
-  // A separate strict importer for explicit one-off UTC calendar events.
+  // A separate strict importer for explicit UTC events and finite weekly recurrence.
   // Only epoch pairs leave this parser; no summaries, UIDs or invitees.
   function parseBookings(text){
     if(typeof text!=="string"||new TextEncoder().encode(text).length>65536||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text))
@@ -96,7 +96,7 @@
     }
     while(lines.length&&lines[lines.length-1]==="")lines.pop();
     if(lines.shift()?.toUpperCase()!=="BEGIN:VCALENDAR"||lines.pop()?.toUpperCase()!=="END:VCALENDAR")
-      throw Error("Expected one VCALENDAR with one-off events.");
+      throw Error("Expected one VCALENDAR with UTC events.");
     const windows=[];let event=null,version=false,method=false,scale=false;
     for(const line of lines){
       const colon=line.indexOf(":");if(colon<1)throw Error("Invalid calendar property.");
@@ -105,8 +105,14 @@
       if(property==="END"&&value.toUpperCase()==="VEVENT"&&event){
         if(event.start===undefined||event.end===undefined||event.start%60||event.end%60||event.end-event.start<60||event.end-event.start>7*86400)
           throw Error("Each event needs explicit whole-minute UTC start/end, lasting one minute to seven days.");
-        windows.push({start:event.start,end:event.end});event=null;
-        if(windows.length>24)throw Error("At most 24 one-off events can be imported.");
+        const count=event.repeat?.count||1,interval=event.repeat?.interval||1;
+        if(windows.length+count>24)throw Error("At most 24 materialized booking windows can be imported.");
+        for(let i=0;i<count;i++){
+          const offset=i*interval*604800,start=event.start+offset,end=event.end+offset;
+          if(end>=4102444800)throw Error("Repeated event exceeds the supported UTC date range.");
+          windows.push({start,end});
+        }
+        event=null;
         continue;
       }
       if(name==="BEGIN"||name==="END")throw Error("Nested or timezone components are not supported; export individual UTC events.");
@@ -117,8 +123,22 @@
         if(name==="PRODID"||name.startsWith("X-"))continue;
         throw Error("Unsupported calendar envelope; use a static published event export.");
       }
-      if(["RRULE","RDATE","EXDATE","EXRULE","RECURRENCE-ID","DURATION"].includes(name))
-        throw Error("Recurring, exception and duration-only events are not supported.");
+      if(["RDATE","EXDATE","EXRULE","RECURRENCE-ID","DURATION"].includes(name))
+        throw Error("Recurrence exceptions and duration-only events are not supported; export expanded UTC events.");
+      if(name==="RRULE"){
+        if(property!=="RRULE"||event.repeat)throw Error("Use one supported weekly recurrence rule per event.");
+        const parts=new Map();
+        for(const part of value.toUpperCase().split(";")){
+          const match=/^(FREQ|COUNT|INTERVAL)=([A-Z]+|[0-9]{1,2})$/.exec(part);
+          if(!match||parts.has(match[1]))throw Error("Unsupported recurrence rule; use FREQ=WEEKLY;COUNT=2–24 with optional INTERVAL=1–4.");
+          parts.set(match[1],match[2]);
+        }
+        const count=Number(parts.get("COUNT")),interval=Number(parts.get("INTERVAL")??"1");
+        if(parts.get("FREQ")!=="WEEKLY"||!Number.isInteger(count)||count<2||count>24||
+          !Number.isInteger(interval)||interval<1||interval>4)
+          throw Error("Only finite weekly UTC recurrence with COUNT=2–24 and INTERVAL=1–4 is supported.");
+        event.repeat={count,interval};continue;
+      }
       if(name==="STATUS"){
         if(property!=="STATUS"||value.toUpperCase()!=="CONFIRMED"||event.status)throw Error("Only one confirmed or unspecified event status is supported.");
         event.status=true;continue;
@@ -136,7 +156,7 @@
       if(!["UID","DTSTAMP","CREATED","LAST-MODIFIED","SEQUENCE","SUMMARY","DESCRIPTION","LOCATION","ORGANIZER","ATTENDEE","CLASS","CATEGORIES","COMMENT","CONTACT","GEO","PRIORITY","RESOURCES","URL","ATTACH","RELATED-TO","REQUEST-STATUS","COLOR","CONFERENCE","IMAGE","STRUCTURED-DATA"].includes(name)&&!name.startsWith("X-"))
         throw Error("Unsupported event property; use a static UTC event export.");
     }
-    if(event||!version||!windows.length)throw Error("No complete one-off events found.");
+    if(event||!version||!windows.length)throw Error("No complete UTC events found.");
     return windows;
   }
   const api={parse,compare,parseBookings};

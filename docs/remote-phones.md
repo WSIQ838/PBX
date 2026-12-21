@@ -84,8 +84,7 @@ wrong-password denial, two authenticated TLS SIP registrations and
 deregistrations and the native mandatory SRTP endpoint policy. [The isolated native test](https://github.com/WSIQ838/PBX/actions/runs/50685528723) and [Windows preflight source checks](https://github.com/WSIQ838/PBX/actions/runs/50685528714) passed at revision `4f19cd39bb8c23d46e84c13b2c249ec9aaf5d0b6`. No carrier
 calls or physical device actions are involved. The expanded fixture also
 rejects plaintext-only SDP, tests actual authenticated encrypted PCMU echo
-using the distro SRTP library, and requires native channel teardown; this
-new native run is pending.
+using the distro SRTP library, and requires native channel teardown. [Native run passed](https://github.com/WSIQ838/PBX/actions/runs/50704848733/job/156461893333) at `43d7fc3f345f30e4747eeb55be5427819cae3c6f` with 100 authenticated PCMU echo frames, plaintext-offer rejection and native teardown.
 
 On the actual Windows host and authorized remote sites, still verify:
 

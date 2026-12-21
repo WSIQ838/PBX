@@ -106,6 +106,18 @@ class CalendarTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):calendar_import_preview(CalendarBookingImport.model_validate(data))
 
+    def test_materialized_utc_calendar_across_dst(self):
+        anchor=int(datetime(2027,3,7,17,tzinfo=timezone.utc).timestamp())
+        windows=[{"start":anchor+i*604800,"end":anchor+i*604800+3600} for i in range(3)]
+        body={"timezone":"America/Los_Angeles","windows":windows}
+        result=calendar_import_preview(CalendarBookingImport.model_validate(body))
+        self.assertEqual([b["start"] for b in result["bookings"]],
+                         ["2027-03-07T09:00","2027-03-14T10:00","2027-03-21T10:00"])
+        self.assertEqual([b["utc_start"] for b in result["bookings"]],[w["start"] for w in windows])
+        self.assertEqual(result["added"],3)
+        already=[{"start":b["start"],"end":b["end"]} for b in result["bookings"]]
+        self.assertEqual(calendar_import_preview(CalendarBookingImport.model_validate({**body,"existing":already}))["added"],0)
+
     def test_calendar_import_preview_admin_only_and_no_writes(self):
         base={"timezone":"America/Los_Angeles","windows":[{"start":1798794000,"end":1798797600}]}
         with tempfile.TemporaryDirectory() as tmp:

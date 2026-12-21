@@ -44,7 +44,12 @@ assert.deepEqual(parseBookings(bookingFile(simple)),[{start:t("09:00"),end:t("10
 assert(!JSON.stringify(parseBookings(bookingFile(simple))).includes("private"));
 assert.equal(parseBookings(bookingFile(simple,simple)).length,2);
 for(const bad of [
-  bookingFile([...simple,"RRULE:FREQ=WEEKLY"]), bookingFile([...simple,"RECURRENCE-ID:20270101T090000Z"]),
+  bookingFile([...simple,"RRULE:FREQ=WEEKLY"]),
+  ...["FREQ=DAILY;COUNT=3","FREQ=WEEKLY;COUNT=25","FREQ=WEEKLY;COUNT=1","FREQ=WEEKLY;COUNT=3;INTERVAL=0","FREQ=WEEKLY;COUNT=3;INTERVAL=5","FREQ=WEEKLY;COUNT=3;COUNT=4","FREQ=WEEKLY;COUNT=3;BYDAY=FR","FREQ=WEEKLY;COUNT=3;UNTIL=20270201T100000Z","FREQ=WEEKLY;COUNT=3;INTERVAL=1.5"].map(rule=>bookingFile([...simple,"RRULE:"+rule])),
+  bookingFile([...simple,"RRULE:FREQ=WEEKLY;COUNT=24"],simple),
+  bookingFile([...simple,"RRULE:FREQ=WEEKLY;COUNT=3","RRULE:FREQ=WEEKLY;COUNT=3"]),
+  bookingFile([...simple,"RRULE:FREQ=WEEKLY;COUNT=3","EXDATE:20270108T090000Z"]),
+  bookingFile(["DTSTART:20991225T090000Z","DTEND:20991225T100000Z","RRULE:FREQ=WEEKLY;COUNT=2"]), bookingFile([...simple,"RECURRENCE-ID:20270101T090000Z"]),
   bookingFile([...simple,"STATUS:CONFIRMED","STATUS:CONFIRMED"]),bookingFile([...simple,"MYSTERY:unsupported"]),bookingFile([...simple,"STATUS:CANCELLED"]),bookingFile([...simple,"STATUS:TENTATIVE"]),bookingFile([...simple,"TRANSP:TRANSPARENT"]),
   bookingFile([...simple,"DTEND:20270101T110000Z"]),bookingFile(simple.map(x=>x.startsWith("DTSTART")?"DTSTART;TZID=America/Los_Angeles:20270101T090000":x)),
   bookingFile(simple.map(x=>x.startsWith("DTEND")?"DTEND:20270101T100001Z":x)),
@@ -53,3 +58,13 @@ for(const bad of [
   bookingFile(simple).replace("VERSION:2.0","VERSION:2.0\r\nMETHOD:REQUEST"),bookingFile(simple).replace("VERSION:2.0","VERSION:2.0\r\nCALSCALE:UNKNOWN"),bookingFile([...simple,"BEGIN:VALARM","END:VALARM"]),bookingFile([...simple,"COMMENT:"+"x".repeat(65536)])
 ])assert.throws(()=>parseBookings(bad));
 console.log("Local one-off UTC booking import: exact windows, metadata privacy and unsupported calendar denial passed.");
+
+const recurring=parseBookings(bookingFile([...simple,"RRULE:COUNT=3;INTERVAL=2;FREQ=WEEKLY"]));
+assert.deepEqual(recurring,[0,14,28].map(days=>({start:t("09:00")+days*86400,end:t("10:00")+days*86400})));
+assert.equal(parseBookings(bookingFile([...simple,"RRULE:FREQ=WEEKLY;COUNT=24"])).length,24);
+assert.equal(parseBookings(bookingFile([...simple,"RRULE:FREQ=WEEKLY;COUNT=2"])).length,2);
+assert(!JSON.stringify(recurring).includes("private"));
+const dst=parseBookings(bookingFile(["DTSTART:20270307T170000Z","DTEND:20270307T180000Z","RRULE:FREQ=WEEKLY;COUNT=3"]));
+assert.equal(dst[1].start-dst[0].start,604800);
+assert.equal(new Date(dst[1].start*1000).toISOString(),"2027-03-14T17:00:00.000Z");
+console.log("Finite UTC weekly expansion: interval, cap, DST stability, privacy and exception denial passed.");

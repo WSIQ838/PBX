@@ -874,7 +874,7 @@ function attachRepeatedBookings(form){
 function attachBookingCalendarImport(form){
   const panel=document.createElement("div");panel.className="panel full";
   const title=document.createElement("h3");title.textContent="Import calendar booking windows";
-  const help=document.createElement("p");help.className="small";help.textContent="Choose a static .ics file with up to 24 one-off confirmed UTC events, each with explicit start/end. Only UTC intervals are sent to PBX for validation; titles, invitees and other event details remain in the browser. No live synchronization or automatic admission.";
+  const help=document.createElement("p");help.className="small";help.textContent="Choose a static .ics file with explicit confirmed UTC start/end. Finite UTC weekly recurrence (COUNT 2–24, every 1–4 weeks) expands to reviewed dates, up to 24 total windows. Only UTC intervals are sent to PBX; titles and invitees remain in the browser. Local meeting hours can shift across daylight saving time. No live sync or automatic admission.";
   const label=document.createElement("label");label.textContent="Local calendar file";
   const file=document.createElement("input");file.type="file";file.accept=".ics,text/calendar";label.append(file);
   const status=document.createElement("p");status.setAttribute("role","status");

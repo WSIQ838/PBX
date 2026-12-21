@@ -128,13 +128,17 @@ and meetings running beyond a booked window are not conflict-checked.
 
 In the administrator's **Conferences** editor, select the room timezone and
 choose **Import calendar booking windows**. Select a UTF-8 `.ics` file (up to
-64 KiB) containing up to 24 individual `VEVENT` entries with explicit UTC
+64 KiB) containing up to 24 materialized windows from `VEVENT` entries with explicit UTC
 `DTSTART` and `DTEND` ending in `Z`, at whole-minute boundaries. Each
 window must last between one minute and seven days. Confirmed or unspecified
-event status and opaque or unspecified transparency are supported. Recurrence,
+event status and opaque or unspecified transparency are supported. A limited
+`RRULE:FREQ=WEEKLY;COUNT=3;INTERVAL=2` expands to three occurrences every two
+weeks, with COUNT 2–24 and optional INTERVAL 1–4 (default 1). The file must
+use UTC, so local wall-clock times may change across DST. The preview lists
+every materialized date. Indefinite recurrence, other rule properties,
 exceptions, nested alarms/components, floating/local/all-day times, duration-only
 events, cancelled/tentative/free events and scheduling requests are rejected.
-Export individual UTC events from your calendar instead.
+Export individual UTC events instead for other recurrence patterns.
 
 Use **Preview local calendar**. Only start/end epoch seconds, the selected room
 timezone and existing room booking rows are transmitted. Event titles,
@@ -146,4 +150,4 @@ local dates and corresponding UTC starts, then choose **Merge reviewed windows**
 This changes the unsaved room form only. Review membership/PIN and admission
 policy, save the room (normal cross-room exclusive checks still apply), then
 generate and apply the engine snapshot separately. This is not an invitation
-system, live calendar connection, recurrence engine or automatic admission.
+system, live calendar connection, indefinite recurrence engine or automatic admission.

@@ -82,6 +82,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Optional automatic encrypted configuration/account/greeting archives with interval, retention and recovery administrator status.
 - [x] Private runtime snapshot staging, exact startup identity status and operator-run Windows apply helper with active-call refusal and explicit restart confirmation.
 - [x] Offline signed Ed25519 audit checkpoint and independent overlap comparison with protected operator-held signing key and read-only state mount.
+- [x] Independent off-host signed checkpoint archive reference tool, explicit baseline and independently retained tip receipt, fresh overlapping append transactions, full receipt-chain verification, stale anchor/rollback/truncation rejection and four source tests; actual remote transport, continuous operation and retention-locked storage remain open.
 - [ ] Real Windows apply/rollback drills, live service checks, real scheduled full-volume disaster recovery operation and fresh-host restoration, continuously off-host anchored/append-only audit and independent centralized monitoring.
 - [ ] PostgreSQL migration and schema migrations when appropriate.
 

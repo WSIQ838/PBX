@@ -223,6 +223,16 @@ jobs:
           PYEVENT
           docker compose -f compose.yaml -f compose.audit.yaml --profile audit run --rm --no-deps -T audit-checkpoint > "$audit_dir/second.json"
           .test-venv/bin/python backend/audit_checkpoint.py compare --previous "$audit_dir/first.json" --current "$audit_dir/second.json" --public "$audit_dir/public.pem" --instance pbx-ci
+          # Exercise the independent archive against actual native signed output.
+          first_receipt=$(.test-venv/bin/python tools/audit_archive.py init --archive "$audit_dir/archive.sqlite3" --checkpoint "$audit_dir/first.json" --public "$audit_dir/public.pem" --instance pbx-ci)
+          first_hash=$(printf '%s' "$first_receipt" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["sequence"]==1; print(r["receipt_sha256"])')
+          second_receipt=$(.test-venv/bin/python tools/audit_archive.py append --archive "$audit_dir/archive.sqlite3" --checkpoint "$audit_dir/second.json" --public "$audit_dir/public.pem" --instance pbx-ci --expected-sequence 1 --expected-hash "$first_hash")
+          second_hash=$(printf '%s' "$second_receipt" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["sequence"]==2; print(r["receipt_sha256"])')
+          .test-venv/bin/python tools/audit_archive.py verify --archive "$audit_dir/archive.sqlite3" --public "$audit_dir/public.pem" --instance pbx-ci --expected-sequence 2 --expected-hash "$second_hash"
+          if .test-venv/bin/python tools/audit_archive.py append --archive "$audit_dir/archive.sqlite3" --checkpoint "$audit_dir/second.json" --public "$audit_dir/public.pem" --instance pbx-ci --expected-sequence 1 --expected-hash "$first_hash"; then
+            echo "Stale archive anchor unexpectedly accepted"; exit 1
+          fi
+          echo "Native independent audit archive accepted both signed checkpoints, verified the anchored chain and denied a stale anchor."
           python3 - "$audit_dir/second.json" "$audit_dir/altered.json" <<'PYALTER'
           import json,sys
           from pathlib import Path

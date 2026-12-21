@@ -46,3 +46,74 @@ The disposable native signer step [passed in run 50198658354](https://github.com
 ## Limits
 
 A valid signature authenticates the exported bytes under the selected private key; it does not prove historical rows were accurate before capture. The snapshot has no trusted external timestamp. Comparison detects modifications to overlapping previously signed events and premature removal within the retention window, not changes before the earliest trusted checkpoint or events created and removed between exports. A compromised Docker host or signing key can defeat this protection. It is an evidence and monitoring aid, **not** a tamper-proof or continuously append-only audit system. Independent off-host storage, centralized protected event forwarding/retention, key rotation/revocation procedures and security review remain release tasks.
+
+## Independent off-host receipt archive
+
+The optional `tools/audit_archive.py` utility runs on a separately controlled
+collector workstation with the pinned cryptography dependency. It accepts
+a signed document through a protected local staging directory; it does not
+open a listener, retrieve documents, require any PBX password or accept a
+signing key. Use your independently authenticated, access-controlled transfer
+mechanism to stage each checkpoint. Do not mount the collector archive in the
+PBX Docker host or share the collector credentials with that host.
+
+The collector requires the expected deployment label and the independently
+pinned public key. It refuses nonempty gaps in retained history, changed
+overlapping rows, time/revision/sequence regression, incomplete signatures and
+documents older than 15 minutes or more than two minutes in the future relative
+to its UTC clock. Initialize once, explicitly, with a recent signed **nonempty**
+baseline. Existing archives cannot be overwritten by init. Create an encrypted
+protected directory before running. The archive contains actual sensitive signed
+audit documents (not just hashes).
+
+Example from the trusted source checkout on the **collector**, with example
+protected file paths:
+
+```powershell
+python .\tools\audit_archive.py init --archive C:\ProtectedAudit\archive.sqlite3 --checkpoint C:\ProtectedAudit\first.json --public C:\ProtectedAudit\verify.pem --instance pbx-main
+```
+
+The command prints only an acceptance receipt with sequence and SHA-256 hash.
+Retain that pair in a separately protected independent log. Before each
+append, supply the **latest independently retained** receipt, not a hash read
+from the collector database itself:
+
+```powershell
+python .\tools\audit_archive.py append --archive C:\ProtectedAudit\archive.sqlite3 --checkpoint C:\ProtectedAudit\next.json --public C:\ProtectedAudit\verify.pem --instance pbx-main --expected-sequence 1 --expected-hash $trustedReceiptHash
+```
+
+Here `$trustedReceiptHash` is the actual hash independently retained from
+sequence 1 (advance both arguments for subsequent checkpoints). The
+transaction refuses an anchor that is not the current tip. Identical accepted
+bytes are idempotent when the current anchor is supplied; changed snapshots
+must have strictly advancing creation time and overlapping signed records.
+Store every returned receipt independently before advancing again.
+
+Full verification streams the archive from its baseline, verifies every
+signature, compares overlapping records, reconstructs the hash chain and
+checks the independently retained anchor. It will accept a longer valid chain
+anchored to an earlier trusted receipt, but cannot accept an archive shorter
+than the anchor:
+
+```powershell
+python .\tools\audit_archive.py verify --archive C:\ProtectedAudit\archive.sqlite3 --public C:\ProtectedAudit\verify.pem --instance pbx-main --expected-sequence 2 --expected-hash $trustedLatestReceiptHash
+```
+
+Exit 0 means success (or an exact current replay); exit 1 means rejection.
+If an append completed but the returned receipt was lost, independently
+verify from the previously retained anchor, review the verified new tip,
+and retain it before resuming. Stop and investigate failures; do not
+automatically reinitialize or skip disjoint evidence. A key rotation,
+disjoint epoch or intentional database rollback requires a separately
+documented independent baseline and preserved old archive.
+
+Use a separate scheduler to produce and transport frequent checkpoints,
+monitor collector exit codes and backup the protected archive. No deployment,
+scheduler, transport, notification or storage-retention policy is installed
+by this tool. SQLite transaction and mutation guards protect against ordinary
+accidental changes; they are not write-once storage against a privileged
+collector administrator. A separately retained receipt is necessary to
+detect deliberate truncation or reconstruction, and merely verifying a
+collector's own current tip is not independent evidence. Production
+immutable/retention-locked storage, monitoring, key custody, clock monitoring
+and off-host operations acceptance are still required.

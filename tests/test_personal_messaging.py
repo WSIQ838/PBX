@@ -33,7 +33,8 @@ class PersonalMessagingTests(unittest.TestCase):
         self.store.save(0,Configuration.model_validate({"extensions":[
             {"number":n,"name":n,"password":"x"*24} for n in ("101","102","103")]}))
         self.inbox=self.root/"inbox.sqlite3"
-        self.writer=InboxWriter(self.inbox,[SENDER],[PEER,OTHER])
+        self.writer=InboxWriter(self.inbox,[SENDER,"+12025550104"],[PEER,OTHER,"+12025550105"],
+                                json.dumps({SENDER:[PEER,OTHER],"+12025550104":["+12025550105"]}))
         self.key=self.root/"key";self.key.write_text("synthetic-disposable-key-12345678")
         self.m=Messaging(self.store,"preview",SENDER,[PEER,OTHER],[MEDIA],self.key,
                          transport=lambda *args:self.fail("Network in preview"),history=True,
@@ -126,6 +127,72 @@ class PersonalMessagingTests(unittest.TestCase):
         self.assertEqual(self.c.get(PATH,headers=self.owner).json()["recipients"],[PEER,OTHER])
         self.assertEqual(self.c.get(PATH,headers=self.owner).json()["sender"],SENDER)
 
+    def test_multiple_dedicated_users_exact_grants_and_boundaries(self):
+        secondary="+12025550104";second_peer="+12025550105"
+        primary=self.assign().json()["grant"]
+        self.assertEqual(self.assign(sender=secondary).status_code,409)
+        self.assertEqual(self.assign("other","102",sender="+12025550106").status_code,403)
+        # Old secondary admin history is not visible to the later assigned user.
+        self.assertEqual(self.c.post("/api/messaging/send",headers=ADMIN,json={
+            "sender":secondary,"to":second_peer,"body":"old secondary admin preview","confirmed":True,
+            "request_id":uuid4().hex}).status_code,200)
+        r=self.assign("other","102",sender=secondary)
+        self.assertEqual(r.status_code,200,r.text)
+        second=r.json()["grant"];self.assertEqual(r.json()["sender"],secondary)
+        self.assertNotEqual(primary["id"],second["id"])
+        self.assertEqual([line["admin_send"] for line in self.c.get("/api/messaging",headers=ADMIN).json()["lines"]],[False,False])
+        self.assertEqual(self.c.get(PATH,headers=self.other).json()["sender"],secondary)
+        self.assertEqual(self.c.get(PATH,headers=self.other).json()["recipients"],[second_peer])
+        self.assertEqual(self.thread(self.other,second["id"],second_peer).json()["messages"],[])
+        self.assertEqual(self.thread(self.owner,second["id"],second_peer).status_code,403)
+        self.assertEqual(self.thread(self.other,second["id"],PEER).status_code,403)
+        self.assertEqual(self.send(self.other,primary["id"],to=PEER).status_code,403)
+        self.assertEqual(self.send(self.other,second["id"],sender=SENDER,to=PEER).status_code,422)
+        self.assertEqual(self.send(self.owner,primary["id"],to=second_peer).status_code,422)
+        self.assertEqual(self.send(self.other,second["id"],to=second_peer,body="secondary outgoing").status_code,200)
+        self.assertEqual(self.send(self.owner,primary["id"],body="primary outgoing").status_code,200)
+        for line,peer,body in ((SENDER,PEER,"primary new incoming"),(secondary,second_peer,"secondary new incoming")):
+            since=max(primary["since"],second["since"])
+            with patch("inbox.time.time",return_value=since+1):
+                self.writer.ingest(Origination.model_validate({"type":"mo","to":line,"from":peer,
+                    "body":body,"received_at":datetime.fromtimestamp(since,timezone.utc).isoformat()}))
+                self.writer.ingest(Origination.model_validate({"type":"mo","to":line,"from":peer,
+                    "body":"late old callback","received_at":datetime.fromtimestamp(since-10,timezone.utc).isoformat()}))
+        self.assertEqual({r["body"] for r in self.thread(self.owner,primary["id"]).json()["messages"]},{"primary outgoing","primary new incoming"})
+        self.assertEqual({r["body"] for r in self.thread(self.other,second["id"],second_peer).json()["messages"]},{"secondary outgoing","secondary new incoming"})
+        # Revoke one line independently and deny the stale grant and old data.
+        self.assertEqual(self.c.post(OWNER+"/revoke",headers=ADMIN,json={"grant_id":second["id"]}).status_code,200)
+        self.assertEqual(self.thread(self.other,second["id"],second_peer).status_code,403)
+        self.assertTrue(self.c.get(PATH,headers=self.owner).json()["enabled"])
+        replacement=self.assign("other","102",sender=secondary).json()["grant"]
+        self.assertNotEqual(second["id"],replacement["id"])
+        # Outbound history cannot survive assignment changes even when timestamps tie.
+        self.assertNotIn("secondary outgoing",str(self.thread(self.other,replacement["id"],second_peer).json()))
+        self.account("other","103")
+        self.assertIsNone(self.c.get(OWNER,headers=ADMIN).json()["lines"][1]["grant"])
+        self.assertEqual(self.c.get(PATH,headers=self.other).status_code,401)
+        self.assertTrue(self.c.get(PATH,headers=self.owner).json()["enabled"])
+
+    def test_secondary_policy_change_and_full_restore_clear_only_intended_scope(self):
+        secondary="+12025550104";second_peer="+12025550105"
+        first=self.assign().json()["grant"]
+        second=self.assign("other","102",sender=secondary).json()["grant"]
+        self.send(self.other,second["id"],to=second_peer)
+        narrowed=Messaging(self.store,"preview",SENDER,[PEER,OTHER],[MEDIA],history=True,
+                          additional_lines=json.dumps({secondary:[PEER]}))
+        line=PersonalMessaging(self.store,narrowed,self.inbox,True)
+        self.assertEqual(line.admin_status()["grant"]["id"],first["id"])
+        self.assertIsNone(line.admin_status()["lines"][1]["grant"])
+        self.assertEqual(self.thread(self.other,second["id"],second_peer).status_code,403)
+        second=self.assign("other","102",sender=secondary).json()["grant"] # original scope fixture
+        self.assertEqual(self.send(self.other,second["id"],to=second_peer).status_code,200)
+        self.assertNotIn("portal_sms_secondary_grants",str(capture(self.store)))
+        for name in VOLUMES:(self.root/name).mkdir(exist_ok=True)
+        sanitize_restored_state(self.root)
+        with self.store.connect() as c:
+            for table in ("portal_sms_grant","portal_sms_secondary_grants","portal_sms_attempts"):
+                self.assertEqual(c.execute("SELECT COUNT(*) FROM "+table).fetchone()[0],0)
+
     def test_revocation_reassignment_credentials_and_restore(self):
         grant=self.assign().json()["grant"]["id"]
         self.send(self.owner,grant)
@@ -198,6 +265,30 @@ class PersonalMessagingTests(unittest.TestCase):
                 self.c.post(OWNER+"/revoke",headers=ADMIN,json={"grant_id":grant})
                 grant=self.assign("other","102").json()["grant"]["id"]
                 self.assertEqual(self.send(self.other,grant).status_code,429)
+                self.assertEqual(len(calls),1)
+            finally:self.c=original
+
+    def test_live_mock_secondary_owner_uses_its_own_sender_and_global_limit(self):
+        secondary="+12025550104";second_peer="+12025550105";calls=[]
+        def transport(key,method,path,payload=None):
+            calls.append((method,path,payload))
+            return {"id":"synthetic-secondary-001","status":"queued"}
+        live=Messaging(self.store,"live",SENDER,[PEER],[MEDIA],self.key,daily_limit=1,transport=transport,history=True,
+                       additional_lines=json.dumps({secondary:[second_peer]}))
+        live_app=create_app(self.store,TOKEN,NET,messaging=live,inbox_path=self.inbox,personal_messaging_enabled=True)
+        with TestClient(live_app,base_url="https://testserver") as client:
+            original=self.c;self.c=client
+            try:
+                first=self.assign().json()["grant"]["id"]
+                second=self.assign("other","102",sender=secondary).json()["grant"]["id"]
+                self.assertEqual(self.send(self.other,second,sender=SENDER,to=PEER).status_code,422)
+                self.assertEqual(calls,[])
+                r=self.send(self.other,second,to=second_peer)
+                self.assertEqual(r.status_code,200,r.text)
+                self.assertEqual(calls[0][2]["from"],secondary)
+                self.assertEqual(calls[0][2]["to"],second_peer)
+                self.assertNotIn("provider_id",r.json())
+                self.assertEqual(self.send(self.owner,first).status_code,429)
                 self.assertEqual(len(calls),1)
             finally:self.c=original
 

@@ -12,6 +12,7 @@ if(process.env.GITHUB_ACTIONS!=="true"||process.env.PBX_DISPOSABLE_MESSAGING_UI!
 const fixture=JSON.parse(await readFile("/tmp/pbx-ci-personal-sms-ui.json","utf8"));
 assert.equal(fixture.username,"ci-owner");
 assert.match(fixture.password,/^[a-f0-9]{48}$/);
+assert.match(fixture.otherPassword,/^[a-f0-9]{48}$/);
 assert.equal(fixture.peer,"+12025550101");
 const cert=new X509Certificate(await readFile("tls/admin.crt"));
 assert.ok(cert.checkIP("127.0.0.1"));
@@ -121,8 +122,27 @@ try{
   assert.equal(await evaluate("document.querySelector('#conferences form').elements.bookings.value"),"");
   await evaluate("[...document.querySelectorAll('#conferences button')].find(b=>b.textContent==='Merge reviewed windows').click()");
   assert.equal(await evaluate("document.querySelector('#conferences form').elements.bookings.value"),"2027-01-15T09:00,2027-01-15T10:00");
-  await evaluate("document.getElementById('logout').click()");
   console.log("Native browser booking import: exact UTC-only preview payload, local-time review, explicit merge into unsaved form and no metadata upload passed");
+  await evaluate("document.querySelector('[data-page=messaging]').click()");
+  await until(()=>evaluate("!document.getElementById('line-owner-panel').hidden && [...document.getElementById('line-owner-select').options].some(o=>o.value==='+12025550104')"),"administrator line assignments");
+  await evaluate(`(()=>{const choice=document.getElementById('line-owner-select');choice.value='+12025550104';choice.dispatchEvent(new Event('change'));const f=document.getElementById('line-owner-form');f.elements.username.value='ci-other';f.elements.extension.value='102';f.elements.confirmed.checked=true;f.requestSubmit();})()`);
+  await until(()=>evaluate("document.getElementById('line-owner-status').textContent.includes('ci-other / 102') && document.getElementById('messaging-form').hidden"),"secondary user assigned; both admin send lines blocked");
+  await evaluate("document.getElementById('logout').click()");
+  await until(()=>evaluate("document.readyState==='complete'&&typeof signIn==='function'&&!document.getElementById('login').hidden"),"administrator logout");
+  await evaluate(`(()=>{const f=document.getElementById('account-login');f.elements.username.value='ci-other';f.elements.password.value=${JSON.stringify(fixture.otherPassword)};f.requestSubmit();})()`);
+  await until(()=>evaluate("!document.getElementById('shell').hidden"),"secondary user login");
+  await evaluate("document.querySelector('[data-page=personal_sms]').click()");
+  await until(()=>evaluate("!document.getElementById('personal-sms-active').hidden && document.getElementById('personal-sms-status').textContent.includes('+12025550104')"),"secondary user's dedicated line");
+  assert.deepEqual(await evaluate("[...document.getElementById('personal-sms-peer').options].map(o=>o.value)"),["","+12025550103"]);
+  await evaluate(`(()=>{const s=document.getElementById('personal-sms-peer');s.value='+12025550103';s.dispatchEvent(new Event('change'));})()`);
+  await until(()=>evaluate("!!document.querySelector('#personal-sms-thread .empty')"),"secondary user cannot read former administrator history");
+  await evaluate(`(()=>{const f=document.getElementById('personal-sms-form');f.elements.body.value='Second assigned user browser preview';f.elements.confirmed.checked=true;f.requestSubmit();})()`);
+  await until(()=>evaluate("document.getElementById('personal-sms-thread').textContent.includes('Second assigned user browser preview')"),"secondary user preview");
+  assert.equal(await evaluate("document.getElementById('personal-sms-thread').textContent.includes('Browser secondary preview')"),false);
+  assert.equal(await evaluate("document.getElementById('personal-sms-thread').textContent.includes('New synthetic incoming user message')"),false);
+  await evaluate("document.getElementById('logout').click()");
+  console.log("Native browser two dedicated lines: assign secondary with exact user, deny all admin origination, second user sees only scoped new history, preview and primary isolation passed");
+
 
 }finally{
   if(ws)ws.close();

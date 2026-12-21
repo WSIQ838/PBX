@@ -33,14 +33,14 @@ PBX_MESSAGING_ADDITIONAL_LINES='{"+12025550104":["+12025550103"]}'
 
 Do not reuse a configured sending number as a correspondent. Recreate the
 admin container with the same approved overlays before reading/selecting the
-new lines in **Messaging**. Existing clients that omit `sender` still select
-the primary sender. The server checks the exact selected pair on every send
+new lines in **Messaging**. Existing administrator clients that omit `sender` still select
+the primary sender. Personal clients automatically use their currently assigned line. The server checks the exact selected pair on every send
 and conversation read; having permission for a peer on one line does not
 authorize that peer on another line. The single rolling live daily limit
 and 60-second minimum interval apply across **all** lines, not each number.
-Only the primary line supports the optional dedicated extension assignment;
-while assigned, its administrator send is refused. Other lines remain
-administrator-only. The assigned user cannot choose another sender.
+Every configured line supports the optional dedicated extension assignment.
+While a line is assigned, administrator origination on that line is refused;
+unassigned lines remain administrator-only. A user cannot choose another sender.
 
 For multiple receive numbers, use the isolated inbox overlay and configure
 `PBX_INBOX_PAIRS` as an exact recipient-to-approved-sender map as described in
@@ -51,7 +51,11 @@ in retained text history are migrated without guesswork; legacy rows without
 recorded sender show **Unknown (legacy)** and cannot be refreshed from the
 provider. Changing the active pair allowlist prevents refresh of old
 out-of-scope records. No historical attempt, message body, or assignment is
-fabricated. Before rollback, preserve the stopped-state backup as usual.
+fabricated. Before rollback, preserve the stopped-state backup and revoke personal assignments
+if attempting a version downgrade; use the version-matched offline backup rather
+than an older application on the newer volume. The primary legacy grant table
+is retained; additional grants are stored separately with account and restore
+revocation.
 
 ## Deferred authorized live testing
 
@@ -61,7 +65,7 @@ Only when approved, add `compose.messaging-live.yaml` and set `PBX_MESSAGING_TOK
 
 Attempt IDs, dates, recorded sender, recipient, actor, kind, mode, provider ID and reported status are recorded in the attempt ledger, not the text/attachment or credential. Optional text retention uses a separate scoped table. History is limited to the most recent 100 records in the interface; preview retention is capped and older records are pruned on subsequent attempts. A request ID is recorded before the provider request; timeout or restart may leave `unknown` or `submitting`. **Do not retry until the provider verifies the result**, even if the local UI times out. An accepted or queued result is not delivery. Check status manually for an existing provider ID; the retrieved record must match the original sender and recipient. The local database is not authoritative billing history. The portable config archive excludes this metadata; the offline state-volume backup includes it.
 
-Live outbound delivery, actual MMS media retrieval, live inbound/webhook interoperability, contact and consent management, messaging registration/compliance, multiple end-user line assignment, complete attachment retrieval/storage and end-user messaging and automated OAuth remain unverified/open. Do not enable live mode during development or CI. No real message is sent by automated tests.
+Live outbound delivery, actual MMS media retrieval, live inbound/webhook interoperability, contact and consent management, messaging registration/compliance, complete attachment retrieval/storage, general shared/team inboxes with synchronized carrier history and automated OAuth remain unverified/open. Do not enable live mode during development or CI. No real message is sent by automated tests.
 
 Official references: [Messaging API](https://developer.voxtelesys.com/apis/message/), [send](https://developer.voxtelesys.com/apis/message/endpoints/send-a-message/), [retrieve](https://developer.voxtelesys.com/apis/message/endpoints/retrieve-a-message/), [authorization](https://developer.voxtelesys.com/apis/authorization/).
 
@@ -77,7 +81,7 @@ sender/peer pair with up to 100 matching inbound messages (if its separate
 receiver is available), displayed chronologically. It labels preview, live
 attempt status and received records, indicates an unavailable inbox or
 older omitted records, and does not fetch anything from the carrier.
-There is no user-portal access or automatic send/reply. Old attempts from
+This administrator conversation API has no user-portal access or automatic send/reply; the separately scoped personal portal is described below. Old attempts from
 before opt-in cannot be reconstructed. Changing an approved peer/sender
 prevents reading its old history through the current-scope view.
 
@@ -96,10 +100,12 @@ The portable configuration archive excludes message content; offline full
 volume archives can contain it. This is a bounded lab conversation view,
 not a complete synchronized carrier record or attachment archive.
 
-## Optional dedicated extension messaging line
+## Optional dedicated extension messaging lines
 
-This is a separately enabled, **single-owner** primary Voxtelesys test line, not a
-full multi-user SMS platform. Other configured numbers remain administrator-only. The assigned user can send SMS or an MMS with one
+Each separately configured Voxtelesys test line can have **one dedicated
+user account and extension**, up to five lines in the current deployment. Each
+account and extension can have at most one assignment. Unassigned numbers
+remain administrator-only. The assigned user can send SMS or an MMS with one
 operator-approved media URL, and read new inbound messages for the approved
 number pairs. The existing preview/live mode, fixed carrier destination,
 credential mount, daily attempt limit and live minimum interval are unchanged.
@@ -110,18 +116,18 @@ messaging and isolated inbox overlays:
 
 - `compose.yaml`, `compose.secure.yaml`, `compose.messaging.yaml`,
   `compose.inbox.yaml`
-- Set `PBX_PERSONAL_MESSAGING=1` and `PBX_MESSAGING_HISTORY=1`, use a dedicated
-  approved test sender and correspondents, and configure the matching inbound
-  test recipient and sender lists. Use preview mode first; do not add the live
+- Set `PBX_PERSONAL_MESSAGING=1` and `PBX_MESSAGING_HISTORY=1`, use dedicated
+  approved test senders and correspondents, and configure the matching inbound
+  test recipient and sender lists and exact `PBX_INBOX_PAIRS` for multiple numbers. Use preview mode first; do not add the live
   overlay unless authorized to incur provider charges. Do not use a shared
   customer messaging DID. Any approved media URL must be safe for the assigned
   user and carrier to see; do not include private credential-bearing links.
 - Use a certificate-verified HTTPS connection. No HTTP personal messaging
   is offered, and the isolated inbox gateway still has no admin/database access.
-- In **Messaging → Dedicated user messaging line**, explicitly assign one
-  enabled named user and its current extension. The assignment is bound to
+- In **Messaging → Dedicated user messaging lines**, select the approved sending
+  number, then explicitly assign one enabled named user and its current extension. The assignment is bound to
   the current deployment's exact sender, peer/media allowlist, mode and limit.
-  Revoke the previous assignment before assigning another. An existing
+  Revoke the previous assignment of the selected line or account before reassigning it. Other line assignments remain independent. An existing
   unresolved submitting attempt prevents an assignment: reconcile provider
   status rather than replaying or manually editing the database.
 - The user opens **SMS / MMS**, selects an approved correspondent, and
@@ -144,8 +150,9 @@ that user and review any reassignment deliberately.
 
 Revocation, account disable/reassignment/deletion, password changes, MFA
 reset and OIDC binding changes invalidate the grant and its user-visible
-ownership records. Turning the feature off, changing the messaging policy
-and restoring portable configuration or full volumes also revoke the grant.
+ownership records. Turning the feature off, changing its messaging policy or removing its number revoke that line grant.
+Turning off personal messaging, or restoring portable configuration or full
+volumes, revokes every grant.
 This is not a deletion of retained administrator lab history or provider
 records. A submission committed just before revocation can already be
 in flight; revocation cannot cancel a carrier request.

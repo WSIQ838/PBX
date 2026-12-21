@@ -181,15 +181,19 @@ class Messaging:
         fields=("request_id","timestamp","actor","recipient","mode","kind","provider_id","status","sender")
         return [dict(zip(fields,r)) for r in rows]
 
-    @staticmethod
-    def primary_granted(c):
-        return bool(c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='portal_sms_grant'").fetchone()
-                    and c.execute("SELECT 1 FROM portal_sms_grant").fetchone())
+    def granted_lines(self,c):
+        names={row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('portal_sms_grant','portal_sms_secondary_grants')")}
+        result=set()
+        if "portal_sms_grant" in names and c.execute("SELECT 1 FROM portal_sms_grant").fetchone():
+            result.add(self.sender)
+        if "portal_sms_secondary_grants" in names:
+            result.update(row[0] for row in c.execute("SELECT sender FROM portal_sms_secondary_grants"))
+        return result
 
     def settings(self):
-        with self.store.connect() as c:assigned=self.primary_granted(c)
+        with self.store.connect() as c:assigned=self.granted_lines(c)
         return {"enabled":True,"mode":self.mode,"sender":self.sender,"recipients":self.recipients,
-                "lines":[{"sender":line,"recipients":peers,"admin_send":not (line==self.sender and assigned)}
+                "lines":[{"sender":line,"recipients":peers,"admin_send":line not in assigned}
                          for line,peers in self.lines.items()],
                 "media":self.approved_media,"daily_limit":self.daily_limit,"history":self.history,"messages":self.listing()}
 
@@ -201,11 +205,14 @@ class Messaging:
             c.execute("BEGIN IMMEDIATE")
             # A dedicated assigned line cannot be used for administrator-originated
             # messages, which could otherwise expose their replies to its owner.
-            if portal_reservation is None and sender==self.sender and self.primary_granted(c):
+            grant=None
+            if portal_reservation is not None:
+                grant,assigned_sender=portal_reservation(c,now)
+                if request.sender and request.sender!=assigned_sender:
+                    raise ValueError("The selected sender does not match the dedicated line")
+                sender=assigned_sender
+            elif sender in self.granted_lines(c):
                 raise MessageConflict("The messaging line is assigned to an extension")
-            grant=portal_reservation(c,now) if portal_reservation is not None else None
-            if portal_reservation is not None and sender!=self.sender:
-                raise ValueError("The assigned user can send only from the dedicated primary line")
             if request.to not in self.lines.get(sender,[]) or (request.media and request.media not in self.approved_media):
                 raise ValueError("Sender, recipient or media is not approved")
             if c.execute("SELECT 1 FROM message_attempts WHERE request_id=?",(request.request_id,)).fetchone():

@@ -172,10 +172,20 @@ jobs:
           fixture=Path("/tmp/pbx-ci-personal-sms-ui.json")
           try:
               with os.fdopen(os.open(fixture,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:
-                  json.dump({"username":"ci-owner","password":passwords["ci-owner"],"peer":peer},f)
+                  json.dump({"username":"ci-owner","password":passwords["ci-owner"],"otherPassword":passwords["ci-other"],"peer":peer},f)
               subprocess.run(["node","tests/ci_personal_sms_ui.mjs"],check=True,timeout=120)
           finally:fixture.unlink(missing_ok=True)
           assert call("/api/state")["revision"]==state["revision"] and not call("/api/state")["config"]["conferences"]
+          owners=call("/api/messaging/owner")
+          secondary=owners["lines"][1]["grant"]
+          assert secondary and secondary["username"]=="ci-other" and secondary["extension"]=="102"
+          second_thread="/api/portal/sms/thread?"+urllib.parse.urlencode({"grant_id":secondary["id"],"peer":"+12025550103"})
+          assert [x["body"] for x in call(second_thread,other)["messages"]]==["Second assigned user browser preview"]
+          call(second_thread,owner,status=403)
+          call(thread,other,status=403)
+          call("/api/messaging/owner/revoke",data={"grant_id":secondary["id"]})
+          call(second_thread,other,status=403)
+          assert call("/api/portal/sms",owner)["enabled"] and not call("/api/portal/sms",other)["enabled"]
           call("/api/messaging/owner/revoke",data={"grant_id":grant["id"]})
           call(thread,owner,status=403)
           assert not call("/api/portal/sms",owner)["enabled"]

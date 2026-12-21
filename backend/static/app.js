@@ -1837,38 +1837,54 @@ $("messaging-form").addEventListener("submit",async e=>{
 let lineOwnerSequence=0,lineOwner=null;
 function clearLineOwner(){
   lineOwnerSequence++;lineOwner=null;$("line-owner-panel").hidden=true;
-  $("line-owner-status").textContent="";$("line-owner-form").reset();
+  $("line-owner-status").textContent="";$("line-owner-form").reset();$("line-owner-select").replaceChildren();
 }
+function selectedLineOwner(){
+  return lineOwner?.lines?.find(line=>line.sender===$("line-owner-select").value);
+}
+function renderLineOwner(){
+  const current=selectedLineOwner(),enabled=Boolean(lineOwner?.enabled&&current);
+  $("line-owner-form").hidden=!enabled||Boolean(current?.grant);
+  $("line-owner-revoke").hidden=!enabled||!current?.grant;
+  if(enabled)$("line-owner-status").textContent=current.grant?current.sender+" · "+current.grant.username+" / "+current.grant.extension+" · dedicated "+lineOwner.mode+" line":current.sender+" · No user assigned ("+lineOwner.mode+")";
+}
+$("line-owner-select").addEventListener("change",()=>{$("line-owner-form").reset();renderLineOwner();});
 async function loadLineOwner(){
   const seq=++lineOwnerSequence,session=token;
   try{
     const r=await request("/api/messaging/owner");
     if(seq!==lineOwnerSequence||session!==token||$("messaging").hidden)return;
     lineOwner=r;$("line-owner-panel").hidden=!r.enabled;
-    $("line-owner-form").hidden=!r.enabled||Boolean(r.grant);
-    $("line-owner-revoke").hidden=!r.enabled||!r.grant;
+    const select=$("line-owner-select"),old=select.value;
+    select.replaceChildren(...(r.lines||[]).map(line=>new Option(line.sender+" · "+(line.grant?"Assigned":"Available"),line.sender)));
+    if((r.lines||[]).some(line=>line.sender===old))select.value=old;
+    renderLineOwner();
     if(r.enabled){
-      $("line-owner-status").textContent=r.grant?r.sender+" · "+r.grant.username+" / "+r.grant.extension+" · dedicated "+r.mode+" line":r.sender+" · No user assigned ("+r.mode+")";
-      if(r.grant){const form=$("messaging-form"),allowed=messagingLines.filter(line=>line.admin_send&&line.sender!==r.sender);setLineSelector(form,"to",allowed);form.hidden=!allowed.length;form.elements.confirmed.checked=false;}
+      // Exact grant ownership is authoritative; leave only unassigned lines
+      // in the administrator sending selector even if the first fetch raced.
+      messagingLines=messagingLines.map(line=>({...line,admin_send:!(r.lines||[]).find(owner=>owner.sender===line.sender)?.grant}));
+      const form=$("messaging-form"),allowed=messagingLines.filter(line=>line.admin_send);
+      setLineSelector(form,"to",allowed);form.hidden=!allowed.length;form.elements.confirmed.checked=false;
     }
   }catch(err){if(seq===lineOwnerSequence&&session===token&&!$("messaging").hidden){$("line-owner-panel").hidden=false;$("line-owner-form").hidden=true;$("line-owner-revoke").hidden=true;$("line-owner-status").textContent=err.message;}}
 }
 $("line-owner-form").addEventListener("submit",async e=>{
-  e.preventDefault();if(!lineOwner?.enabled||lineOwner.grant)return;
-  const session=token,seq=lineOwnerSequence,form=$("line-owner-form"),button=form.querySelector("button");
+  e.preventDefault();const line=selectedLineOwner();if(!lineOwner?.enabled||!line||line.grant)return;
+  const session=token,seq=lineOwnerSequence,form=$("line-owner-form"),button=form.querySelector("button"),select=$("line-owner-select");
   if(button.disabled||!form.elements.confirmed.checked)return;
-  button.disabled=true;
+  button.disabled=true;select.disabled=true;
   try{
-    await request("/api/messaging/owner","POST",{username:form.elements.username.value.trim(),extension:form.elements.extension.value.trim(),revision:lineOwner.revision,confirmed:true});
+    await request("/api/messaging/owner","POST",{sender:line.sender,username:form.elements.username.value.trim(),extension:form.elements.extension.value.trim(),revision:lineOwner.revision,confirmed:true});
     if(session===token&&seq===lineOwnerSequence&&!$("messaging").hidden){form.reset();await loadMessaging();}
-  }catch(err){if(session===token&&seq===lineOwnerSequence)notice(err.message,true);}finally{button.disabled=false;}
+  }catch(err){if(session===token&&seq===lineOwnerSequence)notice(err.message,true);}finally{button.disabled=false;select.disabled=false;}
 });
 $("line-owner-revoke").addEventListener("click",async()=>{
-  if(!lineOwner?.grant||!confirm("Revoke this user's carrier messaging access? Already submitted delivery cannot be cancelled."))return;
-  const id=lineOwner.grant.id,session=token,seq=lineOwnerSequence,b=$("line-owner-revoke");
-  if(b.disabled)return;b.disabled=true;
+  const line=selectedLineOwner();
+  if(!line?.grant||!confirm("Revoke this user's carrier messaging access? Already submitted delivery cannot be cancelled."))return;
+  const id=line.grant.id,session=token,seq=lineOwnerSequence,b=$("line-owner-revoke"),select=$("line-owner-select");
+  if(b.disabled)return;b.disabled=true;select.disabled=true;
   try{await request("/api/messaging/owner/revoke","POST",{grant_id:id});if(session===token&&seq===lineOwnerSequence&&!$("messaging").hidden)await loadMessaging();}
-  catch(err){if(session===token&&seq===lineOwnerSequence)notice(err.message,true);}finally{b.disabled=false;}
+  catch(err){if(session===token&&seq===lineOwnerSequence)notice(err.message,true);}finally{b.disabled=false;select.disabled=false;}
 });
 
 let personalSms=null,personalSmsSequence=0,personalSmsThreadSequence=0,personalSmsTimer=null,personalSmsBusy=false;
@@ -1901,7 +1917,7 @@ async function loadPersonalSms(){
     }
     personalSms=result;
     $("personal-sms-active").hidden=false;
-    $("personal-sms-status").textContent=result.sender+" · "+(result.mode==="live"?"Live carrier test · charges may apply":"Preview only · no provider delivery")+" · "+result.daily_limit+" maximum live attempts per day";
+    $("personal-sms-status").textContent=result.sender+" · "+(result.mode==="live"?"Live carrier test · charges may apply":"Preview only · no provider delivery")+" · "+result.daily_limit+" maximum live attempts per day across all lines";
     $("personal-sms-form").hidden=!$("personal-sms-peer").value;
     if($("personal-sms-peer").value)void loadPersonalSmsThread();
   }catch(err){if(sequence===personalSmsSequence&&session===token&&!$("personal_sms").hidden){

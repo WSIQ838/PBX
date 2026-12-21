@@ -412,11 +412,11 @@
         </form>
       </div>
       <div class="panel" id="line-owner-panel" hidden>
-        <h2>Dedicated user messaging line</h2><p id="line-owner-status" role="status"></p>
+        <h2>Dedicated user messaging lines</h2><label>Sending number<select id="line-owner-select"></select></label><p id="line-owner-status" role="status"></p>
         <form id="line-owner-form" class="fieldgrid" hidden>
           <label>Named user account<input name="username" required maxlength="40" autocomplete="off"></label>
           <label>Assigned extension<input name="extension" required pattern="[1-9][0-9]{2,3}" maxlength="4"></label>
-          <label class="full toggle-field"><input name="confirmed" type="checkbox" required> This line and approved correspondents are dedicated to this user. New messages may include replies to earlier carrier conversations; administrators retain authorized access to test history. I approve sending charges if live mode is enabled.</label>
+          <label class="full toggle-field"><input name="confirmed" type="checkbox" required> The selected line and approved correspondents are dedicated to this user. Each user and extension may have only one dedicated line. New messages may include replies to earlier carrier conversations; administrators retain authorized access to test history. I approve sending charges if live mode is enabled.</label>
           <button type="submit">Assign dedicated line</button>
         </form>
         <button id="line-owner-revoke" class="danger" type="button" hidden>Revoke assignment</button>

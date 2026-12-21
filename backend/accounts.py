@@ -215,6 +215,10 @@ class DirectoryImportApply(DirectoryImport):
     _digest=field_validator("digest")(lambda v:matches(v,r"[a-f0-9]{64}","import preview digest"))
 
 
+class PrivateContactImportApply(DirectoryImportApply):
+    confirmed: bool
+
+
 class ContactConflict(Exception):
     pass
 
@@ -464,6 +468,62 @@ class Accounts:
             result=self._contact_list([x for x in entries if x.identifier!=old.identifier])
             c.execute("UPDATE accounts SET private_contacts=? WHERE username=?",(json.dumps(result),actor.username))
             return result
+
+    def _private_import_plan(self,c,actor,authorization,change):
+        # The preview belongs to this exact live session, saved revision,
+        # assignment and private address book. Never save the uploaded CSV.
+        if not isinstance(authorization,str) or not re.fullmatch(r"Bearer pbxs_[A-Za-z0-9_-]{43}",authorization):
+            raise ContactConflict("Session changed")
+        digest=session_digest(authorization[7:]);now=int(time.time())
+        if not c.execute("""SELECT 1 FROM account_sessions WHERE digest=? AND username=?
+                        AND issued>? AND last_seen>?""",(digest,actor.username,now-SESSION_MAX,now-SESSION_IDLE)).fetchone():
+            raise ContactConflict("Session changed")
+        rows=self._contact_list(self._contacts(c,actor))
+        revision,_=self.store.current(c)
+        entries=change.entries()
+        if len(entries)>100:raise ValueError("Private import exceeds 100 contacts")
+        existing={row["number"]:row for row in rows}
+        planned=[];counts={"add":0,"update":0,"unchanged":0,"conflict":0}
+        for entry in entries:
+            old=existing.get(entry.number)
+            if old is None:action="add"
+            elif old["name"]==entry.name:action="unchanged"
+            elif change.mode=="update-names":action="update"
+            else:action="conflict"
+            counts[action]+=1
+            planned.append({"number":entry.number,"name":entry.name,"current_name":old["name"] if old else None,"action":action})
+        canonical=json.dumps({"v":"private-1","user":actor.username,"extension":actor.extension,
+                              "session":digest,"revision":revision,"mode":change.mode,"directory":rows,
+                              "entries":[x.model_dump() for x in entries]},ensure_ascii=True,sort_keys=True,separators=(",",":"))
+        capacity=len(rows)+counts["add"]>100
+        return {"digest":hashlib.sha256(canonical.encode()).hexdigest(),"counts":counts,"rows":planned,
+                "capacity_exceeded":capacity,"can_apply":not capacity and not counts["conflict"] and bool(counts["add"]+counts["update"])},existing
+
+    def preview_private_import(self,actor,authorization,change):
+        with self.conn() as c:
+            c.execute("BEGIN")
+            return self._private_import_plan(c,actor,authorization,change)[0]
+
+    def apply_private_import(self,actor,authorization,change):
+        if not change.confirmed:raise ValueError("Explicit private import confirmation required")
+        with self.conn() as c:
+            c.execute("BEGIN IMMEDIATE")
+            plan,existing=self._private_import_plan(c,actor,authorization,change)
+            if not hmac.compare_digest(plan["digest"],change.digest):raise ContactConflict("Private import changed after preview")
+            if not plan["can_apply"]:raise ValueError("Resolve conflicts or capacity")
+            for row in plan["rows"]:
+                if row["action"]=="add":
+                    new=ContactWrite(identifier=secrets.token_hex(16),version=1,name=row["name"],number=row["number"])
+                    existing[new.number]=new.model_dump()
+                elif row["action"]=="update":
+                    old=existing[row["number"]]
+                    updated=ContactWrite(**{**old,"version":old["version"]+1,"name":row["name"]})
+                    existing[updated.number]=updated.model_dump()
+            result=self._contact_list([ContactWrite.model_validate(row) for row in existing.values()])
+            c.execute("UPDATE accounts SET private_contacts=? WHERE username=?",(json.dumps(result),actor.username))
+            # Same privacy boundary as handwritten private contacts: do not
+            # write names, numbers, digests or even private-book data to audit.
+            return {"contacts":result,"counts":plan["counts"]}
 
     def _shared_access(self,c,actor,write=False):
         # Recheck enabled role and assignment inside the same transaction.

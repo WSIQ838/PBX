@@ -41,7 +41,7 @@ from personal_messaging import PersonalMessaging, LineAssign, LineRevoke, LineSe
 from internal_chat import InternalChat, ChatMembership, ChatSend, ChatRead, ChatUnavailable, ChatConflict, ChatLimited
 from oidc import OIDC, OIDCConfig, Binding, Complete, read_config as read_oidc_config, read_secret as read_oidc_secret, provider_json as oidc_transport_default, COOKIE_FLOW, COOKIE_PROOF, FLOW_TTL, PROOF_TTL
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
-                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, AvailabilityChange, ContactWrite, ContactRemove, ContactConflict, DirectoryImport, DirectoryImportApply)
+                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, AvailabilityChange, ContactWrite, ContactRemove, ContactConflict, DirectoryImport, DirectoryImportApply, PrivateContactImportApply)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -246,11 +246,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             except ValueError:size=-1
             if not 0 < size <= 8192:
                 return JSONResponse({"detail":"Invalid or oversized request"},413)
-        if request.url.path.startswith("/api/device-inventory/import/") and request.method=="POST":
+        if request.url.path.startswith(("/api/device-inventory/import/","/api/portal/contacts/import/")) and request.method=="POST":
             try:size=int(request.headers.get("content-length","-1"))
             except ValueError:size=-1
             if not 0 < size <= 512_000:
-                return JSONResponse({"detail":"Invalid or oversized inventory import request"},413)
+                return JSONResponse({"detail":"Invalid or oversized import request"},413)
         if request.url.path == "/api/holidays/preview":
             try:
                 size=int(request.headers.get("content-length","-1"))
@@ -798,6 +798,18 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:return {"contacts":accounts.remove_contact(actor,body)}
         except ContactConflict:raise HTTPException(409,"Contact was changed or removed; refresh first")
         except ValueError:raise HTTPException(422,"Contact storage unavailable")
+
+    @app.post("/api/portal/contacts/import/preview")
+    def preview_private_contacts(body:DirectoryImport,request:Request,actor:Principal=Depends(personal)):
+        try:return accounts.preview_private_import(actor,request.headers.get("authorization",""),body)
+        except ContactConflict:raise HTTPException(409,"Account, session or configuration changed; refresh")
+        except ValueError:raise HTTPException(422,"Invalid CSV: unique international numbers, name,number header and up to 100 rows within 64 KiB")
+
+    @app.post("/api/portal/contacts/import/apply")
+    def apply_private_contacts(body:PrivateContactImportApply,request:Request,actor:Principal=Depends(personal)):
+        try:return accounts.apply_private_import(actor,request.headers.get("authorization",""),body)
+        except ContactConflict:raise HTTPException(409,"Session, contacts, configuration or import changed; preview again")
+        except ValueError:raise HTTPException(422,"Private import invalid, unconfirmed, unchanged, conflicting or exceeds capacity")
 
     @app.get("/api/shared-contacts")
     def shared_contact_list(actor:Principal=Depends(authenticated)):

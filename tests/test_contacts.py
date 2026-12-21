@@ -147,6 +147,72 @@ class ContactsTests(unittest.TestCase):
         self.assertEqual(self.client.post(apply,headers=AUTH,json={**body,"digest":plan["digest"]}).status_code,422)
         self.assertEqual(len(self.client.get("/api/shared-contacts",headers=AUTH).json()["contacts"]),500)
 
+    def test_private_csv_exact_preview_session_and_atomic_apply(self):
+        a,b=self.users.values()
+        preview=PATH+"/import/preview";apply=PATH+"/import/apply"
+        old=self.client.put(PATH,headers=a,json={"name":"Original private","number":"+12025550101"}).json()["contacts"][0]
+        body={"csv_text":'name,number\r\n"New, Private",+12025550102\r\nRenamed private,+12025550101\r\n'}
+        self.assertEqual(self.client.post(preview,json=body).status_code,401)
+        self.assertEqual(self.client.post(preview,headers=AUTH,json=body).status_code,403)
+        plan=self.client.post(preview,headers=a,json=body).json()
+        self.assertEqual(plan["counts"],{"add":1,"update":0,"unchanged":0,"conflict":1})
+        self.assertFalse(plan["can_apply"])
+        self.assertEqual(self.client.post(apply,headers=a,json={**body,"digest":plan["digest"],"confirmed":True}).status_code,422)
+        self.assertEqual(self.client.get(PATH,headers=a).json()["contacts"],[old])
+        body["mode"]="update-names"
+        response=self.client.post(preview,headers=a,json=body)
+        self.assertEqual(response.status_code,200,response.text)
+        plan=response.json()
+        self.assertTrue(plan["can_apply"])
+        commit={**body,"digest":plan["digest"],"confirmed":True}
+        self.assertEqual(self.client.post(apply,headers=a,json={**commit,"confirmed":False}).status_code,422)
+        self.assertEqual(self.client.post(apply,headers=b,json=commit).status_code,409)
+        self.assertEqual(self.client.post(apply,headers=AUTH,json=commit).status_code,403)
+        session=self.client.post("/api/session/login",json={"username":"one-user","password":PASS}).json()["token"]
+        self.assertEqual(self.client.post(apply,headers={"Authorization":"Bearer "+session},json=commit).status_code,409)
+        self.assertEqual(self.client.post(apply,headers=a,json={**commit,"csv_text":body["csv_text"].replace("Renamed","Tampered")}).status_code,409)
+        self.client.put(PATH,headers=a,json={"name":"Concurrent private","number":"+12025550103"})
+        self.assertEqual(self.client.post(apply,headers=a,json=commit).status_code,409)
+        plan=self.client.post(preview,headers=a,json=body).json()
+        commit["digest"]=plan["digest"]
+        response=self.client.post(apply,headers=a,json=commit)
+        self.assertEqual(response.status_code,200,response.text)
+        by_number={x["number"]:x for x in response.json()["contacts"]}
+        self.assertEqual(len(by_number),3)
+        self.assertEqual(by_number[old["number"]]["identifier"],old["identifier"])
+        self.assertEqual(by_number[old["number"]]["version"],2)
+        self.assertEqual(by_number[old["number"]]["name"],"Renamed private")
+        self.assertEqual(by_number["+12025550102"]["name"],"New, Private")
+        self.assertEqual(self.client.post(apply,headers=a,json=commit).status_code,409)
+        self.assertEqual(self.client.get(PATH,headers=b).json()["contacts"],[])
+        self.assertEqual(self.client.get("/api/shared-contacts",headers=a).json()["contacts"],[])
+        self.assertEqual(self.store.read()[0],1)
+        self.assertEqual(self.store.read()[1].outbound,[])
+        for text in (str(self.store.audit_log()),capture(self.store).model_dump_json()):
+            self.assertNotIn("Renamed private",text)
+            self.assertNotIn("+12025550102",text)
+
+    def test_private_csv_limits_and_revision(self):
+        a=self.users["one-user"];preview=PATH+"/import/preview";apply=PATH+"/import/apply"
+        for value in ("number,name\n+12025550101,Name","name,number\n","name,number\nA,911",
+                      "name,number\nA,+12025550101\nB,+12025550101","name,number\n"+"漢"*22000,
+                      "name,number\n"+"\n".join(f"N{i},+1202555{i:04d}" for i in range(101))):
+            self.assertEqual(self.client.post(preview,headers=a,json={"csv_text":value}).status_code,422)
+        body={"csv_text":"name,number\nNew,+12025550999"}
+        plan=self.client.post(preview,headers=a,json=body).json()
+        self.store.save(1,self.store.read()[1])
+        self.assertEqual(self.client.post(apply,headers=a,json={**body,"digest":plan["digest"],"confirmed":True}).status_code,409)
+        import json
+        with self.store.connect() as c:
+            c.execute("UPDATE accounts SET private_contacts=? WHERE username='one-user'",(json.dumps([
+                {"identifier":f"{i:032x}","version":1,"name":f"Contact {i}","number":f"+1202555{i:04d}"} for i in range(100)
+            ]),))
+        plan=self.client.post(preview,headers=a,json=body).json()
+        self.assertTrue(plan["capacity_exceeded"])
+        self.assertFalse(plan["can_apply"])
+        self.assertEqual(self.client.post(apply,headers=a,json={**body,"digest":plan["digest"],"confirmed":True}).status_code,422)
+        self.assertEqual(len(self.client.get(PATH,headers=a).json()["contacts"]),100)
+
     def test_input_and_account_reassignment_scrub(self):
         a=self.users["one-user"]
         for bad in ("911","12025550101","+00000000000","+12025550*01","+12025550101\n"):

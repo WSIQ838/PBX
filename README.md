@@ -275,6 +275,8 @@ Existing authorized exact-number routes now also use configurable global/per-ext
 
 ## Personal directory
 
+Assigned users can now import their own external contacts from a bounded UTF-8 CSV in **My extension**: preview add/name-update/conflict decisions, explicitly confirm, and apply atomically into the private address book. The approval binds the live session, assignment, draft revision, current contact versions and exact normalized entries. Other users and administrator APIs cannot import into that book; no route, call, message or shared-directory change occurs. Seven focused contact API tests passed; native browser acceptance added. [Personal contacts guide](docs/accounts.md#import-my-external-contacts).
+
 Company directory administrators can import approved CRM-exported CSV contacts through a dry-run preview and an atomic, version-bound apply; add-only mode rejects conflicting names, optional name updates require explicit selection, and unrelated contacts are never deleted. CSV snapshots do not establish live vendor sync or grant dialing or messaging permission. See [directory import](docs/directory-import.md).
 
 The named extension portal includes searchable internal contacts and private favorites stored with the account. Extension presence sharing is opt-in; coarse idle/busy/unavailable states come from a fresh matching startup snapshot. Assigned users can also declare a separate temporary available/away/busy/meeting status for 15–480 minutes. It expires on time or saved-configuration revision changes, is omitted when sharing is disabled, and never changes call routing. It exposes no call party, contact IP or device identifier. See [account and portal guide](docs/accounts.md).

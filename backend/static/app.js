@@ -1639,7 +1639,7 @@ function clearContactEdit(){
   contactEdit=null;$("contact-form").reset();$("save-contact").textContent="Add contact";
 }
 function clearContacts(){
-  contactsGeneration++;contacts=[];contactsBusy=false;clearContactEdit();
+  contactsGeneration++;contacts=[];contactsBusy=false;clearContactEdit();clearPrivateImport();
   $("contact-search").value="";$("contacts-status").textContent="";$("contacts-table").replaceChildren();
 }
 function renderContacts(){
@@ -1661,21 +1661,86 @@ async function loadContacts(){
 }
 async function changeContact(path,method,body){
   if(contactsBusy)return;
-  contactsBusy=true;const generation=++contactsGeneration,session=token;
+  contactsBusy=true;invalidatePrivateImport();const generation=++contactsGeneration,session=token;
   try{
     const r=await request(path,method,body);
     if(generation!==contactsGeneration||session!==token||$("portal").hidden)return;
-    contacts=r.contacts;clearContactEdit();renderContacts();
+    contacts=r.contacts;clearContactEdit();invalidatePrivateImport();renderContacts();
   }catch(err){if(generation===contactsGeneration&&session===token&&!$("portal").hidden)notice(err.message,true);}
   finally{contactsBusy=false;}
 }
 $("contact-search").addEventListener("input",renderContacts);
-$("refresh-contacts").addEventListener("click",()=>{if(!contactsBusy){clearContactEdit();loadContacts();}});
+$("refresh-contacts").addEventListener("click",()=>{if(!contactsBusy){clearContactEdit();invalidatePrivateImport();loadContacts();}});
 $("clear-contact").addEventListener("click",clearContactEdit);
 $("contact-form").addEventListener("submit",event=>{
   event.preventDefault();
   changeContact("/api/portal/contacts","PUT",{...data("contact-form"),identifier:contactEdit?.identifier||"",version:contactEdit?.version||0});
 });
+
+let privateImportSeq=0,privateImportPlan=null,privateImportBusy=false,privateImportFlight=0;
+function invalidatePrivateImport(){
+  privateImportSeq++;privateImportPlan=null;$("private-import-apply").disabled=true;
+  $("private-import-results").replaceChildren();$("private-import-status").textContent="";
+}
+function clearPrivateImport(){
+  invalidatePrivateImport();privateImportFlight++;$("private-import-form").reset();
+  privateImportBusy=false;$("private-import-preview").disabled=false;
+}
+function privateImportInput(){
+  return {csv_text:$("private-import-text").value,mode:$("private-import-mode").value};
+}
+function privateImportActive(seq,session){
+  return seq===privateImportSeq&&session===token&&!document.hidden&&!$("portal").hidden&&identity?.role==="user";
+}
+$("private-import-text").addEventListener("input",invalidatePrivateImport);
+$("private-import-mode").addEventListener("change",invalidatePrivateImport);
+$("private-import-clear").addEventListener("click",clearPrivateImport);
+$("private-import-file").addEventListener("change",async()=>{
+  invalidatePrivateImport();$("private-import-text").value="";
+  const file=$("private-import-file").files[0],seq=privateImportSeq,session=token;
+  if(!file)return;
+  if(file.size>65536){$("private-import-status").textContent="Choose a CSV no larger than 64 KiB.";return;}
+  try{
+    const value=new TextDecoder("utf-8",{fatal:true}).decode(await file.arrayBuffer());
+    if(privateImportActive(seq,session))$("private-import-text").value=value;
+  }catch{if(privateImportActive(seq,session))$("private-import-status").textContent="Could not read a valid UTF-8 CSV.";}
+});
+$("private-import-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(privateImportBusy||contactsBusy||identity?.role!=="user")return;
+  invalidatePrivateImport();const seq=privateImportSeq,session=token,body=privateImportInput(),flight=++privateImportFlight;
+  privateImportBusy=true;$("private-import-preview").disabled=true;
+  try{
+    const plan=await request("/api/portal/contacts/import/preview","POST",body);
+    if(!privateImportActive(seq,session))return;
+    const c=plan.counts;
+    $("private-import-status").textContent=`${c.add} new, ${c.update} updates, ${c.unchanged} unchanged, ${c.conflict} conflicts.${plan.capacity_exceeded?" Private address book capacity exceeded.":""}`;
+    table("private-import-results",["Action","Name","Phone number","Current name"],plan.rows.map(r=>[r.action,r.name,r.number,r.current_name||"—"]));
+    if(plan.can_apply){privateImportPlan={...body,digest:plan.digest};$("private-import-apply").disabled=false;}
+  }catch(err){if(privateImportActive(seq,session))$("private-import-status").textContent=err.message;}
+  finally{if(session===token&&flight===privateImportFlight){privateImportBusy=false;$("private-import-preview").disabled=false;}}
+});
+$("private-import-apply").addEventListener("click",async()=>{
+  if(!privateImportPlan||privateImportBusy||contactsBusy||identity?.role!=="user")return;
+  if(!confirm("Apply the reviewed CSV to your private address book? Other contacts will remain unchanged."))return;
+  const plan=privateImportPlan,seq=privateImportSeq,session=token,gen=++contactsGeneration;
+  if(JSON.stringify(privateImportInput())!==JSON.stringify({csv_text:plan.csv_text,mode:plan.mode})){invalidatePrivateImport();return;}
+  privateImportBusy=true;contactsBusy=true;$("private-import-apply").disabled=true;$("private-import-preview").disabled=true;
+  try{
+    const result=await request("/api/portal/contacts/import/apply","POST",{...plan,confirmed:true});
+    if(session!==token||gen!==contactsGeneration||$("portal").hidden)return;
+    contacts=result.contacts;clearContactEdit();renderContacts();
+    if(privateImportActive(seq,session)){
+      clearPrivateImport();$("private-import-status").textContent=`Import applied: ${result.counts.add} added, ${result.counts.update} updated.`;
+    }
+  }catch(err){
+    if(privateImportActive(seq,session)){invalidatePrivateImport();$("private-import-status").textContent=err.message+" Preview again before applying.";}
+  }finally{
+    if(session===token&&gen===contactsGeneration){contactsBusy=false;privateImportBusy=false;$("private-import-preview").disabled=false;}
+  }
+});
+window.addEventListener("pagehide",clearPrivateImport);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearPrivateImport();});
 
 let sharedRows=[],sharedEdit=null,sharedSeq=0,sharedBusy=false;
 let sharedImportPlan=null,sharedImportSeq=0,sharedImportBusy=false;

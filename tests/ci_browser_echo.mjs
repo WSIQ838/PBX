@@ -254,6 +254,21 @@ try{
     await evaluate(`document.querySelector('[data-page="portal"]').click();true`);
     assert.equal(await evaluate(`document.getElementById("chat-body").value===""&&document.getElementById("chat-messages").textContent===""`),true);
     console.log("Native HTTPS browser internal chat: consent, scoped send/reply, literal text rendering, read receipt, opt-out and page cleanup passed");
+    // Private contact import is intentionally separate from company directory
+    // and never authorizes a call. Exercise the real user preview and apply.
+    const privateName="Synthetic <b>private contact</b>";
+    const privateCSV="name,number\n"+privateName+",+12025550199";
+    await until(()=>evaluate(`document.getElementById("contacts-status").textContent==="0 / 100 private contacts"`),"empty private phone book");
+    await evaluate(`document.getElementById("private-import-text").value=${JSON.stringify(privateCSV)};document.getElementById("private-import-form").requestSubmit();true`);
+    await until(()=>evaluate(`!document.getElementById("private-import-apply").disabled&&document.querySelectorAll("#private-import-results tbody tr").length===1`),"exact private CSV preview");
+    assert.equal(await evaluate(`document.getElementById("private-import-results").textContent.includes(${JSON.stringify(privateName)})&&document.querySelector("#private-import-results b")===null`),true);
+    assert.equal(await evaluate(`(()=>{const old=window.confirm;let asked=false;window.confirm=()=>{asked=true;return false};document.getElementById("private-import-apply").click();window.confirm=old;return asked&&document.getElementById("contacts-status").textContent==="0 / 100 private contacts"})()`),true);
+    await evaluate(`(()=>{const old=window.confirm;window.confirm=()=>true;document.getElementById("private-import-apply").click();window.confirm=old;return true})()`);
+    await until(()=>evaluate(`document.getElementById("contacts-status").textContent==="1 / 100 private contacts"&&document.getElementById("private-import-text").value===""&&document.getElementById("private-import-results").childElementCount===0`),"atomic private CSV apply and cleanup");
+    assert.equal(await evaluate(`document.getElementById("contacts-table").textContent.includes(${JSON.stringify(privateName)})&&document.querySelector("#contacts-table b")===null`),true);
+    assert.equal(nativeContacts(),0,"Private contact import must not register or dial");
+    console.log("Native HTTPS private contact preview, confirmation, apply, literal text and cleanup passed");
+
   }
   await until(()=>evaluate(`!!document.querySelector('[data-pbx-dial="102"]')`),"approved internal directory dial action");
   await evaluate(`document.querySelector('[data-pbx-dial="102"]').click();true`);

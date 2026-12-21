@@ -384,6 +384,17 @@
           <div class="form-actions full"><button type="submit" id="save-contact">Add contact</button><button id="clear-contact" type="button" class="secondary">Clear</button></div>
         </form><p class="small">Private address book, up to 100 contacts. Saving a number does not authorize a call, send a message or change PBX routing.</p>
       </div>
+      <div class="panel">
+        <h2>Import my external contacts</h2>
+        <p>Use a UTF-8 CSV with <code>name,number</code> as its header, international-format numbers and up to 100 rows. Import affects only your private address book.</p>
+        <form id="private-import-form" class="fieldgrid" autocomplete="off">
+          <label class="full">CSV file<input type="file" id="private-import-file" accept=".csv,text/csv"></label>
+          <label class="full">CSV contents<textarea id="private-import-text" required rows="5" maxlength="65536" placeholder="name,number&#10;Reception,+12025550101"></textarea></label>
+          <label>Existing numbers<select id="private-import-mode"><option value="add-only">Add only (flag conflicting names)</option><option value="update-names">Allow reviewed name updates</option></select></label>
+          <div class="form-actions full"><button type="submit" id="private-import-preview">Preview import</button><button type="button" id="private-import-apply" disabled>Apply to my contacts</button><button type="button" id="private-import-clear" class="secondary">Clear</button></div>
+        </form>
+        <p id="private-import-status" role="status"></p><div id="private-import-results"></div>
+      </div>
       <div id="portal-blf-panel" class="panel" hidden><h2>Approved desk-phone BLF targets</h2><div id="portal-blf"></div><p class="small">Shows saved permission and target sharing preference, not active subscription or device compatibility. Configure an approved internal extension as a busy lamp key on your compatible phone after deployment.</p></div>
       <div class="panel"><h2>Phone connection settings</h2><div id="portal-profile"></div><p class="small">Ask your administrator for your SIP password and reachable server address. Saved credentials are not displayed here.</p></div>
       <div class="panel"><h2>Visual voicemail</h2><p id="visual-voicemail-status">Waiting for mailbox status.</p><div id="visual-voicemail-list"></div><audio controls id="visual-voicemail-audio" hidden></audio><p class="small">Preview the latest ten supported Inbox/Old messages. Message controls appear when explicitly enabled, the current engine is ready, and the message has a native ID. Use *97 for other messages.</p></div>

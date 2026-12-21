@@ -73,14 +73,16 @@ jobs:
           cp "$PBX_BRANCH_TLS_DIR/core-ca.pem" "$PBX_BRANCH_TLS_DIR/core-ca.correct"
           cp "$PBX_BRANCH_TLS_DIR/branch.crt" "$PBX_BRANCH_TLS_DIR/core-ca.pem"
           docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml up -d --build --wait --wait-timeout 120
-          for i in $(seq 1 15); do
-            if docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml logs gateway 2>&1 | grep -Eiq 'certificate verify failed|certificate verification failed|unable to get local issuer certificate|self.signed certificate'; then break; fi
+          # Wait for both actual outbound registrations to reach Rejected,
+          # not just for a nonmatching/empty status or a single TLS error.
+          for i in $(seq 1 20); do
+            registrations="$(docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'pjsip show registrations')"
+            if grep -Eq 'core-reg-101/.*[[:space:]]Rejected[[:space:]]' <<<"$registrations" && grep -Eq 'core-reg-102/.*[[:space:]]Rejected[[:space:]]' <<<"$registrations"; then break; fi
             sleep 1
           done
-          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml logs gateway 2>&1 | grep -Ei 'certificate verify failed|certificate verification failed|unable to get local issuer certificate|self.signed certificate'
-          if docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'pjsip show registrations' | grep -Eq '\bRegistered\b'; then
-            echo "Untrusted central certificate was accepted"; exit 1
-          fi
+          grep -E 'core-reg-101/.*[[:space:]]Rejected[[:space:]]' <<<"$registrations"
+          grep -E 'core-reg-102/.*[[:space:]]Rejected[[:space:]]' <<<"$registrations"
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml logs gateway 2>&1 | grep -Ei 'certificate verify failed|certificate verification failed|unable to get local issuer certificate|self.signed certificate|certificate is untrusted'
           docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml exec -T asterisk asterisk -rx 'pjsip show contacts' | grep -F 'No objects found'
           docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml down -v
           mv "$PBX_BRANCH_TLS_DIR/core-ca.correct" "$PBX_BRANCH_TLS_DIR/core-ca.pem"

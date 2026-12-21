@@ -60,17 +60,16 @@ unknown/expired value is not an availability guarantee.
 
 ## Google Calendar FreeBusy reference connector
 
-The one-shot Python 3.12+ helper `tools/calendar_presence_connector.py` is
+The Python 3.12+ helper `tools/calendar_presence_connector.py` is
 run **outside** the PBX container under a separately approved scheduler or
 manually. It calls the [Google Calendar FreeBusy API](https://developers.google.com/workspace/calendar/api/v3/reference/freebusy/query)
 for only the approved account's primary calendar and a narrow current UTC
-interval. It requires a current **delegated** Google OAuth access token issued
-by the operator's own approved OAuth flow with a minimal free/busy scope such
-as `https://www.googleapis.com/auth/calendar.freebusy`. It does not automate
-OAuth consent, refresh credentials, request full calendar contents, store
-provider credentials in PBX or call a calendar write API. Use the authorized
-connector's existing credential refresh process to maintain the access-token
-file. Keep that file and the PBX token file in a protected local directory with
+interval. It requires an operator-approved **delegated** Google OAuth grant
+with the minimal free/busy scope `https://www.googleapis.com/auth/calendar.freebusy`.
+It does not automate OAuth consent, request full calendar contents, store
+provider credentials in PBX or call a calendar write API. For the original
+manual access-token mode, use the authorized connector's existing credential
+refresh process to maintain the access-token file. Keep that file and the PBX token file in a protected local directory with
 ACLs limited to the scheduler identity, containing exactly one secret each.
 The PBX CA file must be the intended trusted administrator certificate or CA.
 
@@ -94,12 +93,59 @@ The result is a small JSON object with no secrets or event details:
 exit 0 published; 1 invalid local configuration; 2 provider unavailable and
 signal cleared; 3 PBX publication failed (previous signal expires normally).
 
-Schedule no more often than once per minute, without overlapping runs.
-Configure bounded execution and independent alerting for failure. The
-integration does not install a task or change a firewall; it is not a
-production OAuth client or a fully synchronized calendar. Google and PBX
+### Optional bounded automatic OAuth refresh
+
+If your separately approved Google OAuth client has already received a delegated
+offline refresh token using **only** the Calendar FreeBusy scope, create a local
+JSON file with exactly these properties (placeholders shown, not usable secrets).
+Follow Google's [offline access documentation](https://developers.google.com/identity/protocols/oauth2/web-server#offline)
+and [Calendar API scope guide](https://developers.google.com/workspace/calendar/api/auth).
+
+```json
+{
+  "client_id": "YOUR_APPROVED_CLIENT_ID.apps.googleusercontent.com",
+  "client_secret": "YOUR_APPROVED_CLIENT_SECRET",
+  "refresh_token": "YOUR_APPROVED_DELEGATED_REFRESH_TOKEN",
+  "scope": "https://www.googleapis.com/auth/calendar.freebusy"
+}
+```
+
+Keep this file outside the checkout, restrict its owner, directory and ACLs
+to the dedicated connector identity (POSIX mode 0600; explicitly configure
+and verify Windows ACLs). Do not share it, put it in the PBX backup, or include
+its contents in commands or task logs.
+
+```powershell
+python .\tools\calendar_presence_connector.py `
+    --google-refresh-config-file C:\ProtectedSecrets\google-refresh.json `
+    --pbx-token-file C:\ProtectedSecrets\pbx-calendar-token.txt `
+    --pbx-ca-file C:\PBX\tls\admin.crt `
+    --pbx-origin https://127.0.0.1:8445 `
+    --poll-count 59
+```
+
+The fixed certificate-verified Google token endpoint is the only destination
+for refresh credentials. It must return a bearer access token with the
+**exact** granted free/busy scope and a bounded lifetime (120–7200 seconds).
+Missing or broader returned scope, unexpected credential rotation and
+malformed grants are refused. No new refresh tokens are accepted. Access tokens
+are reused in process memory until close to expiration, using a monotonic
+clock; nothing is cached on disk or written to PBX. The optional polling count
+is 1–120; it sleeps 60 seconds between completed polls and stops after the
+specified number, or immediately after a provider failure (attempts clear)
+or PBX refusal. No background service, system task or consent flow is
+installed. Stop the job and revoke the Google grant and PBX capability if
+credentials are removed or compromised. Changing the file alone does not
+interrupt an already-running invocation.
+
+Schedule no more often than once per minute in one-shot mode; for bounded
+polling, configure the scheduler to prevent overlapping invocations and allow
+enough time for all polls and network timeouts. Configure bounded execution
+and independent alerting for failure. The integration does not install a task
+or change a firewall; it is not a fully synchronized calendar. Google and PBX
 provider-network requests have **not** been made by source tests; the adapter
-contract is tested with injected mock responses. The native HTTPS browser CI
-uses synthetic credentials against the disposable local PBX only. Real Google
-authorization, provider behavior, scheduler and production deployment
-require later approval and validation.
+contract, token refresh/reuse and refusal behavior are tested with injected
+mock responses. The native HTTPS browser CI uses synthetic credentials against
+the disposable local PBX only. Real Google authorization, provider behavior
+(including the returned scope and expiry contract), scheduler and production
+deployment require later approval and validation.

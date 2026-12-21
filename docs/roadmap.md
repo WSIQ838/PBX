@@ -159,7 +159,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Isolated hosted conference native test scenario implemented for membership/PIN scope, waiting media isolation, joining host and attendee teardown [passed native CI](https://github.com/WSIQ838/PBX/actions/runs/50400883084); native open/expired/future booking gate and outsider rejection [also passed](https://github.com/WSIQ838/PBX/actions/runs/50401129290).
 - [x] Opt-in individual non-host removal for administrators in private moderated rooms, opaque exact call identity and native verification; [native targeted removal passed](https://github.com/WSIQ838/PBX/actions/runs/50438281109) with other participants retaining two-way RTP.
 - [x] Separately enabled private-room non-host individual server-side mute/unmute, participant keypad controls, consent confirmation, source tests and [native audio isolation/restoration passed](https://github.com/WSIQ838/PBX/actions/runs/50438795147).
-- [x] Bounded weekly UTC calendar file recurrence expansion into up to 24 explicitly reviewed windows; no indefinite recurrence or live synchronization.
+- [x] Bounded weekly UTC calendar file recurrence expansion into up to 24 explicitly reviewed windows; no indefinite recurrence or live synchronization. [Native Chrome check passed](https://github.com/WSIQ838/PBX/actions/runs/50705126656/job/156462771878).
 - [ ] Physical hosted conference PIN/media/waiting lifecycle and exact booking-boundary acceptance, external calendar invitations and live external-calendar synchronization, indefinite recurring admission/reservation policy and actual meeting-overrun handling, physical individual conference audio moderation and broader active-call control UX.
 
 ## Milestone 5 — Release engineering
@@ -179,6 +179,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Offline sanitized Prometheus textfile adapter for independent monitoring, bounded metrics, freshness and atomic publication.
 - [x] Offline exact-target Prometheus alert rules for collector failure, missing/stale metrics, unavailable/degraded probe and invalid status series; source checks and [native rule validation of all six rules and twelve synthetic scenarios passed](https://github.com/WSIQ838/PBX/actions/runs/50686743137/job/156404444608).
 - [x] Controlled Windows base-service upgrade helper with exact commit, clean checkout, acknowledged backup and maintenance, preflight/idle recheck, no automatic source or draft mutation.
+- [x] Read-only Windows one-shot monitoring publisher with exact project/exit status, atomic textfile, sanitized result and distinct publication failure; source tests and Windows fixture.
 - [ ] Windows preflight, health-probe and upgrade-helper real host acceptance, backup and restore, external collector setup/alert delivery and escalation.
 - [x] Generic new-extension CSV import with read-only preview, atomic revision-checked draft, one-response random credentials and previous-draft rollback.
 - [x] Offline explicit-header CSV conversion of approved extension inventories (3CX/FreePBX/other exports), with validation and no discarded credential output.

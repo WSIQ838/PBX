@@ -19,6 +19,11 @@ def probe():
 def raw(obj):return json.dumps(obj).encode()
 
 class HealthMetricsTests(unittest.TestCase):
+    def test_exact_project_and_exit_status_guards(self):
+        self.assertEqual(render(raw(probe()),NOW,expected_project="pbx-lab",expected_status="healthy"),render(raw(probe()),NOW))
+        for kwargs in ({"expected_project":"pbx-other"},{"expected_status":"degraded"},{"expected_status":"unavailable"}):
+            with self.assertRaises(ValueError):render(raw(probe()),NOW,**kwargs)
+
     def test_healthy_and_atomic_publication(self):
         text=render(raw(probe()),NOW)
         self.assertIn('pbx_probe_status{project="pbx-lab",status="healthy"} 1',text)

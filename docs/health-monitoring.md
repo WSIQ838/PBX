@@ -42,6 +42,43 @@ $publishExit = $LASTEXITCODE
 
 Use a distinct output filename per PBX project. The adapter returns 0 for successful publication of **any valid** probe (including degraded/unavailable), 1 for a refused input or output failure. Invalid input leaves the last valid file intact. A previous file can become stale: an external monitoring system must alert on missing series, age of `pbx_probe_timestamp_seconds`, and any `pbx_probe_status{status="degraded"}` or `pbx_probe_status{status="unavailable"}` equal to 1. For a probe scheduled every minute, a three-minute freshness threshold is an initial example, not a production SLA. Also alert when the external collector itself is unreachable; a healthy readiness gauge is not telephony availability or emergency readiness. Configure retention/permissions, independent scheduling timeout and escalation with the administrator. No live exporter, webhook, SMTP, Windows scheduled task or notification destination was installed or tested here.
 
+## Optional one-shot Windows metrics publisher
+
+Use `publish-health.ps1` to combine the local readiness probe and metrics
+adapter in one audited-by-the-scheduler invocation. Select an existing
+protected local directory and a distinct absolute `.prom` output path per
+project. Install Python 3.12+ under the approved monitoring identity and
+ensure Docker access is appropriate. The publisher validates that the
+snapshot has the requested project and agrees with the probe exit before
+atomically publishing; malformed, stale, mismatched or failed publication
+leaves the previous file untouched.
+
+```powershell
+.\publish-health.ps1 -OutputFile C:\ProtectedMetrics\pbx.prom -ProjectName pbx
+```
+
+For an optional overlay, pass the same `-ComposeFile`, `-EnvFile`,
+`-AdditionalService` and, if intentionally desired, `-AllowPendingDraft`
+options as the original probe. `-PythonExe` selects an installed Python
+executable. The command emits only one result JSON object with project,
+publication boolean, probe exit and wrapper exit; it does not print raw
+probe contents or Docker errors.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Healthy snapshot published. |
+| 1 | Degraded snapshot published. |
+| 2 | Unavailable snapshot published. |
+| 3 | No publication; inspect the monitoring task and output permissions. |
+
+Configure the independent Windows scheduler with the exact selected
+project and protected output path, an execution time limit, a no-overlap
+policy and a low-privilege identity with approved Docker access. No task,
+collector, notification, firewall change or remediation is automatically
+installed. Confirm collection and delivered alerts on the real host.
+The Windows CI fixture exercises the publisher with synthetic health
+inputs and the actual Python adapter, not the user's Docker engine.
+
 ## Optional exact-target alert rules
 
 For an independent Prometheus server, generate a separately reviewed rules

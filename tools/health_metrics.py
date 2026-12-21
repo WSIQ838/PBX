@@ -106,8 +106,12 @@ def parse(raw, now=None):
     return project, status, epoch, len(issues), services, deployment, counts
 
 
-def render(raw, now=None):
+def render(raw, now=None, *, expected_project=None, expected_status=None):
     project,status,epoch,issues,services,deployment,counts = parse(raw,now)
+    if expected_project is not None and project != expected_project:
+        raise ValueError("Probe project does not match requested target")
+    if expected_status is not None and status != expected_status:
+        raise ValueError("Probe status does not match process exit")
     base = f'project="{project}"'
     # Only bounded validated project/service labels, never raw issues or data.
     output = [
@@ -161,9 +165,11 @@ def publish(path,text):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output",type=Path,help="Dedicated local exporter .prom path")
+    parser.add_argument("--expected-project", help="Require exact expected project")
+    parser.add_argument("--expected-status",choices=sorted(STATUS),help="Require status matching the probe exit")
     args=parser.parse_args(argv)
     try:
-        publish(args.output,render(sys.stdin.buffer.read(MAX_INPUT+1)))
+        publish(args.output,render(sys.stdin.buffer.read(MAX_INPUT+1),expected_project=args.expected_project,expected_status=args.expected_status))
     except (ValueError,OSError,OverflowError,TypeError):
         print("PBX metrics update refused; investigate probe or destination. Prior snapshot retained.",file=sys.stderr)
         return 1

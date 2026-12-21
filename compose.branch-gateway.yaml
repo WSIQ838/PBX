@@ -1,0 +1,46 @@
+# Standalone Linux branch appliance, not an overlay for the central Compose.
+name: pbx-branch
+services:
+  gateway:
+    build: ./branch
+    network_mode: host
+    restart: unless-stopped
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    volumes:
+      - type: bind
+        source: ${PBX_BRANCH_CONFIG_DIR:?Set the reviewed generated branch configuration directory}/pjsip.conf
+        target: /etc/asterisk/pjsip.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_BRANCH_CONFIG_DIR:?Set the reviewed generated branch configuration directory}/extensions.conf
+        target: /etc/asterisk/extensions.conf
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_BRANCH_TLS_DIR:?Set protected branch TLS directory}/branch.crt
+        target: /run/pbx-branch/branch.crt
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_BRANCH_TLS_DIR:?Set protected branch TLS directory}/branch.key
+        target: /run/pbx-branch/branch.key
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_BRANCH_TLS_DIR:?Set protected branch TLS directory}/core-ca.pem
+        target: /run/pbx-branch/core-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD","asterisk","-rx","core show uptime"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 10s

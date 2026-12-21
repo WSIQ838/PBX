@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate, queue-hold-music, ivr-playback, voicemail-deposit, voicemail-mail, conference-kick, conference-audio]
+        scenario: [native-refer, transfer, attended-transfer, parking, parking-timeout, group-transfer, queue-transfer, second-lot, pickup, hosted-conference, booking-gate, queue-hold-music, ivr-playback, voicemail-deposit, voicemail-mail, conference-kick, conference-audio, blf]
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     env:
@@ -43,10 +43,16 @@ jobs:
           scenario=os.environ['PBX_CI_FEATURE_SCENARIO']
           direct=scenario in ('transfer','attended-transfer','parking','second-lot','parking-timeout')
           cfg={'extensions':[{'number':str(n),'name':'Synthetic phone '+str(n),'password':passwords[n-101],
-                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('pickup','hosted-conference','booking-gate','queue-hold-music','ivr-playback','voicemail-deposit','voicemail-mail','conference-kick','conference-audio'),
+                              'native_refer':scenario=='native-refer' and n==101,
+                              'internal_transfer':n==(101 if direct else 102) and scenario not in ('native-refer','pickup','hosted-conference','booking-gate','queue-hold-music','ivr-playback','voicemail-deposit','voicemail-mail','conference-kick','conference-audio','blf'),
                               'pickup_group':1 if scenario=='pickup' and n in (102,103) else 0,
                               'do_not_disturb':scenario in ('voicemail-deposit','voicemail-mail') and n==102} for n in range(101,108)]}
-          if direct:
+          if scenario=='native-refer':pass
+          elif scenario=='blf':
+              cfg['extensions'][0]['blf_targets']=['102','103']
+              cfg['extensions'][1]['share_blf']=True
+              cfg['extensions'][2]['share_presence']=True
+          elif direct:
               cfg.update({'parking':{'members':['104','105','106'],'timeout':30 if scenario=='parking-timeout' else 90,'fallback':'106' if scenario=='parking-timeout' else '104'},
                           'additional_parking':[{'base':720,'members':['102','107'],'timeout':90,'fallback':'102'}]})
           elif scenario=='group-transfer':
@@ -63,7 +69,7 @@ jobs:
               identifier=next(x['id'] for x in uploaded['prompts'] if x['label']=='Synthetic waiting audio')
               if scenario=='queue-hold-music':
                   cfg['queues']=[{'number':'211','name':'Synthetic waiting audio','members':['102'],
-                                  'max_wait':25,'hold_music':identifier}]
+                                  'max_wait':25,'hold_music':identifier,'historical_statistics':True,'agent_statistics':True,'live_wallboard':True}]
               else:
                   cfg['auto_attendants']=[{'number':'210','name':'Synthetic IVR','prompt':identifier,
                       'choices':[{'digit':'1','destination':'102'}],'fallback':'103','timeout':8}]
@@ -169,6 +175,13 @@ jobs:
             -e PBX_CI_SIP_PASSWORD_105="$(sed -n '5p' /tmp/pbx-ci-feature-passwords)" \
             -e PBX_CI_SIP_PASSWORD_106="$(sed -n '6p' /tmp/pbx-ci-feature-passwords)" \
             -e PBX_CI_SIP_PASSWORD_107="$(sed -n '7p' /tmp/pbx-ci-feature-passwords)" admin python /tmp/ci_call_features.py
+          if [ "$PBX_CI_FEATURE_SCENARIO" = native-refer ]; then
+            for i in $(seq 1 10); do
+              if docker compose exec -T asterisk asterisk -rx 'core show channels count' | grep -q '^0 active channels'; then break; fi
+              sleep 1
+            done
+            docker compose exec -T asterisk asterisk -rx 'core show channels count' | grep -q '^0 active channels'
+          fi
       - name: Failure diagnostics
         if: failure()
         run: |

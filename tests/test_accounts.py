@@ -145,6 +145,61 @@ class AccountTests(unittest.TestCase):
         self.assertEqual(self.client.post("/api/accounts",headers=self.headers,json={"create":False,"account":disable}).status_code,200)
         with self.store.connect() as c:self.assertEqual(c.execute("SELECT COUNT(*) FROM declared_availability").fetchone()[0],0)
 
+    def test_bulk_rotation_preview_atomic_selection_and_one_time_secret(self):
+        rev,cfg=self.store.read()
+        data=cfg.model_dump()
+        data["extensions"].append({"number":"102","name":"Unselected","password":SIP,"share_presence":True})
+        self.assertEqual(self.client.put("/api/state",headers=self.headers,json={"revision":rev,"config":data}).status_code,200)
+        rev,before=self.store.read()
+        self.store.generate(rev,Network())
+        snapshot=(self.store.generated/"current"/"pjsip.conf").read_text()
+        self.create("desk");desk=self.login("desk")
+        self.create("ops","operator");ops=self.login("ops")
+        self.create("admin-user","admin");admin=self.login("admin-user")
+        preview="/api/provisioning/bulk-rotation/preview";apply="/api/provisioning/bulk-rotation"
+        body={"revision":rev,"extensions":["101","100"]}
+        self.assertEqual(self.client.post(preview,json=body).status_code,401)
+        for actor in (desk,ops):
+            self.assertEqual(self.client.post(preview,headers=actor,json=body).status_code,403)
+            self.assertEqual(self.client.post(apply,headers=actor,json={**body,"preview_digest":"a"*64,"confirmed":True}).status_code,403)
+        for numbers in (["100"],["100","100"],["100","999"],["100","103"]):
+            self.assertEqual(self.client.post(preview,headers=admin,json={**body,"extensions":numbers}).status_code,422)
+        response=self.client.post(preview,headers=admin,json=body)
+        self.assertEqual(response.status_code,200,response.text);self.assertNotIn(SIP,response.text)
+        plan=response.json()
+        self.assertEqual(plan["extensions"],[{"number":"100","name":"Reception"},{"number":"101","name":"Office"}])
+        self.assertEqual(self.store.read()[0],rev)
+        approved={**body,"preview_digest":plan["preview_digest"],"confirmed":True}
+        for bad,status in (({**approved,"confirmed":False},422),({**approved,"confirmed":1},422),
+                           ({**approved,"extensions":["100","102"]},409),({**approved,"preview_digest":"b"*64},409),
+                           ({**approved,"revision":rev-1},409)):
+            self.assertEqual(self.client.post(apply,headers=admin,json=bad).status_code,status)
+            self.assertEqual(self.store.read()[0],rev)
+        response=self.client.post(apply,headers=admin,json=approved)
+        self.assertEqual(response.status_code,200,response.text);self.assertEqual(response.headers["cache-control"],"no-store")
+        result=response.json()
+        self.assertEqual(result["revision"],rev+1);self.assertEqual(result["status"],"draft-rotated")
+        credentials={c["number"]:c["password"] for c in result["credentials"]}
+        self.assertEqual(set(credentials),{"100","101"});self.assertEqual(len(set(credentials.values())),2)
+        actual,new=self.store.read()
+        self.assertEqual(actual,rev+1)
+        expected=before.model_dump()
+        for phone in expected["extensions"]:
+            if phone["number"] in credentials:phone["password"]=credentials[phone["number"]]
+        self.assertEqual(new.model_dump(),expected)
+        self.assertEqual(self.store.generated_revision(),rev)
+        self.assertEqual((self.store.generated/"current"/"pjsip.conf").read_text(),snapshot)
+        self.assertEqual(self.client.post(apply,headers=admin,json=approved).status_code,409)
+        self.assertEqual(self.store.previous_revision(),rev)
+        audit=self.store.audit_log()[0]
+        self.assertEqual((audit["action"],audit["actor"],audit["subject"]),("sip-credential-bulk-rotate","admin-user","2"))
+        for pw in credentials.values():
+            self.assertNotEqual(pw,SIP);self.assertRegex(pw,r"^[a-f0-9]{48}$")
+            self.assertNotIn(pw,str(self.store.audit_log()))
+            self.assertNotIn(pw,self.client.get("/api/state",headers=admin).text)
+            self.assertNotIn(pw,self.client.get("/api/provisioning/100",headers=admin).text)
+            self.assertNotIn(pw,self.client.get("/api/portal",headers=desk).text)
+
     def test_phone_setup_scope_and_revision_checked_rotation(self):
         self.create("desk")
         h=self.login("desk")

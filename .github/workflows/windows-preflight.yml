@@ -2,10 +2,10 @@ name: PBX Windows preflight source checks
 on:
   push:
     branches: [main]
-    paths: ['*.ps1', 'tests/*.ps1', '.github/workflows/windows-preflight.yml']
+    paths: ['*.ps1', 'tests/*.ps1', 'tools/health_metrics.py', '.github/workflows/windows-preflight.yml']
   pull_request:
     branches: [main]
-    paths: ['*.ps1', 'tests/*.ps1', '.github/workflows/windows-preflight.yml']
+    paths: ['*.ps1', 'tests/*.ps1', 'tools/health_metrics.py', '.github/workflows/windows-preflight.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -15,10 +15,13 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: "3.12"
       - name: Parse PowerShell scripts and test detection policy
         shell: powershell
         run: |
-          foreach ($file in @('install.ps1','preflight.ps1','apply.ps1','recovery.ps1','health.ps1','update.ps1','scheduled-recovery.ps1','tests/test_scheduled_recovery.ps1','tests/test_update.ps1','tests/test_preflight.ps1','tests/test_health.ps1')) {
+          foreach ($file in @('install.ps1','preflight.ps1','apply.ps1','recovery.ps1','health.ps1','publish-health.ps1','update.ps1','scheduled-recovery.ps1','tests/test_scheduled_recovery.ps1','tests/test_update.ps1','tests/test_preflight.ps1','tests/test_health.ps1','tests/test_publish_health.ps1')) {
             $tokens = $null
             $errors = $null
             [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $file).Path, [ref]$tokens, [ref]$errors)
@@ -26,5 +29,6 @@ jobs:
           }
           .\tests\test_preflight.ps1
           .\tests\test_health.ps1
+          .\tests\test_publish_health.ps1
           .\tests\test_update.ps1
           .\tests\test_scheduled_recovery.ps1

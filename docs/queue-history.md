@@ -35,3 +35,34 @@ Unknown and non-applicable values remain blank, not zero. The export refuses
 empty, unavailable and truncated results; narrow the filters to at most 500
 matching rows. Store the report securely. It contains extension-level agent
 metrics, not caller identifiers, and is not a complete event or billing ledger.
+
+## Selected-period totals and abandonment wait
+
+The selected-period table and separate **Export period totals CSV** aggregate
+all matching validated buckets (up to the existing 9,000-bucket limit), even
+when the daily table is truncated at 500. Each queue and separately opted-in
+agent has its own row; queue totals already contain all agents, so summing
+queue and agent rows together double-counts events. Averages use summed
+duration divided by summed valid samples, not the mean of daily averages.
+Connected-wait percentages use the summed measured threshold denominator.
+The effective inclusive UTC date range is clipped to the current 30-day
+retention window, and observed days count distinct dates with retained rows,
+not uninterrupted collection or zero-call days. The CSV includes first and
+last observed date, selected and observed day counts, freshness and gaps.
+Empty/out-of-retention results cannot be exported.
+
+Both the rolling queue report and period/daily history now measure abandoned
+call wait from the native [Asterisk queue log event](https://docs.asterisk.org/Operation/Logging/Queue-Logs/).
+Only bounded valid waits (0–86,400 seconds) are measured; all recognized
+abandonment events still count even if the wait is malformed. Counts over 30
+and over 60 seconds use strict greater-than boundaries. The UI and CSV show
+measured denominators. Old buckets without these fields remain unknown until
+new valid samples arrive, and the result may cover only part of retained
+abandonment events. Agent rows do not have abandonment data. Neither these
+figures nor the connected-wait thresholds are reconciled unique-call service
+levels; no caller identifiers are collected for this reporting feature.
+
+The disposable native queue waiting-audio scenario now requires a genuine
+caller BYE while the agent is ringing, then checks matching abandonment
+wait samples in rolling and archived period reports. The synthetic full-stack
+fixture also checks period CSV and denominators. The [native waiting-audio and abandonment scenario](https://github.com/WSIQ838/PBX/actions/runs/50683946566/job/156395627997) passed with 150 matching synthetic RTP frames and matching actual abandonment wait in both reports. The [full core/secure/browser lab](https://github.com/WSIQ838/PBX/actions/runs/50683946547) also passed.

@@ -6,13 +6,14 @@ import sys
 import tempfile
 import time
 import unittest
-from datetime import date
+from datetime import date,datetime,timezone,timedelta
 from pathlib import Path
 
 root=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(root/"backend"),str(root/"asterisk")]
 from queue_history import update
-from queue_history_report import report,csv_export
+from queue_history_report import report,csv_export,period_csv_export
+from queue_report import COUNT_FIELDS,THRESHOLD_FIELDS
 from config import Configuration, Network
 from main import create_app
 from store import Store
@@ -103,6 +104,54 @@ class QueueHistoryTests(unittest.TestCase):
             self.assertEqual(row["connected_within_60_percent"],100)
         self.assertEqual(rows,self.step()["rows"])
 
+    def test_period_weighted_rollup_and_legacy_abandonment(self):
+        self.step()
+        previous=self.now-86400
+        self.add(f"{previous}|secret|q-201|PJSIP/101|CONNECT|10|bridge|500\n"
+                 f"{previous}|secret|q-201|NONE|ABANDON|1|1|15\n")
+        self.step()
+        state=json.loads(self.state.read_text())
+        # Simulate old buckets with abandoned counts but no acquired duration.
+        for row in state["rows"].values():
+            for key in ("abandoned_wait_samples","abandoned_wait_seconds","abandoned_over_30","abandoned_over_60"):
+                row.pop(key,None)
+        self.state.write_text(json.dumps(state))
+        self.add("".join(f"{self.now}|secret|q-201|PJSIP/101|CONNECT|{n}|bridge|500\n" for n in (30,60,90)))
+        self.add(f"{self.now}|secret|q-201|NONE|ABANDON|1|1|61\n"
+                 f"{self.now}|secret|q-201|NONE|ABANDON|1|1|30\n"
+                 f"{self.now}|secret|q-201|NONE|ABANDON|1|1|bad\n")
+        r=self.step()
+        q,a=r["period_rows"]
+        self.assertEqual((q["observed_days"],q["connected"],q["connected_wait_average"]),(2,4,47.5))
+        self.assertEqual(q["connected_within_30_percent"],50)
+        self.assertEqual((q["abandoned"],q["abandoned_wait_samples"],q["abandoned_wait_average"]),(4,2,45.5))
+        self.assertEqual((q["abandoned_over_30"],q["abandoned_over_60"]),(1,1))
+        self.assertEqual(a["connected"],4) # Never added again to queue totals.
+        self.assertNotIn("abandoned_wait_samples",a)
+        self.assertNotIn("secret",str(r))
+        day=datetime.fromtimestamp(self.now,timezone.utc).date()
+        single=report(self.output,self.policy,day_from=day,day_to=day,now=self.now)
+        self.assertEqual((single["period_days"],single["period_rows"][0]["connected"]),(1,3))
+        result=report(self.output,self.policy,day_from=day+timedelta(days=1),now=self.now)
+        self.assertEqual((result["period_days"],result["period_rows"]),(0,[]))
+
+    def test_period_includes_all_daily_rows_beyond_display_cap(self):
+        day=datetime.fromtimestamp(self.now,timezone.utc).date()
+        rows=[];policy={str(200+i):[] for i in range(1,22)}
+        for q in policy:
+            for offset in range(30):
+                rows.append({"day":(day-timedelta(days=offset)).isoformat(),"queue":q,"agent":"",
+                             **dict.fromkeys(COUNT_FIELDS,0),**dict.fromkeys(THRESHOLD_FIELDS,0),"entered":1})
+        self.output.write_text(json.dumps({"timestamp":self.now,"status":"ready","retention_days":30,"gaps":1,"rows":rows}))
+        r=report(self.output,policy,now=self.now)
+        self.assertTrue(r["truncated"]);self.assertEqual(len(r["rows"]),500)
+        self.assertEqual(len(r["period_rows"]),21)
+        self.assertEqual(sum(x["entered"] for x in r["period_rows"]),630)
+        with self.assertRaises(ValueError):csv_export(r)
+        csv_rows=list(csv.DictReader(io.StringIO(period_csv_export(r))))
+        self.assertEqual(len(csv_rows),21)
+        self.assertTrue(all(x["observed_days"]=="30" and x["entered"]=="30" and x["abandoned_wait_samples"]=="" for x in csv_rows))
+
     def test_snapshot_and_api_scope(self):
         store=Store(self.root/"config",self.root/"generated")
         cfg=Configuration.model_validate({"extensions":[{"number":"101","name":"One","password":"x"*24}],
@@ -118,6 +167,25 @@ class QueueHistoryTests(unittest.TestCase):
             self.assertEqual(client.get("/api/queue-history?queue=911",headers=auth).status_code,422)
             r=client.get("/api/queue-history",headers=auth).json()
             self.assertEqual(len(r["rows"]),2)
+            self.assertEqual(client.get("/api/queue-history/period-export").status_code,401)
+            csv_period=client.get("/api/queue-history/period-export?queue=201",headers=auth)
+            self.assertEqual(csv_period.status_code,200,csv_period.text)
+            self.assertEqual(csv_period.headers["cache-control"],"no-store")
+            period=list(csv.DictReader(io.StringIO(csv_period.text)))
+            self.assertEqual({row["scope"] for row in period},{"queue","agent"})
+            self.assertTrue(all(row["observed_days"]=="1" for row in period))
+            for name,role,extension in (("operator1","operator",""),("user1","user","101")):
+                resp=client.post("/api/accounts",headers=auth,json={"create":True,"account":{"username":name,"display_name":name,
+                    "role":role,"extension":extension,"enabled":True,"password":"strong-queue-history-test-password"}})
+                self.assertEqual(resp.status_code,200,resp.text)
+                login=client.post("/api/session/login",json={"username":name,"password":"strong-queue-history-test-password"})
+                self.assertEqual(login.status_code,200,login.text)
+                user_auth={"Authorization":"Bearer "+login.json()["token"]}
+                allowed=200 if role=="operator" else 403
+                for path in ("/api/queue-history","/api/queue-history/period-export"):
+                    self.assertEqual(client.get(path,headers=user_auth).status_code,allowed)
+            with store.connect() as conn:
+                self.assertIsNotNone(conn.execute("SELECT 1 FROM audit WHERE action='queue-period-export'").fetchone())
             self.assertNotIn("secret",str(r))
             self.assertEqual(client.get("/api/queue-history/export").status_code,401)
             self.assertEqual(client.get("/api/queue-history/export?queue=911",headers=auth).status_code,422)

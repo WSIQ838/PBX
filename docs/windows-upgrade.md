@@ -47,3 +47,28 @@ messaging, backup and other overlays, use the separately reviewed matching
 Compose commands and manual recovery runbook. No Windows production upgrade
 was executed in development. The [Windows CI workflow](https://github.com/WSIQ838/PBX/actions/runs/50222430573) passed PowerShell syntax and refusal-policy tests;
 target host behavior and recovery remain acceptance gates.
+
+## Core SQLite schema compatibility
+
+Starting with the versioned core migration, the PBX state database records
+its application identity and core schema version. The previously
+unversioned PBX layout (version zero) is upgraded in a single SQLite writer
+transaction: preserve the current/previous configuration, audit history,
+greetings and calendar identity while adding any missing legacy audit
+columns. The schema version is stamped only after required tables, state
+row and configuration validation succeed. Reopening the same version does
+not recreate missing state or silently reset the database.
+
+A newer-than-supported schema, foreign application identity, unrecognized
+nonempty database or invalid saved configuration stops startup rather than
+attempting a downgrade or destructive repair. Full-volume restore also
+refuses unsupported future/foreign database identity before revoking restored
+sessions. Keep the pre-upgrade full-volume encrypted backup and exact prior
+image/source available; never edit these PRAGMAs or overwrite the original
+database to force startup. Older historical PBX releases predating the guard
+cannot retroactively enforce it: use the tested backup/restore procedure for
+rollback rather than aiming an older executable at newer state.
+
+This version identifies the core SQLite schema. Feature modules still use
+their existing feature-specific idempotent tables/migrations. It does not
+implement a PostgreSQL runtime, multi-writer failover or replication.

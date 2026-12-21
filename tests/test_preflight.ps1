@@ -20,4 +20,19 @@ Assert-Equal $conflicts.Count 2
 Assert-Equal $conflicts[0].PID 4556
 $conflicts = @(Find-PbxPortConflicts $expected @($expected[0]) $occupied $ranges)
 Assert-Equal $conflicts.Count 0
-Write-Host 'Windows preflight policy checks passed.'
+$remote = '{"services":{"admin":{"environment":{"PBX_REMOTE_PHONE_IP":"10.42.0.1","PBX_EXTERNAL_HOST":"10.42.0.1","PBX_SIP_PORT":"5061","PBX_SIP_SECURITY":"tls-srtp"},"ports":[{"host_ip":"127.0.0.1","protocol":"tcp","published":"8445","target":8080}]},"asterisk":{"environment":{"PBX_REMOTE_PHONE_IP":"10.42.0.1","PBX_SIP_SECURITY":"tls-srtp"},"ports":[{"host_ip":"10.42.0.1","protocol":"tcp","published":"5061","target":5061},{"host_ip":"10.42.0.1","protocol":"udp","published":"10000-10200","target":"10000-10200"}]}}}' | ConvertFrom-Json
+Assert-Equal (Test-PbxRemotePhoneConfig $remote) '10.42.0.1'
+function Assert-Refused($fixture) {
+    $refused = $false
+    try { $null = Test-PbxRemotePhoneConfig $fixture } catch { $refused = $true }
+    Assert-Equal $refused $true
+}
+$remote.services.admin.ports[0].host_ip = '0.0.0.0'
+Assert-Refused $remote
+$remote.services.admin.ports[0].host_ip = '127.0.0.1'
+$remote.services.asterisk.ports[0].protocol = 'udp'
+Assert-Refused $remote
+$remote.services.asterisk.ports[0].protocol = 'tcp'
+$remote.services.admin.environment.PBX_REMOTE_PHONE_IP = '203.0.113.17'
+Assert-Refused $remote
+Write-Host 'Windows preflight policy checks passed.' 

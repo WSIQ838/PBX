@@ -1,0 +1,16 @@
+# Opt-in internal-only remote-phone lab through an independently managed VPN.
+# Always use after compose.secure.yaml; HTTPS admin stays on host loopback.
+services:
+  admin:
+    environment:
+      PBX_EXTERNAL_HOST: ${PBX_VPN_BIND_IP:?Set the private IPv4 assigned to the host VPN interface}
+      PBX_REMOTE_PHONE_IP: ${PBX_VPN_BIND_IP:?Set the private IPv4 assigned to the host VPN interface}
+      PBX_SIP_PORT: "5061"
+    ports: !override
+      - "127.0.0.1:${PBX_HTTPS_PORT:-8445}:8080/tcp"
+  asterisk:
+    environment:
+      PBX_REMOTE_PHONE_IP: ${PBX_VPN_BIND_IP:?Set the private IPv4 assigned to the host VPN interface}
+    ports: !override
+      - "${PBX_VPN_BIND_IP:?Set the private IPv4 assigned to the host VPN interface}:5061:5061/tcp"
+      - "${PBX_VPN_BIND_IP:?Set the private IPv4 assigned to the host VPN interface}:10000-10200:10000-10200/udp"

@@ -2,10 +2,10 @@ name: PBX inbound messaging lab
 on:
   push:
     branches: [main]
-    paths: ['backend/**','compose.inbox.yaml','compose.messaging.yaml','tests/test_inbox.py','tests/test_messaging.py','.github/workflows/inbox-lab.yml']
+    paths: ['backend/**','compose.inbox.yaml','compose.messaging.yaml','tests/test_inbox.py','tests/test_messaging.py','tests/test_personal_messaging.py','tests/ci_personal_sms_ui.mjs','compose.secure.yaml','.github/workflows/inbox-lab.yml']
   pull_request:
     branches: [main]
-    paths: ['backend/**','compose.inbox.yaml','compose.messaging.yaml','tests/test_inbox.py','tests/test_messaging.py','.github/workflows/inbox-lab.yml']
+    paths: ['backend/**','compose.inbox.yaml','compose.messaging.yaml','tests/test_inbox.py','tests/test_messaging.py','tests/test_personal_messaging.py','tests/ci_personal_sms_ui.mjs','compose.secure.yaml','.github/workflows/inbox-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -14,8 +14,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      PBX_INBOX_RECIPIENTS: '+12025550102'
-      PBX_INBOX_SENDERS: '+12025550101'
+      COMPOSE_PROJECT_NAME: pbx-ci-inbox-${{ github.run_id }}-${{ github.run_attempt }}
+      PBX_DISPOSABLE_MESSAGING_UI: "1"
+      PBX_INBOX_RECIPIENTS: '+12025550102,+12025550104'
+      PBX_INBOX_SENDERS: '+12025550101,+12025550103'
+      PBX_INBOX_PAIRS: '{"+12025550102":["+12025550101"],"+12025550104":["+12025550103"]}'
+      PBX_MESSAGING_ADDITIONAL_LINES: '{"+12025550104":["+12025550103"]}'
       PBX_INBOX_TOKEN_FILE: /tmp/pbx-inbox-ci-token
       PBX_MESSAGING_SENDER: '+12025550102'
       PBX_MESSAGING_RECIPIENTS: '+12025550101'
@@ -42,7 +46,7 @@ jobs:
           from pathlib import Path
           admin=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
           gateway=Path(os.environ["PBX_INBOX_TOKEN_FILE"]).read_text()
-          message={"type":"mo","to":os.environ["PBX_INBOX_RECIPIENTS"],"from":os.environ["PBX_INBOX_SENDERS"],"body":"Disposable synthetic inbox message","media":["https://example.invalid/never-fetch"],"received_at":datetime.now(timezone.utc).isoformat()}
+          message={"type":"mo","to":os.environ["PBX_MESSAGING_SENDER"],"from":os.environ["PBX_MESSAGING_RECIPIENTS"],"body":"Disposable synthetic inbox message","media":["https://example.invalid/never-fetch"],"received_at":datetime.now(timezone.utc).isoformat()}
           def call(port,path,token,data=None,status=200):
               req=urllib.request.Request(f"http://127.0.0.1:{port}"+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},data=None if data is None else json.dumps(data).encode())
               try:
@@ -77,6 +81,15 @@ jobs:
           assert "never-fetch" not in str(thread)
           call(8085,"/api/messaging/conversation?peer=%2B12025550103",admin,status=422)
           call(8085,"/api/messaging/conversation?peer="+peer,gateway,status=401)
+          secondary={**message,"to":"+12025550104","from":"+12025550103","body":"Synthetic secondary incoming"}
+          call(8091,route,gateway,secondary,204)
+          new_attempt={"request_id":"2"*32,"sender":"+12025550104","to":"+12025550103","body":"Synthetic secondary preview","confirmed":True}
+          assert call(8085,"/api/messaging/send",admin,new_attempt)["status"]=="preview"
+          call(8085,"/api/messaging/send",admin,{**new_attempt,"request_id":"3"*32,"to":"+12025550101"},422)
+          res=call(8085,"/api/messaging/conversation?"+urllib.parse.urlencode({"sender":"+12025550104","peer":"+12025550103"}),admin)
+          assert {x["body"] for x in res["messages"]}=={secondary["body"],new_attempt["body"]}
+          assert call(8085,"/api/messaging/conversation?peer="+peer,admin)==thread
+          print("Multi-line exact inbound/outbound pair and preview isolation passed")
           PY
           # BusyBox and other shell test -w implementations differ on read-only
           # mounts. Verify the kernel mount flags AND a real exclusive write probe.
@@ -97,6 +110,95 @@ jobs:
           print("Admin inbox read-only mount and kernel write rejection verified")
           PYISOLATION
           docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml exec -T inbox python -c 'import os; assert not os.path.lexists("/state/pbx.sqlite3")'
+      - name: Exercise dedicated user line over certificate-verified HTTPS without provider requests
+        run: |
+          mkdir -p tls
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' -keyout tls/admin.key -out tls/admin.crt
+          chmod 644 tls/admin.key tls/admin.crt
+          PBX_PERSONAL_MESSAGING=1 PBX_CALENDAR_PRESENCE=1 PBX_BRANCH_FLEET=1 docker compose -f compose.yaml -f compose.secure.yaml -f compose.inbox.yaml -f compose.messaging.yaml up -d --wait --wait-timeout 120 admin inbox
+          python3 - <<'PYOWNER'
+          import json,os,secrets,ssl,time,urllib.request,urllib.error,urllib.parse
+          from datetime import datetime,timezone
+          from pathlib import Path
+          admin=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          gateway=Path(os.environ["PBX_INBOX_TOKEN_FILE"]).read_text()
+          context=ssl.create_default_context(cafile="tls/admin.crt")
+          def call(path,token=admin,data=None,status=200,method=None,gateway_call=False):
+              base="http://127.0.0.1:8091" if gateway_call else "https://127.0.0.1:8445"
+              req=urllib.request.Request(base+path,headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"},
+                      data=None if data is None else json.dumps(data).encode(),method=method)
+              try:
+                  with urllib.request.urlopen(req,context=context,timeout=10) as r:
+                      assert r.status==status
+                      raw=r.read()
+                      return json.loads(raw) if raw else None
+              except urllib.error.HTTPError as e:assert e.code==status,e.code
+          state=call("/api/state")
+          assert state["network"]["sip_security"]=="tls-srtp"
+          config={"extensions":[{"number":n,"name":"Synthetic "+n,"password":secrets.token_hex(24),"share_presence":True} for n in ("101","102")]}
+          state=call("/api/state",data={"revision":state["revision"],"config":config},method="PUT")
+          users={};passwords={}
+          for name,extension in (("ci-owner","101"),("ci-other","102")):
+              password=secrets.token_hex(24);passwords[name]=password
+              call("/api/accounts",data={"create":True,"account":{"username":name,"display_name":name,"role":"user","extension":extension,"password":password}})
+              users[name]=call("/api/session/login",data={"username":name,"password":password})["token"]
+          owner=users["ci-owner"];other=users["ci-other"]
+          assert not call("/api/portal/sms",owner)["enabled"]
+          grant=call("/api/messaging/owner",data={"username":"ci-owner","extension":"101","revision":state["revision"],"confirmed":True})["grant"]
+          assert call("/api/portal/sms",owner)["grant_id"]==grant["id"] and not call("/api/portal/sms",other)["enabled"]
+          peer=os.environ["PBX_MESSAGING_RECIPIENTS"];sender=os.environ["PBX_MESSAGING_SENDER"]
+          thread="/api/portal/sms/thread?"+urllib.parse.urlencode({"grant_id":grant["id"],"peer":peer})
+          assert call(thread,owner)["messages"]==[]
+          call(thread,other,status=403)
+          send={"grant_id":grant["id"],"request_id":secrets.token_hex(16),"to":peer,"body":"<b>New user preview</b>","confirmed":True}
+          call("/api/portal/sms/send",other,send,status=403)
+          assert call("/api/portal/sms/send",owner,send)["status"]=="preview"
+          call("/api/portal/sms/send",owner,send,status=409)
+          call("/api/messaging/send",admin,{k:v for k,v in send.items() if k!="grant_id"},status=409)
+          second={"request_id":secrets.token_hex(16),"sender":"+12025550104","to":"+12025550103","body":"Secondary admin during primary grant","confirmed":True}
+          assert call("/api/messaging/send",admin,second)["status"]=="preview"
+          call("/api/portal/sms/send",owner,{**second,"request_id":secrets.token_hex(16),"grant_id":grant["id"]},422)
+          assert [x["admin_send"] for x in call("/api/messaging")["lines"]]==[False,True]
+          deadline=time.monotonic()+4
+          while time.time()<grant["since"] and time.monotonic()<deadline:time.sleep(.2)
+          assert time.time()>=grant["since"]
+          event={"type":"mo","to":sender,"from":peer,"body":"New synthetic incoming user message",
+                 "media":["https://example.invalid/private-do-not-fetch"],"received_at":datetime.now(timezone.utc).isoformat()}
+          call("/webhooks/voxtelesys/mo",gateway,event,status=204,gateway_call=True)
+          r=call(thread,owner)
+          assert {m["body"] for m in r["messages"]}=={send["body"],event["body"]}
+          assert "private-do-not-fetch" not in str(r)
+          import subprocess
+          fixture=Path("/tmp/pbx-ci-personal-sms-ui.json")
+          try:
+              with os.fdopen(os.open(fixture,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:
+                  json.dump({"username":"ci-owner","password":passwords["ci-owner"],"otherPassword":passwords["ci-other"],"peer":peer},f)
+              subprocess.run(["node","tests/ci_personal_sms_ui.mjs"],check=True,timeout=180)
+          finally:fixture.unlink(missing_ok=True)
+          assert call("/api/state")["revision"]==state["revision"] and not call("/api/state")["config"]["conferences"]
+          assert call("/api/portal/calendar-presence/directory",other)["signals"]=={"101":"busy"}
+          assert not call("/api/portal/calendar-presence",other)["connected"]
+          call("/api/portal/calendar-presence/revoke",owner,{})
+          assert call("/api/portal/calendar-presence/directory",other)["signals"]=={}
+          print("HTTPS calendar connector: scoped busy signal, no second-user credential and explicit revocation passed")
+          owners=call("/api/messaging/owner")
+          secondary=owners["lines"][1]["grant"]
+          assert secondary and secondary["username"]=="ci-other" and secondary["extension"]=="102"
+          second_thread="/api/portal/sms/thread?"+urllib.parse.urlencode({"grant_id":secondary["id"],"peer":"+12025550103"})
+          assert [x["body"] for x in call(second_thread,other)["messages"]]==["Second assigned user browser preview"]
+          call(second_thread,owner,status=403)
+          call(thread,other,status=403)
+          call("/api/messaging/owner/revoke",data={"grant_id":secondary["id"]})
+          call(second_thread,other,status=403)
+          assert call("/api/portal/sms",owner)["enabled"] and not call("/api/portal/sms",other)["enabled"]
+          call("/api/messaging/owner/revoke",data={"grant_id":grant["id"]})
+          call(thread,owner,status=403)
+          assert not call("/api/portal/sms",owner)["enabled"]
+          print("HTTPS dedicated preview line: exact account, prior history denial, new synthetic inbound and outbound, authorization and revocation verified")
+          # The calendar conflict helper must be present in the actual production image.
+          with urllib.request.urlopen("https://127.0.0.1:8445/static/calendar-busy.js",context=context,timeout=10) as response:
+              assert b"VFREEBUSY" in response.read()
+          PYOWNER
       - name: Logs on failure
         if: failure()
         run: docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml logs --tail 50

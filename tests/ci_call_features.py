@@ -15,7 +15,7 @@ import re
 import time
 from threading import Event
 from concurrent.futures import ThreadPoolExecutor
-from ci_sip import TestUA, check_fixture, management, paired_media, parse_request
+from ci_sip import TestUA, check_fixture, management, paired_media, parse_request, auth, negotiated_media
 
 
 def fixture():
@@ -45,6 +45,12 @@ def fixture():
             or len(routes)!=1 or routes[0]["number"]!=("210" if scenario=="group-transfer" else "211")
             or routes[0]["members"]!=["102"] or not routes[0]["agent_transfer"]):
             raise RuntimeError("Unexpected service transfer fixture")
+    elif scenario=="native-refer":
+        if (transfer_members or {n for n,e in phones.items() if e.get("native_refer")}!={"101"}
+            or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"] or cfg["queues"]
+            or cfg["conferences"] or cfg["mailboxes"] or cfg["auto_attendants"] or cfg["business_hours"]
+            or cfg["active_call_members"] or cfg["recording"]["queue_numbers"]):
+            raise RuntimeError("Unexpected isolated native REFER fixture")
     elif scenario=="pickup":
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
             or {n:e["pickup_group"] for n,e in phones.items() if e["pickup_group"]}!={"102":1,"103":1}):
@@ -55,7 +61,8 @@ def fixture():
             or cfg["conferences"] or cfg["recording"]["queue_numbers"]
             or len(queues)!=1 or queues[0]["number"]!="211" or queues[0]["members"]!=["102"]
             or not re.fullmatch(r"custom-[a-f0-9]{64}",queues[0]["hold_music"])
-            or queues[0]["agent_transfer"] or queues[0]["max_wait"]!=25):
+            or queues[0]["agent_transfer"] or queues[0]["max_wait"]!=25
+            or not queues[0]["historical_statistics"] or not queues[0]["agent_statistics"] or not queues[0]["live_wallboard"]):
             raise RuntimeError("Unexpected queue hold audio fixture")
     elif scenario=="ivr-playback":
         menus=cfg["auto_attendants"]
@@ -65,6 +72,12 @@ def fixture():
             or menus[0]["fallback"]!="103" or menus[0]["timeout"]!=8
             or not re.fullmatch(r"custom-[a-f0-9]{64}",menus[0]["prompt"])):
             raise RuntimeError("Unexpected IVR playback fixture")
+    elif scenario=="blf":
+        if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"]
+            or cfg["queues"] or cfg["conferences"] or cfg["mailboxes"] or cfg["auto_attendants"] or cfg["business_hours"]
+            or {n:e["blf_targets"] for n,e in phones.items() if e["blf_targets"]}!={"101":["102","103"]}
+            or {n for n,e in phones.items() if e["share_blf"]}!={"102"}):
+            raise RuntimeError("Unexpected BLF fixture")
     elif scenario in ("voicemail-deposit","voicemail-mail"):
         boxes={m["extension"]:m for m in cfg["mailboxes"]}
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"]
@@ -139,6 +152,116 @@ def transfer(host,passwords,attended=False):
 
 
 
+class ReferUA(TestUA):
+    def __init__(self,*args):
+        super().__init__(*args)
+        self.refer_results=[]
+        self.refer_bye=False
+
+    def handle_auxiliary(self,request):
+        method,_,headers,body=request
+        if method=="NOTIFY" and headers["call-id"]==self.callid and headers.get("event","").split(";")[0]=="refer":
+            self.response(200,"OK",headers,self.tag)
+            match=re.match(r"SIP/2.0 ([0-9]{3})",body)
+            if match:self.refer_results.append(int(match[1]))
+        elif method=="BYE" and headers["call-id"]==self.callid:
+            self.response(200,"OK",headers,self.tag)
+            self.refer_bye=True
+        elif method in ("INVITE","UPDATE") and headers["call-id"]==self.callid:
+            if body:self.rtp.connect(negotiated_media(body,self.host))
+            self.response(200,"OK",headers,self.tag,self.offer() if body else "")
+        else:super().handle_auxiliary(request)
+
+    def refer(self,remote,to,target):
+        if target not in ("103","104","999"):raise ValueError("Only synthetic REFER targets")
+        extra=(f"Refer-To: <sip:{target}@{self.host}>",)
+        p=self.send("REFER",remote,3,self.branch(),to=to,extra=extra)
+        code,headers,_=self.final(3,"REFER",p)
+        if code in (401,407):
+            challenge=headers.get("www-authenticate")
+            if not challenge:raise RuntimeError("Unexpected REFER authentication challenge")
+            digest=auth(challenge,self.user,self.password,"REFER",remote)
+            p=self.send("REFER",remote,4,self.branch(),to=to,authorization=digest,extra=extra)
+            code,_,_=self.final(4,"REFER",p)
+        return code
+
+    def poll_refer(self):
+        self.signal.setblocking(False)
+        try:
+            while True:
+                try:packet=self.signal.recv(32768)
+                except BlockingIOError:break
+                request=parse_request(packet)
+                if request:self.handle_auxiliary(request)
+        finally:self.signal.settimeout(.5)
+
+    def finish(self,remote,to):
+        p=self.send("BYE",remote,10,self.branch(),to=to)
+        code,h,_=self.final(10,"BYE",p)
+        if code==401:
+            digest=auth(h["www-authenticate"],self.user,self.password,"BYE",remote)
+            p=self.send("BYE",remote,11,self.branch(),to=to,authorization=digest)
+            code,_,_=self.final(11,"BYE",p)
+        if code!=200:raise RuntimeError("Native REFER fixture BYE failed")
+
+
+def native_refer(host,passwords):
+    # Positive and negative cases use separate dialogs and fixed private
+    # destinations. No arbitrary URI or external network is contacted.
+    a,b,c=(ReferUA(host,passwords[n],n) for n in ("101","102","103"))
+    try:
+        for u in (a,b,c):u.register()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            # Non-enabled caller cannot originate native transfer.
+            r,t,cd,ct=connect(pool,b,c,"103")
+            code=b.refer(r,t,"104")
+            if code<400:raise RuntimeError("Unapproved handset native REFER accepted")
+            paired_media(b,c,[(b,b.callid,b.tag),(c,cd,ct)])
+            bye=pool.submit(c.answer_bye,cd,ct);b.finish(r,t);bye.result(timeout=10)
+            # Approved caller still cannot transfer to an unknown number.
+            r,t,bd,bt=connect(pool,a,b,"102")
+            a.refer_results=[];a.refer_bye=False
+            code=a.refer(r,t,"999")
+            deadline=time.monotonic()+6
+            while code<400 and not any(x>=200 for x in a.refer_results) and time.monotonic()<deadline:
+                a.poll_refer();b.pump_dialog(bd,bt);time.sleep(.05)
+            if code<400 and not any(x>=400 for x in a.refer_results):
+                raise RuntimeError("Unknown REFER target did not receive explicit refusal")
+            paired_media(a,b,[(a,a.callid,a.tag),(b,bd,bt)])
+            bye=pool.submit(b.answer_bye,bd,bt);a.finish(r,t);bye.result(timeout=10)
+            # Real native blind REFER and verified original-callee media.
+            r,t,bd,bt=connect(pool,a,b,"102")
+            a.refer_results=[];a.refer_bye=False
+            paired_media(a,b,[(a,a.callid,a.tag),(b,bd,bt)])
+            incoming=pool.submit(c.answer)
+            code=a.refer(r,t,"103")
+            if code not in (200,202):raise RuntimeError(f"Approved native REFER refused: {code}")
+            deadline=time.monotonic()+14
+            while not incoming.done() and time.monotonic()<deadline:
+                a.poll_refer();b.pump_dialog(bd,bt);time.sleep(.05)
+            cd,ct=incoming.result(timeout=1)
+            # The actual transfer can end the subscription before this
+            # simple UDP fixture sees a final NOTIFY. Verify the independent
+            # native channel-count report instead of assuming a SIP receipt.
+            after=int(time.time());deadline=time.monotonic()+35
+            while time.monotonic()<deadline:
+                a.poll_refer();b.pump_dialog(bd,bt);c.pump_dialog(cd,ct)
+                b.pcm(bytes([0xff])*160);c.pcm(bytes([0xff])*160)
+                status=management("/api/engine")
+                if (status["status"]=="recent" and status["timestamp"]>after
+                        and re.search(r"(?m)^2 active channels?\b",status["report"])):
+                    break
+                time.sleep(.15)
+            else:raise RuntimeError("Native REFER did not confirm two surviving engine channels")
+            print("Native transfer confirmed through independent engine count; NOTIFY statuses="+str(a.refer_results)+"; transferor BYE observed="+str(a.refer_bye))
+            paired_media(b,c,[(b,bd,bt),(c,cd,ct)])
+            bye=pool.submit(b.answer_bye,bd,bt);c.end_incoming();bye.result(timeout=10)
+        for u in (a,b,c):u.register(expires=0)
+        print("Native SIP REFER accepted exact internal destination; unknown target and unapproved endpoint denied; confirmed original-callee two-way RTP and teardown")
+    finally:
+        for u in (a,b,c):u.close()
+
+
 def service_transfer(host,passwords,target):
     a,b,c=(TestUA(host,passwords[n],n) for n in ("101","102","103"))
     try:
@@ -189,6 +312,16 @@ def queue_hold_music(host,passwords):
     """Verify custom WAV reaches a waiting caller, before an agent answers."""
     caller,agent=(TestUA(host,passwords[n],n) for n in ("101","102"))
     try:
+        # Require an initialized history cursor before originating the call.
+        for _ in range(24):
+            r=management("/api/queue-history?queue=211")
+            wall=management("/api/queue-wallboard")
+            if r["status"]=="ready" and not r["rows"] and wall["status"]=="ready":
+                assert len(wall["queues"])==1 and wall["queues"][0]["queue"]=="211"
+                assert wall["queues"][0]["waiting"]==wall["queues"][0]["longest_wait_seconds"]==0
+                break
+            time.sleep(2)
+        else:raise RuntimeError("Native queue archive not ready before call")
         caller.register();agent.register()
         with ThreadPoolExecutor(max_workers=1) as pool:
             ringing=Event()
@@ -199,9 +332,40 @@ def queue_hold_music(host,passwords):
                 matched=matching_prompt_frames(caller,3)
                 if matched<20:raise RuntimeError(f"Insufficient custom waiting audio RTP frames: {matched}")
                 print(f"Native queue waiting caller received {matched} matching synthetic custom audio frames")
+                for _ in range(8):
+                    wall=management("/api/queue-wallboard")
+                    row=wall["queues"][0] if wall["status"]=="ready" and len(wall["queues"])==1 else {}
+                    if row.get("waiting")==1 and row.get("longest_wait_seconds",0)>=1:break
+                    matching_prompt_frames(caller,1)
+                else:raise RuntimeError("Native wallboard missed the waiting caller")
+                assert 1<=row["longest_wait_seconds"]<25 and sum(row["agents"].values())==1
+                assert set(row)=={"queue","name","waiting","longest_wait_seconds","agents"}
+                assert "PJSIP/" not in json.dumps(wall)
+                print("Native aggregate wallboard observed one waiting caller, measured wait and one agent state; no channel identity")
             finally:caller.end_call(remote,to)
             unanswered.result(timeout=10)
+        for _ in range(10):
+            wall=management("/api/queue-wallboard")
+            if wall["status"]=="ready" and wall["queues"][0]["waiting"]==wall["queues"][0]["longest_wait_seconds"]==0:break
+            time.sleep(1)
+        else:raise RuntimeError("Native wallboard did not clear the waiting caller")
+        print("Native queue wallboard cleared after caller hangup")
         caller.register(expires=0);agent.register(expires=0)
+        # A real unanswered queue call generates native ABANDON on caller BYE.
+        for _ in range(24):
+            rolling=management("/api/queue-report")
+            daily=management("/api/queue-history?queue=211")
+            q=next((q for q in rolling["queues"] if q["queue"]=="211"),{})
+            period=next((q for q in daily["period_rows"] if not q["agent"]),{})
+            if q.get("abandoned_wait_samples")==1 and period.get("abandoned_wait_samples")==1:break
+            time.sleep(2)
+        else:raise RuntimeError("Native ABANDON wait not published to both reports")
+        for r in (q,period):
+            assert r["entered"]==1 and r["connected"]==0 and r["abandoned"]==1
+            assert 1<=r["abandoned_wait_seconds"]<25
+            assert r["abandoned_over_30"]==r["abandoned_over_60"]==0
+        assert q["abandoned_wait_seconds"]==period["abandoned_wait_seconds"]
+        print("Native abandoned queue call: rolling and period wait sample matched, no agent answered")
     finally:
         caller.close();agent.close()
 
@@ -229,6 +393,115 @@ def ivr_playback(host,passwords):
         caller.register(expires=0)
     finally:
         for ua in (caller,member,fallback):ua.close()
+
+
+class BLFUA(TestUA):
+    """Authenticated dialog-info acceptance limited to disposable BLF subjects."""
+    def __init__(self,host,password,user):
+        if user not in ("101","104"):raise ValueError("Synthetic watcher only")
+        super().__init__(host,password,user)
+        self.subject=None;self.events=[];self.allowed=False;self.terminated=False
+
+    def handle_auxiliary(self,request):
+        method,uri,headers,body=request
+        if method!="NOTIFY":return super().handle_auxiliary(request)
+        if (not self.allowed or headers["call-id"]!=self.callid or uri!=self.contact[1:-1]
+            or headers.get("event","").split(";")[0].lower()!="dialog"
+            or headers.get("content-type","").split(";")[0].lower()!="application/dialog-info+xml"
+            or len(body)>12000 or "<!DOCTYPE" in body.upper()):
+            raise RuntimeError("Unexpected or unauthorized BLF notification")
+        from xml.etree import ElementTree as ET
+        root=ET.fromstring(body)
+        if root.tag.split("}")[-1]!="dialog-info" or not root.get("entity","").startswith(f"sip:{self.subject}@"):
+            raise RuntimeError("BLF notification did not describe the authorized subject")
+        states=frozenset(el.text for el in root.findall("./{*}dialog/{*}state"))
+        if not states<={"trying","proceeding","early","confirmed","terminated"}:
+            raise RuntimeError("Unknown BLF dialog state")
+        if len(self.events)>=100:raise RuntimeError("Excessive fixture BLF notifications")
+        self.events.append(states)
+        if headers.get("subscription-state","").split(";")[0]=="terminated":self.terminated=True
+        self.response(200,"OK",headers,self.tag)
+
+    def subscribe(self,subject,allowed):
+        if subject not in ("102","103") or (allowed and (self.user,subject)!=("101","102")):
+            raise ValueError("Fixture BLF subject only")
+        self.subject=subject;self.allowed=allowed;self.events=[];self.terminated=False
+        self.callid=secrets.token_hex(12)+"@pbx-ci";self.tag=secrets.token_hex(8)
+        uri=f"sip:{subject}@{self.host}";to=f"<{uri}>"
+        extra=("Event: dialog","Accept: application/dialog-info+xml","Expires: 120")
+        p=self.send("SUBSCRIBE",uri,1,self.branch(),to=to,extra=extra)
+        code,h,_=self.final(1,"SUBSCRIBE",p)
+        if code!=401:raise RuntimeError(f"Expected authenticated BLF subscription challenge, got {code}")
+        digest=auth(h["www-authenticate"],self.user,self.password,"SUBSCRIBE",uri)
+        p=self.send("SUBSCRIBE",uri,2,self.branch(),to=to,authorization=digest,extra=extra)
+        code,h,_=self.final(2,"SUBSCRIBE",p)
+        if allowed:
+            if code not in (200,202):raise RuntimeError(f"Approved native BLF subscription failed: {code}")
+            self.subscription_to=h["to"]
+            contact=h.get("contact","")
+            match=re.search(r"<([^>]+)>",contact)
+            self.subscription_uri=match[1] if match else contact
+            if not re.fullmatch(r"sip:(?:[A-Za-z0-9_.+~-]+@)?"+re.escape(self.host)+r"(?::5060)?(?:;transport=[uU][dD][pP])?",self.subscription_uri):
+                raise RuntimeError("Unexpected native BLF contact")
+        elif code not in (403,404):
+            raise RuntimeError(f"Private BLF subscription was not denied: {code}")
+
+    def wait_state(self,active,after=0):
+        deadline=time.monotonic()+15
+        while time.monotonic()<deadline:
+            if len(self.events)>after:
+                state=self.events[-1]
+                if (active and "confirmed" in state) or (not active and state<={"terminated"}):
+                    print("Native approved BLF state verified","busy" if active else "idle")
+                    return len(self.events)
+            try:packet=self.signal.recv(32768)
+            except TimeoutError:continue
+            req=parse_request(packet)
+            if req:self.handle_auxiliary(req)
+        raise RuntimeError(f"Expected native BLF state not observed: {active}, {self.events[-5:]}")
+
+    def unsubscribe(self):
+        uri=self.subscription_uri
+        extra=("Event: dialog","Accept: application/dialog-info+xml","Expires: 0")
+        p=self.send("SUBSCRIBE",uri,3,self.branch(),to=self.subscription_to,extra=extra)
+        code,h,_=self.final(3,"SUBSCRIBE",p)
+        if code==401:
+            digest=auth(h["www-authenticate"],self.user,self.password,"SUBSCRIBE",uri)
+            p=self.send("SUBSCRIBE",uri,4,self.branch(),to=self.subscription_to,authorization=digest,extra=extra)
+            code,h,_=self.final(4,"SUBSCRIBE",p)
+        if code not in (200,202):raise RuntimeError(f"BLF subscription termination failed: {code}")
+        deadline=time.monotonic()+8
+        while not self.terminated and time.monotonic()<deadline:
+            try:packet=self.signal.recv(32768)
+            except TimeoutError:continue
+            req=parse_request(packet)
+            if req:self.handle_auxiliary(req)
+        if not self.terminated:raise RuntimeError("Native BLF termination notification not observed")
+
+
+def blf(host,passwords):
+    watcher=BLFUA(host,passwords["101"],"101")
+    outsider=BLFUA(host,passwords["104"],"104")
+    target=TestUA(host,passwords["102"],"102")
+    peer=TestUA(host,passwords["103"],"103")
+    try:
+        for ua in (watcher,outsider,target,peer):ua.register()
+        outsider.subscribe("102",False)
+        watcher.subscribe("103",False)
+        watcher.subscribe("102",True)
+        idle=watcher.wait_state(False)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            remote,to,dialog,tag=connect(pool,target,peer,"103")
+            busy=watcher.wait_state(True,idle)
+            paired_media(target,peer,[(target,target.callid,target.tag),(peer,dialog,tag)])
+            target.end_call(remote,to)
+            peer.answer_bye(dialog,tag)
+        watcher.wait_state(False,busy)
+        watcher.unsubscribe()
+        print("Native BLF denied unrelated watcher and unshared target, verified idle/busy/idle and unsubscribe")
+        for ua in (watcher,outsider,target,peer):ua.register(expires=0)
+    finally:
+        for ua in (watcher,outsider,target,peer):ua.close()
 
 
 class MailboxUA(TestUA):
@@ -660,7 +933,8 @@ def booking_gate(host,passwords):
 if __name__=="__main__":
     host,passwords=fixture()
     scenario=os.environ.get("PBX_CI_FEATURE_SCENARIO")
-    if scenario=="transfer":transfer(host,passwords)
+    if scenario=="native-refer":native_refer(host,passwords)
+    elif scenario=="transfer":transfer(host,passwords)
     elif scenario=="attended-transfer":transfer(host,passwords,attended=True)
     elif scenario=="parking":parking(host,passwords)
     elif scenario=="group-transfer":service_transfer(host,passwords,"210")
@@ -674,5 +948,6 @@ if __name__=="__main__":
     elif scenario=="booking-gate":booking_gate(host,passwords)
     elif scenario=="queue-hold-music":queue_hold_music(host,passwords)
     elif scenario=="ivr-playback":ivr_playback(host,passwords)
+    elif scenario=="blf":blf(host,passwords)
     elif scenario in ("voicemail-deposit","voicemail-mail"):voicemail_deposit(host,passwords)
     else:raise SystemExit("Unknown synthetic scenario")

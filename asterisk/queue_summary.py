@@ -15,6 +15,7 @@ COUNTS=sorted(set(EVENTS.values()))
 AGENT_EVENTS={"CONNECT","COMPLETEAGENT","COMPLETECALLER","RINGNOANSWER"}
 AGENT_MAX=250
 THRESHOLD_FIELDS=("connected_threshold_samples","connected_within_30","connected_within_60")
+ABANDON_FIELDS=("abandoned_wait_samples","abandoned_wait_seconds","abandoned_over_30","abandoned_over_60")
 AGENT_FIELDS=("connected","completed","ring_no_answer","connected_wait_seconds","connected_wait_samples","completed_talk_seconds","completed_talk_samples",*THRESHOLD_FIELDS)
 
 def record_threshold(row, seconds):
@@ -23,6 +24,15 @@ def record_threshold(row, seconds):
     row["connected_threshold_samples"]=row.get("connected_threshold_samples",0)+1
     row["connected_within_30"]=row.get("connected_within_30",0)+int(seconds<=30)
     row["connected_within_60"]=row.get("connected_within_60",0)+int(seconds<=60)
+
+def record_abandon(row, params):
+    # ABANDON(position|origposition|waittime); count only bounded samples.
+    # Existing daily buckets can contain abandoned events from before this metric.
+    try:seconds=int(params[2])
+    except (IndexError,ValueError):return
+    if not 0<=seconds<=WINDOW:return
+    for field,value in zip(ABANDON_FIELDS,(1,seconds,int(seconds>30),int(seconds>60))):
+        row[field]=row.get(field,0)+value
 
 
 def summarize(path,now=None,allowed_agents=None):
@@ -49,8 +59,9 @@ def summarize(path,now=None,allowed_agents=None):
         if not now-WINDOW<=stamp<=now or not re.fullmatch(r"q-[1-9][0-9]{2,3}",queue) or event not in EVENTS:continue
         if queue not in rows and len(rows)>=100:
             result["truncated"]=True;continue
-        row=rows.setdefault(queue,{"queue":queue[2:],**dict.fromkeys(COUNTS,0),"connected_wait_seconds":0,"connected_wait_samples":0,"completed_talk_seconds":0,"completed_talk_samples":0,**dict.fromkeys(THRESHOLD_FIELDS,0)})
+        row=rows.setdefault(queue,{"queue":queue[2:],**dict.fromkeys(COUNTS,0),"connected_wait_seconds":0,"connected_wait_samples":0,"completed_talk_seconds":0,"completed_talk_samples":0,**dict.fromkeys((*THRESHOLD_FIELDS,*ABANDON_FIELDS),0)})
         row[EVENTS[event]]+=1
+        if event=="ABANDON":record_abandon(row,params)
         agent_row=None
         match=re.fullmatch(r"PJSIP/([1-9][0-9]{2,3})",agent)
         if event in AGENT_EVENTS and match and match[1] in allowed_agents.get(queue[2:],[]):

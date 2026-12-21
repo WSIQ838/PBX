@@ -35,6 +35,41 @@ class ServiceTests(unittest.TestCase):
         self.assertEqual(cfg.ring_groups, [])
         self.assertEqual(cfg.business_hours, [])
 
+    def test_native_refer_isolated_exact_context_and_default_denial(self):
+        data={"extensions":[{"number":n,"name":n,"password":PASSWORD} for n in ("101","102","103")]}
+        default=render(Configuration.model_validate(data),Network())
+        self.assertEqual(default["pjsip.conf"].count("allow_transfer=no"),3)
+        self.assertNotIn("pbx-native-refer",default["extensions.conf"])
+        data["extensions"][0]["native_refer"]=True
+        cfg=Configuration.model_validate(data)
+        files=render(cfg,Network())
+        self.assertEqual(files["pjsip.conf"].count("allow_transfer=yes"),1)
+        self.assertEqual(files["pjsip.conf"].count("allow_transfer=no"),2)
+        self.assertEqual(files["pjsip.conf"].count("set_var=TRANSFER_CONTEXT=pbx-native-refer"),3)
+        scope=files["extensions.conf"].split("[pbx-native-refer]\n",1)[1]
+        self.assertEqual([x.split(",")[0] for x in scope.splitlines() if x.startswith("exten => ")],
+                         ["exten => 101","exten => 102","exten => 103","exten => s"])
+        self.assertNotIn("include",scope)
+        self.assertNotIn("external_replaces",scope)
+        self.assertNotIn("*43",files["extensions.conf"])
+        self.assertIn("Dial(PJSIP/103,25,i)",scope)
+        self.assertTrue(cfg.redacted()["extensions"][0]["native_refer"])
+
+    def test_native_refer_refuses_mixed_routing_and_features(self):
+        base={"extensions":[{"number":n,"name":n,"password":PASSWORD,"native_refer":n=="101"} for n in ("101","102","103")]}
+        for mutate in (
+            lambda d:d["extensions"].pop(),
+            lambda d:d["extensions"][1].update(internal_transfer=True),
+            lambda d:d["extensions"][1].update(pickup_group=1),
+            lambda d:d.update(ring_groups=[{"number":"200","name":"Group","members":["101"]}]),
+            lambda d:d.update(mailboxes=[{"extension":"101","pin":PIN}]),
+            lambda d:d.update(active_call_members=["101","102"]),
+            lambda d:d.update(trunk={"host":"127.0.0.1","mode":"ip","source_ips":["127.0.0.1/32"],"caller_id":"+12025550101"}),
+            lambda d:d.update(parking={"members":["101","102"],"fallback":"101"}),
+        ):
+            candidate=deepcopy(base);mutate(candidate)
+            with self.assertRaises(ValidationError):Configuration.model_validate(candidate)
+
     def test_generated_services(self):
         files = render(Configuration.model_validate(DATA), Network())
         dial = files["extensions.conf"]

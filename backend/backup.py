@@ -208,6 +208,9 @@ def restore(store,payload: Archive,expected: int,actor: str):
         if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='enrollments'").fetchone():
             c.execute("DELETE FROM enrollments")
         c.execute("DELETE FROM login_attempts")
+        for table in ("calendar_signal_grants","branch_fleet_sites","chat_messages","chat_members","portal_sms_attempts","portal_sms_grant","portal_sms_secondary_grants"):
+            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+                c.execute("DELETE FROM "+table)
         c.execute("DELETE FROM accounts")
         for a in payload.accounts:
             p=a.profile

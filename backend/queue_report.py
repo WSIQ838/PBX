@@ -24,6 +24,25 @@ def threshold_metrics(row,entry):
     entry.update(connected_within_30_percent=round(100*fast/n,1) if n else None,
                  connected_within_60_percent=round(100*medium/n,1) if n else None)
 
+ABANDON_FIELDS=("abandoned_wait_samples","abandoned_wait_seconds","abandoned_over_30","abandoned_over_60")
+
+def abandon_metrics(row, entry):
+    # Legacy and agent rows have no abandonment wait sample. Do not infer a zero.
+    present=[k in row for k in ABANDON_FIELDS]
+    if not any(present):
+        entry.update({k:None for k in ABANDON_FIELDS})
+        entry["abandoned_wait_average"]=None
+        return
+    if not all(present) or any(type(row[k])!=int or not 0<=row[k]<=2**40 for k in ABANDON_FIELDS):
+        raise ValueError("invalid abandoned wait counts")
+    n,seconds,over30,over60=(row[k] for k in ABANDON_FIELDS)
+    if (not 0<=over60<=over30<=n<=entry["abandoned"] or
+        not 31*over30+30*over60<=seconds<=30*(n-over30)+60*(over30-over60)+86400*over60):
+        raise ValueError("inconsistent abandoned wait counts")
+    entry.update({k:row[k] for k in ABANDON_FIELDS})
+    entry["abandoned_wait_average"]=round(seconds/n,1) if n else None
+
+
 def queue_report(path: Path,now=None):
     zero={"status":"waiting","timestamp":None,"window_seconds":86400,"truncated":False,"queues":[],"agents":[],"agents_truncated":False}
     now=time.time() if now is None else now
@@ -44,6 +63,7 @@ def queue_report(path: Path,now=None):
                 n=entry[prefix+"_samples"]
                 entry[prefix+"_average"]=round(entry[prefix+"_seconds"]/n,1) if n else None
             threshold_metrics(row,entry)
+            abandon_metrics(row,entry)
             clean.append(entry)
         agents=r.get("agents",[]);agents_truncated=r.get("agents_truncated",False)
         if not isinstance(agents,list) or len(agents)>250 or type(agents_truncated)!=bool:raise ValueError()

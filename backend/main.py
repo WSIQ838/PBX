@@ -17,8 +17,11 @@ from history import recent_calls, filter_calls, csv_report
 from call_archive import CallArchive
 from engine_status import engine_status, deployment_status
 from presence import coarse_presence
+from calendar_presence import CalendarPresence,CalendarConsent,CalendarSignal,CalendarDenied,CalendarLimited
+from branch_fleet import BranchFleet,SiteWrite,SiteAction,BranchReport,FleetDenied,FleetLimited
 from queue_report import queue_report
-from queue_history_report import report as queue_history_report, csv_export as queue_history_csv
+from queue_wallboard import report as queue_wallboard_report
+from queue_history_report import report as queue_history_report, csv_export as queue_history_csv, period_csv_export as queue_period_csv
 from live_calls import Disconnect, available as live_calls_available, enqueue as live_calls_enqueue, receipt as live_calls_receipt
 from conference_control import ConferenceAction, available as conference_available, enqueue as conference_enqueue, receipt as conference_receipt
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
@@ -27,17 +30,19 @@ from voicemail_control import VoiceAction, ready as voice_manage_ready, enqueue 
 from recordings import recordings as recording_list, audio as recording_audio
 from speech import SpeechPreview,SpeechBusy,SpeechUnavailable,synthesize
 from holiday_import import HolidayPreview, preview_calendar
-from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar, RepeatBookings, repeat_preview
+from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar, RepeatBookings, repeat_preview, CalendarBookingImport, calendar_import_preview
 from turn_access import ice_profile,read_secret as read_turn_secret,validate_secret as validate_turn_secret
 from recording_control import DeleteRecording, status as recording_control_status, enqueue as recording_delete, receipt as recording_delete_receipt
-from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments, DeviceEntry, DeviceRemove
+from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments, DeviceEntry, DeviceRemove, DeviceImport, DeviceImportApply
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
 from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
 from inbox import inbox_listing
+from personal_messaging import PersonalMessaging, LineAssign, LineRevoke, LineSend, LineUnavailable
+from internal_chat import InternalChat, ChatMembership, ChatSend, ChatRead, ChatUnavailable, ChatConflict, ChatLimited
 from oidc import OIDC, OIDCConfig, Binding, Complete, read_config as read_oidc_config, read_secret as read_oidc_secret, provider_json as oidc_transport_default, COOKIE_FLOW, COOKIE_PROOF, FLOW_TTL, PROOF_TTL
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
-                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, AvailabilityChange, ContactWrite, ContactRemove, ContactConflict, DirectoryImport, DirectoryImportApply)
+                      PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, AvailabilityChange, ContactWrite, ContactRemove, ContactConflict, DirectoryImport, DirectoryImportApply, PrivateContactImportApply)
 
 STATIC = Path(__file__).parent / "static"
 
@@ -79,6 +84,22 @@ class CredentialRotation(StrictModel):
     def valid_extension(cls,value): return extension_number(value)
 
 
+class BulkRotationPreview(StrictModel):
+    revision:int=Field(ge=0,strict=True)
+    extensions:list[str]=Field(min_length=2,max_length=100)
+
+    @field_validator("extensions")
+    @classmethod
+    def validate_extensions(cls,values):
+        if len(set(values))!=len(values):raise ValueError("Select distinct extensions")
+        return [extension_number(n) for n in values]
+
+
+class BulkRotationCommit(BulkRotationPreview):
+    preview_digest:str=Field(pattern=r"^[a-f0-9]{64}$")
+    confirmed:bool=Field(strict=True)
+
+
 class ExtensionImport(StrictModel):
     revision: int
     csv: str = Field(min_length=1,max_length=16000)
@@ -92,7 +113,7 @@ class Rollback(StrictModel):
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
                mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None, turn_secret:bytes|None=None,
-               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default):
+               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default, internal_chat_enabled:bool=False,personal_messaging_enabled:bool=False,calendar_presence_enabled:bool=False,branch_fleet_enabled:bool=False):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -103,7 +124,19 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         raise RuntimeError("TURN URL and protected secret must be configured together")
     if turn_secret is not None:validate_turn_secret(turn_secret)
 
+    if personal_messaging_enabled and network.sip_security=="udp":
+        raise RuntimeError("Personal messaging requires the secure HTTPS deployment")
+    if internal_chat_enabled and network.sip_security=="udp":
+        raise RuntimeError("Internal messaging requires the secure HTTPS deployment")
+    if calendar_presence_enabled and network.sip_security=="udp":
+        raise RuntimeError("Calendar presence requires the secure HTTPS deployment")
+    if branch_fleet_enabled and network.sip_security=="udp":
+        raise RuntimeError("Branch fleet requires the secure HTTPS deployment")
     accounts = Accounts(store)
+    branch_fleet=BranchFleet(store,branch_fleet_enabled,mfa_policy)
+    calendar_presence=CalendarPresence(store,calendar_presence_enabled,mfa_policy)
+    chat = InternalChat(store,internal_chat_enabled)
+    personal_line = PersonalMessaging(store,messaging,inbox_path,personal_messaging_enabled)
     enrollments = Enrollments(store)
     if (oidc_config is None)!=(oidc_secret is None):
         raise RuntimeError("OIDC configuration and client secret must be supplied together")
@@ -168,13 +201,33 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             try:await asyncio.to_thread(messaging.prune_history)
             except Exception:pass  # Startup, send and read also retry pruning; no message text logged.
 
+    async def prune_internal_chat():
+        while True:
+            await asyncio.sleep(3600)
+            try:await asyncio.to_thread(chat.cleanup)
+            except Exception:pass  # Retrying on access/startup; never log private content.
+
+    async def prune_calendar_presence():
+        while True:
+            await asyncio.sleep(60)
+            try:await asyncio.to_thread(calendar_presence.cleanup)
+            except Exception:pass
+
     @asynccontextmanager
     async def lifespan(_app):
         if scheduled_backup: scheduled_backup.start(store)
         if call_archive: call_archive.start()
         cleanup=asyncio.create_task(prune_message_history()) if messaging and messaging.history else None
+        chat_cleanup=asyncio.create_task(prune_internal_chat()) if chat.enabled else None
+        calendar_cleanup=asyncio.create_task(prune_calendar_presence()) if calendar_presence.enabled else None
         try: yield
         finally:
+            if calendar_cleanup:
+                calendar_cleanup.cancel()
+                with suppress(asyncio.CancelledError):await calendar_cleanup
+            if chat_cleanup:
+                chat_cleanup.cancel()
+                with suppress(asyncio.CancelledError):await chat_cleanup
             if cleanup:
                 cleanup.cancel()
                 with suppress(asyncio.CancelledError):await cleanup
@@ -192,6 +245,16 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
+        if request.url.path.startswith(("/api/portal/chat","/api/portal/sms","/api/messaging/owner","/api/conference-bookings/preview-calendar","/api/portal/calendar-presence","/api/calendar-presence","/api/branch-fleet")) and request.method in ("POST","PUT"):
+            try:size=int(request.headers.get("content-length","-1"))
+            except ValueError:size=-1
+            if not 0 < size <= 8192:
+                return JSONResponse({"detail":"Invalid or oversized request"},413)
+        if request.url.path.startswith(("/api/device-inventory/import/","/api/portal/contacts/import/")) and request.method=="POST":
+            try:size=int(request.headers.get("content-length","-1"))
+            except ValueError:size=-1
+            if not 0 < size <= 512_000:
+                return JSONResponse({"detail":"Invalid or oversized import request"},413)
         if request.url.path == "/api/holidays/preview":
             try:
                 size=int(request.headers.get("content-length","-1"))
@@ -259,6 +322,43 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         store.read()
         return {"status": "ok", "component": "admin"}
 
+    def fleet_https(request:Request):
+        if request.url.scheme!="https":raise HTTPException(403,"Branch fleet requires the private HTTPS deployment")
+
+    @app.get("/api/branch-fleet")
+    def fleet_list(request:Request,actor:Principal=Depends(monitor)):
+        fleet_https(request)
+        try:return branch_fleet.listing(actor,request.headers.get("authorization",""))
+        except FleetDenied:raise HTTPException(403,"Branch fleet unavailable")
+
+    @app.post("/api/branch-fleet/sites")
+    def fleet_write(body:SiteWrite,request:Request,actor:Principal=Depends(authorize)):
+        fleet_https(request)
+        try:return branch_fleet.write(actor,request.headers.get("authorization",""),body)
+        except FleetDenied:raise HTTPException(403,"Branch fleet unavailable or confirmation missing")
+        except ValueError:raise HTTPException(422,"Invalid site, duplicate name or fleet capacity reached")
+
+    @app.post("/api/branch-fleet/revoke")
+    def fleet_revoke(body:SiteAction,request:Request,actor:Principal=Depends(authorize)):
+        fleet_https(request)
+        try:return branch_fleet.action(actor,request.headers.get("authorization",""),body)
+        except FleetDenied:raise HTTPException(403,"Branch fleet unavailable or confirmation missing")
+        except ValueError:raise HTTPException(422,"Invalid site action")
+
+    @app.post("/api/branch-fleet/remove")
+    def fleet_remove(body:SiteAction,request:Request,actor:Principal=Depends(authorize)):
+        fleet_https(request)
+        try:return branch_fleet.action(actor,request.headers.get("authorization",""),body,remove=True)
+        except FleetDenied:raise HTTPException(403,"Branch fleet unavailable or confirmation missing")
+        except ValueError:raise HTTPException(422,"Invalid site action")
+
+    @app.post("/api/branch-fleet/publish")
+    def fleet_publish(body:BranchReport,request:Request):
+        fleet_https(request)
+        try:return branch_fleet.publish(request.headers.get("authorization",""),body)
+        except FleetLimited:raise HTTPException(429,"Wait before publishing another branch observation",headers={"Retry-After":"15"})
+        except ValueError:raise HTTPException(422,"Invalid branch report or scope")
+
     @app.get("/api/messaging")
     def list_messages(actor: Principal = Depends(authorize)):
         return messaging.settings() if messaging else {"enabled":False,"messages":[]}
@@ -275,18 +375,19 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         return result
 
     @app.get("/api/messaging/conversation")
-    def message_conversation(peer: str=Query(...,min_length=12,max_length=12),actor:Principal=Depends(authorize)):
+    def message_conversation(peer: str=Query(...,min_length=12,max_length=12),sender: str=Query("",max_length=12),actor:Principal=Depends(authorize)):
         if not messaging or not messaging.history:raise HTTPException(403,"Conversation history is disabled")
-        try:outbound,truncated=messaging.conversation(peer)
+        sender=sender or messaging.sender
+        try:outbound,truncated=messaging.conversation(peer,sender)
         except ValueError:raise HTTPException(422,"Select an approved conversation peer")
-        inbound=inbox_listing(inbox_path,messaging.sender,peer) if inbox_path else {"enabled":False,"ready":False,"messages":[],"next_before":None}
+        inbound=inbox_listing(inbox_path,sender,peer) if inbox_path else {"enabled":False,"ready":False,"messages":[],"next_before":None}
         rows=outbound+[{"at":m["received"],"direction":"inbound","mode":"inbound","status":"received",
                         "body":m["body"],"media_count":m["media_count"]} for m in inbound["messages"]]
         rows.sort(key=lambda x:(x["at"],x["direction"]))
         with store.connect() as c:
             revision,_=store.current(c)
             store.audit_event(c,"messaging-conversation-read",revision,actor.username)
-        return {"sender":messaging.sender,"peer":peer,"messages":rows,
+        return {"sender":sender,"peer":peer,"messages":rows,
                 "outbound_truncated":truncated,"inbound_truncated":inbound["next_before"] is not None,
                 "inbound_enabled":inbound["enabled"],"inbound_ready":inbound["ready"]}
 
@@ -295,14 +396,60 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         if not messaging: raise HTTPException(403,"Messaging is disabled")
         try:return messaging.send(body,actor.username)
         except MessageLimited:raise HTTPException(429,"Messaging attempt limit reached")
-        except MessageConflict:raise HTTPException(409,"Request already recorded; no retry was sent")
-        except ValueError:raise HTTPException(422,"Recipient or attachment is not approved")
+        except MessageConflict as exc:raise HTTPException(409,str(exc))
+        except ValueError:raise HTTPException(422,"Sender, recipient or attachment is not approved")
 
     @app.post("/api/messaging/{request_id}/refresh")
     def refresh_message(request_id: str, actor: Principal = Depends(authorize)):
         if not messaging: raise HTTPException(403,"Messaging is disabled")
         try:return messaging.refresh(request_id)
         except Exception:raise HTTPException(422,"Provider status could not be verified")
+
+    def line_admin(request:Request,actor:Principal=Depends(authorize)):
+        if not personal_line.enabled or request.url.scheme!="https":
+            raise HTTPException(403,"Personal messaging requires the enabled HTTPS deployment")
+        return actor,request.headers.get("authorization","")
+
+    @app.exception_handler(LineUnavailable)
+    async def line_unavailable(_request,exc):
+        return JSONResponse({"detail":str(exc)},403)
+
+    @app.get("/api/messaging/owner")
+    def line_owner(request:Request,actor:Principal=Depends(authorize)):
+        return personal_line.admin_status() if request.url.scheme=="https" else {"enabled":False,"grant":None}
+
+    @app.post("/api/messaging/owner")
+    def assign_line(body:LineAssign,access=Depends(line_admin)):
+        try:return personal_line.assign(*access,body)
+        except MessageConflict as exc:raise HTTPException(409,str(exc))
+
+    @app.post("/api/messaging/owner/revoke")
+    def revoke_line(body:LineRevoke,access=Depends(line_admin)):
+        try:return personal_line.revoke(*access,body.grant_id)
+        except MessageConflict as exc:raise HTTPException(409,str(exc))
+
+    def line_user(request:Request,actor:Principal=Depends(personal)):
+        if not personal_line.enabled or request.url.scheme!="https":
+            raise HTTPException(403,"Personal messaging requires the enabled HTTPS deployment")
+        return actor,request.headers.get("authorization","")
+
+    @app.get("/api/portal/sms")
+    def personal_sms(request:Request,actor:Principal=Depends(personal)):
+        if request.url.scheme!="https":return {"enabled":False}
+        return personal_line.status(actor,request.headers.get("authorization",""))
+
+    @app.get("/api/portal/sms/thread")
+    def personal_sms_thread(grant_id:str=Query(...,pattern="[a-f0-9]{32}"),peer:str=Query(...,max_length=12),access=Depends(line_user)):
+        return personal_line.thread(*access,grant_id,peer)
+
+    @app.post("/api/portal/sms/send")
+    def personal_sms_send(body:LineSend,access=Depends(line_user)):
+        try:
+            result=personal_line.send(*access,body)
+            return {k:result[k] for k in ("request_id","mode","status")}
+        except MessageConflict as exc:raise HTTPException(409,str(exc))
+        except MessageLimited:raise HTTPException(429,"Messaging attempt limit reached")
+        except ValueError:raise HTTPException(422,"Sender, recipient or attachment is not approved")
 
     @app.get("/api/backup/schedule")
     def backup_schedule(actor: Principal = Depends(recovery_only)):
@@ -466,6 +613,16 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             return enrollments.inventory(network)
         except ValueError:raise HTTPException(422,"Invalid extension, duplicate asset/MAC or inventory capacity reached")
 
+    @app.post("/api/device-inventory/import/preview")
+    def preview_device_import(body:DeviceImport,actor:Principal=Depends(authorize)):
+        try:return enrollments.preview_import(body)
+        except ValueError:raise HTTPException(422,"Invalid CSV, field or duplicate; use the exact header and at most 500 rows within 64 KiB")
+
+    @app.post("/api/device-inventory/import/apply")
+    def apply_device_import(body:DeviceImportApply,actor:Principal=Depends(authorize)):
+        try:return enrollments.apply_import(body,actor.username)
+        except ValueError:raise HTTPException(422,"Import has conflicts, invalid data, no additions or exceeds inventory capacity")
+
     @app.post("/api/device-inventory/remove")
     def remove_device_inventory(body:DeviceRemove,actor:Principal=Depends(authorize)):
         enrollments.remove_device(body,actor.username)
@@ -476,7 +633,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         if request.url.scheme!="https":
             raise HTTPException(403,"Enrollment is available only through HTTPS")
         try:return enrollments.issue(body,network,actor.username)
-        except ValueError:raise HTTPException(422,"TLS-only deployment and valid extension required")
+        except ValueError:raise HTTPException(422,"TLS-only deployment, supported template port and valid extension/device required")
 
     @app.post("/api/enrollments/revoke")
     def revoke_enrollment(body: EnrollmentRevoke, actor: Principal=Depends(authorize)):
@@ -489,7 +646,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(404,"Enrollment unavailable")
         try: body,mime=enrollments.claim(raw,file,network)
         except (FileNotFoundError,ValueError):raise HTTPException(404,"Enrollment unavailable")
-        return Response(body,media_type=mime,headers={"Content-Disposition":'attachment; filename="phone-config'+(".cfg" if mime=="text/plain" else ".json")+'"'})
+        # claim already compared file to the exact generated, allowlisted filename.
+        return Response(body,media_type=mime,headers={"Content-Disposition":f'attachment; filename="{file}"'})
 
     @app.get("/api/provisioning/{number}")
     def phone_setup(number: str, actor: Principal = Depends(authorize)):
@@ -507,7 +665,18 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(404,"Phone extension not found")
         return {"revision":rev,"extension":body.extension,"password":password,"status":"draft-rotated"}
 
-    def portal_state(actor):
+    @app.post("/api/provisioning/bulk-rotation/preview")
+    def preview_bulk_rotation(body:BulkRotationPreview,actor:Principal=Depends(authorize)):
+        try:return store.preview_sip_rotation(body.revision,body.extensions)
+        except ValueError:raise HTTPException(422,"Select existing phones only")
+
+    @app.post("/api/provisioning/bulk-rotation")
+    def commit_bulk_rotation(body:BulkRotationCommit,actor:Principal=Depends(authorize)):
+        if not body.confirmed:raise HTTPException(422,"Explicit rotation confirmation required")
+        try:return store.rotate_sip_passwords(body.revision,body.extensions,body.preview_digest,actor.username)
+        except ValueError:raise HTTPException(422,"Invalid phone selection or rotation")
+
+    def portal_state(actor,secure=False,authorization=""):
         rev, config = store.read()
         phone = next((e for e in config.extensions if e.number==actor.extension),None)
         if not phone:
@@ -517,13 +686,16 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:
             favorites=accounts.own_favorites(actor)
             declared=accounts.availability(actor,rev)
-        except (ValueError,ContactConflict):raise HTTPException(409,"Account or configuration changed; refresh")
+            calendar_signals=calendar_presence.directory(actor,authorization,rev) if secure else {}
+        except (ValueError,ContactConflict,CalendarDenied):raise HTTPException(409,"Account or configuration changed; refresh")
         return {"revision":rev,"generated_revision":store.generated_revision(),
                 "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone), "web_voicemail":any(m.extension==phone.number and m.web_access for m in config.mailboxes),
                 "directory":[{"number":e.number,"name":e.name,"favorite":e.number in favorites,
                               "presence":presence.get(e.number,"unknown") if e.share_presence else "private",
-                              "declared_availability":declared.get(e.number)} for e in config.extensions],
-                "my_availability":declared.get(phone.number),
+                              "declared_availability":declared.get(e.number),"calendar_availability":calendar_signals.get(e.number)} for e in config.extensions],
+                "my_availability":declared.get(phone.number),"calendar_presence_enabled":bool(secure and calendar_presence.enabled),
+                "blf_targets":[{"number":e.number,"name":e.name,"share_blf":e.share_blf}
+                    for e in config.extensions if e.number in phone.blf_targets],
                 "conference_bookings":conference_bookings(config,phone.number),
                 "recording_targets":[{"number":e.number,"name":e.name,"code":"*49"+e.number}
                     for e in config.extensions if phone.number in config.recording_members() and e.number in config.recording_members()-{phone.number}],
@@ -539,13 +711,57 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
                                   for q in config.queues if (q.agent_controls or q.dynamic_membership) and phone.number in q.members and not phone.do_not_disturb]}
 
     @app.get("/api/portal")
-    def get_portal(actor: Principal = Depends(personal)):
-        return portal_state(actor)
+    def get_portal(request:Request,actor: Principal = Depends(personal)):
+        return portal_state(actor,request.url.scheme=="https",request.headers.get("authorization",""))
+
+    def chat_access(request:Request,actor:Principal=Depends(personal)):
+        if not chat.enabled or request.url.scheme!="https":
+            raise HTTPException(403,"Internal messaging requires the enabled HTTPS deployment")
+        return actor,request.headers.get("authorization","")
+
+    @app.exception_handler(ChatUnavailable)
+    async def chat_unavailable(_request,exc):
+        return JSONResponse({"detail":str(exc)},403)
+
+    @app.exception_handler(ChatConflict)
+    async def chat_conflict(_request,exc):
+        return JSONResponse({"detail":str(exc)},409)
+
+    @app.exception_handler(ChatLimited)
+    async def chat_limited(_request,exc):
+        return JSONResponse({"detail":str(exc)},429)
+
+    @app.get("/api/portal/chat")
+    def chat_status(request:Request,actor:Principal=Depends(personal)):
+        if not chat.enabled or request.url.scheme!="https":
+            return {"enabled":False,"joined":False,"peers":[]}
+        return chat.status(actor,request.headers.get("authorization",""))
+
+    @app.put("/api/portal/chat")
+    def chat_membership(body:ChatMembership,access=Depends(chat_access)):
+        return chat.membership(*access,body.joined)
+
+    @app.get("/api/portal/chat/thread")
+    def chat_thread(peer:str=Query(...,min_length=32,max_length=32),access=Depends(chat_access)):
+        return chat.thread(*access,peer)
+
+    @app.post("/api/portal/chat/send")
+    def chat_send(body:ChatSend,access=Depends(chat_access)):
+        return chat.send(*access,body)
+
+    @app.post("/api/portal/chat/read")
+    def chat_read(body:ChatRead,access=Depends(chat_access)):
+        return chat.read(*access,body)
 
     @app.post("/api/conference-bookings/preview-repeat")
     def preview_repeat_bookings(body:RepeatBookings,actor:Principal=Depends(authorize)):
         try:return repeat_preview(body)
         except ValueError:raise HTTPException(422,"Invalid, ambiguous, overlapping or over-capacity booking windows")
+
+    @app.post("/api/conference-bookings/preview-calendar")
+    def preview_calendar_bookings(body:CalendarBookingImport,actor:Principal=Depends(authorize)):
+        try:return calendar_import_preview(body)
+        except ValueError:raise HTTPException(422,"Invalid, ambiguous, overlapping or over-capacity calendar booking windows")
 
     @app.get("/api/portal/conference-bookings.ics")
     def export_conference_bookings(actor:Principal=Depends(personal)):
@@ -563,6 +779,42 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def update_directory_favorite(body:FavoriteChange,actor:Principal=Depends(personal)):
         try:return {"favorites":accounts.update_favorite(actor,body)}
         except ValueError:raise HTTPException(422,"Choose an existing other internal extension")
+
+    def calendar_access(request:Request,actor:Principal=Depends(personal)):
+        if not calendar_presence.enabled or request.url.scheme!="https":
+            raise HTTPException(403,"Calendar presence requires the enabled HTTPS deployment")
+        return actor,request.headers.get("authorization","")
+
+    @app.exception_handler(CalendarDenied)
+    async def calendar_denied(_request,exc):
+        return JSONResponse({"detail":str(exc)},403)
+
+    @app.exception_handler(CalendarLimited)
+    async def calendar_limited(_request,exc):
+        return JSONResponse({"detail":str(exc)},429,headers={"Retry-After":"15"})
+
+    @app.get("/api/portal/calendar-presence")
+    def calendar_presence_status(access=Depends(calendar_access)):
+        return calendar_presence.status(*access)
+
+    @app.get("/api/portal/calendar-presence/directory")
+    def calendar_presence_directory(access=Depends(calendar_access)):
+        rev,_=store.read()
+        return {"revision":rev,"signals":calendar_presence.directory(*access,rev)}
+
+    @app.post("/api/portal/calendar-presence/issue")
+    def calendar_presence_issue(body:CalendarConsent,access=Depends(calendar_access)):
+        return calendar_presence.issue(*access,body.confirmed)
+
+    @app.post("/api/portal/calendar-presence/revoke")
+    def calendar_presence_revoke(access=Depends(calendar_access)):
+        return calendar_presence.revoke(*access)
+
+    @app.post("/api/calendar-presence")
+    def calendar_presence_publish(body:CalendarSignal,request:Request):
+        if not calendar_presence.enabled or request.url.scheme!="https":
+            raise HTTPException(403,"Calendar presence requires the enabled HTTPS deployment")
+        return calendar_presence.publish(request.headers.get("authorization",""),body)
 
     @app.put("/api/portal/availability")
     def set_availability(body:AvailabilityChange,actor:Principal=Depends(personal)):
@@ -587,6 +839,18 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:return {"contacts":accounts.remove_contact(actor,body)}
         except ContactConflict:raise HTTPException(409,"Contact was changed or removed; refresh first")
         except ValueError:raise HTTPException(422,"Contact storage unavailable")
+
+    @app.post("/api/portal/contacts/import/preview")
+    def preview_private_contacts(body:DirectoryImport,request:Request,actor:Principal=Depends(personal)):
+        try:return accounts.preview_private_import(actor,request.headers.get("authorization",""),body)
+        except ContactConflict:raise HTTPException(409,"Account, session or configuration changed; refresh")
+        except ValueError:raise HTTPException(422,"Invalid CSV: unique international numbers, name,number header and up to 100 rows within 64 KiB")
+
+    @app.post("/api/portal/contacts/import/apply")
+    def apply_private_contacts(body:PrivateContactImportApply,request:Request,actor:Principal=Depends(personal)):
+        try:return accounts.apply_private_import(actor,request.headers.get("authorization",""),body)
+        except ContactConflict:raise HTTPException(409,"Session, contacts, configuration or import changed; preview again")
+        except ValueError:raise HTTPException(422,"Private import invalid, unconfirmed, unchanged, conflicting or exceeds capacity")
 
     @app.get("/api/shared-contacts")
     def shared_contact_list(actor:Principal=Depends(authenticated)):
@@ -675,12 +939,12 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         return Response(data,media_type="audio/wav")
 
     @app.put("/api/portal")
-    def save_portal(body: PortalChange, actor: Principal = Depends(personal)):
+    def save_portal(body: PortalChange, request:Request, actor: Principal = Depends(personal)):
         try:
             store.update_portal(actor,body)
         except (ValueError,ValidationError):
             raise HTTPException(422,"Invalid forwarding, ring time or extension assignment")
-        return portal_state(actor)
+        return portal_state(actor,request.url.scheme=="https",request.headers.get("authorization",""))
 
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()
@@ -770,6 +1034,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:return supervisor_receipt(store,telemetry_path.with_name("supervisor.json"),identifier)
         except FileNotFoundError:raise HTTPException(404,"Queue operation not available")
 
+    @app.get("/api/queue-wallboard", dependencies=[Depends(monitor)])
+    def queue_wallboard():
+        return JSONResponse(queue_wallboard_report(store,telemetry_path.with_name("queue-wallboard.json")),
+                            headers={"Cache-Control":"no-store"})
+
     @app.get("/api/queue-report", dependencies=[Depends(monitor)])
     def queue_statistics():
         report=queue_report(telemetry_path.with_name("queues.json"))
@@ -800,6 +1069,17 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             store.audit_event(c,"queue-history-export",rev,actor.username)
         return Response(content,media_type="text/csv",headers={
             "Content-Disposition":'attachment; filename="pbx-queue-history.csv"',
+            "Cache-Control":"no-store"})
+
+    @app.get("/api/queue-history/period-export")
+    def queue_period_export(actor:Principal=Depends(monitor), result:dict=Depends(queue_history_query)):
+        try:content=queue_period_csv(result)
+        except ValueError as exc:raise HTTPException(409,str(exc))
+        with store.connect() as c:
+            rev,_=store.current(c)
+            store.audit_event(c,"queue-period-export",rev,actor.username)
+        return Response(content,media_type="text/csv",headers={
+            "Content-Disposition":'attachment; filename="pbx-queue-period.csv"',
             "Cache-Control":"no-store"})
 
     @app.get("/api/engine", dependencies=[Depends(monitor)])
@@ -943,6 +1223,7 @@ def from_env():
                   sip_security=os.environ.get("PBX_SIP_SECURITY","udp"),
                   allow_secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")=="1",
                   docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"),
+                  remote_phone_ip=os.environ.get("PBX_REMOTE_PHONE_IP",""),
                   ice_container_ip=os.environ.get("PBX_ICE_CONTAINER_IP",""),
                   ice_media_ip=os.environ.get("PBX_ICE_MEDIA_IP",""),
                   turn_url=os.environ.get("PBX_TURN_URL",""),
@@ -962,7 +1243,15 @@ def from_env():
         messages=Messaging(store,mode,os.environ.get("PBX_MESSAGING_SENDER",""),
                            os.environ.get("PBX_MESSAGING_RECIPIENTS","").split(","),
                            tuple(filter(None,os.environ.get("PBX_MESSAGING_MEDIA","").split("|"))),
-                           Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")),history=history=="1")
+                           Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")),history=history=="1",additional_lines=os.environ.get("PBX_MESSAGING_ADDITIONAL_LINES") or "{}")
+    personal_messaging_enabled=os.environ.get("PBX_PERSONAL_MESSAGING","0")
+    if personal_messaging_enabled not in ("0","1"):raise RuntimeError("PBX_PERSONAL_MESSAGING must be 0 or 1")
+    chat_enabled=os.environ.get("PBX_INTERNAL_CHAT","0")
+    if chat_enabled not in ("0","1"):raise RuntimeError("PBX_INTERNAL_CHAT must be 0 or 1")
+    fleet_enabled=os.environ.get("PBX_BRANCH_FLEET","0")
+    if fleet_enabled not in ("0","1"):raise RuntimeError("PBX_BRANCH_FLEET must be 0 or 1")
+    calendar_enabled=os.environ.get("PBX_CALENDAR_PRESENCE","0")
+    if calendar_enabled not in ("0","1"):raise RuntimeError("PBX_CALENDAR_PRESENCE must be 0 or 1")
     oidc_enabled=os.environ.get("PBX_OIDC","0")
     if oidc_enabled not in ("0","1"):raise RuntimeError("PBX_OIDC must be 0 or 1")
     oidc_config=read_oidc_config(Path("/run/pbx-oidc/config.json")) if oidc_enabled=="1" else None
@@ -972,4 +1261,4 @@ def from_env():
         archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
                             int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
-                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret)
+                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1",personal_messaging_enabled=personal_messaging_enabled=="1",calendar_presence_enabled=calendar_enabled=="1",branch_fleet_enabled=fleet_enabled=="1")

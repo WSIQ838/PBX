@@ -19,7 +19,7 @@ RUN python -m pip install --no-cache-dir --only-binary=:all: --no-deps --require
     && python -c "import sysconfig, shutil; from pathlib import Path; shutil.rmtree(Path(sysconfig.get_path('stdlib')) / 'ensurepip', ignore_errors=False)" \
     && python -c "import importlib.util; assert importlib.util.find_spec('pip') is None and importlib.util.find_spec('ensurepip') is None"
 COPY *.py ./
-COPY static/app.js static/greeting-audio.js static/index.html static/install-app.js static/manifest.webmanifest static/style.css static/sw.js ./static/
+COPY static/app.js static/calendar-busy.js static/greeting-audio.js static/index.html static/install-app.js static/manifest.webmanifest static/style.css static/sw.js ./static/
 RUN python make_icons.py
 COPY --from=webphone /build/dist/phone.js /app/static/webphone.js
 COPY --from=webphone /build/node_modules/sip.js/LICENSE.md /app/static/sipjs-license.txt

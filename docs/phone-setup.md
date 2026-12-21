@@ -13,6 +13,41 @@ An assigned named user can see their own non-secret profile in **My extension**,
 The automatic provisioning roadmap still includes additional verified vendor/model configuration templates, device inventory and controlled reprovisioning, secure TLS/SRTP and validation on actual phones.
 
 
+## Bulk SIP credential rotation
+
+From **Phone setup → Bulk SIP password rotation**, select 2–100 existing
+extensions, choose **Preview selection**, review the exact extension/name
+list, then explicitly confirm **Rotate selected passwords**. Missing,
+duplicated or stale selections refuse the whole operation. The non-secret
+preview digest binds the exact set to the saved draft revision. The commit
+generates a separate random 48-character password for every selected
+extension in a single transaction, leaves all other configuration unchanged,
+and creates one previous-draft recovery point. The audit records the named
+administrator and number of rotated phones, never passwords.
+
+Use a trusted private HTTPS session (or the original local-only isolated
+lab) and a protected password manager. Save each new password from the
+one-time masked response before applying; the UI can explicitly reveal
+them. The response is automatically cleared after 90 seconds, on hidden
+tab, refresh, sign-out or navigation, and can be cleared manually. Nothing
+is automatically copied, downloaded, sent to the phones or published to
+a generated snapshot. If visibility is lost during commit, the saved
+rotation may still have completed; inspect the draft and rotate again
+before applying if the credentials were lost.
+
+Current SIP sessions and the running engine are unchanged. Invalidate
+pending enrollment through the saved revision change, review and generate
+the new snapshot, and use a planned maintenance apply. Manually update
+the affected phones (or issue new approved one-time credentials) and verify
+that each new registration works and the old secrets no longer authorize
+registration after apply. Check the unselected phones still operate.
+The disposable native SIP lab now automates those old/new credential checks,
+third-phone isolation, two-way media and final deregistration after an
+explicit generation and restart. Native CI result is pending.
+Restoring the preceding draft can reintroduce old credentials; do not
+apply a compromised rollback without rotating again. No physical device
+reprovisioning or automatic restart is performed.
+
 ## One-time HTTPS enrollment
 
 In the separate secure lab, generate the current TLS-only snapshot (matching current network configuration), select the extension and open **HTTPS device enrollment**. Select Generic JSON or the documented Yealink V73, Grandstream GXP21xx account-1 or Cisco MPP line-1 lab template, supplying the device MAC for each vendor format. Issue the link only when ready to configure the device. The actual profile includes the SIP password and must be fetched over trusted HTTPS; no password is placed in the URL. Treat the URL as a bearer secret equal to the credential, and do not email it, paste it into chat, include it in logs, or place it in a public HTML page. The administrator should explicitly rotate SIP credentials for a new device/owner before generating.
@@ -54,6 +89,32 @@ References: [Cisco MPP XML reference](https://www.cisco.com/c/en/us/td/docs/voic
 [Cisco MPP provisioning guide](https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/cuipph/MPP/8800/english/provisioning/p881_b_mpp-8800-provisioning-guide/p881_b_mpp-8800-provisioning-guide_chapter_00.pdf),
 [Cisco MPP administration guide](https://www.cisco.com/c/en/us/td/docs/voice_ip_comm/cuipph/MPP/common/ag_desk_mpp_6800_7800_8800/tpcc_b_cisco-ip-desk-phone-multiplatform.pdf).
 
+### Poly VVX UC Software 6.4 (manual lab template)
+
+Select **Poly VVX UCS 6.4 line-1 manual CFG** only for an isolated, compatible
+VVX running the documented OpenSIP/UC Software registration mode, with the
+standard TLS SIP port **5061**. The profile sets the first registration's
+address, authentication, label, registrar, required TLS and required SRTP.
+It disables the line's configured outbound proxy and Microsoft-style
+best-effort SRTP negotiation, and does not modify its trust store, firmware,
+admin password, other lines or provisioning URL. Review the phone's
+existing settings, particularly other registrar/proxy entries and media
+security settings, before using the dedicated single-line lab device.
+
+Issue the one-time exact MAC-oriented `poly-<12 lowercase MAC hex digits>.cfg`
+link. Download it once with a trusted HTTPS browser, then import that
+credential-containing XML CFG via the phone's secure web administration
+configuration import. Do not enter it as a recurring provisioning-server
+URL. Keep the downloaded file private and remove unnecessary copies after
+the manual import. The one-time link is not proof of device identity. Do not
+disable certificate validation; independently verify the SIP certificate
+identity, registration, signaling and required SRTP media with the target
+firmware. No production phone or actual firmware has been tested.
+
+References: [Poly UC Software 6.4.0 Administrator Guide](https://kaas.hpcloud.hp.com/pdf-public/pdf_9122088_en-US-1.pdf)
+(registration parameters, pp. 281–297), [HP VVX manual CFG import example](https://support.hp.com/ch-de/document/ish_8728237-8723805-16?fallbackLocale=us-en&validated=true)
+(XML structure and import procedure only, not the example's service settings).
+
 ## Managed device inventory
 
 In **Phone setup**, select an extension and record its approved asset tag, model,
@@ -79,3 +140,41 @@ a controlled maintenance window. A full-volume backup preserves inventory
 metadata but clears claim state and pending enrollment during restoration;
 portable configuration archives omit inventory entirely and clear local inventory
 on restore. Re-inventory devices after a portable restore.
+
+
+## Restricted busy lamp field (BLF)
+
+In **Extensions**, an administrator may assign a list of up to 20 other existing internal extensions as BLF targets for one phone. The monitored extension must also opt in to **Share busy lamp status with individually authorized SIP watchers**. This is separate from coarse web directory presence; both default to off. A user can change their own sharing preference but not their watcher list.
+
+Save, generate and apply the current configuration. The generated PJSIP endpoint has a subscriber-specific `subscribe_context` for its exact approved targets, and that context contains only hints, with no dialing priorities or includes. A watcher configures each approved internal extension as a SIP BLF/line key on a compatible phone. Status, display, subscription behavior and firmware support vary; actual devices must be tested. A target disabling sharing or an administrator removing authorization requires a controlled apply to revoke the engine permission, so do not treat a saved draft as an immediate live revocation. Existing SIP voicemail MWI is separate.
+
+[Native isolated SIP dialog-info acceptance passed](https://github.com/WSIQ838/PBX/actions/runs/50539234442) with exact authorized idle/busy/idle transitions, denied unrelated watcher/unshared target, actual paired RTP and explicit terminated subscription. Actual hardware acceptance and real-host controlled revocation remain pending. Asterisk 22 reference: [PJSIP endpoint subscribe_context option](https://docs.asterisk.org/Asterisk_22_Documentation/API_Documentation/Module_Configuration/res_pjsip/#subscribe_context).
+
+### Bulk inventory import
+
+In **Phone setup → Bulk device inventory import**, paste a UTF-8 CSV of
+reviewed device metadata with exactly this header:
+
+```csv
+extension,asset_tag,model,mac,template
+100,DESK-001,Poly VVX,001122334455,poly-vvx-ucs64
+101,DESK-002,Yealink,001122334456,yealink-v73
+```
+
+Templates: `manual`, `yealink-v73`, `grandstream-gxp21xx`, `cisco-mpp`,
+`poly-vvx-ucs64`. Existing extensions must already be configured. The
+import is administrator-only, bounded to 500 rows/64 KiB, normalizes unicast
+MACs, and detects duplicate extensions, MACs and case-insensitive asset tags
+both inside the CSV and against the existing inventory. Identical existing
+records are unchanged; different existing records, unknown extensions and
+capacity overflow block the entire operation (there is no update/delete mode).
+Preview shows additions, conflicts, and outstanding links that would be
+revoked. Apply is explicit and atomic, bound to the current configuration
+revision, exact previewed rows, existing inventory versions and affected
+stored enrollment state. If a relevant pending link changes, preview again.
+
+Import creates inventory metadata only, revokes outstanding enrollment
+links for newly inventoried extensions, and cannot expose or change SIP
+passwords, call routes, carrier permissions or actual devices. This is a
+private migration/administration workflow, not network discovery,
+continuous provisioning or login to devices.

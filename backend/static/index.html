@@ -39,6 +39,7 @@
       <button data-page="outbound">Outbound routes</button>
       <button data-page="engine">Engine status</button>
       <button data-page="live_calls">Live internal calls</button>
+      <button data-page="branch_fleet">Branch gateways</button>
       <button data-page="calls">Call history</button>
       <button data-page="call_archive">Historical reporting</button>
       <button data-page="queue_report">Queue analytics</button>
@@ -51,6 +52,8 @@
       <button data-page="backup" hidden>Encrypted backup</button>
       <button data-page="portal" hidden>My extension</button>
       <button data-page="webphone" hidden>Web phone</button>
+      <button data-page="chat" hidden>Internal messages</button>
+      <button data-page="personal_sms" hidden>SMS / MMS</button>
       <button data-page="security" hidden>My security</button>
     </nav>
     <div class="aside-footer"><span id="identity-label">Version 0.2.0</span> <button id="logout" class="secondary">Sign out</button></div>
@@ -83,7 +86,11 @@
           <label>Forward to phone extension<select name="forward_to"></select></label>
           <label class="full toggle-field"><input name="do_not_disturb" type="checkbox"> Do not disturb — exclude from groups/queues; direct calls use enabled forwarding or voicemail</label>
           <label class="full toggle-field"><input name="share_presence" type="checkbox"> Share coarse phone status with internal directory users</label>
+          <label class="full toggle-field"><input name="share_blf" type="checkbox"> Share busy lamp status with individually authorized SIP watchers</label>
+          <label class="full">BLF targets for this phone (optional, comma-separated extensions)<input name="blf_targets" maxlength="99" placeholder="102,103" autocomplete="off"></label>
+          <p class="small full">Up to 20 other existing internal phones. A target is monitored only if it separately allows SIP busy lamp sharing. Save, generate and apply to change subscriptions.</p>
           <label class="full toggle-field"><input name="internal_transfer" type="checkbox"> Allow internal feature-code transfers (#1 blind, *2 attended)</label>
+          <label class="full toggle-field"><input name="native_refer" type="checkbox"> Allow native SIP REFER (isolated direct-call lab only)</label>
           <p id="ext-help" class="small full">Save the password to your own password manager before saving. It will not be shown again.</p>
           <div class="form-actions full"><button type="submit">Save extension</button><button type="button" id="ext-reset" class="secondary">Clear</button></div>
         </form>
@@ -106,6 +113,15 @@
         <p class="small">Rotation creates a new saved draft revision and replaces the old password on the next engine apply. Save the new value privately. The current saved password cannot be retrieved.</p>
         <div id="setup-secret-panel" hidden><label>New SIP password (shown once)<input id="setup-secret" type="password" readonly autocomplete="off"></label><div class="form-actions"><button id="reveal-sip" type="button" class="secondary">Show password</button><button id="clear-sip" type="button" class="secondary">Clear password</button></div><p class="small">Cleared after 90 seconds or when leaving this page. Keep it in a password manager, not on a screenshot or shared clipboard.</p></div>
       </div>
+      <div class="panel"><h2>Bulk SIP password rotation</h2>
+        <p>Select 2–100 existing extensions and review the exact selection. Rotation replaces all selected passwords in one saved draft; the current engine continues using the applied snapshot until maintenance apply. Save the new credentials privately before continuing.</p>
+        <label>Selected extensions<select id="bulk-rotation-extensions" multiple size="6"></select></label>
+        <div class="form-actions"><button id="bulk-rotation-preview" type="button" class="secondary">Preview selection</button><button id="bulk-rotation-commit" type="button" class="danger" disabled>Rotate selected passwords</button></div>
+        <p id="bulk-rotation-status" role="status"></p><div id="bulk-rotation-results"></div>
+        <div id="bulk-rotation-secrets" hidden><h3>One-time new passwords</h3><p class="small">These are cleared after 90 seconds, when hiding the tab, signing out, refreshing or leaving Phone setup. Save each in your protected password manager.</p>
+          <div id="bulk-rotation-credentials"></div><div class="form-actions"><button id="bulk-rotation-reveal" type="button" class="secondary">Reveal passwords</button><button id="bulk-rotation-clear" type="button" class="secondary">Clear passwords</button></div>
+        </div>
+      </div>
       <div class="panel"><div class="panel-head"><h2>Managed device inventory</h2><button id="refresh-devices" class="secondary" type="button">Refresh</button></div>
         <p>Track one assigned physical device per extension. A claimed profile is not proof of registration or device identity. Inventory changes invalidate pending enrollment links but do not revoke a previously downloaded SIP password.</p>
         <div id="device-inventory-table"></div><p id="device-inventory-status" role="status"></p>
@@ -114,14 +130,22 @@
           <label>Asset tag<input name="asset_tag" maxlength="40" required pattern="[A-Za-z0-9][A-Za-z0-9_.-]*"></label>
           <label>Device model<input name="model" maxlength="60" required></label>
           <label>MAC address<input name="mac" maxlength="17" required placeholder="001122334455"></label>
-          <label>Setup template<select name="template"><option value="manual">Manual setup</option><option value="yealink-v73">Yealink V73</option><option value="grandstream-gxp21xx">Grandstream GXP21xx</option><option value="cisco-mpp">Cisco MPP</option></select></label>
+          <label>Setup template<select name="template"><option value="manual">Manual setup</option><option value="yealink-v73">Yealink V73</option><option value="grandstream-gxp21xx">Grandstream GXP21xx</option><option value="cisco-mpp">Cisco MPP</option><option value="poly-vvx-ucs64">Poly VVX UC Software 6.4</option></select></label>
           <div class="form-actions full"><button type="submit" id="save-device">Save device record</button></div>
         </form>
+      </div>
+      <div class="panel"><h2>Bulk device inventory import</h2>
+        <p>Import approved metadata for existing extensions. Header: <code>extension,asset_tag,model,mac,template</code>. Up to 500 rows; adds new records only. Different existing inventory, duplicate assets or unknown extensions block the whole import. Do not include passwords.</p>
+        <form id="device-import-form" class="fieldgrid">
+          <label class="full">CSV contents<textarea id="device-import-text" rows="6" maxlength="65536" required placeholder="extension,asset_tag,model,mac,template"></textarea></label>
+          <div class="form-actions full"><button type="submit">Preview</button><button class="secondary" id="device-import-apply" type="button" disabled>Apply approved additions</button><button class="secondary" id="device-import-clear" type="button">Clear</button></div>
+        </form>
+        <p id="device-import-status" role="status"></p><div id="device-import-results"></div>
       </div>
       <div id="enrollment-panel" class="panel" hidden><h2>HTTPS device enrollment</h2>
         <p>Create a one-time link after the current TLS-only draft is generated. A device or setup client can claim the selected extension profile once, for ten minutes. Do not share the link or embed it in public logs.</p>
         <form id="enrollment-form" class="fieldgrid">
-          <label>Template<select name="format"><option value="generic">Generic TLS JSON profile</option><option value="yealink-v73">Yealink V73 account-1 CFG (lab template)</option><option value="grandstream-gxp21xx">Grandstream GXP21xx account-1 XML (lab template)</option><option value="cisco-mpp">Cisco MPP line-1 XML (lab template)</option></select></label>
+          <label>Template<select name="format"><option value="generic">Generic TLS JSON profile</option><option value="yealink-v73">Yealink V73 account-1 CFG (lab template)</option><option value="grandstream-gxp21xx">Grandstream GXP21xx account-1 XML (lab template)</option><option value="cisco-mpp">Cisco MPP line-1 XML (lab template)</option><option value="poly-vvx-ucs64">Poly VVX UCS 6.4 line-1 manual CFG (lab template)</option></select></label>
           <label>Device MAC (vendor templates)<input name="mac" maxlength="17" placeholder="001122334455"></label>
           <div class="form-actions full"><button type="submit">Create one-time enrollment</button><button id="revoke-enrollment" type="button" class="danger">Revoke pending link</button></div>
           <label class="full" id="enrollment-url-label" hidden>One-time configuration URL<input id="enrollment-url" readonly type="password" autocomplete="off"></label>
@@ -236,6 +260,10 @@
       <div class="panel"><div class="form-actions"><h2>Completed recordings</h2><button id="refresh-recordings" type="button" class="secondary">Refresh recordings</button></div><p id="recording-status" role="status"></p><div id="recording-table"></div><div id="recording-preview" hidden><p id="recording-preview-label"></p><audio id="recording-player" controls preload="none"></audio><button id="close-recording" type="button" class="secondary">Close playback</button></div></div>
     </section>
     <section id="queue_report" class="page" hidden>
+      <div class="panel"><h2>Live queue wallboard</h2><p id="queue-wallboard-status" role="status">Checking engine…</p>
+        <button id="refresh-queue-wallboard" type="button" class="secondary">Refresh live status</button>
+        <div id="queue-wallboard-table"></div><p class="small">Current waiting callers and aggregate device/membership states, only for enabled queues. Idle device does not guarantee routing eligibility (wrap-up and other policy may affect delivery). No caller or individual agent identities are shown here.</p>
+      </div>
       <div class="panel"><h2>Queue supervision</h2><p id="supervisor-status" role="status">Checking engine…</p><button id="refresh-supervisor" type="button">Refresh agents</button><div id="supervisor-table"></div><p class="small">Queue membership is not SIP device availability. Administrators can act only on explicitly enabled queues. Operators can view status.</p></div>
       <div class="panel"><h2>Queue event analytics</h2><p id="queue-report-status" role="status">Checking status…</p>
         <div id="queue-report-table"></div><p class="small">Counts refer to events in the latest 24 hours of the current engine log, limited to its most recent 512 KiB. Re-entry and calls crossing the sample window can cause counts to differ. For current member/queue status, see Engine status.</p>
@@ -246,9 +274,11 @@
           <label>Queue number (optional)<input name="queue" maxlength="4" pattern="[1-9][0-9]{2,3}"></label>
           <label>From date (UTC)<input name="date_from" type="date"></label>
           <label>To date (UTC)<input name="date_to" type="date"></label>
-          <div class="form-actions"><button type="submit">Filter / refresh</button><button type="button" id="export-queue-history" class="secondary">Export CSV</button></div>
+          <div class="form-actions"><button type="submit">Filter / refresh</button><button type="button" id="export-queue-history" class="secondary">Export daily CSV</button><button type="button" id="export-queue-period" class="secondary">Export period totals CSV</button></div>
         </form>
-        <div id="queue-history-table"></div><p class="small">Opt-in daily event aggregates from the time the engine applies the policy. Queue totals include all its agents; separate agent rows require agent reporting. No individual callers. Retains 30 UTC calendar days. Missing series or discontinuities are not zero events or billing data. Historical wait thresholds count new measured samples only; old daily buckets may be partial.</p>
+        <h3>Selected period totals</h3><p id="queue-period-status" role="status"></p>
+        <div id="queue-period-table"></div><p class="small">Totals use every matching retained daily bucket; averages and percentages are weighted by measured samples. Queue rows already include agents; do not sum them together. Observed days are days with retained events, not complete coverage. Abandonment wait considers measured abandoned events only, not caller-level SLA.</p>
+        <h3>Daily breakdown</h3><div id="queue-history-table"></div><p class="small">Opt-in daily event aggregates from the time the engine applies the policy. Queue totals include all its agents; separate agent rows require agent reporting. No individual callers. Retains 30 UTC calendar days. Missing series or discontinuities are not zero events or billing data. Historical wait thresholds count new measured samples only; old daily buckets may be partial.</p>
       </div>
     </section>
     <section id="call_archive" class="page" hidden>
@@ -290,6 +320,29 @@
           <label>Provider subject<input name="subject" maxlength="255" required autocomplete="off"></label><button type="submit">Bind identity</button></form>
         <div id="oidc-bindings-table"></div><p class="small">Binding or revoking an identity invalidates current sessions for that account. Local sign-in remains available.</p></div>
     </section>
+    <section id="branch_fleet" class="page" hidden>
+      <div class="panel">
+        <div class="panel-head"><h2>Branch gateway status</h2><button type="button" id="fleet-refresh" class="secondary">Refresh</button></div>
+        <p id="fleet-status" role="status"></p><div id="fleet-table"></div>
+        <p class="small">Self-reported aggregate observations. A fresh registration count does not independently prove reachability, media, encryption or emergency service availability.</p>
+      </div>
+      <div class="panel" id="fleet-editor" hidden>
+        <h2 id="fleet-form-title">Enroll a branch gateway</h2>
+        <form id="fleet-form" class="fieldgrid" autocomplete="off">
+          <label>Site name<input name="name" required maxlength="60" pattern="[A-Za-z0-9][A-Za-z0-9 ._\-]{0,59}" placeholder="West office"></label>
+          <label>Expected desk phones<input name="expected_phones" type="number" min="1" max="25" value="1" required></label>
+          <div class="form-actions full"><button id="fleet-submit" type="submit">Enroll and issue credential</button><button id="fleet-clear-edit" type="button" class="secondary">Clear</button></div>
+        </form>
+        <p class="small">Editing a site issues a new credential and clears its old observation. This does not change a gateway's SIP configuration or restart an engine.</p>
+        <div id="fleet-secret-panel" hidden>
+          <h3>One-time branch reporting credential</h3>
+          <label>Credential<input id="fleet-secret" type="password" readonly autocomplete="off"></label>
+          <p id="fleet-secret-expiry" class="small"></p>
+          <div class="form-actions"><button type="button" id="fleet-reveal" class="secondary">Reveal credential</button><button type="button" id="fleet-clear-secret" class="secondary">Clear credential</button></div>
+          <p class="small">Store it in a protected file on the designated branch. It cannot be retrieved later. This panel clears after 90 seconds, on navigation or when the tab becomes hidden.</p>
+        </div>
+      </div>
+    </section>
     <section id="shared_contacts" class="page" hidden>
       <div class="panel"><div class="panel-head"><h2>Company phone directory</h2><button id="refresh-shared-contacts" type="button" class="secondary">Refresh</button></div>
         <p>Shared business contact details are visible to all assigned extension users. Adding a number does not authorize calling or messaging it.</p>
@@ -323,6 +376,7 @@
           <label>Forward to extension<select name="forward_to"></select></label>
           <label class="full toggle-field"><input name="do_not_disturb" type="checkbox"> Do not disturb</label>
           <label class="full toggle-field"><input name="share_presence" type="checkbox"> Share my phone state and optional declared availability with internal directory users</label>
+          <label class="full toggle-field"><input name="share_blf" type="checkbox"> Share busy lamp status with individually authorized SIP watchers (applies after deployment)</label>
           <div class="full"><button type="submit">Save draft preferences</button></div>
         </form><p class="small">An administrator must generate and apply the new revision. Audio, credentials and call routing permissions are not editable here.</p>
       </div><div class="panel"><div class="panel-head"><h2>Internal phone directory</h2><button id="refresh-directory" class="secondary">Refresh</button></div><label>Search directory<input id="directory-search" type="search" placeholder="Name or extension" maxlength="60"></label><label class="toggle-field"><input id="directory-favorites-only" type="checkbox"> Favorites only</label><p class="small">Phone state is opt-in and reflects periodic endpoint status. A user may separately declare temporary availability; this is not verified phone reachability or call routing.</p><div id="portal-directory"></div>
@@ -332,6 +386,18 @@
           <label>Expires after (minutes)<input name="minutes" type="number" min="15" max="480" value="60" required></label>
           <div class="form-actions full"><button type="submit" id="save-availability">Share status</button><button type="button" id="clear-availability" class="secondary">Clear status</button></div>
         </form><p id="availability-status" role="status"></p>
+        <div id="calendar-presence-panel" hidden>
+          <h3>Calendar availability connector</h3>
+          <p class="small">Share only a short-lived busy/free signal from an approved external calendar connector. No event names, invitees or call routing changes. Requires saved directory presence sharing.</p>
+          <p id="calendar-presence-status" role="status"></p>
+          <label class="toggle-field"><input id="calendar-presence-consent" type="checkbox"> Allow this integration to publish my calendar busy/free status to the internal directory.</label>
+          <div class="form-actions"><button id="calendar-presence-issue" type="button">Create / rotate connector token</button><button id="calendar-presence-revoke" type="button" class="secondary">Revoke connector</button></div>
+          <div id="calendar-presence-secret-panel" hidden>
+            <label>One-time connector token<input id="calendar-presence-secret" type="text" readonly autocomplete="off" spellcheck="false"></label>
+            <p class="small">Copy into the trusted connector's secret storage. The token expires in seven days or after any saved PBX configuration change. This display clears after two minutes or when leaving the page.</p>
+            <button id="calendar-presence-hide-secret" class="secondary" type="button">Hide token</button>
+          </div>
+        </div>
       </div>
       <div class="panel"><div class="panel-head"><h2>My external contacts</h2><button id="refresh-contacts" type="button" class="secondary">Refresh</button></div>
         <label>Search contacts<input id="contact-search" type="search" maxlength="60" placeholder="Name or number"></label>
@@ -342,6 +408,18 @@
           <div class="form-actions full"><button type="submit" id="save-contact">Add contact</button><button id="clear-contact" type="button" class="secondary">Clear</button></div>
         </form><p class="small">Private address book, up to 100 contacts. Saving a number does not authorize a call, send a message or change PBX routing.</p>
       </div>
+      <div class="panel">
+        <h2>Import my external contacts</h2>
+        <p>Use a UTF-8 CSV with <code>name,number</code> as its header, international-format numbers and up to 100 rows. Import affects only your private address book.</p>
+        <form id="private-import-form" class="fieldgrid" autocomplete="off">
+          <label class="full">CSV file<input type="file" id="private-import-file" accept=".csv,text/csv"></label>
+          <label class="full">CSV contents<textarea id="private-import-text" required rows="5" maxlength="65536" placeholder="name,number&#10;Reception,+12025550101"></textarea></label>
+          <label>Existing numbers<select id="private-import-mode"><option value="add-only">Add only (flag conflicting names)</option><option value="update-names">Allow reviewed name updates</option></select></label>
+          <div class="form-actions full"><button type="submit" id="private-import-preview">Preview import</button><button type="button" id="private-import-apply" disabled>Apply to my contacts</button><button type="button" id="private-import-clear" class="secondary">Clear</button></div>
+        </form>
+        <p id="private-import-status" role="status"></p><div id="private-import-results"></div>
+      </div>
+      <div id="portal-blf-panel" class="panel" hidden><h2>Approved desk-phone BLF targets</h2><div id="portal-blf"></div><p class="small">Shows saved permission and target sharing preference, not active subscription or device compatibility. Configure an approved internal extension as a busy lamp key on your compatible phone after deployment.</p></div>
       <div class="panel"><h2>Phone connection settings</h2><div id="portal-profile"></div><p class="small">Ask your administrator for your SIP password and reachable server address. Saved credentials are not displayed here.</p></div>
       <div class="panel"><h2>Visual voicemail</h2><p id="visual-voicemail-status">Waiting for mailbox status.</p><div id="visual-voicemail-list"></div><audio controls id="visual-voicemail-audio" hidden></audio><p class="small">Preview the latest ten supported Inbox/Old messages. Message controls appear when explicitly enabled, the current engine is ready, and the message has a native ID. Use *97 for other messages.</p></div>
       <div class="panel" id="portal-supervision-panel" hidden><h2>My consented queue supervision codes</h2><p class="small">From your assigned compatible SIP phone. Only approved queue calls that accepted the recording and supervision notice qualify. Dial 0 to exit or hang up. Codes reflect saved permission, not live session availability.</p><div id="portal-supervision"></div></div>
@@ -386,6 +464,7 @@
     <section id="messaging" class="page" hidden>
       <div class="panel"><h2>Voxtelesys messaging lab</h2><p id="messaging-status" role="status">Checking configuration…</p>
         <form id="messaging-form" class="fieldgrid" hidden>
+          <label>Sending number<select name="sender" required></select></label>
           <label>Authorized recipient<select name="to" required></select></label>
           <label>Approved media (optional)<select name="media"><option value="">No attachment</option></select></label>
           <label class="full">Message<textarea name="body" required maxlength="480" rows="4"></textarea></label>
@@ -393,19 +472,75 @@
           <button type="submit" id="messaging-submit">Submit</button>
         </form>
       </div>
+      <div class="panel" id="line-owner-panel" hidden>
+        <h2>Dedicated user messaging lines</h2><label>Sending number<select id="line-owner-select"></select></label><p id="line-owner-status" role="status"></p>
+        <form id="line-owner-form" class="fieldgrid" hidden>
+          <label>Named user account<input name="username" required maxlength="40" autocomplete="off"></label>
+          <label>Assigned extension<input name="extension" required pattern="[1-9][0-9]{2,3}" maxlength="4"></label>
+          <label class="full toggle-field"><input name="confirmed" type="checkbox" required> The selected line and approved correspondents are dedicated to this user. Each user and extension may have only one dedicated line. New messages may include replies to earlier carrier conversations; administrators retain authorized access to test history. I approve sending charges if live mode is enabled.</label>
+          <button type="submit">Assign dedicated line</button>
+        </form>
+        <button id="line-owner-revoke" class="danger" type="button" hidden>Revoke assignment</button>
+      </div>
       <div class="panel"><h2>Inbound test messages</h2><p id="inbox-status" role="status">Checking inbox…</p><p class="small">Only approved test numbers. Attachment counts only; no remote media is downloaded.</p>
         <form id="inbox-filter" class="fieldgrid" hidden><label>Sender (optional)<input name="sender" placeholder="+15551234567" maxlength="12"></label><label>Recipient (optional)<input name="recipient" placeholder="+15551234567" maxlength="12"></label><button type="submit">Filter / refresh</button></form>
         <div id="inbox-table"></div><div class="form-actions"><button id="inbox-next" type="button" hidden class="secondary">Older messages</button></div></div>
       <div class="panel" id="conversation-panel" hidden><h2>Conversation history</h2>
         <p class="small">Opt-in test history: inbound messages and new outbound attempts, not a delivery guarantee. Up to 100 per direction from retained records; attachment counts only.</p>
-        <form id="conversation-filter" class="fieldgrid"><label>Approved peer<select name="peer" required></select></label><button type="submit">View / refresh</button></form>
+        <form id="conversation-filter" class="fieldgrid"><label>Sending number<select name="sender" required></select></label><label>Approved peer<select name="peer" required></select></label><button type="submit">View / refresh</button></form>
         <p id="conversation-status" role="status"></p><div id="conversation-table"></div></div>
       <div class="panel"><h2>Recent attempts</h2><p class="small">Message text is not shown here. Unknown or submitting status does not authorize a retry; verify delivery with the provider.</p><div id="messaging-table"></div></div>
+    </section>
+    <section id="personal_sms" class="page" hidden>
+      <div class="panel">
+        <div class="panel-head"><h2>SMS / MMS</h2><button id="personal-sms-refresh" type="button" class="secondary">Refresh</button></div>
+        <p id="personal-sms-status" role="status">Checking your line…</p>
+        <div id="personal-sms-active" hidden>
+          <label>Approved correspondent<select id="personal-sms-peer"></select></label>
+          <p id="personal-sms-thread-status" class="small" role="status"></p>
+          <div id="personal-sms-thread" class="chat-messages" aria-label="Carrier conversation"></div>
+          <form id="personal-sms-form">
+            <label>Message<textarea name="body" rows="4" required maxlength="480" autocomplete="off"></textarea></label>
+            <label>Approved media (optional)<select name="media"></select></label>
+            <label class="toggle-field"><input type="checkbox" name="confirmed" required> I approve this recipient and understand live delivery may incur charges.</label>
+            <button id="personal-sms-send" type="submit">Send message</button>
+          </form>
+          <p class="small">Only assigned line messages and new approved inbound texts are visible. Administrators may inspect retained test history. Incoming attachments are shown as counts only. A preview is not transmitted. Unknown delivery is not permission to retry.</p>
+        </div>
+      </div>
+    </section>
+    <section id="chat" class="page" hidden>
+      <div class="panel">
+        <div class="panel-head"><h2>Internal messages</h2><button id="chat-refresh" class="secondary" type="button">Refresh</button></div>
+        <p id="chat-status" role="status">Checking availability…</p>
+        <div id="chat-consent" hidden>
+          <p>Join to exchange text messages with other opted-in extension users. Messages are stored on this PBX for up to 30 days within its storage limit. Leaving deletes conversations with you from both participants' views. This is not encrypted end-to-end and is not SMS/MMS.</p>
+          <button id="chat-join" type="button">Join internal messaging</button>
+        </div>
+        <div id="chat-active" hidden>
+          <div class="panel-head"><label class="chat-peer-label">Conversation<select id="chat-peer"><option value="">Choose an extension</option></select></label><button id="chat-leave" class="danger" type="button">Leave messaging</button></div>
+          <p id="chat-thread-status" class="small" role="status"></p>
+          <div id="chat-messages" class="chat-messages" aria-label="Conversation"></div>
+          <button id="chat-read" class="secondary" type="button" hidden>Mark displayed messages as read</button>
+          <form id="chat-form" hidden>
+            <label>Message<textarea id="chat-body" name="body" rows="3" maxlength="1000" required autocomplete="off"></textarea></label>
+            <button id="chat-send" type="submit">Send message</button>
+          </form>
+        </div>
+      </div>
     </section>
     <section id="webphone" class="page" hidden>
       <div class="panel"><h2>Web phone</h2><p id="webphone-extension">Assigned extension</p>
         <p id="webphone-status" role="status">Not connected</p>
+        <p id="webphone-call-party" class="small" hidden></p>
+        <p id="webphone-duration" class="small" hidden></p>
         <p id="webphone-media" role="status" class="small" hidden></p>
+        <div class="fieldgrid">
+          <label>Microphone<select id="webphone-input" disabled><option value="">System default</option></select></label>
+          <div class="form-actions"><button id="webphone-input-refresh" type="button" class="secondary" disabled>List microphones</button></div>
+          <p id="webphone-input-status" role="status" class="small"></p>
+          <label class="toggle-field"><input id="webphone-ringer" type="checkbox" checked> Ring on incoming calls</label>
+        </div>
         <form id="webphone-signin" class="fieldgrid">
           <label>Extension SIP password<input id="webphone-password" type="password" autocomplete="off" required></label>
           <div class="form-actions"><button id="webphone-connect" type="submit" disabled>Connect</button><button id="webphone-disconnect" type="button" class="secondary" disabled>Disconnect</button></div>
@@ -421,6 +556,11 @@
         <h3>In-call keypad</h3><div id="webphone-keypad" class="phone-keypad"></div>
         <audio id="webphone-audio" autoplay controls></audio>
         <p class="small">Internal lab only. Keep this page open and allow microphone access. Leaving the page disconnects the phone. No emergency or external calls.</p>
+      </div>
+      <div class="panel"><div class="panel-head"><h2>Current phone session calls</h2><button id="webphone-clear-calls" type="button" class="secondary" disabled>Clear history</button></div>
+        <p class="small">Up to 30 locally observed calls. Unanswered does not imply a missed call on another device. This list clears on disconnect or leaving the phone page.</p>
+        <p id="webphone-recent-empty" class="small">No completed calls in this phone session.</p>
+        <div class="table-scroll" id="webphone-recent-wrap" hidden><table><thead><tr><th>Ended (local)</th><th>Direction</th><th>Peer</th><th>Result</th><th>Connected</th><th>Prepare call</th></tr></thead><tbody id="webphone-recent-calls"></tbody></table></div>
       </div>
     </section>
     <section id="deploy" class="page" hidden>

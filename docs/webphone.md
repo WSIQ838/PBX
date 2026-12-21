@@ -61,8 +61,69 @@ or renegotiation may temporarily stop packet counters. Failed/interrupted
 connections and unavailable statistics are distinguished from working media;
 when the profile requires a relay, an unconfirmed relay path is explicitly
 reported. A peer-reflexive ICE candidate is not assumed direct or relayed;
-its exact address, port and protocol must match a locally observed relay
-candidate before the status reports TURN. The tuple comparison stays local. The browser reads statistics locally, does not upload or persist
+TURN is confirmed only when the browser reports explicit TURN transport
+metadata for the selected candidate or its exact address, port and protocol
+match a locally observed relay candidate. Those observations stay local. The browser reads statistics locally, does not upload or persist
 them, and removes listeners and polling when the call ends or the page closes.
 
 The assigned user's internal directory can open a different extension in the web phone when the current draft is generated for the WSS deployment. This only fills in an eligible internal number after the profile loads; the user must still connect and press Call. It does not initiate calls or allow external or emergency dialing.
+
+
+## Microphone selection
+
+Before connecting, use **List microphones** to explicitly request microphone permission, enumerate available audio inputs and select a named headset or the system default. The temporary permission-test stream is stopped after discovery, including if the permission dialog resolves after leaving the page. Selection is locked while registered. If the selected headset disappears, disconnect and list microphones again or select the system default. The browser uses an exact selected-device constraint; it does not silently switch a failed selection to another microphone. Identifiers and labels stay in page memory only, and reset when leaving the phone. No camera is requested. Actual device compatibility remains a physical/client acceptance item.
+
+
+## Incoming calls in the foreground
+
+The **Ring on incoming calls** option uses a locally synthesized tone, with the audio context initialized by clicking Connect or enabling the ringtone. It stops on answer, decline, disconnect or when leaving the page. Browser autoplay policy, the operating system audio route and volume can prevent audible ringing; the incoming call buttons and status remain visible. No notification, background ringing, microphone or audio upload is triggered by the tone. Keep the foreground phone open to receive calls.
+
+[Native foreground incoming and exact microphone tests passed](https://github.com/WSIQ838/PBX/actions/runs/50538658608): decline, answer, local tone lifecycle, actual encrypted synthetic RTP and cleanup. Physical microphone, speaker, actual device ringtone audibility and background behavior remain unverified.
+
+
+## Current call details
+
+The phone shows the dialed internal target or the caller ID supplied by the native incoming SIP session. A bounded display name and numeric identity are shown when available; unknown caller details remain unknown. This indication is not authentication and never grants a call permission. A monotonic connected timer starts only after the answer callback, includes hold time and is not a billing or CDR record. Caller details and timer clear at termination and are not persisted or uploaded.
+
+The direct native browser acceptance now also checks actual sender track mute/unmute, SIP re-INVITE hold/resume and restored encrypted audio, and browser RFC4733 entry into a test IVR/conference PIN. [Native direct and relay acceptance passed](https://github.com/WSIQ838/PBX/actions/runs/50539991731), including 135 received/sent incoming packets, actual browser mute/unmute, hold/resume and conference PIN, and 100 packets each direction over the independently verified relay-only path. Physical endpoint controls remain separate.
+
+
+A later [native run](https://github.com/WSIQ838/PBX/actions/runs/50680465224)
+passed incoming internal chat UI, outgoing encrypted media, mute/hold and
+conference DTMF, then timed out during the native WSS contact qualification
+before inbound origination. The browser now sets its SIP Contact user to the
+authenticated extension via the public user-agent option, with bounded
+repeat native OPTIONS qualification checks and fixed-category sanitized
+signaling diagnostics. The native gate still requires a qualified contact
+and both inbound calls with encrypted audio and teardown. Fresh CI pending.
+
+
+The [next run](https://github.com/WSIQ838/PBX/actions/runs/50681025362)
+confirmed SIP parser rejection during native OPTIONS, after successful chat
+and outgoing-call checks. A new local SIP.js grammar regression demonstrates
+that a digit-leading single-label Docker hostname is invalid in a SIP From
+URI, while an explicit advertised host and stable hostname parse correctly.
+The Asterisk container now uses a stable hostname and browser endpoint
+configuration explicitly uses the advertised From domain. The native
+qualification assertion also requires an observed browser 200 OPTIONS
+response rather than relying on a previously available contact. Safe fixed
+header-category diagnostics assist further investigation without raw SIP
+content. [The corrected full native direct/relay browser job passed](https://github.com/WSIQ838/PBX/actions/runs/50681563020): actual OPTIONS responses and qualified inbound origination, incoming 135/135 RTP, outgoing 100/100 RTP, controls and relay-only 101/101 RTP with 104 independently counted relay packets and direct UDP denied, and native teardown. Real remote networks, Windows and physical endpoint acceptance remain open.
+
+
+## Current phone session calls
+
+The foreground browser phone includes a local list of the 30 most recent
+completed/failed calls it observed, with direction, remote display label or
+dialed target, local end time, connected duration, and a conservative result.
+This is not the server CDR, a verified missed-call list for other phones, or a
+billing record. No entries, passwords, SIP headers, keypad digits or audio are
+sent to the server or saved in browser storage. Select **Clear history** to
+remove all entries; the list is also cleared on disconnect, loss of
+registration, opening/leaving the phone page and browser page exit.
+
+Only a previously dialed allowed numeric internal destination can be prepared
+from history. Feature codes and incoming caller IDs are never replayed. The
+button only fills the number field: the user must explicitly select Call to
+initiate a new SIP dialog. The normal current profile and server dialplan still
+apply. No public/external or emergency calling is added.

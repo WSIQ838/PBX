@@ -66,5 +66,5 @@ def from_env():
     os.umask(0o077)
     with Path("/run/pbx-inbox/token").open("r",encoding="utf-8") as f: token=f.read(67).strip()
     writer=InboxWriter(Path("/inbox/messages.sqlite3"),os.environ["PBX_INBOX_RECIPIENTS"].split(","),
-                       os.environ["PBX_INBOX_SENDERS"].split(","))
+                       os.environ["PBX_INBOX_SENDERS"].split(","),os.environ.get("PBX_INBOX_PAIRS",""))
     return create_gateway(writer,token)

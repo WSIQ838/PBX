@@ -25,6 +25,7 @@ class MessageConflict(Exception):pass
 class SendMessage(StrictModel):
     request_id: str
     to: str
+    sender: str = ""  # omitted by legacy single-line API clients
     body: str = Field(min_length=1,max_length=480)
     media: str = Field(default="",max_length=500)
     confirmed: Literal[True]
@@ -41,11 +42,42 @@ class SendMessage(StrictModel):
         if not E164.fullmatch(v):raise ValueError("North American E.164 number required")
         return v
 
+    @field_validator("sender")
+    @classmethod
+    def optional_sender(cls,v):
+        if v and not E164.fullmatch(v):raise ValueError("North American E.164 sender required")
+        return v
+
     @field_validator("body")
     @classmethod
     def message_text(cls,v):
-        if not v.strip() or any(ord(c)<32 and c not in "\n\t" for c in v):raise ValueError("invalid message body")
+        if not v.strip() or any((ord(c)<32 and c not in "\n\t") or 0xD800<=ord(c)<=0xDFFF for c in v):raise ValueError("invalid message body")
         return v
+
+def number_map(raw, *, max_lines=5, max_peers=10):
+    """Bounded exact pair configuration; no duplicate keys or implicit cross-product."""
+    def unique(items):
+        result={}
+        for key,value in items:
+            if key in result:raise ValueError("Duplicate line in messaging policy")
+            result[key]=value
+        return result
+    try:
+        if not isinstance(raw,str) or len(raw)>8192:raise ValueError()
+        obj=json.loads(raw,object_pairs_hook=unique)
+    except (ValueError,RecursionError):
+        raise ValueError("Invalid messaging line policy JSON") from None
+    if not isinstance(obj,dict) or len(obj)>max_lines:raise ValueError("Invalid number of messaging lines")
+    pairs={}
+    for line,peers in obj.items():
+        if not E164.fullmatch(line) or not isinstance(peers,list) or not 1<=len(peers)<=max_peers:
+            raise ValueError("Invalid line or approved correspondent count")
+        if any(not isinstance(peer,str) or not E164.fullmatch(peer) or peer==line for peer in peers):
+            raise ValueError("Invalid approved correspondent")
+        if len(set(peers))!=len(peers):raise ValueError("Duplicate approved correspondent")
+        pairs[line]=sorted(peers)
+    return pairs
+
 
 def media_url(url):
     u=urlsplit(url)
@@ -69,12 +101,17 @@ def provider_request(key,method,path,payload=None):
     finally:conn.close()
 
 class Messaging:
-    def __init__(self,store,mode,sender,recipients,approved_media=(),key_file=None,daily_limit=5,transport=provider_request,history=False):
+    def __init__(self,store,mode,sender,recipients,approved_media=(),key_file=None,daily_limit=5,transport=provider_request,history=False,additional_lines="{}"):
         if mode not in ("preview","live") or not E164.fullmatch(sender) or not 1<=len(recipients)<=10 or any(not E164.fullmatch(n) or n==sender for n in recipients):
             raise ValueError("Configure a sender and 1–10 distinct authorized test recipients")
         if not 1<=daily_limit<=10:raise ValueError("Messaging daily limit must be 1–10")
         if len(approved_media)>5:raise ValueError("At most five approved media URLs")
         self.store,self.mode,self.sender,self.recipients=store,mode,sender,sorted(set(recipients))
+        extra=number_map(additional_lines,max_lines=4)
+        if sender in extra:raise ValueError("The primary sender cannot be repeated")
+        self.lines={sender:self.recipients,**extra}
+        if any(peer in self.lines for peers in self.lines.values() for peer in peers):
+            raise ValueError("A configured sender cannot also be an approved correspondent")
         self.approved_media=[media_url(u) for u in approved_media if u]
         self.key_file,self.daily_limit,self.transport=key_file,daily_limit,transport
         self.history=history
@@ -87,6 +124,19 @@ class Messaging:
             if history:
                 c.execute("""CREATE TABLE IF NOT EXISTS message_text_history(
                     request_id TEXT PRIMARY KEY, sender TEXT NOT NULL, body TEXT NOT NULL)""")
+            # An additive metadata table preserves the existing attempt schema
+            # for older installers; legacy rows without recorded origin remain unknown.
+            c.execute("""CREATE TABLE IF NOT EXISTS message_origins(
+                request_id TEXT PRIMARY KEY, sender TEXT NOT NULL)""")
+            c.execute("""CREATE TRIGGER IF NOT EXISTS message_origin_deleted
+                AFTER DELETE ON message_attempts BEGIN
+                DELETE FROM message_origins WHERE request_id=OLD.request_id; END""")
+            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='message_text_history'").fetchone():
+                rows=c.execute("""SELECT h.request_id,h.sender FROM message_text_history h
+                    JOIN message_attempts m USING(request_id)
+                    LEFT JOIN message_origins o USING(request_id) WHERE o.request_id IS NULL""").fetchall()
+                c.executemany("INSERT OR IGNORE INTO message_origins VALUES(?,?)",
+                              [(rid,origin) for rid,origin in rows if E164.fullmatch(origin)])
         if history:self.prune_history()
 
     def _prune_history(self,c,now):
@@ -102,16 +152,17 @@ class Messaging:
             c.execute("PRAGMA secure_delete=ON")
             self._prune_history(c,int(time.time()))
 
-    def conversation(self,peer):
+    def conversation(self,peer,sender=""):
         if not self.history:raise ValueError("Conversation retention is disabled")
-        if peer not in self.recipients:raise ValueError("Peer is not approved")
+        sender=sender or self.sender
+        if peer not in self.lines.get(sender,[]):raise ValueError("Line or peer is not approved")
         self.prune_history()
         with self.store.connect() as c:
             rows=c.execute("""SELECT m.timestamp,m.mode,m.kind,m.status,h.body
               FROM message_text_history h JOIN message_attempts m USING(request_id)
               WHERE h.sender=? AND m.recipient=? AND m.timestamp>=?
               ORDER BY m.timestamp DESC,m.rowid DESC LIMIT 101""",
-              (self.sender,peer,int(time.time())-HISTORY_AGE)).fetchall()
+              (sender,peer,int(time.time())-HISTORY_AGE)).fetchall()
         return ([{"at":datetime.fromtimestamp(ts,timezone.utc).isoformat(timespec="microseconds"),"direction":"outbound",
                   "mode":mode,"status":status,"body":body,"media_count":int(kind=="MMS")}
                  for ts,mode,kind,status,body in rows[:100]],len(rows)>100)
@@ -124,37 +175,63 @@ class Messaging:
 
     def listing(self):
         with self.store.connect() as c:
-            rows=c.execute("""SELECT request_id,timestamp,actor,recipient,mode,kind,provider_id,status
-            FROM message_attempts ORDER BY timestamp DESC,rowid DESC LIMIT 100""").fetchall()
-        fields=("request_id","timestamp","actor","recipient","mode","kind","provider_id","status")
+            rows=c.execute("""SELECT m.request_id,m.timestamp,m.actor,m.recipient,m.mode,m.kind,m.provider_id,m.status,COALESCE(o.sender,'')
+            FROM message_attempts m LEFT JOIN message_origins o USING(request_id)
+            ORDER BY m.timestamp DESC,m.rowid DESC LIMIT 100""").fetchall()
+        fields=("request_id","timestamp","actor","recipient","mode","kind","provider_id","status","sender")
         return [dict(zip(fields,r)) for r in rows]
 
+    def granted_lines(self,c):
+        names={row[0] for row in c.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('portal_sms_grant','portal_sms_secondary_grants')")}
+        result=set()
+        if "portal_sms_grant" in names and c.execute("SELECT 1 FROM portal_sms_grant").fetchone():
+            result.add(self.sender)
+        if "portal_sms_secondary_grants" in names:
+            result.update(row[0] for row in c.execute("SELECT sender FROM portal_sms_secondary_grants"))
+        return result
+
     def settings(self):
+        with self.store.connect() as c:assigned=self.granted_lines(c)
         return {"enabled":True,"mode":self.mode,"sender":self.sender,"recipients":self.recipients,
+                "lines":[{"sender":line,"recipients":peers,"admin_send":line not in assigned}
+                         for line,peers in self.lines.items()],
                 "media":self.approved_media,"daily_limit":self.daily_limit,"history":self.history,"messages":self.listing()}
 
-    def send(self,request,actor):
-        if request.to not in self.recipients or (request.media and request.media not in self.approved_media):
-            raise ValueError("Recipient or media is not approved")
+    def send(self,request,actor,portal_reservation=None):
+        sender=request.sender or self.sender
         now=int(time.time())
         with self.store.connect() as c:
             if self.history:c.execute("PRAGMA secure_delete=ON")
             c.execute("BEGIN IMMEDIATE")
+            # A dedicated assigned line cannot be used for administrator-originated
+            # messages, which could otherwise expose their replies to its owner.
+            grant=None
+            if portal_reservation is not None:
+                grant,assigned_sender=portal_reservation(c,now)
+                if request.sender and request.sender!=assigned_sender:
+                    raise ValueError("The selected sender does not match the dedicated line")
+                sender=assigned_sender
+            elif sender in self.granted_lines(c):
+                raise MessageConflict("The messaging line is assigned to an extension")
+            if request.to not in self.lines.get(sender,[]) or (request.media and request.media not in self.approved_media):
+                raise ValueError("Sender, recipient or media is not approved")
             if c.execute("SELECT 1 FROM message_attempts WHERE request_id=?",(request.request_id,)).fetchone():
                 raise MessageConflict("This request was already recorded; no retry was sent")
             if self.mode=="live":
                 count,latest=c.execute("SELECT COUNT(*),MAX(timestamp) FROM message_attempts WHERE mode='live' AND timestamp>?",(now-86400,)).fetchone()
                 if count>=self.daily_limit or (latest is not None and now-latest<60):raise MessageLimited("Messaging attempt limit reached")
+            if grant is not None:c.execute("INSERT INTO portal_sms_attempts VALUES(?,?)",(request.request_id,grant))
             # A pending attempt is persisted before network I/O. Ambiguous results are never retried.
             c.execute("INSERT INTO message_attempts VALUES(?,?,?,?,?,?,?,?)",(request.request_id,now,actor,request.to,self.mode,"MMS" if request.media else "SMS","","submitting" if self.mode=="live" else "preview"))
+            c.execute("INSERT INTO message_origins VALUES(?,?)",(request.request_id,sender))
             c.execute("DELETE FROM message_attempts WHERE timestamp<?",(now-90*86400,))
             c.execute("DELETE FROM message_attempts WHERE mode='preview' AND request_id NOT IN (SELECT request_id FROM message_attempts WHERE mode='preview' ORDER BY timestamp DESC,rowid DESC LIMIT 100)")
             if self.history:
-                c.execute("INSERT INTO message_text_history VALUES(?,?,?)",(request.request_id,self.sender,request.body))
+                c.execute("INSERT INTO message_text_history VALUES(?,?,?)",(request.request_id,sender,request.body))
                 self._prune_history(c,now)
         status="preview";provider_id=""
         if self.mode=="live":
-            payload={"to":request.to,"from":self.sender,"body":request.body,"tag":request.request_id}
+            payload={"to":request.to,"from":sender,"body":request.body,"tag":request.request_id}
             if request.media:payload["media"]=[request.media]
             try:
                 result=self.transport(self.key(),"POST","/api/v2/sms",payload)
@@ -175,11 +252,12 @@ class Messaging:
     def refresh(self,request_id):
         if self.mode!="live":raise ValueError("Live messaging is disabled")
         with self.store.connect() as c:
-            row=c.execute("SELECT provider_id,recipient FROM message_attempts WHERE request_id=? AND mode='live'",(request_id,)).fetchone()
-        if not row or not IDENT.fullmatch(row[0]) or row[1] not in self.recipients:
+            row=c.execute("""SELECT m.provider_id,m.recipient,o.sender FROM message_attempts m
+                JOIN message_origins o USING(request_id) WHERE m.request_id=? AND m.mode='live'""",(request_id,)).fetchone()
+        if not row or not IDENT.fullmatch(row[0]) or row[1] not in self.lines.get(row[2],[]):
             raise ValueError("No approved provider message ID")
         result=self.transport(self.key(),"GET","/api/v2/sms/"+row[0])
-        if result.get("id")!=row[0] or str(result.get("to","")).lstrip("+")!=row[1].lstrip("+") or str(result.get("from","")).lstrip("+")!=self.sender.lstrip("+"):
+        if result.get("id")!=row[0] or str(result.get("to","")).lstrip("+")!=row[1].lstrip("+") or str(result.get("from","")).lstrip("+")!=row[2].lstrip("+"):
             raise ValueError("Provider record did not match the original message")
         status=result.get("status")
         if not isinstance(status,str) or status not in STATES:raise ValueError("Unrecognized provider status")

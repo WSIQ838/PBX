@@ -2,7 +2,7 @@
 
 The regular `compose.yaml` remains the loopback-only UDP/HTTP lab. A separate explicit overlay, `compose.secure.yaml`, replaces both published signaling ports and requires HTTPS administration, SIP TLS 1.2, and SDES-SRTP (no optimistic unencrypted media fallback). No UDP SIP transport is generated. Asterisk refuses to start if the generated snapshot security-mode marker does not match the selected deployment mode. HTTPS and SIP use separately mounted certificates/keys.
 
-This is an internal-only secure lab: **no carrier trunks, public internet exposure, remote SBC or production service are authorized by this implementation**. Asterisk can negotiate with a compatible TLS/SRTP client when its certificate is trusted and routing is correct; that must be validated with real endpoints. The certificate must have the expected DNS name or IP in its subject alternative name. Trust the issuing CA in clients; do not disable client certificate verification.
+This is an internal-only secure lab: **no carrier trunks, public internet exposure, public SBC or production service are authorized by this implementation**. Asterisk can negotiate with a compatible TLS/SRTP client when its certificate is trusted and routing is correct; that must be validated with real endpoints. The certificate must have the expected DNS name or IP in its subject alternative name. Trust the issuing CA in clients; do not disable client certificate verification.
 
 ## Prepare a separate lab
 
@@ -28,3 +28,5 @@ docker compose --env-file .env.secure -p pbx-secure -f compose.yaml -f compose.s
 The secure CI job builds an isolated stack with ephemeral self-signed test certificates, verifies HTTPS and the SIP TLS handshake with certificate verification, and checks SRTP configuration/module loading; this is not a media call test. The local readiness probe uses a socket-local HTTPS request without validating the certificate, but user clients and CI TLS handshakes validate it. No publicly reachable admin is recommended.
 
 References: [Asterisk PJSIP transport and media encryption](https://docs.asterisk.org/Asterisk_20_Documentation/API_Documentation/Module_Configuration/res_pjsip/), [Alpine SRTP module](https://pkgs.alpinelinux.org/package/v3.24/main/x86_64/asterisk-srtp), [Compose merge and override](https://docs.docker.com/reference/compose-file/merge/).
+
+For a separate internal desk-phone lab across an operator-provisioned private VPN, see [private VPN remote phone deployment](remote-phones.md). It keeps administration local and does not install an SBC or authorize production remote media.

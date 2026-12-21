@@ -14,6 +14,7 @@ from pathlib import Path
 from config import Configuration, Network, render
 from prompts import canonical_prompt, MAX_PROMPTS, MAX_WAV_BYTES
 from onboarding import parse_extensions,plan
+from schema import migrate_core
 
 
 class Conflict(Exception):
@@ -31,17 +32,10 @@ class Store:
         self.prompts = directory / "prompts"
         self.prompts.mkdir(exist_ok=True, mode=0o700)
         with self.connect() as c:
-            c.execute("CREATE TABLE IF NOT EXISTS settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL)")
-            c.execute("INSERT OR IGNORE INTO settings VALUES (1, 0, ?)", (Configuration().model_dump_json(),))
-            c.execute("CREATE TABLE IF NOT EXISTS previous_settings (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data TEXT NOT NULL)")
-            c.execute("CREATE TABLE IF NOT EXISTS audit (id INTEGER PRIMARY KEY, at TEXT NOT NULL, action TEXT NOT NULL, revision INTEGER NOT NULL)")
-            columns={row[1] for row in c.execute("PRAGMA table_info(audit)")}
-            for column in ("actor", "subject"):
-                if column not in columns:
-                    c.execute(f"ALTER TABLE audit ADD COLUMN {column} TEXT NOT NULL DEFAULT ''")
-            c.execute("CREATE TABLE IF NOT EXISTS prompts (id TEXT PRIMARY KEY, label TEXT NOT NULL, seconds REAL NOT NULL)")
-            c.execute("CREATE TABLE IF NOT EXISTS calendar_identity (id INTEGER PRIMARY KEY CHECK(id=1), namespace TEXT NOT NULL)")
-            c.execute("INSERT OR IGNORE INTO calendar_identity VALUES (1,?)",(secrets.token_hex(16),))
+            migrate_core(c,Configuration().model_dump_json())
+            # Fail before startup if a legacy/current configuration cannot be
+            # loaded; rollback all schema changes on this path.
+            self.current(c)
         self.path.chmod(0o600)
 
     def connect(self):
@@ -119,6 +113,49 @@ class Store:
             c.execute("UPDATE settings SET revision=?,data=? WHERE id=1",(current+1,config.model_dump_json()))
             self.audit_event(c,"sip-credential-rotate",current+1,actor,number)
         return current+1,password
+
+    @staticmethod
+    def rotation_plan(revision,config,numbers):
+        # Selection is complete and exact; never fall back to all extensions.
+        if not 2<=len(numbers)<=100 or len(set(numbers))!=len(numbers):
+            raise ValueError("Select 2–100 distinct existing extensions")
+        phones={e.number:e for e in config.extensions}
+        if any(number not in phones for number in numbers):
+            raise ValueError("Unknown phone extension in selection")
+        selected=[{"number":n,"name":phones[n].name} for n in sorted(numbers)]
+        digest=hashlib.sha256(json.dumps({"action":"bulk-sip-rotation-v1","revision":revision,"extensions":selected},
+                                      sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        return selected,digest
+
+    def preview_sip_rotation(self,expected,numbers):
+        with self.connect() as c:
+            c.execute("BEGIN")
+            revision,config=self.current(c)
+            if revision!=expected:raise Conflict("Configuration changed; refresh and preview again.")
+            rows,digest=self.rotation_plan(revision,config,numbers)
+            return {"revision":revision,"extensions":rows,"preview_digest":digest}
+
+    def rotate_sip_passwords(self,expected,numbers,digest,actor):
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            current,previous=self.current(c)
+            if current!=expected:raise Conflict("Configuration changed; refresh and preview again.")
+            selected,actual=self.rotation_plan(current,previous,numbers)
+            if not secrets.compare_digest(actual,digest):
+                raise Conflict("Rotation selection changed; preview again.")
+            # Preserve every unselected field and password. No generated
+            # engine snapshot, session or inventory is mutated by this call.
+            data=previous.model_dump()
+            credentials=[]
+            for phone in data["extensions"]:
+                if phone["number"] not in numbers:continue
+                phone["password"]=secrets.token_hex(24)
+                credentials.append({k:phone[k] for k in ("number","name","password")})
+            config=Configuration.model_validate(data).with_secrets(Configuration())
+            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1, ?, ?)",(current,previous.model_dump_json()))
+            c.execute("UPDATE settings SET revision=?,data=? WHERE id=1",(current+1,config.model_dump_json()))
+            self.audit_event(c,"sip-credential-bulk-rotate",current+1,actor,str(len(selected)))
+            return {"revision":current+1,"credentials":sorted(credentials,key=lambda r:r["number"]),"status":"draft-rotated"}
 
     def audit_event(self, conn, action, revision, actor="local-recovery", subject=""):
         conn.execute("INSERT INTO audit(at,action,revision,actor,subject) VALUES (?,?,?,?,?)",
@@ -268,13 +305,14 @@ class Store:
             files = render(config, network)
             active = {e.number for e in config.extensions if not e.do_not_disturb}
             supervisor = {"revision":current,"queues":{q.number:{"dynamic":q.dynamic_membership,"members":{n:q.member_penalties.get(n,0) for n in q.members if n in active}} for q in config.queues if q.supervisor_controls}}
+            wallboard = {"revision":current,"queues":{q.number:{"dynamic":q.dynamic_membership,"members":[n for n in q.members if n in active]} for q in config.queues if q.live_wallboard}}
             directory = Path(tempfile.mkdtemp(prefix="revision-", dir=self.generated))
             link = self.generated / (".next-" + directory.name)
             try:
                 directory.chmod(0o755)
                 # The engine container mounts this Linux named volume read-only.
                 # Asterisk is a different UID. Only containers with this volume can read it.
-                for name, data in {**files, "revision.json": json.dumps({"revision": current, "sip_security":network.sip_security,"network":network.model_dump()}), "supervisor-policy.json":json.dumps(supervisor),"live-call-policy.json":json.dumps({"revision":current,"members":config.active_call_members}),"conference-policy.json":json.dumps({"revision":current,"rooms":[r.number for r in config.conferences if r.moderator_controls],"participant_rooms":{r.number:sorted(set(r.members)-set(r.hosts)) for r in config.conferences if r.moderator_participant_removal or r.moderator_participant_audio},"removal_rooms":[r.number for r in config.conferences if r.moderator_participant_removal],"audio_rooms":[r.number for r in config.conferences if r.moderator_participant_audio]}),"queue-agent-policy.json":json.dumps({q.number:q.members for q in config.queues if q.agent_statistics}),"queue-history-policy.json":json.dumps({q.number:(q.members if q.agent_statistics else []) for q in config.queues if q.historical_statistics}),"voicemail-web.json":json.dumps({"mailboxes":[m.extension for m in config.mailboxes if m.web_access]}),"voicemail-management.json":json.dumps({"revision":current,"mailboxes":[m.extension for m in config.mailboxes if m.web_access and m.web_manage]}),"recording-policy.json":json.dumps({"revision":current,"allow_deletion":config.recording.allow_deletion,"retention_days":config.recording.retention_days,"enabled":config.recording.enabled,"notice":config.recording.prompt if config.recording.enabled else "","queue_notices":[config.recording.queue_consent_prompt,config.recording.queue_agent_prompt] if config.recording.queue_numbers else []}),"voicemail-email.json":json.dumps({"recipients":{m.email:all(x.email_attachment for x in config.mailboxes if x.email==m.email) for m in config.mailboxes if m.email}})}.items():
+                for name, data in {**files, "revision.json": json.dumps({"revision": current, "sip_security":network.sip_security,"network":network.model_dump()}), "supervisor-policy.json":json.dumps(supervisor),"queue-wallboard-policy.json":json.dumps(wallboard),"live-call-policy.json":json.dumps({"revision":current,"members":config.active_call_members}),"conference-policy.json":json.dumps({"revision":current,"rooms":[r.number for r in config.conferences if r.moderator_controls],"participant_rooms":{r.number:sorted(set(r.members)-set(r.hosts)) for r in config.conferences if r.moderator_participant_removal or r.moderator_participant_audio},"removal_rooms":[r.number for r in config.conferences if r.moderator_participant_removal],"audio_rooms":[r.number for r in config.conferences if r.moderator_participant_audio]}),"queue-agent-policy.json":json.dumps({q.number:q.members for q in config.queues if q.agent_statistics}),"queue-history-policy.json":json.dumps({q.number:(q.members if q.agent_statistics else []) for q in config.queues if q.historical_statistics}),"voicemail-web.json":json.dumps({"mailboxes":[m.extension for m in config.mailboxes if m.web_access]}),"voicemail-management.json":json.dumps({"revision":current,"mailboxes":[m.extension for m in config.mailboxes if m.web_access and m.web_manage]}),"recording-policy.json":json.dumps({"revision":current,"allow_deletion":config.recording.allow_deletion,"retention_days":config.recording.retention_days,"enabled":config.recording.enabled,"notice":config.recording.prompt if config.recording.enabled else "","queue_notices":[config.recording.queue_consent_prompt,config.recording.queue_agent_prompt] if config.recording.queue_numbers else []}),"voicemail-email.json":json.dumps({"recipients":{m.email:all(x.email_attachment for x in config.mailboxes if x.email==m.email) for m in config.mailboxes if m.email}})}.items():
                     target = directory / name
                     target.write_text(data, encoding="utf-8")
                     target.chmod(0o644)

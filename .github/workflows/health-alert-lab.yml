@@ -1,0 +1,29 @@
+name: PBX monitoring alert rule lab
+on:
+  push:
+    branches: [main]
+    paths: ['tools/health_alert_rules.py','tools/health_metrics.py','tests/test_health_alert_rules.py','tests/ci_health_alert_rules.py','.github/workflows/health-alert-lab.yml']
+  pull_request:
+    branches: [main]
+    paths: ['tools/health_alert_rules.py','tools/health_metrics.py','tests/test_health_alert_rules.py','tests/ci_health_alert_rules.py','.github/workflows/health-alert-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  alert-rules:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Source validation
+        run: python3 -m unittest discover -s tests -p test_health_alert_rules.py -v
+      - name: Validate generated Prometheus rules with distribution promtool
+        run: |
+          # Extract the signed distribution package without installing or
+          # starting a Prometheus server, collector or notification service.
+          sudo apt-get update -qq
+          temp="$(mktemp -d)"
+          trap 'rm -rf "$temp"' EXIT
+          (cd "$temp" && apt-get download prometheus && dpkg-deb -x prometheus_*.deb extracted)
+          "$temp/extracted/usr/bin/promtool" --version
+          python3 tests/ci_health_alert_rules.py "$temp/extracted/usr/bin/promtool"

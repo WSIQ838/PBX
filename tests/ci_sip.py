@@ -162,7 +162,7 @@ class TestUA:
     def handle_auxiliary(self,request):
         if request[0]=="OPTIONS":self.response(200,"OK",request[2],secrets.token_hex(8))
 
-    def register(self,expires=60):
+    def register_result(self,expires=60):
         self.callid=secrets.token_hex(12)+"@pbx-ci"
         uri="sip:"+self.host
         p=self.send("REGISTER",uri,1,self.branch(),extra=(f"Expires: {expires}",))
@@ -171,6 +171,10 @@ class TestUA:
         digest=auth(h["www-authenticate"],self.user,self.password,"REGISTER",uri)
         p=self.send("REGISTER",uri,2,self.branch(),authorization=digest,extra=(f"Expires: {expires}",))
         code,_,_=self.final(2,"REGISTER",p)
+        return code
+
+    def register(self,expires=60):
+        code=self.register_result(expires)
         if code!=200:raise RuntimeError(f"Authenticated REGISTER failed: {code}")
 
     def offer(self):
@@ -668,8 +672,33 @@ def service_validation(host,password,second,third):
     print("Native declined and consented queue calls passed RTP and recording isolation")
 
 
+def verify_rotation(host,password,second,third,stage):
+    if stage not in ("before","after"):raise RuntimeError("Invalid rotation fixture stage")
+    current=(os.environ.get("PBX_CI_SIP_NEW_PASSWORD",""),os.environ.get("PBX_CI_SIP_NEW_SECOND_PASSWORD",""))
+    if any(not re.fullmatch(r"[a-f0-9]{48}",v) for v in current) or len(set((*current,password,second,third)))!=5:
+        raise RuntimeError("Distinct synthetic rotation secrets required")
+    for user,old,new in zip(("101","102"),(password,second),current):
+        accepted,rejected=(old,new) if stage=="before" else (new,old)
+        ua=TestUA(host,rejected,user)
+        try:
+            code=ua.register_result()
+            if code not in (401,403):raise RuntimeError(f"Unexpected rejected credential REGISTER result: {code}")
+        finally:ua.close()
+        ua=TestUA(host,accepted,user)
+        try:ua.register();ua.register(expires=0)
+        finally:ua.close()
+    ua=TestUA(host,third,"103")
+    try:ua.register();ua.register(expires=0)
+    finally:ua.close()
+    if stage=="after":direct_call(host,*current)
+    print("Native bulk SIP rotation",stage,"verified exact old/new credential acceptance and unchanged third extension")
+
+
 def main():
     host,password,second,third=check_fixture()
+    rotation_stage=os.environ.get("PBX_CI_SIP_ROTATION_STAGE","")
+    if rotation_stage:
+        verify_rotation(host,password,second,third,rotation_stage);return
     ua=TestUA(host,password)
     try:
         ua.register()

@@ -1,6 +1,8 @@
 """Short-lived HTTPS-only credential enrollment. Store digests, not raw URLs."""
 from __future__ import annotations
+import csv
 import hashlib
+import io
 import json
 import re
 import secrets
@@ -19,7 +21,7 @@ TOKEN_RE=re.compile(r"[A-Za-z0-9_-]{43}")
 class EnrollmentRequest(StrictModel):
     revision:int
     extension:str
-    format:Literal["generic","yealink-v73","grandstream-gxp21xx","cisco-mpp"]="generic"
+    format:Literal["generic","yealink-v73","grandstream-gxp21xx","cisco-mpp","poly-vvx-ucs64"]="generic"
     mac:str=Field(default="",max_length=17)
 
     @field_validator("extension")
@@ -30,7 +32,7 @@ class EnrollmentRequest(StrictModel):
     @classmethod
     def valid_mac(cls,v):
         v=v.lower().replace(":","").replace("-","")
-        if v and not re.fullmatch(r"[0-9a-f]{12}",v):raise ValueError("invalid MAC address")
+        if v and (not re.fullmatch(r"[0-9a-f]{12}",v) or int(v,16)==0 or int(v[:2],16)&1):raise ValueError("A nonzero unicast MAC address is required")
         return v
 
     @model_validator(mode="after")
@@ -54,7 +56,7 @@ class DeviceEntry(StrictModel):
     asset_tag:str=Field(min_length=1,max_length=40,pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
     model:str=Field(min_length=1,max_length=60)
     mac:str=Field(max_length=17)
-    template:Literal["manual","yealink-v73","grandstream-gxp21xx","cisco-mpp"]="manual"
+    template:Literal["manual","yealink-v73","grandstream-gxp21xx","cisco-mpp","poly-vvx-ucs64"]="manual"
 
     _extension=field_validator("extension")(extension_number)
 
@@ -80,6 +82,33 @@ class DeviceRemove(StrictModel):
     _extension=field_validator("extension")(extension_number)
 
 
+class DeviceImport(StrictModel):
+    revision:int=Field(ge=0)
+    csv_text:str=Field(min_length=1,max_length=65536)
+
+    def entries(self):
+        if len(self.csv_text.encode("utf-8"))>65536:raise ValueError("CSV exceeds 64 KiB")
+        header=["extension","asset_tag","model","mac","template"]
+        reader=csv.reader(io.StringIO(self.csv_text.removeprefix("\ufeff"),newline=""),strict=True)
+        rows=[];extensions=set();assets=set();macs=set()
+        try:
+            if next(reader,None)!=header:raise ValueError("Incorrect device CSV header")
+            for row in reader:
+                if len(row)!=len(header) or len(rows)>=500:raise ValueError("Invalid or over-capacity device CSV")
+                entry=DeviceEntry.model_validate(dict(zip(header,row)))
+                asset=entry.asset_tag.lower()
+                if entry.extension in extensions or asset in assets or entry.mac in macs:
+                    raise ValueError("Duplicate extension, asset or MAC in device CSV")
+                extensions.add(entry.extension);assets.add(asset);macs.add(entry.mac);rows.append(entry)
+        except csv.Error as exc:raise ValueError("Malformed device CSV") from exc
+        if not rows:raise ValueError("Device CSV has no rows")
+        return rows
+
+
+class DeviceImportApply(DeviceImport):
+    digest:str=Field(pattern=r"^[a-f0-9]{64}$")
+
+
 def digest(token):
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
@@ -88,6 +117,7 @@ def filename(kind,mac):
     if kind=="yealink-v73":return mac+".cfg"
     if kind=="grandstream-gxp21xx":return "cfg"+mac+".xml"
     if kind=="cisco-mpp":return "cisco-"+mac+".xml"
+    if kind=="poly-vvx-ucs64":return "poly-"+mac+".cfg"
     if kind=="generic":return "profile.json"
     raise ValueError("Unsupported enrollment format")
 
@@ -117,6 +147,23 @@ def render_profile(phone,network,kind):
                 "Proxy_1_":f"{network.external_host}:{network.sip_port}","Register_1_":"Yes",
                 "SIP_Transport_1_":"TLS","Secure_Call_Option_1_":"Required","Secure_Call_Serv":"Yes"}
         for key,value in values.items():ET.SubElement(root,key,ua="na").text=value
+        return ET.tostring(root,encoding="utf-8",xml_declaration=True).decode("utf-8"),"application/xml"
+    if kind=="poly-vvx-ucs64":
+        # Manual line-1 XML overrides, per Poly UC Software 6.4.0 guide.
+        # The documented explicit TLS transport uses the standard TLS port.
+        if network.sip_port!=5061:raise ValueError("Poly VVX template requires TLS port 5061")
+        root=ET.Element("PHONE_CONFIG")
+        values={
+            "reg.1.address":phone.number,"reg.1.auth.userId":phone.number,
+            "reg.1.auth.password":phone.password,"reg.1.auth.useLoginCredentials":"0",
+            "reg.1.label":phone.name,"reg.1.displayName":phone.name,
+            "reg.1.server.1.address":network.external_host,"reg.1.server.1.port":"5061",
+            "reg.1.server.1.transport":"TLS","reg.1.server.1.register":"1",
+            "reg.1.server.1.useOutboundProxy":"0",
+            "reg.1.srtp.enable":"1","reg.1.srtp.offer":"1","reg.1.srtp.require":"1",
+            "reg.1.srtp.simplifiedBestEffort":"0",
+        }
+        ET.SubElement(root,"OVERRIDES",values)
         return ET.tostring(root,encoding="utf-8",xml_declaration=True).decode("utf-8"),"application/xml"
     if kind!="yealink-v73":raise ValueError("Unsupported enrollment format")
     # Yealink V73 account-1 template. Values already have strict renderer allowlists.
@@ -166,6 +213,68 @@ class Enrollments:
             if len(rows)>500:raise ValueError("Inventory capacity exceeded")
             return {"revision":rev,"devices":rows}
 
+    def _import_plan(self,c,body,entries):
+        revision,config=self.store.current(c)
+        if revision!=body.revision:raise Conflict("Configuration changed; refresh and preview again")
+        existing=c.execute("""SELECT extension,version,asset_tag,model,mac,template
+                             FROM device_inventory ORDER BY extension""").fetchall()
+        if len(existing)>500:raise ValueError("Existing device capacity exceeded")
+        inventory={r[0]:r for r in existing}
+        assets={r[2].lower():r[0] for r in existing};macs={r[4]:r[0] for r in existing}
+        valid={e.number for e in config.extensions}
+        # The digest includes pending links for affected extensions without
+        # returning any bearer/digest to the caller. New/replaced links require
+        # preview again before a bulk import can revoke them.
+        links=[r for r in c.execute("SELECT extension,digest,revision,kind,mac,expires FROM enrollments ORDER BY extension")
+               if r[0] in {e.extension for e in entries}]
+        linked={r[0] for r in links}
+        rows=[];add=[];counts={"add":0,"unchanged":0,"conflict":0}
+        for entry in entries:
+            n=entry.extension;old=inventory.get(n)
+            data=entry.model_dump(exclude={"version"})
+            if n not in valid:
+                action,reason="conflict","Extension does not exist"
+            elif old and old[2:]==(entry.asset_tag,entry.model,entry.mac,entry.template):
+                action,reason="unchanged","Exact record already exists"
+            elif old:
+                action,reason="conflict","Extension already has a different device"
+            elif entry.asset_tag.lower() in assets or entry.mac in macs:
+                action,reason="conflict","Asset tag or MAC is already assigned"
+            else:
+                action,reason="add","New inventory record";add.append(entry)
+            counts[action]+=1
+            rows.append({**data,"action":action,"reason":reason,"revokes_link":action=="add" and n in linked})
+        over=len(existing)+len(add)>500
+        # Bind approval to canonical CSV data, exact config revision, inventory
+        # versions and outstanding relevant enrollment state.
+        evidence={"revision":revision,"entries":[e.model_dump() for e in entries],
+                  "inventory":existing,"links":links}
+        digest=hashlib.sha256(json.dumps(evidence,sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        return {"revision":revision,"digest":digest,"rows":rows,"counts":counts,
+                "capacity_exceeded":over,"can_apply":bool(add) and not counts["conflict"] and not over},add
+
+    def preview_import(self,body):
+        entries=body.entries()
+        with self.store.connect() as c:
+            c.execute("BEGIN")
+            plan,_=self._import_plan(c,body,entries)
+        return plan
+
+    def apply_import(self,body,actor):
+        entries=body.entries()
+        with self.store.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            plan,add=self._import_plan(c,body,entries)
+            if not secrets.compare_digest(plan["digest"],body.digest):
+                raise Conflict("Inventory or enrollment changed; preview again")
+            if not plan["can_apply"]:raise ValueError("Import has conflicts, no additions or exceeds capacity")
+            c.executemany("""INSERT INTO device_inventory(extension,version,asset_tag,model,mac,template,claimed_at,claimed_revision)
+                             VALUES(?,1,?,?,?,?,NULL,NULL)""",
+                          [(e.extension,e.asset_tag,e.model,e.mac,e.template) for e in add])
+            c.executemany("DELETE FROM enrollments WHERE extension=?",[(e.extension,) for e in add])
+            self.store.audit_event(c,"device-inventory-import",body.revision,actor,str(len(add)))
+        return {"added":len(add),"revision":body.revision}
+
     def save_device(self,body,actor):
         with self.store.connect() as c:
             c.execute("BEGIN IMMEDIATE")
@@ -199,6 +308,8 @@ class Enrollments:
     def issue(self,req,network,actor):
         if network.sip_security!="tls-srtp" or not network.external_host:
             raise ValueError("HTTPS and TLS/SRTP deployment required")
+        if req.format=="poly-vvx-ucs64" and network.sip_port!=5061:
+            raise ValueError("Poly VVX template requires TLS port 5061")
         now=int(time.time())
         raw=secrets.token_urlsafe(32)
         with self.store.connect() as c:

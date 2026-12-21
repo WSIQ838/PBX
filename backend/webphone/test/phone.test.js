@@ -57,3 +57,26 @@ test("failed shutdown does not falsely report disconnection",async()=>{
   assert.equal(p.state.registration,"disconnecting");assert.match(p.state.status,/Disconnect failed/);
   await p.close();await p.connect(profile,"password");assert.equal(created,1);
 });
+test("recent browser calls are bounded, nonduplicated and cleared on disconnect",async()=>{
+  let delegate,clock=0,wall=1700000000000;
+  const fake={connect:async()=>{},register:async()=>{},disconnect:async()=>{},call:async()=>{},decline:async()=>{}};
+  const p=new Phone((_,__,d)=>(delegate=d,fake),()=>{},15000,35000,()=>clock,()=>wall);
+  await p.connect(profile,"private-password");delegate.onRegistered();
+  await p.action("call","102");delegate.onCallAnswered();clock=2500;delegate.onCallHangup();
+  assert.deepEqual(p.state.recentCalls,[{direction:"outgoing",peer:"102",endedAt:wall,durationSeconds:2,result:"Connected"}]);
+  delegate.onCallHangup();assert.equal(p.state.recentCalls.length,1);
+  delegate.onCallReceived("Synthetic caller (103)");await p.action("decline");delegate.onCallHangup();
+  assert.deepEqual(p.state.recentCalls[0],{direction:"incoming",peer:"Synthetic caller (103)",endedAt:wall,durationSeconds:null,result:"Not answered"});
+  fake.call=async()=>{throw Error("private error");};
+  await p.action("call","102");assert.equal(p.state.recentCalls[0].result,"Could not start");
+  assert.equal(p.state.recentCalls.length,3);
+  fake.call=async()=>{};
+  for(let i=0;i<31;i++){wall++;await p.action("call","102");delegate.onCallHangup();}
+  assert.equal(p.state.recentCalls.length,30);assert.equal(p.state.recentCalls[0].endedAt,wall);
+  assert.equal(p.state.recentCalls[0].result,"Not connected");
+  assert.ok(!JSON.stringify(p.state.recentCalls).includes("private"));
+  p.clearRecentCalls();assert.deepEqual(p.state.recentCalls,[]);
+  await p.action("call","102");delegate.onCallHangup();assert.equal(p.state.recentCalls.length,1);
+  await p.close();assert.deepEqual(p.state.recentCalls,[]);
+  delegate.onCallReceived("stale");delegate.onCallHangup();assert.deepEqual(p.state.recentCalls,[]);
+});

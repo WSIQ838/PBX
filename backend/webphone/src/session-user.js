@@ -1,0 +1,50 @@
+// Adapter around SIP.js' public SessionManager. Keep exactly one session and
+// expose the remote identity on incoming INVITEs without accessing private API.
+export function callerLabel(identity){
+  const name=typeof identity?.displayName==="string"
+    ?identity.displayName.replace(/[\p{Cc}\p{Cf}]/gu," ").trim().slice(0,60):"";
+  const number=typeof identity?.uri?.user==="string"&&/^\+?[0-9]{1,15}$/.test(identity.uri.user)
+    ?identity.uri.user:"";
+  return name&&number&&name!==number?name+" ("+number+")":name||number||"Unknown caller";
+}
+
+export class SingleSessionUser {
+  constructor(Manager, server, options){
+    this.session=null;
+    const d=options.delegate;
+    const own=(s,fn)=>{if(this.session===s)fn();};
+    this.manager=new Manager(server,{...options,maxSimultaneousSessions:1,delegate:{
+      onRegistered:()=>d.onRegistered?.(),
+      onUnregistered:()=>d.onUnregistered?.(),
+      onServerDisconnect:()=>d.onServerDisconnect?.(),
+      onCallCreated:s=>{
+        // Guard even if the manager reports a racing second invitation;
+        // never replace the session the user is already handling.
+        if(!this.session){this.session=s;d.onCallCreated?.();}
+      },
+      onCallReceived:s=>{
+        if(this.session!==s){void Promise.resolve().then(()=>this.manager.decline(s)).catch(()=>{});return;}
+        d.onCallReceived?.(callerLabel(s.remoteIdentity));
+      },
+      onCallAnswered:s=>own(s,()=>d.onCallAnswered?.()),
+      onCallHangup:s=>own(s,()=>{this.session=null;d.onCallHangup?.();}),
+      onCallHold:(s,held)=>own(s,()=>d.onCallHold?.(held))
+    }});
+  }
+  get localMediaStream(){return this.session?this.manager.getLocalMediaStream(this.session):undefined;}
+  get remoteMediaStream(){return this.session?this.manager.getRemoteMediaStream(this.session):undefined;}
+  needSession(){if(!this.session)throw Error("No current call");return this.session;}
+  connect(){return this.manager.connect();}
+  register(){return this.manager.register();}
+  disconnect(){return this.manager.disconnect();}
+  call(target){if(this.session)return Promise.reject(Error("Call already active"));return this.manager.call(target);}
+  answer(){return this.manager.answer(this.needSession());}
+  decline(){return this.manager.decline(this.needSession());}
+  hangup(){return this.manager.hangup(this.needSession());}
+  hold(){return this.manager.hold(this.needSession());}
+  unhold(){return this.manager.unhold(this.needSession());}
+  mute(){return this.manager.mute(this.needSession());}
+  unmute(){return this.manager.unmute(this.needSession());}
+  isMuted(){return this.manager.isMuted(this.needSession());}
+  sendDTMF(digit){return this.manager.sendDTMF(this.needSession(),digit);}
+}

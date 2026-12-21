@@ -2,7 +2,7 @@
 # Publish bounded status and optionally execute only approved queue membership actions.
 set -eu
 umask 022
-rm -f /telemetry/status.txt /telemetry/queues.json /telemetry/queue-history.json /telemetry/supervisor.json /telemetry/conferences.json /telemetry/recording-control.json /telemetry/live-calls.json /telemetry/voicemail-actions.json || true
+rm -f /telemetry/status.txt /telemetry/queues.json /telemetry/queue-wallboard.json /telemetry/queue-history.json /telemetry/supervisor.json /telemetry/conferences.json /telemetry/recording-control.json /telemetry/live-calls.json /telemetry/voicemail-actions.json || true
 startup_snapshot="$(python3 /usr/local/bin/stage_snapshot.py)"
 started_revision="$(cat /run/asterisk/pbx-active/revision.json 2>/dev/null || printf '{}')"
 snapshot_identity="${startup_snapshot##*/}"
@@ -60,6 +60,9 @@ report() {
 /usr/local/bin/pbx-recordings prepare
 report &
 python3 /usr/local/bin/voice_mirror.py &
+if [ -n "$startup_snapshot" ] && [ -r /run/asterisk/pbx-active/queue-wallboard-policy.json ]; then
+    python3 /usr/local/bin/queue_wallboard_worker.py "$startup_snapshot" &
+fi
 if [ -n "$startup_snapshot" ] && [ -r "$startup_snapshot/supervisor-policy.json" ]; then
     python3 /usr/local/bin/supervisor_worker.py "$startup_snapshot" &
 fi

@@ -18,9 +18,10 @@ const expectRelay=process.env.PBX_BROWSER_EXPECT_RELAY==="1";
 if(expectRelay)assert.equal(process.env.PBX_TURN_URL,"turns:relay.example.test:5349?transport=tcp");
 if(typeof WebSocket!=="function")throw Error("Node built-in WebSocket support is required");
 const fixture=JSON.parse(await readFile("/tmp/pbx-ci-web-echo.json","utf8"));
-assert.deepEqual(Object.keys(fixture).sort(),["account","sip","username"]);
+assert.deepEqual(Object.keys(fixture).sort(),["account","chat_account","sip","username"]);
 assert.equal(fixture.username,"web-user");
 assert.match(fixture.account,/^[A-Za-z0-9_-]{32}$/);
+assert.match(fixture.chat_account,/^[A-Za-z0-9_-]{32}$/);
 assert.match(fixture.sip,/^[a-f0-9]{48}$/);
 const pins=[];
 for(const file of ["tls/admin.crt","tls/sip.crt"]){
@@ -45,12 +46,30 @@ const chrome=spawn(binary,[
   "--remote-debugging-address=127.0.0.1","--remote-debugging-port=0",
   "--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","ignore"],detached:true});
 let ws,seq=0;
-const pending=new Map(),sipTrace=[];
+const pending=new Map(),sipTrace=[],signalingTrace=[];
+let optionsAnswered=0;
 function nativeCli(command){
   return execFileSync("docker",["compose","-f","compose.yaml","-f","compose.webrtc.yaml","exec","-T","asterisk","asterisk","-rx",command],{encoding:"utf8",timeout:8000});
 }
-function nativeContacts(){
-  return nativeCli("pjsip show contacts").split("\n").filter(line=>/^\s*Contact:\s+101\//.test(line)).length;
+function nativeContactLines(){
+  return nativeCli("pjsip show contacts").split("\n").filter(line=>/^\s*Contact:\s+101\//.test(line));
+}
+function nativeContacts(){return nativeContactLines().length;}
+function nativeContactState(){
+  const lines=nativeContactLines();
+  if(lines.length!==1)return "missing-or-duplicate";
+  return /\sAvail\s/.test(lines[0])?"available":/\sUnavail\s/.test(lines[0])?"unavailable":"unqualified";
+}
+async function qualifyBrowserContact(){
+  // A transient delayed OPTIONS response must not veto a later successful
+  // actual native qualification. Never originate against an unavailable
+  // contact; bounded repeat attempts do not skip the incoming media checks.
+  for(let attempt=0;attempt<3;attempt++){
+    const before=optionsAnswered;
+    nativeCli("pjsip qualify 101");
+    try{await until(()=>optionsAnswered>before&&nativeContactState()==="available","native WSS contact qualification",6000);return;}
+    catch(err){if(err.message!=="Timed out: native WSS contact qualification"||attempt===2)throw err;}
+  }
 }
 function relayMediaPackets(){
   const snapshot=execFileSync("sudo",["iptables-save","-c","-t","filter"],{encoding:"utf8",timeout:8000,maxBuffer:2_000_000});
@@ -102,6 +121,12 @@ try{
   });
   ws.addEventListener("message",ev=>{
     const response=JSON.parse(ev.data);
+    if(response.method==="Runtime.consoleAPICalled"){
+      const match=response.params?.args?.[0]?.value?.match?.(/^PBX signaling diagnostic: ([a-z-]+)$/);
+      if(match&&["parse-rejected","parse-start-line","parse-framing","parse-header-via","parse-header-from","parse-header-to","parse-header-contact","parse-header-record-route","parse-header-call-id","parse-header-cseq","parse-header-max-forwards","parse-header-content-length","parse-header-content-type","parse-header-www-authenticate","parse-header-proxy-authenticate","parse-header-refer-to","agent-stopped","missing-header","via-mismatch","content-length","uri-mismatch","transport-error"].includes(match[1])){
+        signalingTrace.push(match[1]);if(signalingTrace.length>40)signalingTrace.shift();
+      }
+    }
     if(["Network.webSocketFrameSent","Network.webSocketFrameReceived"].includes(response.method)){
       // Store only the SIP method, status and CSeq method. Never print raw
       // frames: these can contain digest credentials or contact addresses.
@@ -110,11 +135,16 @@ try{
       const method=first.match(/^(REGISTER|INVITE|ACK|BYE|CANCEL|OPTIONS|INFO) /)?.[1];
       const status=first.match(/^SIP\/2\.0 ([0-9]{3}) /)?.[1];
       const cseq=payload.match(/(?:^|\r\n)CSeq:\s+\d+\s+([A-Z]+)/i)?.[1];
+      if(response.method==="Network.webSocketFrameSent"&&status==="200"&&cseq==="OPTIONS")optionsAnswered++;
       if(method||status){
+        // Inspect only the shape of OPTIONS From host for fixture diagnosis.
+        const fromHost=method==="OPTIONS"?payload.match(/(?:^|\r\n)From:[^\r\n]*?sip:[^@\r\n]*@([A-Za-z0-9.-]+)/i)?.[1]:undefined;
+        const fromShape=fromHost?(/^\d[A-Za-z0-9-]*$/.test(fromHost)?"digit-leading-single-label":fromHost==="10.77.88.1"?"advertised-host":"other-host"):"unknown";
         const candidateTypes=[...payload.matchAll(/(?:^|\r\n)a=candidate:[^\r\n]* typ (host|srflx|prflx|relay)(?: |\r\n)/g)].map(m=>m[1]);
         const audio=payload.match(/(?:^|\r\n)m=audio (\d+) /)?.[1];
         sipTrace.push({direction:response.method.endsWith("Sent")?"out":"in",method,status,cseq,
-          ...(audio!==undefined?{audioRejected:audio==="0",candidateTypes}: {})});
+          ...(audio!==undefined?{audioRejected:audio==="0",candidateTypes}: {}),
+          ...(method==="OPTIONS"?{fromShape}:{})});
       }
       if(sipTrace.length>80)sipTrace.shift();
     }
@@ -123,14 +153,20 @@ try{
     if(response.error)entry.reject(Error("CDP rejected browser fixture command"));else entry.resolve(response.result);
   });
   await command("Page.enable");
+  await command("Runtime.enable");
   await command("Network.enable");
   // Observe the real SIP.js peer connection without changing media or signaling.
   await command("Page.addScriptToEvaluateOnNewDocument",{source:`
-    window.__pbxTestPeers=[];window.__pbxIceEvents=[];
+    window.__pbxTestPeers=[];window.__pbxIceEvents=[];window.__pbxRingStarts=0;
+    if(window.OscillatorNode){
+      const start=OscillatorNode.prototype.start;
+      OscillatorNode.prototype.start=function(...args){const result=start.apply(this,args);window.__pbxRingStarts++;return result;};
+    }
     const NativePC=window.RTCPeerConnection;
     window.RTCPeerConnection=class extends NativePC {
       constructor(...args){super(...args);window.__pbxTestPeers.push(this);
-        this.addEventListener("icecandidate",ev=>{if(ev.candidate)window.__pbxIceEvents.push({type:ev.candidate.type,protocol:ev.candidate.protocol});});
+        this.addEventListener("icecandidate",ev=>{if(ev.candidate)window.__pbxIceEvents.push({type:ev.candidate.type,protocol:ev.candidate.protocol,
+          approvedRelayAllocation:ev.candidate.type==="relay"&&ev.candidate.address==="10.77.88.2"&&ev.candidate.port>=49160&&ev.candidate.port<=49200});});
         this.addEventListener("icecandidateerror",ev=>window.__pbxIceEvents.push({errorCode:ev.errorCode,approvedUrl:ev.url==="turns:relay.example.test:5349?transport=tcp",
           cause:/network interface/i.test(ev.errorText)?"interface-mismatch":/certificat|ssl|tls/i.test(ev.errorText)?"tls":/lookup|resolv|dns/i.test(ev.errorText)?"dns":/timed out/i.test(ev.errorText)?"timeout":/connect/i.test(ev.errorText)?"connect":"other"}));
       }
@@ -163,17 +199,95 @@ try{
     f.elements.username.value=${JSON.stringify(fixture.username)};
     f.elements.password.value=${JSON.stringify(fixture.account)};f.requestSubmit();return true;})()`);
   await until(()=>evaluate(`(()=>{const b=document.querySelector('[data-page="webphone"]');return b&&!b.hidden&&document.getElementById("login").hidden})()`),"assigned user portal");
+  if(!expectRelay){
+    // The second assigned user is exercised through the real authenticated
+    // HTTPS API; the foreground browser uses only the actual portal controls.
+    await evaluate(`document.querySelector('[data-page="chat"]').click();true`);
+    await until(()=>evaluate(`!document.getElementById("chat-consent").hidden`),"internal messaging consent UI");
+    await evaluate(`document.getElementById("chat-join").click();true`);
+    await until(()=>evaluate(`!document.getElementById("chat-active").hidden`),"browser joins internal messaging");
+    assert.equal(await evaluate(`document.getElementById("chat-peer").options.length`),1,"Nonconsenting peer must be absent");
+    assert.equal(await evaluate(`(async()=>{
+      const r=await fetch("/api/session/login",{method:"POST",headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({username:"turn-user",password:${JSON.stringify(fixture.chat_account)}})});
+      if(!r.ok)return false;
+      const other=(await r.json()).token;
+      window.__pbxTestChatPeer=async(path,method="GET",body)=>{
+        const res=await fetch("/api/portal/chat"+path,{method,headers:{Authorization:"Bearer "+other,
+          ...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+        if(!res.ok)throw Error("Synthetic peer chat request rejected");
+        return res.json();
+      };
+      return (await window.__pbxTestChatPeer("","PUT",{joined:true})).joined;
+    })()`),true);
+    await evaluate(`document.getElementById("chat-refresh").click();true`);
+    await until(()=>evaluate(`document.getElementById("chat-peer").options.length===2`),"approved chat peer");
+    await evaluate(`(()=>{const s=document.getElementById("chat-peer");s.selectedIndex=1;s.dispatchEvent(new Event("change"));return true})()`);
+    await until(()=>evaluate(`!document.getElementById("chat-form").hidden`),"private conversation opens");
+    const sent="Synthetic browser <b>plain text</b>";
+    await evaluate(`document.getElementById("chat-body").value=${JSON.stringify(sent)};
+      document.getElementById("chat-form").requestSubmit();true`);
+    await until(()=>evaluate(`document.getElementById("chat-messages").textContent.includes(${JSON.stringify(sent)})`),"browser message stored");
+    assert.equal(await evaluate(`document.querySelector("#chat-messages b")===null`),true,"Chat content must remain text");
+    const received="Synthetic reply <img src=x>";
+    assert.equal(await evaluate(`(async()=>{
+      const status=await window.__pbxTestChatPeer("");
+      const peer=status.peers.find(x=>x.extension==="101");
+      if(!peer||peer.unread!==1)return false;
+      const thread=await window.__pbxTestChatPeer("/thread?peer="+peer.id);
+      if(thread.messages.length!==1||thread.messages[0].body!==${JSON.stringify(sent)})return false;
+      return (await window.__pbxTestChatPeer("/send","POST",{peer:peer.id,
+        body:${JSON.stringify(received)},request_id:crypto.randomUUID().replaceAll("-","")})).stored;
+    })()`),true);
+    await until(()=>evaluate(`document.getElementById("chat-messages").textContent.includes(${JSON.stringify(received)})`),"foreground peer reply");
+    assert.equal(await evaluate(`document.querySelector("#chat-messages img")===null`),true);
+    await evaluate(`document.getElementById("chat-read").click();true`);
+    await until(()=>evaluate(`document.getElementById("chat-read").hidden`),"displayed reply read");
+    assert.equal(await evaluate(`(async()=>{
+      const status=await window.__pbxTestChatPeer("");
+      const peer=status.peers.find(x=>x.extension==="101");
+      const thread=await window.__pbxTestChatPeer("/thread?peer="+peer.id);
+      return thread.messages.some(m=>m.direction==="outgoing"&&m.read);
+    })()`),true,"Read receipt scoped to displayed message");
+    await evaluate(`(async()=>{await window.__pbxTestChatPeer("","PUT",{joined:false});delete window.__pbxTestChatPeer;return true;})()`);
+    await until(()=>evaluate(`document.getElementById("chat-peer").options.length===1&&document.getElementById("chat-messages").textContent===""`),"opt-out clears retained thread");
+    await evaluate(`document.querySelector('[data-page="portal"]').click();true`);
+    assert.equal(await evaluate(`document.getElementById("chat-body").value===""&&document.getElementById("chat-messages").textContent===""`),true);
+    console.log("Native HTTPS browser internal chat: consent, scoped send/reply, literal text rendering, read receipt, opt-out and page cleanup passed");
+    // Private contact import is intentionally separate from company directory
+    // and never authorizes a call. Exercise the real user preview and apply.
+    const privateName="Synthetic <b>private contact</b>";
+    const privateCSV="name,number\n"+privateName+",+12025550199";
+    await until(()=>evaluate(`document.getElementById("contacts-status").textContent==="0 / 100 private contacts"`),"empty private phone book");
+    await evaluate(`document.getElementById("private-import-text").value=${JSON.stringify(privateCSV)};document.getElementById("private-import-form").requestSubmit();true`);
+    await until(()=>evaluate(`!document.getElementById("private-import-apply").disabled&&document.querySelectorAll("#private-import-results tbody tr").length===1`),"exact private CSV preview");
+    assert.equal(await evaluate(`document.getElementById("private-import-results").textContent.includes(${JSON.stringify(privateName)})&&document.querySelector("#private-import-results b")===null`),true);
+    assert.equal(await evaluate(`(()=>{const old=window.confirm;let asked=false;window.confirm=()=>{asked=true;return false};document.getElementById("private-import-apply").click();window.confirm=old;return asked&&document.getElementById("contacts-status").textContent==="0 / 100 private contacts"})()`),true);
+    await evaluate(`(()=>{const old=window.confirm;window.confirm=()=>true;document.getElementById("private-import-apply").click();window.confirm=old;return true})()`);
+    await until(()=>evaluate(`document.getElementById("contacts-status").textContent==="1 / 100 private contacts"&&document.getElementById("private-import-text").value===""&&document.getElementById("private-import-results").childElementCount===0`),"atomic private CSV apply and cleanup");
+    assert.equal(await evaluate(`document.getElementById("contacts-table").textContent.includes(${JSON.stringify(privateName)})&&document.querySelector("#contacts-table b")===null`),true);
+    assert.equal(nativeContacts(),0,"Private contact import must not register or dial");
+    console.log("Native HTTPS private contact preview, confirmation, apply, literal text and cleanup passed");
+
+  }
   await until(()=>evaluate(`!!document.querySelector('[data-pbx-dial="102"]')`),"approved internal directory dial action");
   await evaluate(`document.querySelector('[data-pbx-dial="102"]').click();true`);
   await until(()=>evaluate(`document.getElementById("webphone-number").value==="102"`),"directory prefills internal extension only");
   assert.equal(nativeContacts(),0,"Directory selection must not auto-register or place a call");
   await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser phone profile");
+  await evaluate(`document.getElementById("webphone-input-refresh").click();true`);
+  await until(()=>evaluate(`(()=>{const s=document.getElementById("webphone-input");return !s.disabled&&s.options.length>1})()`),"explicit fake microphone discovery");
+  await evaluate(`(()=>{const s=document.getElementById("webphone-input");s.selectedIndex=1;s.dispatchEvent(new Event("change"));return true})()`);
+  assert.equal(nativeContacts(),0,"Microphone discovery must not register the phone");
   await evaluate(`document.getElementById("webphone-password").value=${JSON.stringify(fixture.sip)};
     document.getElementById("webphone-signin").requestSubmit();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"digest-authenticated WSS registration");
   await until(()=>nativeContacts()===1,"native endpoint contact");
+  assert.equal(await evaluate(`document.getElementById("webphone-input").disabled&&document.getElementById("webphone-input-refresh").disabled`),true,"Device settings must stay fixed while registered");
   await evaluate(`document.getElementById("webphone-number").value="*43";document.getElementById("webphone-dial").requestSubmit();true`);
   await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native internal echo dialog");
+  assert.equal(await evaluate(`document.getElementById("webphone-call-party").textContent==="Dialed: *43"`),true);
+  await until(()=>evaluate(`!document.getElementById("webphone-duration").hidden&&document.getElementById("webphone-duration").textContent.startsWith("Connected ")`),"connected duration visible");
   const stats=async()=>evaluate(`(async()=>{
     const pc=window.__pbxTestPeers.at(-1);
     if(!pc)return null;let dtls=false,rx=0,tx=0,energy=0,selected=null;
@@ -200,6 +314,8 @@ try{
   })()`);
   let lastStats=null;
   const before=await until(async()=>{const s=await stats();lastStats=s;return s?.dtls&&s.rx>=20&&s.tx>=20&&s.energy>0?s:null;},"DTLS and returned synthetic audio packets",30000).catch(err=>{console.log("Last browser media counters",lastStats);throw err;});
+  assert.equal(await evaluate(`(()=>{const selected=document.getElementById("webphone-input").value;return !!selected&&window.__pbxTestPeers.at(-1)?.getSenders().some(s=>s.track?.kind==="audio"&&s.track.getSettings().deviceId===selected)})()`),true,"Native browser sender must use the selected fake microphone");
+  console.log("Explicit microphone discovery and exact selected audio input verified");
   const relayBefore=expectRelay?relayMediaPackets():0;
   await sleep(2000);
   const after=await stats();
@@ -212,7 +328,14 @@ try{
     console.log("Sanitized selected ICE path",after.selected,{relayedPackets});
     assert.ok(["relay","prflx"].includes(after.selected?.type),"Selected local ICE candidate must belong to the relay, not a direct host or server-reflexive candidate");
     assert.equal(after.selected?.address,"expected-relay","Selected candidate must belong to the private fixture relay");
-    assert.equal(after.selected?.expectedPort,true,"Selected candidate must use the private TURN allocation port range");
+    // A peer-reflexive selected candidate may have a NAT-translated port.
+    // Independently require that this call gathered a restricted allocation,
+    // selected the exact relay address, reported TLS and sent real relay traffic.
+    assert.equal(await evaluate("window.__pbxIceEvents.some(e=>e.approvedRelayAllocation)"),true,
+      "Call must gather a candidate within the exact private TURN allocation range");
+    if(after.selected.type==="relay")assert.equal(after.selected.expectedPort,true,"Selected relay candidate must be within the private allocation range");
+    assert.equal(after.selected?.relayProtocol,"tls","Selected candidate must report the TLS relay transport");
+    assert.equal(after.selected?.expectedUrl,true,"Selected candidate must report the approved TURN TLS URL");
     assert.equal(after.selected?.protocol,"udp","Asterisk media leg must be UDP");
     assert.ok(relayedPackets>=20,"Externally observed coturn UID media egress must increase with actual audio");
     console.log("Native browser used the approved TLS TURN relay with direct UDP blocked and independently observed media egress",
@@ -221,22 +344,109 @@ try{
   console.log("Native browser WSS registration, connected DTLS and real echoed synthetic RTP verified",
     {received:after.rx-before.rx,sent:after.tx-before.tx});
   await until(()=>evaluate(`(()=>{const status=document.getElementById("webphone-media");if(!status||status.hidden)return false;
-    const label=status.textContent;const relayConfirmed=${JSON.stringify(expectRelay && (after.selected.type==="relay"||after.selected.matchedRelay))};
+    const label=status.textContent;const relayConfirmed=${JSON.stringify(expectRelay && (after.selected.type==="relay"||after.selected.matchedRelay||(after.selected.expectedUrl&&after.selected.relayProtocol==="tls")))};
     if(${JSON.stringify(expectRelay)}&&!relayConfirmed)return label.includes("required relay path not confirmed");
     return label.includes("encrypted")&&label.includes("two-way packets observed")&&
     label.includes(${JSON.stringify(expectRelay?"TURN relay":"direct ICE")})})()`),
     "visible actual encrypted media and packet activity diagnostic");
+  if(!expectRelay){
+    await evaluate(`document.getElementById("webphone-mute").click();true`);
+    await until(()=>evaluate(`document.getElementById("webphone-mute").textContent==="Unmute"&&window.__pbxTestPeers.at(-1)?.getSenders().some(s=>s.track?.kind==="audio"&&!s.track.enabled)`),"actual local sender muted");
+    await evaluate(`document.getElementById("webphone-mute").click();true`);
+    await until(()=>evaluate(`document.getElementById("webphone-mute").textContent==="Mute"&&window.__pbxTestPeers.at(-1)?.getSenders().some(s=>s.track?.kind==="audio"&&s.track.enabled)`),"actual local sender unmuted");
+    const invites=()=>sipTrace.filter(s=>s.direction==="out"&&s.method==="INVITE").length;
+    const inviteBefore=invites();
+    await evaluate(`document.getElementById("webphone-hold").click();true`);
+    await until(()=>evaluate(`document.getElementById("webphone-hold").textContent==="Resume"`),"native hold acknowledgment");
+    assert.ok(invites()>inviteBefore,"Hold must produce an actual SIP re-INVITE");
+    const heldInvites=invites();
+    await evaluate(`document.getElementById("webphone-hold").click();true`);
+    await until(()=>evaluate(`document.getElementById("webphone-hold").textContent==="Hold"`),"native resume acknowledgment");
+    assert.ok(invites()>heldInvites,"Resume must produce an actual SIP re-INVITE");
+    const resumed=await until(async()=>{const s=await stats();return s?.dtls&&s.rx>=20&&s.tx>=20?s:null;},"resumed DTLS");
+    await sleep(1500);
+    const resumedAfter=await stats();
+    assert.ok(resumedAfter.dtls&&resumedAfter.rx-resumed.rx>=10&&resumedAfter.tx-resumed.tx>=10&&resumedAfter.energy>resumed.energy,
+      "Resumed audio must restore bidirectional encrypted media");
+    console.log("Native browser mute/unmute actual sender state and hold/resume SIP/DTLS/RTP verified");
+  }
   await evaluate(`document.getElementById("webphone-hangup").click();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"echo hangup");
   await until(()=>nativeChannels()==="0","native echo channel teardown",45000);
   assert.equal(await evaluate(`document.getElementById("webphone-media").hidden`),true);
+  assert.equal(await evaluate(`(()=>{const body=document.getElementById("webphone-recent-calls"),r=body.rows[0];return body.rows.length===1&&r.cells[1].textContent==="Outgoing"&&r.cells[2].textContent==="*43"&&r.cells[3].textContent==="Connected"&&/^\\d+:\\d+(?::\\d+)?$/.test(r.cells[4].textContent)&&!r.querySelector("button")})()`),true,"Connected echo history without feature replay");
+  if(!expectRelay){
+    // Exercise native browser RFC4733 digits through a fixed menu and PIN,
+    // never an external number or arbitrary dialplan input.
+    await evaluate(`document.getElementById("webphone-number").value="210";document.getElementById("webphone-dial").requestSubmit();true`);
+    await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"Web IVR answered");
+    await until(()=>nativeCli("core show channels concise").includes("!Read!"),"native IVR digit collection");
+    const digit=async d=>{
+      await until(()=>evaluate(`!document.querySelector('[data-dtmf="${d}"]').disabled`),"native keypad available");
+      await evaluate(`document.querySelector('[data-dtmf="${d}"]').click();true`);
+      await sleep(250);
+    };
+    await sleep(500);
+    await digit("1");
+    await until(()=>nativeCli("core show channels concise").includes("!ConfBridge!"),"IVR digit selected conference");
+    await sleep(1500);
+    for(const d of "135790#")await digit(d);
+    await until(()=>/PJSIP\/101-/.test(nativeCli("confbridge list 201")),"native DTMF conference PIN admission",20000);
+    await evaluate(`document.getElementById("webphone-hangup").click();true`);
+    await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"conference hangup");
+    await until(()=>nativeChannels()==="0","native menu/conference teardown",45000);
+    const inviteCount=sipTrace.filter(s=>s.direction==="out"&&s.method==="INVITE").length;
+    assert.equal(await evaluate(`(()=>{const r=document.getElementById("webphone-recent-calls").rows[0],b=r.querySelector("button");if(!b||b.disabled||b.textContent!=="Prepare 210"||r.cells[3].textContent!=="Connected")return false;document.getElementById("webphone-number").value="";b.click();return document.getElementById("webphone-number").value==="210"})()`),true,"History prepares only the prior numeric destination");
+    assert.equal(sipTrace.filter(s=>s.direction==="out"&&s.method==="INVITE").length,inviteCount,"Preparing history must not initiate SIP");
+    console.log("Native browser RFC4733 keypad selected IVR route and admitted correct conference PIN; numeric history preparation did not dial");
+    // The fixed synthetic endpoint is called from the disposable engine.
+    // No trunks, external destinations or caller credentials are involved.
+    const ringBefore=await evaluate("window.__pbxRingStarts");
+    await qualifyBrowserContact();
+    nativeCli("channel originate PJSIP/101 application Echo");
+    await until(()=>evaluate(`!document.getElementById("webphone-answer").disabled`),"native incoming call");
+    assert.equal(await evaluate(`(()=>{const p=document.getElementById("webphone-call-party");return !p.hidden&&p.textContent.startsWith("Caller ID: ")&&p.textContent.length>11&&document.getElementById("webphone-duration").hidden})()`),true,"Inbound caller label must be visible before answer");
+    await until(async()=>await evaluate("window.__pbxRingStarts")>ringBefore,"foreground incoming tone");
+    await evaluate(`document.getElementById("webphone-decline").click();true`);
+    await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"native decline");
+    await until(()=>nativeChannels()==="0","declined native channel removed",45000);
+    assert.equal(await evaluate(`(()=>{const r=document.getElementById("webphone-recent-calls").rows[0];return r.cells[1].textContent==="Incoming"&&r.cells[3].textContent==="Not answered"&&!r.querySelector("button")})()`),true,"Declined incoming session is recorded without caller-ID replay");
+    const declinedRings=await evaluate("window.__pbxRingStarts");
+    await sleep(2600);
+    assert.equal(await evaluate("window.__pbxRingStarts"),declinedRings,"Ringtone must stop after decline");
+    const previousPeers=await evaluate("window.__pbxTestPeers.length");
+    await qualifyBrowserContact();
+    nativeCli("channel originate PJSIP/101 application Echo");
+    await until(()=>evaluate(`!document.getElementById("webphone-answer").disabled`),"second native incoming call");
+    await until(async()=>await evaluate("window.__pbxRingStarts")>declinedRings,"second incoming tone");
+    await evaluate(`document.getElementById("webphone-answer").click();true`);
+    await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native incoming answer");
+    await until(async()=>await evaluate("window.__pbxTestPeers.length")>previousPeers,"new incoming peer");
+    const answeredRings=await evaluate("window.__pbxRingStarts");
+    const inboundBefore=await until(async()=>{const s=await stats();return s?.dtls&&s.rx>=20&&s.tx>=20&&s.energy>0?s:null;},"incoming DTLS and echoed audio",30000);
+    await sleep(2700);
+    const inboundAfter=await stats();
+    assert.ok(inboundAfter.dtls&&inboundAfter.rx-inboundBefore.rx>=20&&inboundAfter.tx-inboundBefore.tx>=20&&inboundAfter.energy>inboundBefore.energy,
+      "Answered incoming call must deliver bidirectional encrypted synthetic audio");
+    assert.equal(await evaluate("window.__pbxRingStarts"),answeredRings,"Ringtone must stop after answer");
+    await evaluate(`document.getElementById("webphone-hangup").click();true`);
+    await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"incoming hangup");
+    await until(()=>nativeChannels()==="0","answered native channel removed",45000);
+    assert.equal(await evaluate(`document.getElementById("webphone-call-party").hidden&&document.getElementById("webphone-duration").hidden`),true,"Incoming identity and duration must clear at hangup");
+    assert.equal(await evaluate(`(()=>{const body=document.getElementById("webphone-recent-calls");return body.rows.length===4&&body.rows[0].cells[1].textContent==="Incoming"&&body.rows[0].cells[3].textContent==="Connected"&&!body.rows[0].querySelector("button")})()`),true,"Answered incoming session appears exactly once");
+    assert.equal(await evaluate(`(()=>{document.getElementById("webphone-clear-calls").click();return document.getElementById("webphone-recent-calls").rows.length===0&&document.getElementById("webphone-recent-wrap").hidden})()`),true,"Explicit history clear");
+    console.log("Native incoming WSS decline, answer, foreground ringtone lifecycle, session history and encrypted echo passed",
+      {received:inboundAfter.rx-inboundBefore.rx,sent:inboundAfter.tx-inboundBefore.tx});
+  }
   await evaluate(`document.getElementById("webphone-disconnect").click();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser deregistration",45000);
   await until(()=>nativeContacts()===0,"native contact removal");
+  assert.equal(await evaluate(`document.getElementById("webphone-recent-calls").rows.length===0&&document.getElementById("webphone-clear-calls").disabled`),true,"Disconnect must clear phone session history");
   console.log("Native browser hangup and deregistration verified");
 }catch(err){
   console.log("Sanitized browser SIP transaction trace",JSON.stringify(sipTrace));
-  try{console.log("Native cleanup state",{contacts:nativeContacts(),channels:nativeChannels()});}catch{}
+  console.log("Sanitized browser signaling diagnostic codes",JSON.stringify(signalingTrace),{optionsAnswered});
+  try{console.log("Native cleanup state",{contacts:nativeContacts(),contactState:nativeContactState(),channels:nativeChannels()});}catch{}
   if(ws?.readyState===WebSocket.OPEN){
     try{const status=await evaluate('({origin:location.origin,secure:isSecureContext,phone:document.getElementById("webphone-status")?.textContent||"",login:document.getElementById("login-error")?.textContent||""})');
       console.log("Disposable browser state",status);

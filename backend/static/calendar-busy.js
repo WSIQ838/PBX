@@ -79,7 +79,87 @@
         busy:conflicts.filter(p=>!p.tentative).length,tentative:conflicts.filter(p=>p.tentative).length}];
     });
   }
-  const api={parse,compare};
+  // A separate strict importer for explicit UTC events and finite weekly recurrence.
+  // Only epoch pairs leave this parser; no summaries, UIDs or invitees.
+  function parseBookings(text){
+    if(typeof text!=="string"||new TextEncoder().encode(text).length>65536||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(text))
+      throw Error("Choose a valid UTF-8 calendar up to 64 KiB.");
+    const normalized=text.replace(/^\uFEFF/,"").replace(/\r\n/g,"\n");
+    if(normalized.includes("\r"))throw Error("Invalid calendar line ending.");
+    const lines=[];
+    for(const part of normalized.split("\n")){
+      if(/^[ \t]/.test(part)){
+        if(!lines.length||!lines[lines.length-1])throw Error("Invalid folded calendar line.");
+        lines[lines.length-1]+=part.slice(1);
+      }else lines.push(part);
+      if(lines[lines.length-1].length>16384||lines.length>2000)throw Error("Calendar line or count limit exceeded.");
+    }
+    while(lines.length&&lines[lines.length-1]==="")lines.pop();
+    if(lines.shift()?.toUpperCase()!=="BEGIN:VCALENDAR"||lines.pop()?.toUpperCase()!=="END:VCALENDAR")
+      throw Error("Expected one VCALENDAR with UTC events.");
+    const windows=[];let event=null,version=false,method=false,scale=false;
+    for(const line of lines){
+      const colon=line.indexOf(":");if(colon<1)throw Error("Invalid calendar property.");
+      const property=line.slice(0,colon).toUpperCase(),name=property.split(";")[0],value=line.slice(colon+1);
+      if(property==="BEGIN"&&value.toUpperCase()==="VEVENT"&&!event){event={};continue;}
+      if(property==="END"&&value.toUpperCase()==="VEVENT"&&event){
+        if(event.start===undefined||event.end===undefined||event.start%60||event.end%60||event.end-event.start<60||event.end-event.start>7*86400)
+          throw Error("Each event needs explicit whole-minute UTC start/end, lasting one minute to seven days.");
+        const count=event.repeat?.count||1,interval=event.repeat?.interval||1;
+        if(windows.length+count>24)throw Error("At most 24 materialized booking windows can be imported.");
+        for(let i=0;i<count;i++){
+          const offset=i*interval*604800,start=event.start+offset,end=event.end+offset;
+          if(end>=4102444800)throw Error("Repeated event exceeds the supported UTC date range.");
+          windows.push({start,end});
+        }
+        event=null;
+        continue;
+      }
+      if(name==="BEGIN"||name==="END")throw Error("Nested or timezone components are not supported; export individual UTC events.");
+      if(!event){
+        if(property==="VERSION"&&value==="2.0"&&!version){version=true;continue;}
+        if(property==="METHOD"&&value.toUpperCase()==="PUBLISH"&&!method){method=true;continue;}
+        if(property==="CALSCALE"&&value.toUpperCase()==="GREGORIAN"&&!scale){scale=true;continue;}
+        if(name==="PRODID"||name.startsWith("X-"))continue;
+        throw Error("Unsupported calendar envelope; use a static published event export.");
+      }
+      if(["RDATE","EXDATE","EXRULE","RECURRENCE-ID","DURATION"].includes(name))
+        throw Error("Recurrence exceptions and duration-only events are not supported; export expanded UTC events.");
+      if(name==="RRULE"){
+        if(property!=="RRULE"||event.repeat)throw Error("Use one supported weekly recurrence rule per event.");
+        const parts=new Map();
+        for(const part of value.toUpperCase().split(";")){
+          const match=/^(FREQ|COUNT|INTERVAL)=([A-Z]+|[0-9]{1,2})$/.exec(part);
+          if(!match||parts.has(match[1]))throw Error("Unsupported recurrence rule; use FREQ=WEEKLY;COUNT=2–24 with optional INTERVAL=1–4.");
+          parts.set(match[1],match[2]);
+        }
+        const count=Number(parts.get("COUNT")),interval=Number(parts.get("INTERVAL")??"1");
+        if(parts.get("FREQ")!=="WEEKLY"||!Number.isInteger(count)||count<2||count>24||
+          !Number.isInteger(interval)||interval<1||interval>4)
+          throw Error("Only finite weekly UTC recurrence with COUNT=2–24 and INTERVAL=1–4 is supported.");
+        event.repeat={count,interval};continue;
+      }
+      if(name==="STATUS"){
+        if(property!=="STATUS"||value.toUpperCase()!=="CONFIRMED"||event.status)throw Error("Only one confirmed or unspecified event status is supported.");
+        event.status=true;continue;
+      }
+      if(name==="TRANSP"){
+        if(property!=="TRANSP"||value.toUpperCase()!=="OPAQUE"||event.opaque)throw Error("Only one opaque or unspecified transparency value is supported.");
+        event.opaque=true;continue;
+      }
+      if(name==="DTSTART"||name==="DTEND"){
+        const key=name==="DTSTART"?"start":"end";
+        if(property!==name||event[key]!==undefined)throw Error("Use one explicit UTC start and end per event without parameters.");
+        event[key]=timestamp(value);continue;
+      }
+      // All supported event metadata is intentionally discarded.
+      if(!["UID","DTSTAMP","CREATED","LAST-MODIFIED","SEQUENCE","SUMMARY","DESCRIPTION","LOCATION","ORGANIZER","ATTENDEE","CLASS","CATEGORIES","COMMENT","CONTACT","GEO","PRIORITY","RESOURCES","URL","ATTACH","RELATED-TO","REQUEST-STATUS","COLOR","CONFERENCE","IMAGE","STRUCTURED-DATA"].includes(name)&&!name.startsWith("X-"))
+        throw Error("Unsupported event property; use a static UTC event export.");
+    }
+    if(event||!version||!windows.length)throw Error("No complete UTC events found.");
+    return windows;
+  }
+  const api={parse,compare,parseBookings};
   if(typeof module!=="undefined"&&module.exports)module.exports=api;
   else root.PBXCalendarBusy=api;
 })(typeof window!=="undefined"?window:globalThis);

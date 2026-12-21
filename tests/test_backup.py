@@ -82,8 +82,14 @@ class BackupTests(unittest.TestCase):
         state["auto_attendants"]=[{"number":"200","name":"Menu","prompt":pid,"choices":[{"digit":"1","destination":"100"}],"fallback":"100"}]
         r=self.client.put("/api/state",headers=HEADERS,json={"revision":1,"config":state})
         self.assertEqual(r.status_code,200,r.text)
+        with self.target.connect() as c:
+            c.execute("INSERT INTO chat_members VALUES(?,?,?)",("old-user","100","a"*32))
+            c.execute("INSERT INTO chat_messages(id,sender,recipient,at,body) VALUES(?,?,?,?,?)",("b"*32,"a"*32,"c"*32,1,"old private message"))
         data=self.export()
         r=self.restore(data)
+        with self.target.connect() as c:
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM chat_members").fetchone()[0],0)
+            self.assertEqual(c.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0],0)
         self.assertEqual(r.status_code,200,r.text)
         self.assertEqual(r.json(),{"revision":2,"status":"draft-restored"})
         rev,config=self.target.read()

@@ -64,6 +64,22 @@ Each enabled, named extension user can save up to 100 private contact names and 
 
 Contacts are stored in the local account database; they are not included in the portable configuration-only archive or configuration revision history. A full encrypted volume backup includes the account database, so protect it accordingly. Disabling an account or changing its assigned extension/role removes its current private address book, and restoring a portable configuration/account archive recreates accounts with empty address books. This deletion is logical, not guaranteed secure erasure from database pages or existing backups. Use the trusted local/HTTPS portal and store only contact data you are authorized to keep. The user interface clears its in-memory contact data when leaving the portal or signing out. Contact names and numbers are not recorded in the configuration audit log.
 
+### Import my external contacts
+
+Use **My extension → Import my external contacts** to choose or paste a
+UTF-8 CSV (up to 64 KiB and 100 rows) with the exact header `name,number`
+and unique international-format numbers. Preview shows adds, unchanged
+entries and conflicting names. Select **Allow reviewed name updates** only
+when intended. Confirm the reviewed import to apply all changes in one
+transaction; unrelated contacts remain unchanged, and no new contact
+grants calling or messaging permission. A changed session, draft revision,
+address book, import or selection invalidates the preview; preview again.
+The uploaded CSV and preview are not stored by the server. Names and numbers
+are not written to configuration audit or the shared directory. The UI
+clears import data and the preview on navigation, sign-out or tab hiding.
+If interrupted during apply, refresh the address book before retrying.
+The API tests passed; native HTTPS browser acceptance is added and pending.
+
 ## Shared company directory
 
 **Shared directory** is distinct from internal extensions and private address books. Administrators (including the recovery administrator) can add, search, update and remove up to 500 organization-approved business contact names and unique international-format numbers. Enabled assigned extension users can read/search them; operations monitors and unauthenticated clients cannot access the directory. Changes are version checked, take effect immediately without a new draft or restart, and record the actor and opaque ID, not the name or number. No contact grants outbound permission, initiates a call, sends a message or changes carrier configuration.
@@ -74,7 +90,7 @@ This is a single-organization PBX, not a tenant-scoped CRM. Publish only informa
 
 The [private OIDC integration](oidc.md) allows explicitly mapped named accounts with an already enrolled local authenticator to authenticate via a reviewed identity provider, then verify a fresh PBX TOTP code. Local password and recovery-token access remain available; organization identity does not assign PBX roles or extensions.
 
-Administrators may also import an approved UTF-8 CSV snapshot from a CRM through the [directory import workflow](directory-import.md). Assigned users cannot import or modify shared contacts.
+Administrators may also import an approved UTF-8 CSV snapshot from a CRM through the [directory import workflow](directory-import.md), including an optional [read-only HubSpot snapshot connector](hubspot-directory.md). Assigned users cannot import or modify shared contacts.
 
 ### Temporary declared availability
 
@@ -89,3 +105,5 @@ account assignment, disabling the account or restoring backups also invalidates
 it. No user-provided status message, history or external distribution is
 implemented. Refresh the directory to see current values; availability expiry is
 also interpreted when the UI renders. Private presence settings remain private.
+
+Optional [calendar availability connector](calendar-presence.md) permits an explicitly consenting assigned user to issue a revocable, write-only, short-lived busy/free capability. Separate from both declared availability and SIP device state; no routing effects, calendar identities or meeting contents.

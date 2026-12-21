@@ -878,18 +878,22 @@ jobs:
           docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip set logger on"
           docker compose -f compose.yaml -f compose.secure.yaml exec -d asterisk python3 /run/pbx-test/fixture.py
           sleep 1
-          for i in $(seq 1 15); do
+          # Qualification may overlap the startup transaction. The fixture
+          # responds to every OPTIONS on the same verified TLS transport; do
+          # not stop merely because it answered a single earlier transaction.
+          qualified=0
+          for i in $(seq 1 12); do
             docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip qualify carrier" || true
             sleep 3
-            if docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk test -f /tmp/pbx-tls-options-ok; then break; fi
-          done
-          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk test -f /tmp/pbx-tls-options-ok
-          for i in $(seq 1 10); do
             docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk asterisk -rx "pjsip show contacts" | tee /tmp/secure-carrier-contacts.txt
-            if grep -E 'carrier/sips:carrier-fixture.test:5062.*[[:space:]]Avail[[:space:]]' /tmp/secure-carrier-contacts.txt; then break; fi
-            sleep 1
+            if docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk test -s /tmp/pbx-tls-options-ok && \
+               grep -E 'carrier/sips:carrier-fixture.test:5062.*[[:space:]]Avail[[:space:]]' /tmp/secure-carrier-contacts.txt; then
+              qualified=1
+              break
+            fi
           done
-          grep -E 'carrier/sips:carrier-fixture.test:5062.*[[:space:]]Avail[[:space:]]' /tmp/secure-carrier-contacts.txt
+          test "$qualified" = 1
+          docker compose -f compose.yaml -f compose.secure.yaml exec -T asterisk cat /tmp/pbx-tls-options-ok | grep -E '^[1-9][0-9]*$'
       - name: Logs on failure
         if: failure()
         run: docker compose -f compose.yaml -f compose.secure.yaml logs --tail 100

@@ -373,8 +373,8 @@ credentials. Encrypted backups or historical storage may retain ciphertext
 and hashes; protect them. The implementation does not rotate desk/core SIP
 credentials, provide automated deployment orchestration or certify real site
 network or production acceptance. Use only in a controlled private lab until
-reviewed. Eight focused tests pass; updated native two-engine and browser
-dashboard validation is included in CI.
+reviewed. Eight focused tests and all 307 local Python tests passed. [Native two-engine
+delivery and rollback](https://github.com/WSIQ838/PBX/actions/runs/50851565683/job/156949694351) and [browser grant metadata/revocation](https://github.com/WSIQ838/PBX/actions/runs/50851565618/job/156949694714) passed on the initial delivery revision. The corrected unrelated secure-carrier fixture requires its own native rerun.
 
 Verify exact upstream registrations and local contacts. Reject wrong desk
 credentials, unlisted extension destinations, plaintext media, wrong

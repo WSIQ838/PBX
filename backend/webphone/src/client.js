@@ -78,6 +78,31 @@ $("webphone-ringer").addEventListener("change",()=>{
   if($("webphone-ringer").checked)ringer.arm();
   renderRinger(phone.state);
 });
+function renderRecentCalls(s){
+  const body=$("webphone-recent-calls"),rows=s.recentCalls;
+  body.replaceChildren();
+  $("webphone-recent-empty").hidden=rows.length>0;
+  $("webphone-recent-wrap").hidden=!rows.length;
+  $("webphone-clear-calls").disabled=!rows.length;
+  for(const row of rows){
+    const tr=document.createElement("tr");
+    const values=[new Date(row.endedAt).toLocaleString(),row.direction==="incoming"?"Incoming":"Outgoing",
+      row.peer,row.result,row.durationSeconds===null?"—":connectedDuration(0,row.durationSeconds*1000)];
+    for(const value of values){const td=document.createElement("td");td.textContent=value;tr.append(td);}
+    const td=document.createElement("td");
+    // Only re-prepare a previously dialed numeric internal destination.
+    // Caller ID is not proof of identity, and feature codes are never replayed.
+    const number=row.direction==="outgoing"&&profile?directoryDialNumber(row.peer,profile):"";
+    if(number){
+      const button=document.createElement("button");button.type="button";button.className="secondary";
+      button.textContent="Prepare "+number;button.disabled=s.registration!=="registered"||s.call!=="idle"||s.busy;
+      button.addEventListener("click",()=>{if(phone.state.registration==="registered"&&phone.state.call==="idle"&&!phone.state.busy){$("webphone-number").value=number;$("webphone-number").focus();}});
+      td.append(button);
+    }else td.textContent="—";
+    tr.append(td);body.append(tr);
+  }
+}
+$("webphone-clear-calls").addEventListener("click",()=>phone.clearRecentCalls());
 function render(s){
   $("webphone-status").textContent=s.status;
   const registered=s.registration==="registered", idle=s.call==="idle", active=s.call==="active";
@@ -99,6 +124,7 @@ function render(s){
   renderMedia(s);
   renderRinger(s);
   renderCallDetails(s);
+  renderRecentCalls(s);
 }
 $("webphone-signin").addEventListener("submit",async e=>{
   e.preventDefault();if(!profile||!profileLoader||connecting||inputs.busy)return;
@@ -135,7 +161,7 @@ function close(){
 }
 window.PBXWebphone={
   async open(load,directoryNumber=""){
-    const id=++view;profile=undefined;profileLoader=load;inputs.reset();render(phone.state);
+    const id=++view;profile=undefined;profileLoader=load;inputs.reset();phone.clearRecentCalls();render(phone.state);
     $("webphone-status").textContent="Checking browser-phone availability…";
     try{
       const p=await load();if(id!==view)return;

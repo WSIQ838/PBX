@@ -359,6 +359,7 @@ try{
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"echo hangup");
   await until(()=>nativeChannels()==="0","native echo channel teardown",45000);
   assert.equal(await evaluate(`document.getElementById("webphone-media").hidden`),true);
+  assert.equal(await evaluate(`(()=>{const body=document.getElementById("webphone-recent-calls"),r=body.rows[0];return body.rows.length===1&&r.cells[1].textContent==="Outgoing"&&r.cells[2].textContent==="*43"&&r.cells[3].textContent==="Connected"&&/^\\d+:\\d+(?::\\d+)?$/.test(r.cells[4].textContent)&&!r.querySelector("button")})()`),true,"Connected echo history without feature replay");
   if(!expectRelay){
     // Exercise native browser RFC4733 digits through a fixed menu and PIN,
     // never an external number or arbitrary dialplan input.
@@ -379,7 +380,10 @@ try{
     await evaluate(`document.getElementById("webphone-hangup").click();true`);
     await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"conference hangup");
     await until(()=>nativeChannels()==="0","native menu/conference teardown",45000);
-    console.log("Native browser RFC4733 keypad selected IVR route and admitted correct conference PIN");
+    const inviteCount=sipTrace.filter(s=>s.direction==="out"&&s.method==="INVITE").length;
+    assert.equal(await evaluate(`(()=>{const r=document.getElementById("webphone-recent-calls").rows[0],b=r.querySelector("button");if(!b||b.disabled||b.textContent!=="Prepare 210"||r.cells[3].textContent!=="Connected")return false;document.getElementById("webphone-number").value="";b.click();return document.getElementById("webphone-number").value==="210"})()`),true,"History prepares only the prior numeric destination");
+    assert.equal(sipTrace.filter(s=>s.direction==="out"&&s.method==="INVITE").length,inviteCount,"Preparing history must not initiate SIP");
+    console.log("Native browser RFC4733 keypad selected IVR route and admitted correct conference PIN; numeric history preparation did not dial");
     // The fixed synthetic endpoint is called from the disposable engine.
     // No trunks, external destinations or caller credentials are involved.
     const ringBefore=await evaluate("window.__pbxRingStarts");
@@ -391,6 +395,7 @@ try{
     await evaluate(`document.getElementById("webphone-decline").click();true`);
     await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"native decline");
     await until(()=>nativeChannels()==="0","declined native channel removed",45000);
+    assert.equal(await evaluate(`(()=>{const r=document.getElementById("webphone-recent-calls").rows[0];return r.cells[1].textContent==="Incoming"&&r.cells[3].textContent==="Not answered"&&!r.querySelector("button")})()`),true,"Declined incoming session is recorded without caller-ID replay");
     const declinedRings=await evaluate("window.__pbxRingStarts");
     await sleep(2600);
     assert.equal(await evaluate("window.__pbxRingStarts"),declinedRings,"Ringtone must stop after decline");
@@ -413,12 +418,15 @@ try{
     await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"incoming hangup");
     await until(()=>nativeChannels()==="0","answered native channel removed",45000);
     assert.equal(await evaluate(`document.getElementById("webphone-call-party").hidden&&document.getElementById("webphone-duration").hidden`),true,"Incoming identity and duration must clear at hangup");
-    console.log("Native incoming WSS decline, answer, foreground ringtone lifecycle and encrypted echo passed",
+    assert.equal(await evaluate(`(()=>{const body=document.getElementById("webphone-recent-calls");return body.rows.length===4&&body.rows[0].cells[1].textContent==="Incoming"&&body.rows[0].cells[3].textContent==="Connected"&&!body.rows[0].querySelector("button")})()`),true,"Answered incoming session appears exactly once");
+    assert.equal(await evaluate(`(()=>{document.getElementById("webphone-clear-calls").click();return document.getElementById("webphone-recent-calls").rows.length===0&&document.getElementById("webphone-recent-wrap").hidden})()`),true,"Explicit history clear");
+    console.log("Native incoming WSS decline, answer, foreground ringtone lifecycle, session history and encrypted echo passed",
       {received:inboundAfter.rx-inboundBefore.rx,sent:inboundAfter.tx-inboundBefore.tx});
   }
   await evaluate(`document.getElementById("webphone-disconnect").click();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser deregistration",45000);
   await until(()=>nativeContacts()===0,"native contact removal");
+  assert.equal(await evaluate(`document.getElementById("webphone-recent-calls").rows.length===0&&document.getElementById("webphone-clear-calls").disabled`),true,"Disconnect must clear phone session history");
   console.log("Native browser hangup and deregistration verified");
 }catch(err){
   console.log("Sanitized browser SIP transaction trace",JSON.stringify(sipTrace));

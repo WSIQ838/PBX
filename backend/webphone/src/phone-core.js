@@ -18,11 +18,25 @@ export function connectedDuration(startedAt,now){
   return (minutes>=60?Math.floor(minutes/60)+":":"")+String(minutes%60).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");
 }
 export class Phone {
-  constructor(create, update, time = 15000, closeTime = 35000, now = () => performance.now()) {
-    this.create=create; this.update=update; this.time=time; this.closeTime=closeTime; this.now=now; this.epoch=0; this.ua=null; this.timer=null;
-    this.state={registration:"disconnected",call:"idle",direction:"",peer:"",startedAt:null,held:false,muted:false,busy:false,status:"Not connected"};
+  constructor(create, update, time = 15000, closeTime = 35000, now = () => performance.now(), wallClock = () => Date.now()) {
+    this.create=create; this.update=update; this.time=time; this.closeTime=closeTime; this.now=now; this.wallClock=wallClock; this.epoch=0; this.ua=null; this.timer=null;
+    this.state={registration:"disconnected",call:"idle",direction:"",peer:"",startedAt:null,held:false,muted:false,busy:false,status:"Not connected",recentCalls:[]};
   }
   patch(values){Object.assign(this.state,values);this.update({...this.state});}
+  clearRecentCalls(){this.patch({recentCalls:[]});}
+  // Browser observations only, deliberately not a durable CDR or verified
+  // billing record. Never include SIP headers, DTMF, credentials or media.
+  finishCall(failed=false){
+    const s=this.state;
+    const recentCalls=s.call!=="idle"&&s.direction
+      ?[{direction:s.direction,peer:s.peer,endedAt:this.wallClock(),
+          durationSeconds:s.startedAt===null?null:Math.max(0,Math.floor((this.now()-s.startedAt)/1000)),
+          result:s.startedAt!==null?"Connected":failed?"Could not start":s.direction==="incoming"?"Not answered":"Not connected"},
+          ...s.recentCalls].slice(0,30)
+      :s.recentCalls;
+    this.patch({call:"idle",direction:"",peer:"",startedAt:null,held:false,muted:false,busy:false,
+      status:failed?"Call could not start. Check the internal number, microphone permission and engine.":"Call ended",recentCalls});
+  }
   async connect(profile,password) {
     if(this.ua || this.closing || this.state.busy || this.state.registration!=="disconnected") return;
     const epoch=++this.epoch;
@@ -36,7 +50,7 @@ export class Phone {
       onCallCreated:only(()=>{if(this.state.call==="idle")this.patch({call:"incoming",direction:"incoming",peer:"Unknown caller",startedAt:null,status:"Incoming call"});}),
       onCallReceived:only(peer=>this.patch({call:"incoming",direction:"incoming",peer:peer||"Unknown caller",startedAt:null,status:"Incoming call — answer or decline",busy:false})),
       onCallAnswered:only(()=>this.patch({call:"active",startedAt:this.state.startedAt??this.now(),status:"Call connected",busy:false})),
-      onCallHangup:only(()=>this.patch({call:"idle",direction:"",peer:"",startedAt:null,held:false,muted:false,busy:false,status:"Call ended"})),
+      onCallHangup:only(()=>this.finishCall()),
       onCallHold:only(held=>this.patch({held,status:held?"On hold":"Call connected",busy:false}))
     };
     try{
@@ -50,6 +64,7 @@ export class Phone {
     }catch(_){if(epoch===this.epoch)await this.close("Could not connect or register. Check certificate trust, password and network.");}
   }
   async close(message="Disconnected") {
+    this.clearRecentCalls();
     if(this.closing)return this.closing.catch(()=>{});
     if(!this.ua && this.state.registration==="disconnecting")return;
     const ua=this.ua;this.ua=null;++this.epoch;
@@ -94,8 +109,8 @@ export class Phone {
       await action();
     }catch(_){
       if(epoch===this.epoch){
-        if(kind==="call" && s.call==="outgoing")this.patch({call:"idle",direction:"",peer:"",startedAt:null});
-        this.patch({status:kind==="call"?"Call could not start. Check the internal number, microphone permission and engine.":"Call action failed."});
+        if(kind==="call" && s.call==="outgoing")this.finishCall(true);
+        else this.patch({status:kind==="call"?"Call could not start. Check the internal number, microphone permission and engine.":"Call action failed."});
       }
     }finally{if(epoch===this.epoch)this.patch({busy:false});}
   }

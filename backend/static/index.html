@@ -513,6 +513,11 @@
         <audio id="webphone-audio" autoplay controls></audio>
         <p class="small">Internal lab only. Keep this page open and allow microphone access. Leaving the page disconnects the phone. No emergency or external calls.</p>
       </div>
+      <div class="panel"><div class="panel-head"><h2>Current phone session calls</h2><button id="webphone-clear-calls" type="button" class="secondary" disabled>Clear history</button></div>
+        <p class="small">Up to 30 locally observed calls. Unanswered does not imply a missed call on another device. This list clears on disconnect or leaving the phone page.</p>
+        <p id="webphone-recent-empty" class="small">No completed calls in this phone session.</p>
+        <div class="table-scroll" id="webphone-recent-wrap" hidden><table><thead><tr><th>Ended (local)</th><th>Direction</th><th>Peer</th><th>Result</th><th>Connected</th><th>Prepare call</th></tr></thead><tbody id="webphone-recent-calls"></tbody></table></div>
+      </div>
     </section>
     <section id="deploy" class="page" hidden>
       <div class="panel"><h2>Generate Asterisk configuration</h2><p id="deploy-status"></p><p>Generate a complete config snapshot in the shared Docker volume. This does not reload Asterisk.</p>

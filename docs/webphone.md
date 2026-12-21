@@ -109,3 +109,21 @@ qualification assertion also requires an observed browser 200 OPTIONS
 response rather than relying on a previously available contact. Safe fixed
 header-category diagnostics assist further investigation without raw SIP
 content. [The corrected full native direct/relay browser job passed](https://github.com/WSIQ838/PBX/actions/runs/50681563020): actual OPTIONS responses and qualified inbound origination, incoming 135/135 RTP, outgoing 100/100 RTP, controls and relay-only 101/101 RTP with 104 independently counted relay packets and direct UDP denied, and native teardown. Real remote networks, Windows and physical endpoint acceptance remain open.
+
+
+## Current phone session calls
+
+The foreground browser phone includes a local list of the 30 most recent
+completed/failed calls it observed, with direction, remote display label or
+dialed target, local end time, connected duration, and a conservative result.
+This is not the server CDR, a verified missed-call list for other phones, or a
+billing record. No entries, passwords, SIP headers, keypad digits or audio are
+sent to the server or saved in browser storage. Select **Clear history** to
+remove all entries; the list is also cleared on disconnect, loss of
+registration, opening/leaving the phone page and browser page exit.
+
+Only a previously dialed allowed numeric internal destination can be prepared
+from history. Feature codes and incoming caller IDs are never replayed. The
+button only fills the number field: the user must explicitly select Call to
+initiate a new SIP dialog. The normal current profile and server dialplan still
+apply. No public/external or emergency calling is added.

@@ -13,7 +13,7 @@ The dedicated no-trunk native SIP CI scenario now deposits non-speech RTP via a 
 - Verify the disabled setting and generated allowlist, stale-report behavior, deletion/move from the actual handset and post-restart synchronization.
 - Verify that MIME/audio format and retention meet your organization's privacy requirements. Synthetic test WAVs, not live messages, are used in CI.
 
-The no-mail variant now also registers two distinct synthetic SIP mailbox endpoints and checks unsolicited `message-summary` MWI through empty, new, read, unread and deleted states. The unrelated mailbox must remain empty throughout. Native MWI validation is pending; this does not attest physical lamp behavior or subscribed MWI interoperability.
+The no-mail variant now also registers two distinct synthetic SIP mailbox endpoints and checks unsolicited `message-summary` MWI through empty, new, read, unread and deleted states. The unrelated mailbox must remain empty throughout. [Native MWI and all 16 call-feature scenarios passed](https://github.com/WSIQ838/PBX/actions/runs/50443361907); this does not attest physical lamp behavior or subscribed MWI interoperability.
 
 ## Optional own-mailbox read/unread/delete controls
 

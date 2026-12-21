@@ -6,6 +6,7 @@ import {mkdtemp,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import assert from "node:assert/strict";
+import {relayMediaPacketCount} from "./ci_turn_counter.mjs";
 import {createHash, createHmac, X509Certificate} from "node:crypto";
 
 const origin="https://127.0.0.1:8445";
@@ -52,10 +53,8 @@ function nativeContacts(){
   return nativeCli("pjsip show contacts").split("\n").filter(line=>/^\s*Contact:\s+101\//.test(line)).length;
 }
 function relayMediaPackets(){
-  const lines=execFileSync("sudo",["iptables","-L","PBX_CI_TURN","-n","-v","-x"],{encoding:"utf8",timeout:8000}).split("\n");
-  const counters=lines.map(line=>line.match(/^\s*(\d+)\s+\d+\s+ACCEPT\s+udp\s/)).filter(Boolean);
-  assert.equal(counters.length,2,"Expected exact relay UID media egress rules");
-  return counters.reduce((n,m)=>n+Number(m[1]),0);
+  const snapshot=execFileSync("sudo",["iptables-save","-c","-t","filter"],{encoding:"utf8",timeout:8000,maxBuffer:2_000_000});
+  return relayMediaPacketCount(snapshot);
 }
 function nativeChannels(){
   return nativeCli("core show channels count").match(/(\d+) active channels?/)?.[1];

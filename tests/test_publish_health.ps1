@@ -63,3 +63,7 @@ exit $code
 } finally {
     Remove-Item -Path $root -Recurse -Force -ErrorAction SilentlyContinue
 }
+# Expected negative subprocess exits are already asserted above. Return success
+# only after every assertion and cleanup completed, rather than leaking the
+# last intentional negative exit into the surrounding GitHub Actions shell.
+exit 0

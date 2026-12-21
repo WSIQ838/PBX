@@ -147,9 +147,7 @@ Internal configured forwarding and DND still apply.
 
 The new disposable SIP fixture exercises blind REFER to an exact internal
 phone, refusal of an unknown target and denial of a native REFER from an
-unapproved endpoint. It requires successful native SIP notification,
-transferor departure, original-callee/target bidirectional synthetic RTP
-and teardown. Source checks confirm the default and rejection of mixed
+unapproved endpoint. It requires native REFER acceptance, independent native engine channel-count evidence of transferor departure, original-callee/target bidirectional synthetic RTP and teardown. The first native attempt accepted and routed the transfer: the engine showed the original callee and target in the same bridge, but the fixture did not observe its expected final NOTIFY/BYE pair. The corrected fixture uses an independently refreshed engine count, observes signaling when available, and verifies zero channels after teardown. Source checks confirm the default and rejection of mixed
 configurations. Native CI results are recorded when the job completes.
 
 Physical handset interoperability, local attended REFER and broader

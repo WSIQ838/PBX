@@ -103,7 +103,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Validate encrypted SIP/media with real phones and secure carrier TLS/SRTP interoperability.
 - [x] Optional private VPN desk-phone deployment overlay, exact private TLS/SRTP bindings, loopback admin, validated generated/startup identity and read-only Windows VPN adapter preflight; [Isolated native TLS registration](https://github.com/WSIQ838/PBX/actions/runs/50685528723) and [Windows preflight source checks](https://github.com/WSIQ838/PBX/actions/runs/50685528714) passed.
 - [x] [Native published private-bind SDES-SRTP echo and plaintext rejection passed](https://github.com/WSIQ838/PBX/actions/runs/50704848733/job/156461893333) (100 authenticated synthetic frames, channel/contact removal).
-- [ ] Real VPN-connected remote endpoint media, site NAT/interruption and firewall acceptance, managed SBC with robust remote NAT traversal.
+- [x] Private Linux branch gateway source and separate Compose appliance, per-desk upstream registrations, fixed TLS/SRTP LAN/VPN binds and exact internal target routing, source tests and dedicated native two-engine CI pending.
+- [ ] Real VPN-connected remote endpoint media, site NAT/interruption and firewall acceptance, centralized branch lifecycle management and robust public NAT traversal/SBC acceptance.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
 - [x] Optional host-enforced named-account MFA policy (privileged roles or all accounts); limit pre-enrollment sessions to identity, setup and logout.
 - [x] Optional private single-issuer OIDC source integration, explicit immutable-subject binding, PKCE and local TOTP, scoped sessions and synthetic provider tests.

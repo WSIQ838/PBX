@@ -1,0 +1,91 @@
+name: PBX private branch gateway lab
+on:
+  pull_request:
+    branches: [main]
+    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tests/test_branch_gateway.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
+  push:
+    branches: [main]
+    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tests/test_branch_gateway.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  branch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: pbx-ci-branch-core-${{ github.run_id }}-${{ github.run_attempt }}
+      PBX_DISPOSABLE_BRANCH: '1'
+      PBX_VPN_BIND_IP: 10.77.89.1
+      PBX_BRANCH_CONFIG_DIR: /tmp/pbx-ci-branch-generated
+      PBX_BRANCH_TLS_DIR: /tmp/pbx-ci-branch-tls
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare private aliases and disposable credentials
+        run: |
+          set -euo pipefail
+          for ip in 10.77.89.1 10.77.90.1 10.77.91.1 10.77.91.2; do sudo ip addr add "$ip/32" dev lo; done
+          mkdir -m 700 tls "$PBX_BRANCH_TLS_DIR"
+          for name in admin sip; do
+            addr=127.0.0.1
+            if [ "$name" = sip ]; then addr="$PBX_VPN_BIND_IP"; fi
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$addr" -addext "subjectAltName=IP:$addr" -keyout "tls/$name.key" -out "tls/$name.crt" 2>/dev/null
+          done
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=10.77.91.1" -addext "subjectAltName=IP:10.77.91.1,IP:10.77.90.1" -keyout "$PBX_BRANCH_TLS_DIR/branch.key" -out "$PBX_BRANCH_TLS_DIR/branch.crt" 2>/dev/null
+          cp tls/sip.crt "$PBX_BRANCH_TLS_DIR/core-ca.pem"
+          # Only disposable CI keys are made readable to container UIDs; protected parent dirs.
+          chmod 644 tls/*.key tls/*.crt "$PBX_BRANCH_TLS_DIR"/*
+          python3 - <<'PY'
+          import secrets,json,os
+          from pathlib import Path
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
+          cfg={"core_ip":"10.77.89.1","vpn_ip":"10.77.90.1","lan_ip":"10.77.91.1","lan_cidr":"10.77.91.0/24",
+               "phones":[{"number":n,"desk_password":secrets.token_hex(24),"core_password":secrets.token_hex(24),"allowed_targets":[other]} for n,other in (("101","102"),("102","101"))]}
+          with os.fdopen(os.open("/tmp/pbx-ci-branch-input.json",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:json.dump(cfg,f)
+          PY
+          python3 tools/build_branch_gateway.py --config /tmp/pbx-ci-branch-input.json --output-dir "$PBX_BRANCH_CONFIG_DIR"
+          chmod 644 "$PBX_BRANCH_CONFIG_DIR"/*.conf
+          python3 -m unittest discover -s tests -p test_branch_gateway.py -v
+      - name: Build central PBX without trunks
+        run: |
+          docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml up -d --build --wait --wait-timeout 120 admin
+          python3 - <<'PY'
+          import json,ssl,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          ctx=ssl.create_default_context(cafile="tls/admin.crt")
+          headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
+          def call(path,method="GET",body=None):
+              req=urllib.request.Request("https://127.0.0.1:8445"+path,headers=headers,method=method,data=json.dumps(body).encode() if body is not None else None)
+              with urllib.request.urlopen(req,context=ctx,timeout=15) as res:return json.load(res)
+          cfg=json.loads(Path("/tmp/pbx-ci-branch-input.json").read_text())
+          state=call("/api/state")
+          assert state["network"]["remote_phone_ip"]=="10.77.89.1" and state["network"]["sip_security"]=="tls-srtp"
+          state=call("/api/state","PUT",{"revision":state["revision"],"config":{"extensions":[{"number":p["number"],"name":"Synthetic "+p["number"],"password":p["core_password"]} for p in cfg["phones"]]}})
+          assert not state["config"]["trunk"] and not state["config"]["additional_trunks"] and not state["config"]["outbound"]
+          call("/api/generate","POST",{"revision":state["revision"]})
+          PY
+          docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml up -d --build --wait --wait-timeout 120 asterisk
+      - name: Start independent Linux gateway
+        run: |
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml config --format json | python3 -c 'import sys,json;s=json.load(sys.stdin)["services"]["gateway"];assert s["network_mode"]=="host" and not s.get("ports") and all(v["read_only"] for v in s["volumes"])'
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml up -d --build --wait --wait-timeout 120
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'pjsip show transports'
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-pylibsrtp
+      - name: Verify separate registration, anchored media and negative scope
+        run: /usr/bin/python3 tests/ci_branch_gateway.py
+      - name: Failure diagnostics
+        if: failure()
+        run: |
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml logs --tail 100
+          docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml logs --tail 100 asterisk
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'pjsip show registrations' || true
+          docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml exec -T asterisk asterisk -rx 'pjsip show contacts' || true
+      - name: Destroy disposable branch and core
+        if: always()
+        run: |
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml down -v || true
+          docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml down -v || true
+          for ip in 10.77.89.1 10.77.90.1 10.77.91.1 10.77.91.2; do sudo ip addr del "$ip/32" dev lo || true; done
+          rm -rf /tmp/pbx-ci-branch-input.json "$PBX_BRANCH_CONFIG_DIR" "$PBX_BRANCH_TLS_DIR"

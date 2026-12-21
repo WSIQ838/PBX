@@ -175,6 +175,13 @@ jobs:
             -e PBX_CI_SIP_PASSWORD_105="$(sed -n '5p' /tmp/pbx-ci-feature-passwords)" \
             -e PBX_CI_SIP_PASSWORD_106="$(sed -n '6p' /tmp/pbx-ci-feature-passwords)" \
             -e PBX_CI_SIP_PASSWORD_107="$(sed -n '7p' /tmp/pbx-ci-feature-passwords)" admin python /tmp/ci_call_features.py
+          if [ "$PBX_CI_FEATURE_SCENARIO" = native-refer ]; then
+            for i in $(seq 1 10); do
+              if docker compose exec -T asterisk asterisk -rx 'core show channels count' | grep -q '^0 active channels'; then break; fi
+              sleep 1
+            done
+            docker compose exec -T asterisk asterisk -rx 'core show channels count' | grep -q '^0 active channels'
+          fi
       - name: Failure diagnostics
         if: failure()
         run: |

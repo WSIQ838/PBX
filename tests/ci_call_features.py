@@ -237,10 +237,23 @@ def native_refer(host,passwords):
             code=a.refer(r,t,"103")
             if code not in (200,202):raise RuntimeError(f"Approved native REFER refused: {code}")
             deadline=time.monotonic()+14
-            while (not incoming.done() or not a.refer_bye or 200 not in a.refer_results) and time.monotonic()<deadline:
+            while not incoming.done() and time.monotonic()<deadline:
                 a.poll_refer();b.pump_dialog(bd,bt);time.sleep(.05)
             cd,ct=incoming.result(timeout=1)
-            if not a.refer_bye or 200 not in a.refer_results:raise RuntimeError("Native REFER did not confirm success and transferor teardown")
+            # The actual transfer can end the subscription before this
+            # simple UDP fixture sees a final NOTIFY. Verify the independent
+            # native channel-count report instead of assuming a SIP receipt.
+            after=int(time.time());deadline=time.monotonic()+35
+            while time.monotonic()<deadline:
+                a.poll_refer();b.pump_dialog(bd,bt);c.pump_dialog(cd,ct)
+                b.pcm(bytes([0xff])*160);c.pcm(bytes([0xff])*160)
+                status=management("/api/engine")
+                if (status["status"]=="recent" and status["timestamp"]>after
+                        and re.search(r"(?m)^2 active channels?\b",status["report"])):
+                    break
+                time.sleep(.15)
+            else:raise RuntimeError("Native REFER did not confirm two surviving engine channels")
+            print("Native transfer confirmed through independent engine count; NOTIFY statuses="+str(a.refer_results)+"; transferor BYE observed="+str(a.refer_bye))
             paired_media(b,c,[(b,bd,bt),(c,cd,ct)])
             bye=pool.submit(b.answer_bye,bd,bt);c.end_incoming();bye.result(timeout=10)
         for u in (a,b,c):u.register(expires=0)

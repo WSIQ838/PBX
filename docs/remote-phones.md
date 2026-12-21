@@ -101,3 +101,5 @@ This mode deliberately does not configure a VPN/SBC or claim production
 security; external calls, public SIP forwarding, multi-site SBC appliance
 management and resilient remote media remain outside this isolated
 development feature.
+
+For sites needing independent local desk credentials and a separate private SIP relay rather than direct VPN phones, see the optional [Linux branch gateway appliance](branch-gateway.md). It requires its own explicit private LAN/VPN addresses and acceptance, not public SIP forwarding.

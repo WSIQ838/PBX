@@ -1,0 +1,9 @@
+*
+!Dockerfile
+!asterisk.conf
+!modules.conf
+!manager.conf
+!ari.conf
+!http.conf
+!rtp.conf
+!logger.conf

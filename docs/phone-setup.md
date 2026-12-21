@@ -13,6 +13,38 @@ An assigned named user can see their own non-secret profile in **My extension**,
 The automatic provisioning roadmap still includes additional verified vendor/model configuration templates, device inventory and controlled reprovisioning, secure TLS/SRTP and validation on actual phones.
 
 
+## Bulk SIP credential rotation
+
+From **Phone setup → Bulk SIP password rotation**, select 2–100 existing
+extensions, choose **Preview selection**, review the exact extension/name
+list, then explicitly confirm **Rotate selected passwords**. Missing,
+duplicated or stale selections refuse the whole operation. The non-secret
+preview digest binds the exact set to the saved draft revision. The commit
+generates a separate random 48-character password for every selected
+extension in a single transaction, leaves all other configuration unchanged,
+and creates one previous-draft recovery point. The audit records the named
+administrator and number of rotated phones, never passwords.
+
+Use a trusted private HTTPS session (or the original local-only isolated
+lab) and a protected password manager. Save each new password from the
+one-time masked response before applying; the UI can explicitly reveal
+them. The response is automatically cleared after 90 seconds, on hidden
+tab, refresh, sign-out or navigation, and can be cleared manually. Nothing
+is automatically copied, downloaded, sent to the phones or published to
+a generated snapshot. If visibility is lost during commit, the saved
+rotation may still have completed; inspect the draft and rotate again
+before applying if the credentials were lost.
+
+Current SIP sessions and the running engine are unchanged. Invalidate
+pending enrollment through the saved revision change, review and generate
+the new snapshot, and use a planned maintenance apply. Manually update
+the affected phones (or issue new approved one-time credentials) and verify
+that each new registration works and the old secrets no longer authorize
+registration after apply. Check the unselected phones still operate.
+Restoring the preceding draft can reintroduce old credentials; do not
+apply a compromised rollback without rotating again. No physical device
+reprovisioning or automatic restart is performed.
+
 ## One-time HTTPS enrollment
 
 In the separate secure lab, generate the current TLS-only snapshot (matching current network configuration), select the extension and open **HTTPS device enrollment**. Select Generic JSON or the documented Yealink V73, Grandstream GXP21xx account-1 or Cisco MPP line-1 lab template, supplying the device MAC for each vendor format. Issue the link only when ready to configure the device. The actual profile includes the SIP password and must be fetched over trusted HTTPS; no password is placed in the URL. Treat the URL as a bearer secret equal to the credential, and do not email it, paste it into chat, include it in logs, or place it in a public HTML page. The administrator should explicitly rotate SIP credentials for a new device/owner before generating.

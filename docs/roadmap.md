@@ -99,6 +99,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Exact admin-assigned SIP BLF watcher targets and separate target sharing opt-in, dedicated hint-only contexts, own sharing toggle and approved target list; source/API tests and [native SIP dialog-info scenario passed](https://github.com/WSIQ838/PBX/actions/runs/50539234442) with denied unrelated watcher/unshared target, idle/busy/idle, actual two-way RTP and termination notification.
 - [x] Bulk add-only device inventory CSV preview/atomic apply with version/link-bound approval, exact MAC/template validation and conflict/capacity/no-credential controls; nine enrollment/import tests passed.
 - [ ] Physical desk-phone BLF lamp behavior, subscription revocation and interoperability on target firmware.
+- [x] Administrator bulk SIP credential rotation of 2–100 exact existing extensions, revision/selection digest, explicit confirmation, transactional replacement, one-time bounded display, one previous draft and no automatic apply; focused API regression passed.
 - [ ] Device firmware compatibility, additional vendor/model templates, discovery and scheduled reprovisioning.
 - [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
 - [ ] Validate encrypted SIP/media with real phones and secure carrier TLS/SRTP interoperability.

@@ -105,7 +105,19 @@ try{
   assert.match(admin,/^[a-f0-9]{64}$/);
   await evaluate(`(()=>{document.getElementById("token").value=${JSON.stringify(admin)};document.getElementById("login-form").requestSubmit();})()`);
   await until(()=>evaluate("!document.getElementById('shell').hidden && !!document.querySelector('#conferences form')"),"administrator conference editor");
+  await evaluate(`(()=>{
+    document.querySelector('[data-page=provisioning]').click();
+    const select=document.getElementById('bulk-rotation-extensions');
+    for(const o of select.options)o.selected=['101','102'].includes(o.value);
+    select.dispatchEvent(new Event('change'));
+    document.getElementById('bulk-rotation-preview').click();
+  })()`);
+  await until(()=>evaluate("!document.getElementById('bulk-rotation-commit').disabled&&document.querySelectorAll('#bulk-rotation-results tbody tr').length===2"),"exact bulk SIP rotation preview");
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('#bulk-rotation-results tbody tr')].map(r=>r.cells[0].textContent)"),["101","102"]);
+  assert.equal(await evaluate(`(()=>{const old=window.confirm;let asked=false;window.confirm=()=>{asked=true;return false};document.getElementById('bulk-rotation-commit').click();window.confirm=old;return asked&&document.getElementById('bulk-rotation-secrets').hidden})()`),true,"Bulk rotation requires explicit confirmation");
   await evaluate("document.querySelector('[data-page=messaging]').click()");
+  assert.equal(await evaluate("document.getElementById('bulk-rotation-results').childElementCount===0&&document.getElementById('bulk-rotation-secrets').hidden"),true,"Navigation clears bulk rotation preview");
+  console.log("Native browser exact bulk SIP rotation preview, cancellation and navigation cleanup passed");
   await until(()=>evaluate("!document.getElementById('messaging-form').hidden && document.getElementById('messaging-form').elements.sender.value==='+12025550104'"),"secondary sender available while primary is assigned");
   assert.deepEqual(await evaluate("[...document.getElementById('messaging-form').elements.sender.options].map(o=>o.value)"),["+12025550104"]);
   assert.deepEqual(await evaluate("[...document.getElementById('messaging-form').elements.to.options].map(o=>o.value)"),["+12025550103"]);

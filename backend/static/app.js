@@ -30,7 +30,7 @@ function showPage(page,directoryNumber="") {
   if(page!=="recordings")clearRecordingPlayback();
   if(page!=="messaging")clearInbox();
   if(page!=="extensions"){clearImportSecrets();clearImportPreview();}
-  if(page!=="provisioning"){clearSipSecret();clearEnrollment();clearDeviceImport();}
+  if(page!=="provisioning"){clearSipSecret();clearEnrollment();clearDeviceImport();clearBulkRotation();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
   $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="chat")openChat(); if(page==="personal_sms")openPersonalSms(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"),directoryNumber);else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
@@ -268,13 +268,13 @@ $("oidc-completion").addEventListener("submit",async e=>{
   finally{setBusy(false);}
 });
 void inspectOIDC();
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearInbox();clearContacts();clearSharedContacts();closeChat();clearDeviceImport();clearQueueHistory();clearQueueWallboard();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearBulkRotation();clearInbox();clearContacts();clearSharedContacts();closeChat();clearDeviceImport();clearQueueHistory();clearQueueWallboard();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
   if(page==="engine"){await loadEngine();return;}
   if(page==="live_calls"){await loadLiveCalls();return;}
-  if(page==="provisioning"){clearSipSecret();await loadPhoneSetup();return;}
+  if(page==="provisioning"){clearSipSecret();clearBulkRotation();await loadPhoneSetup();return;}
   if(page==="calls"){await loadCalls();return;}
   if(page==="call_archive"){await loadCallArchive();return;}
   if(page==="queue_report"){await loadQueueReport();return;}
@@ -553,6 +553,70 @@ $("device-import-apply").addEventListener("click",async()=>{
   }finally{deviceImportBusy=false;deviceBusy=false;if(session===token&&!$("provisioning").hidden)void loadDevices();}
 });
 
+let bulkRotationSequence=0,bulkRotationPlan=null,bulkRotationSecrets=[],bulkRotationTimer=null,bulkRotationReveal=false;
+function clearBulkRotationSecrets(){
+  if(bulkRotationTimer)clearTimeout(bulkRotationTimer);bulkRotationTimer=null;
+  bulkRotationSecrets=[];bulkRotationReveal=false;
+  $("bulk-rotation-credentials").replaceChildren();$("bulk-rotation-secrets").hidden=true;
+}
+function invalidateBulkRotation(){
+  bulkRotationSequence++;bulkRotationPlan=null;
+  $("bulk-rotation-commit").disabled=true;$("bulk-rotation-results").replaceChildren();
+}
+function clearBulkRotation(){
+  invalidateBulkRotation();clearBulkRotationSecrets();$("bulk-rotation-status").textContent="";
+  for(const o of $("bulk-rotation-extensions").options)o.selected=false;
+}
+function renderBulkRotationSecrets(){
+  table("bulk-rotation-credentials",["Extension","Name","New SIP password"],bulkRotationSecrets.map(x=>[x.number,x.name,bulkRotationReveal?x.password:"••••••••••••"]));
+  $("bulk-rotation-reveal").textContent=bulkRotationReveal?"Hide passwords":"Reveal passwords";
+}
+function bulkSelected(){return [...$("bulk-rotation-extensions").selectedOptions].map(o=>o.value).sort();}
+$("bulk-rotation-extensions").addEventListener("change",invalidateBulkRotation);
+$("bulk-rotation-clear").addEventListener("click",clearBulkRotationSecrets);
+$("bulk-rotation-reveal").addEventListener("click",()=>{bulkRotationReveal=!bulkRotationReveal;renderBulkRotationSecrets();});
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearBulkRotation();});
+window.addEventListener("pagehide",clearBulkRotation);
+$("bulk-rotation-preview").addEventListener("click",async()=>{
+  if(busy)return;
+  if(bulkRotationSecrets.length){$("bulk-rotation-status").textContent="Save or clear the existing passwords before rotating again.";return;}
+  invalidateBulkRotation();const seq=bulkRotationSequence,session=token,extensions=bulkSelected(),revision=state.revision;
+  if(extensions.length<2){$("bulk-rotation-status").textContent="Select at least two existing extensions.";return;}
+  setBusy(true);
+  try{
+    const result=await request("/api/provisioning/bulk-rotation/preview","POST",{revision,extensions});
+    if(seq!==bulkRotationSequence||session!==token||$("provisioning").hidden||document.hidden)return;
+    bulkRotationPlan={revision,extensions,preview_digest:result.preview_digest};
+    table("bulk-rotation-results",["Selected extension","Name"],result.extensions.map(x=>[x.number,x.name]));
+    $("bulk-rotation-status").textContent="Validated "+result.extensions.length+" extensions. No changes saved.";
+    $("bulk-rotation-commit").disabled=false;
+  }catch(err){if(seq===bulkRotationSequence&&session===token)$("bulk-rotation-status").textContent=err.message;}
+  finally{setBusy(false);}
+});
+$("bulk-rotation-commit").addEventListener("click",async()=>{
+  if(busy||!bulkRotationPlan||bulkRotationSecrets.length)return;
+  const plan=bulkRotationPlan;
+  if(JSON.stringify(bulkSelected())!==JSON.stringify(plan.extensions)||state.revision!==plan.revision){invalidateBulkRotation();$("bulk-rotation-status").textContent="Selection or draft changed; preview again.";return;}
+  if(!confirm("Replace SIP passwords for "+plan.extensions.length+" selected phones in one saved draft? They will need the new passwords after the next engine apply."))return;
+  const seq=bulkRotationSequence,session=token;
+  setBusy(true);$("bulk-rotation-commit").disabled=true;
+  try{
+    const result=await request("/api/provisioning/bulk-rotation","POST",{...plan,confirmed:true});
+    if(seq!==bulkRotationSequence||session!==token||$("provisioning").hidden||document.hidden){
+      if(session===token)notice("Passwords were rotated in the draft, but the one-time response was cleared. Rotate again if needed.",true);
+      return;
+    }
+    invalidateBulkRotation();
+    bulkRotationSecrets=result.credentials;bulkRotationReveal=false;renderBulkRotationSecrets();$("bulk-rotation-secrets").hidden=false;
+    bulkRotationTimer=setTimeout(clearBulkRotationSecrets,90000);
+    $("bulk-rotation-status").textContent="Saved draft revision "+result.revision+". Record the new passwords before applying.";
+    // Never hold undisplayed returned passwords while waiting for another fetch.
+    const fresh=await request("/api/state");if(session===token){state=fresh;render();setupRevision=null;$("rotate-sip").disabled=true;}
+  }catch(err){
+    if(session===token&&!$("provisioning").hidden){invalidateBulkRotation();$("bulk-rotation-status").textContent=err.message+" Refresh the draft before retrying.";}
+  }finally{setBusy(false);}
+});
+
 function profileRows(p){return [["Extension",p.extension],["Display name",p.display_name],["Authentication username",p.auth_username],["Advertised host (verify reachability)",p.advertised_host||"Not configured"],["SIP port",String(p.port)],["Transport",p.transport],["Media encryption",p.media_security],["Codecs",p.codecs.join(", ")],["DTMF",p.dtmf],["Maximum registered contacts",String(p.max_contacts)]];}
 function renderSetupChoices(c){
   const select=$("setup-extension"), previous=select.value;
@@ -561,6 +625,10 @@ function renderSetupChoices(c){
     const o=document.createElement("option");o.value=e.number;o.textContent=e.number+" — "+e.name;select.append(o);
   }
   if(c.extensions.some(e=>e.number===previous))select.value=previous;
+  const bulk=$("bulk-rotation-extensions"),selected=new Set(bulkSelected());
+  bulk.replaceChildren();
+  for(const e of c.extensions){const o=new Option(e.number+" — "+e.name,e.number);o.selected=selected.has(e.number);bulk.add(o);}
+  if(bulkRotationPlan&&bulkRotationPlan.revision!==state.revision)invalidateBulkRotation();
 }
 async function loadPhoneSetup(){
   clearSipSecret();clearEnrollment();setupRevision=null;

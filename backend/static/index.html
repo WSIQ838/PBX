@@ -112,6 +112,15 @@
         <p class="small">Rotation creates a new saved draft revision and replaces the old password on the next engine apply. Save the new value privately. The current saved password cannot be retrieved.</p>
         <div id="setup-secret-panel" hidden><label>New SIP password (shown once)<input id="setup-secret" type="password" readonly autocomplete="off"></label><div class="form-actions"><button id="reveal-sip" type="button" class="secondary">Show password</button><button id="clear-sip" type="button" class="secondary">Clear password</button></div><p class="small">Cleared after 90 seconds or when leaving this page. Keep it in a password manager, not on a screenshot or shared clipboard.</p></div>
       </div>
+      <div class="panel"><h2>Bulk SIP password rotation</h2>
+        <p>Select 2–100 existing extensions and review the exact selection. Rotation replaces all selected passwords in one saved draft; the current engine continues using the applied snapshot until maintenance apply. Save the new credentials privately before continuing.</p>
+        <label>Selected extensions<select id="bulk-rotation-extensions" multiple size="6"></select></label>
+        <div class="form-actions"><button id="bulk-rotation-preview" type="button" class="secondary">Preview selection</button><button id="bulk-rotation-commit" type="button" class="danger" disabled>Rotate selected passwords</button></div>
+        <p id="bulk-rotation-status" role="status"></p><div id="bulk-rotation-results"></div>
+        <div id="bulk-rotation-secrets" hidden><h3>One-time new passwords</h3><p class="small">These are cleared after 90 seconds, when hiding the tab, signing out, refreshing or leaving Phone setup. Save each in your protected password manager.</p>
+          <div id="bulk-rotation-credentials"></div><div class="form-actions"><button id="bulk-rotation-reveal" type="button" class="secondary">Reveal passwords</button><button id="bulk-rotation-clear" type="button" class="secondary">Clear passwords</button></div>
+        </div>
+      </div>
       <div class="panel"><div class="panel-head"><h2>Managed device inventory</h2><button id="refresh-devices" class="secondary" type="button">Refresh</button></div>
         <p>Track one assigned physical device per extension. A claimed profile is not proof of registration or device identity. Inventory changes invalidate pending enrollment links but do not revoke a previously downloaded SIP password.</p>
         <div id="device-inventory-table"></div><p id="device-inventory-status" role="status"></p>

@@ -114,6 +114,49 @@ class Store:
             self.audit_event(c,"sip-credential-rotate",current+1,actor,number)
         return current+1,password
 
+    @staticmethod
+    def rotation_plan(revision,config,numbers):
+        # Selection is complete and exact; never fall back to all extensions.
+        if not 2<=len(numbers)<=100 or len(set(numbers))!=len(numbers):
+            raise ValueError("Select 2–100 distinct existing extensions")
+        phones={e.number:e for e in config.extensions}
+        if any(number not in phones for number in numbers):
+            raise ValueError("Unknown phone extension in selection")
+        selected=[{"number":n,"name":phones[n].name} for n in sorted(numbers)]
+        digest=hashlib.sha256(json.dumps({"action":"bulk-sip-rotation-v1","revision":revision,"extensions":selected},
+                                      sort_keys=True,separators=(",",":")).encode()).hexdigest()
+        return selected,digest
+
+    def preview_sip_rotation(self,expected,numbers):
+        with self.connect() as c:
+            c.execute("BEGIN")
+            revision,config=self.current(c)
+            if revision!=expected:raise Conflict("Configuration changed; refresh and preview again.")
+            rows,digest=self.rotation_plan(revision,config,numbers)
+            return {"revision":revision,"extensions":rows,"preview_digest":digest}
+
+    def rotate_sip_passwords(self,expected,numbers,digest,actor):
+        with self.connect() as c:
+            c.execute("BEGIN IMMEDIATE")
+            current,previous=self.current(c)
+            if current!=expected:raise Conflict("Configuration changed; refresh and preview again.")
+            selected,actual=self.rotation_plan(current,previous,numbers)
+            if not secrets.compare_digest(actual,digest):
+                raise Conflict("Rotation selection changed; preview again.")
+            # Preserve every unselected field and password. No generated
+            # engine snapshot, session or inventory is mutated by this call.
+            data=previous.model_dump()
+            credentials=[]
+            for phone in data["extensions"]:
+                if phone["number"] not in numbers:continue
+                phone["password"]=secrets.token_hex(24)
+                credentials.append({k:phone[k] for k in ("number","name","password")})
+            config=Configuration.model_validate(data).with_secrets(Configuration())
+            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1, ?, ?)",(current,previous.model_dump_json()))
+            c.execute("UPDATE settings SET revision=?,data=? WHERE id=1",(current+1,config.model_dump_json()))
+            self.audit_event(c,"sip-credential-bulk-rotate",current+1,actor,str(len(selected)))
+            return {"revision":current+1,"credentials":sorted(credentials,key=lambda r:r["number"]),"status":"draft-rotated"}
+
     def audit_event(self, conn, action, revision, actor="local-recovery", subject=""):
         conn.execute("INSERT INTO audit(at,action,revision,actor,subject) VALUES (?,?,?,?,?)",
                      (datetime.now(timezone.utc).isoformat(), action, revision, actor, subject))

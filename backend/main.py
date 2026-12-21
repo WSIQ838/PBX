@@ -83,6 +83,22 @@ class CredentialRotation(StrictModel):
     def valid_extension(cls,value): return extension_number(value)
 
 
+class BulkRotationPreview(StrictModel):
+    revision:int=Field(ge=0,strict=True)
+    extensions:list[str]=Field(min_length=2,max_length=100)
+
+    @field_validator("extensions")
+    @classmethod
+    def validate_extensions(cls,values):
+        if len(set(values))!=len(values):raise ValueError("Select distinct extensions")
+        return [extension_number(n) for n in values]
+
+
+class BulkRotationCommit(BulkRotationPreview):
+    preview_digest:str=Field(pattern=r"^[a-f0-9]{64}$")
+    confirmed:bool=Field(strict=True)
+
+
 class ExtensionImport(StrictModel):
     revision: int
     csv: str = Field(min_length=1,max_length=16000)
@@ -607,6 +623,17 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except ValueError:
             raise HTTPException(404,"Phone extension not found")
         return {"revision":rev,"extension":body.extension,"password":password,"status":"draft-rotated"}
+
+    @app.post("/api/provisioning/bulk-rotation/preview")
+    def preview_bulk_rotation(body:BulkRotationPreview,actor:Principal=Depends(authorize)):
+        try:return store.preview_sip_rotation(body.revision,body.extensions)
+        except ValueError:raise HTTPException(422,"Select existing phones only")
+
+    @app.post("/api/provisioning/bulk-rotation")
+    def commit_bulk_rotation(body:BulkRotationCommit,actor:Principal=Depends(authorize)):
+        if not body.confirmed:raise HTTPException(422,"Explicit rotation confirmation required")
+        try:return store.rotate_sip_passwords(body.revision,body.extensions,body.preview_digest,actor.username)
+        except ValueError:raise HTTPException(422,"Invalid phone selection or rotation")
 
     def portal_state(actor,secure=False,authorization=""):
         rev, config = store.read()

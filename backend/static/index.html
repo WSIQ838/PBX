@@ -89,6 +89,7 @@
           <label class="full">BLF targets for this phone (optional, comma-separated extensions)<input name="blf_targets" maxlength="99" placeholder="102,103" autocomplete="off"></label>
           <p class="small full">Up to 20 other existing internal phones. A target is monitored only if it separately allows SIP busy lamp sharing. Save, generate and apply to change subscriptions.</p>
           <label class="full toggle-field"><input name="internal_transfer" type="checkbox"> Allow internal feature-code transfers (#1 blind, *2 attended)</label>
+          <label class="full toggle-field"><input name="native_refer" type="checkbox"> Allow native SIP REFER (isolated direct-call lab only)</label>
           <p id="ext-help" class="small full">Save the password to your own password manager before saving. It will not be shown again.</p>
           <div class="form-actions full"><button type="submit">Save extension</button><button type="button" id="ext-reset" class="secondary">Clear</button></div>
         </form>

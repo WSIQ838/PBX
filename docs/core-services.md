@@ -125,3 +125,36 @@ The Asterisk image explicitly sets the default music-on-hold class to the bundle
 A dedicated synthetic hosted conference CI scenario attempts member-only admission, host PIN denial for attendee, waiting-attendee media isolation, host-arrival media and automatic attendee disconnect after the last host leaves. The [native hosted conference test passed](https://github.com/WSIQ838/PBX/actions/runs/50400883084), including 100 matching media payloads in each direction after host join and zero matching waiting-attendee payloads; this is not physical phone or external meeting acceptance.
 
 A separate isolated booking-gate fixture creates finite UTC admission windows relative to its disposable runner clock and attempts approved member calls during the open window and denials during future/expired windows. It also checks outsider rejection and open-room RTP. The [native gate check passed](https://github.com/WSIQ838/PBX/actions/runs/50401129290) with 100 matching PCMU payloads each way and the expected denials. Exact transition/overrun behavior remains a separate live acceptance task.
+
+## Native SIP REFER in the isolated direct-call lab
+
+An administrator can explicitly enable **Allow native SIP REFER** on an
+extension. It is off in existing configurations, separately from DTMF
+feature-code transfer, and may be saved only in a dedicated direct-call
+configuration with three or more phones, no trunks, inbound or outbound
+routes, ring groups, queues, IVRs, conferences, schedules, mailboxes,
+recording, monitoring, parking, pickup or DTMF feature transfer.
+Use a disposable project, not a live deployment.
+
+Only the specifically approved endpoint gets `allow_transfer=yes`.
+Both legs receive the explicit `pbx-native-refer` transfer context; it
+contains only exact configured phone numbers, no echo/feature codes,
+include, dial patterns or `external_replaces` handler. Generated direct
+dials decline endpoint redirections. Configurations mixing native REFER
+with the previously supported service, recording or external routing
+policies are rejected rather than silently applying an unsafe combination.
+Internal configured forwarding and DND still apply.
+
+The new disposable SIP fixture exercises blind REFER to an exact internal
+phone, refusal of an unknown target and denial of a native REFER from an
+unapproved endpoint. It requires successful native SIP notification,
+transferor departure, original-callee/target bidirectional synthetic RTP
+and teardown. Source checks confirm the default and rejection of mixed
+configurations. Native CI results are recorded when the job completes.
+
+Physical handset interoperability, local attended REFER and broader
+production transfer combinations remain unverified. The existing
+feature-code blind/attended transfer implementation remains available in
+ordinary configurations. [Asterisk remote attended-transfer behavior and
+TRANSFER_CONTEXT](https://docs.asterisk.org/Configuration/Channel-Drivers/SIP/Configuring-res_pjsip/res_pjsip-Remote-Attended-Transfers/)
+explains why external replacements are not enabled in this first mode.

@@ -15,7 +15,7 @@ import re
 import time
 from threading import Event
 from concurrent.futures import ThreadPoolExecutor
-from ci_sip import TestUA, check_fixture, management, paired_media, parse_request, auth
+from ci_sip import TestUA, check_fixture, management, paired_media, parse_request, auth, negotiated_media
 
 
 def fixture():
@@ -45,6 +45,12 @@ def fixture():
             or len(routes)!=1 or routes[0]["number"]!=("210" if scenario=="group-transfer" else "211")
             or routes[0]["members"]!=["102"] or not routes[0]["agent_transfer"]):
             raise RuntimeError("Unexpected service transfer fixture")
+    elif scenario=="native-refer":
+        if (transfer_members or {n for n,e in phones.items() if e.get("native_refer")}!={"101"}
+            or cfg["parking"] is not None or cfg["additional_parking"] or cfg["ring_groups"] or cfg["queues"]
+            or cfg["conferences"] or cfg["mailboxes"] or cfg["auto_attendants"] or cfg["business_hours"]
+            or cfg["active_call_members"] or cfg["recording"]["queue_numbers"]):
+            raise RuntimeError("Unexpected isolated native REFER fixture")
     elif scenario=="pickup":
         if (transfer_members or cfg["parking"] is not None or cfg["additional_parking"] or cfg["queues"] or cfg["ring_groups"]
             or {n:e["pickup_group"] for n,e in phones.items() if e["pickup_group"]}!={"102":1,"103":1}):
@@ -144,6 +150,103 @@ def transfer(host,passwords,attended=False):
     finally:
         for u in (a,b,c):u.close()
 
+
+
+class ReferUA(TestUA):
+    def __init__(self,*args):
+        super().__init__(*args)
+        self.refer_results=[]
+        self.refer_bye=False
+
+    def handle_auxiliary(self,request):
+        method,_,headers,body=request
+        if method=="NOTIFY" and headers["call-id"]==self.callid and headers.get("event","").split(";")[0]=="refer":
+            self.response(200,"OK",headers,self.tag)
+            match=re.match(r"SIP/2.0 ([0-9]{3})",body)
+            if match:self.refer_results.append(int(match[1]))
+        elif method=="BYE" and headers["call-id"]==self.callid:
+            self.response(200,"OK",headers,self.tag)
+            self.refer_bye=True
+        elif method in ("INVITE","UPDATE") and headers["call-id"]==self.callid:
+            if body:self.rtp.connect(negotiated_media(body,self.host))
+            self.response(200,"OK",headers,self.tag,self.offer() if body else "")
+        else:super().handle_auxiliary(request)
+
+    def refer(self,remote,to,target):
+        if target not in ("103","104","999"):raise ValueError("Only synthetic REFER targets")
+        extra=(f"Refer-To: <sip:{target}@{self.host}>",)
+        p=self.send("REFER",remote,3,self.branch(),to=to,extra=extra)
+        code,headers,_=self.final(3,"REFER",p)
+        if code in (401,407):
+            challenge=headers.get("www-authenticate")
+            if not challenge:raise RuntimeError("Unexpected REFER authentication challenge")
+            digest=auth(challenge,self.user,self.password,"REFER",remote)
+            p=self.send("REFER",remote,4,self.branch(),to=to,authorization=digest,extra=extra)
+            code,_,_=self.final(4,"REFER",p)
+        return code
+
+    def poll_refer(self):
+        self.signal.setblocking(False)
+        try:
+            while True:
+                try:packet=self.signal.recv(32768)
+                except BlockingIOError:break
+                request=parse_request(packet)
+                if request:self.handle_auxiliary(request)
+        finally:self.signal.settimeout(.5)
+
+    def finish(self,remote,to):
+        p=self.send("BYE",remote,10,self.branch(),to=to)
+        code,h,_=self.final(10,"BYE",p)
+        if code==401:
+            digest=auth(h["www-authenticate"],self.user,self.password,"BYE",remote)
+            p=self.send("BYE",remote,11,self.branch(),to=to,authorization=digest)
+            code,_,_=self.final(11,"BYE",p)
+        if code!=200:raise RuntimeError("Native REFER fixture BYE failed")
+
+
+def native_refer(host,passwords):
+    # Positive and negative cases use separate dialogs and fixed private
+    # destinations. No arbitrary URI or external network is contacted.
+    a,b,c=(ReferUA(host,passwords[n],n) for n in ("101","102","103"))
+    try:
+        for u in (a,b,c):u.register()
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            # Non-enabled caller cannot originate native transfer.
+            r,t,cd,ct=connect(pool,b,c,"103")
+            code=b.refer(r,t,"104")
+            if code<400:raise RuntimeError("Unapproved handset native REFER accepted")
+            paired_media(b,c,[(b,b.callid,b.tag),(c,cd,ct)])
+            bye=pool.submit(c.answer_bye,cd,ct);b.finish(r,t);bye.result(timeout=10)
+            # Approved caller still cannot transfer to an unknown number.
+            r,t,bd,bt=connect(pool,a,b,"102")
+            a.refer_results=[];a.refer_bye=False
+            code=a.refer(r,t,"999")
+            deadline=time.monotonic()+6
+            while code<400 and not any(x>=200 for x in a.refer_results) and time.monotonic()<deadline:
+                a.poll_refer();b.pump_dialog(bd,bt);time.sleep(.05)
+            if code<400 and not any(x>=400 for x in a.refer_results):
+                raise RuntimeError("Unknown REFER target did not receive explicit refusal")
+            paired_media(a,b,[(a,a.callid,a.tag),(b,bd,bt)])
+            bye=pool.submit(b.answer_bye,bd,bt);a.finish(r,t);bye.result(timeout=10)
+            # Real native blind REFER and verified original-callee media.
+            r,t,bd,bt=connect(pool,a,b,"102")
+            a.refer_results=[];a.refer_bye=False
+            paired_media(a,b,[(a,a.callid,a.tag),(b,bd,bt)])
+            incoming=pool.submit(c.answer)
+            code=a.refer(r,t,"103")
+            if code not in (200,202):raise RuntimeError(f"Approved native REFER refused: {code}")
+            deadline=time.monotonic()+14
+            while (not incoming.done() or not a.refer_bye or 200 not in a.refer_results) and time.monotonic()<deadline:
+                a.poll_refer();b.pump_dialog(bd,bt);time.sleep(.05)
+            cd,ct=incoming.result(timeout=1)
+            if not a.refer_bye or 200 not in a.refer_results:raise RuntimeError("Native REFER did not confirm success and transferor teardown")
+            paired_media(b,c,[(b,bd,bt),(c,cd,ct)])
+            bye=pool.submit(b.answer_bye,bd,bt);c.end_incoming();bye.result(timeout=10)
+        for u in (a,b,c):u.register(expires=0)
+        print("Native SIP REFER accepted exact internal destination; unknown target and unapproved endpoint denied; confirmed original-callee two-way RTP and teardown")
+    finally:
+        for u in (a,b,c):u.close()
 
 
 def service_transfer(host,passwords,target):
@@ -817,7 +920,8 @@ def booking_gate(host,passwords):
 if __name__=="__main__":
     host,passwords=fixture()
     scenario=os.environ.get("PBX_CI_FEATURE_SCENARIO")
-    if scenario=="transfer":transfer(host,passwords)
+    if scenario=="native-refer":native_refer(host,passwords)
+    elif scenario=="transfer":transfer(host,passwords)
     elif scenario=="attended-transfer":transfer(host,passwords,attended=True)
     elif scenario=="parking":parking(host,passwords)
     elif scenario=="group-transfer":service_transfer(host,passwords,"210")

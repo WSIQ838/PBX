@@ -12,7 +12,8 @@ have been approved.
   output, Windows installer digest and build provenance.
 - Verify all current CI jobs, including the isolated SIP/RTP feature matrix,
   full recovery drill, admission checks, secure deployment overlays and image
-  and dependency scans. Review failed earlier runs and fixes rather than
+  and dependency scans, native private-bind SRTP, bounded conference calendar import,
+  multi-owner messaging isolation and Windows publication fixture. Review failed earlier runs and fixes rather than
   hiding them.
 - Review third-party license evidence and notices, project licensing, custom
   source security, remote access, retention, credential handling, and planned
@@ -50,7 +51,7 @@ have been approved.
   supervise.
 - If enabled, test trusted HTTPS/TLS/SRTP, certificate identity validation,
   WebRTC browser microphone and two-way media, restricted TURN and remote
-  connectivity. Verify intended vendor firmware and one-time setup profiles.
+  connectivity. The private VPN host-alias lab verified encrypted echo and plaintext refusal, not a real VPN or physical remote phone. Verify intended vendor firmware and one-time setup profiles.
   Do not bypass certificate checks. If bulk device import is used, preview approved metadata, verify conflict and stale-preview denial, explicitly apply additions and verify only intended outstanding enrollment links are revoked; test compatible firmware manually.
 - If enabled, run a real OIDC provider acceptance with an approved confidential
   client and explicit immutable subject mappings; verify MFA, revocation,
@@ -79,7 +80,9 @@ have been approved.
 
 - Obtain independent security and licensing approvals. Confirm signing,
   actual Windows installer acceptance, credential protection, DNS and firewall
-  plan, certificate renewal and external monitoring/alert delivery.
+  plan, certificate renewal and external monitoring/alert delivery. If metrics
+  publication is used, verify the one-shot publisher under the actual task
+  identity, retained prior data on failure, stale target alerts, and delivery. 
 - Test backup and restore drills on the planned schedule and review CDR/media
   retention and access policy. Keep real provider credentials out of source
   control, logs, artifacts and test scripts.

@@ -36,7 +36,7 @@ exit $code
         $raw=& $publisher -OutputFile $file -ProjectName 'pbx-ci' -EnvFile $entry[0]
         $code=$LASTEXITCODE
         $result=$raw | ConvertFrom-Json
-        if ($code -ne $entry[1] -or $result.exit_code -ne $code -or -not $result.published -or $result.probe_exit -ne $code) { throw "Unexpected publication result for $($entry[0])" }
+        if ($code -ne $entry[1] -or $result.exit_code -ne $code -or -not $result.published -or $result.probe_exit -ne $code) { throw "Unexpected publication result for $($entry[0]): $raw (native exit $code)" }
         $expected='pbx_probe_status{project="pbx-ci",status="'+$entry[0]+'"} 1'
         $metrics=Get-Content $file -Raw
         if (-not $metrics.Contains($expected) -or $metrics.Contains('synthetic private issue')) { throw 'Wrong or unfiltered published metrics.' }

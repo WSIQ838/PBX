@@ -61,7 +61,7 @@ For an optional overlay, pass the same `-ComposeFile`, `-EnvFile`,
 `-AdditionalService` and, if intentionally desired, `-AllowPendingDraft`
 options as the original probe. `-PythonExe` selects an installed Python
 executable. The command emits only one result JSON object with project,
-publication boolean, probe exit and wrapper exit; it does not print raw
+publication boolean, probe exit, wrapper exit and fixed stage category; it does not print raw
 probe contents or Docker errors.
 
 | Exit | Meaning |

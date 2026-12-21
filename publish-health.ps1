@@ -18,28 +18,33 @@ $ErrorActionPreference='Stop'
 $exitCode=3
 $probeCode=$null
 $published=$false
+$stage='validate-scope'
 try {
     if ($OutputFile -cnotmatch '^[A-Za-z]:[\\/].+\.prom$') { throw 'Select an absolute local .prom output path.' }
     if ($ComposeFile.Count -lt 1 -or $ComposeFile.Count -gt 16 -or $AdditionalService.Count -gt 62) { throw 'Invalid scope.' }
+    $stage='resolve-python'
     $python=(Get-Command $PythonExe -CommandType Application -ErrorAction Stop).Source
     $probeArgs=@{
         ProjectName=$ProjectName;ComposeFile=$ComposeFile;EnvFile=$EnvFile
         AdditionalService=$AdditionalService;AllowPendingDraft=$AllowPendingDraft
     }
+    $stage='probe'
     $raw=@(& (Join-Path $PSScriptRoot 'health.ps1') @probeArgs)
     $probeCode=$LASTEXITCODE
     if ($probeCode -notin @(0,1,2) -or $raw.Count -ne 1 -or $raw[0] -isnot [string] -or $raw[0].Length -gt 32768) {
         throw 'Probe did not return a bounded snapshot.'
     }
+    $stage='publish'
     $expected=@('healthy','degraded','unavailable')[$probeCode]
     # Python validates the entire snapshot, expected project and status
     # before atomically replacing the operator-selected textfile.
     $null=$raw[0] | & $python (Join-Path $PSScriptRoot 'tools/health_metrics.py') $OutputFile --expected-project $ProjectName --expected-status $expected 2>$null
     if ($LASTEXITCODE -ne 0) { throw 'Metric publication failed.' }
+    $stage='complete'
     $published=$true
     $exitCode=$probeCode
 } catch {
     # Preserve the previous textfile and never emit a raw exception/probe.
 }
-[pscustomobject]@{project=$ProjectName;published=$published;probe_exit=$probeCode;exit_code=$exitCode} | ConvertTo-Json -Compress
+[pscustomobject]@{project=$ProjectName;published=$published;probe_exit=$probeCode;exit_code=$exitCode;stage=$stage} | ConvertTo-Json -Compress
 exit $exitCode

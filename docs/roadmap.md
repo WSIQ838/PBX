@@ -109,7 +109,9 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Standalone branch gateway read-only aggregate health probe, exact operator-provided extension scope and five focused tests.
 - [ ] Native gateway health probe acceptance (wrong CA, desk changes, active call and teardown; CI added).
 - [x] Private Linux branch gateway source and separate Compose appliance, per-desk upstream registrations, fixed TLS/SRTP LAN/VPN binds and exact internal target routing, source tests and [dedicated native two-engine CI passed](https://github.com/WSIQ838/PBX/actions/runs/50710924215/job/156481004812) with 120 authenticated SRTP frames each way and both engines cleared; [wrong-CA native rejection and trusted-path rerun passed](https://github.com/WSIQ838/PBX/actions/runs/50711937875/job/156484178699).
-- [ ] Real VPN-connected remote endpoint media, site NAT/interruption and firewall acceptance, centralized branch lifecycle management and robust public NAT traversal/SBC acceptance.
+- [x] Central private branch fleet registry, admin enrollment/credential rotation/revocation/removal, operations read-only dashboard and bounded aggregate one-shot TLS publishing using an independently managed loopback tunnel. Ten source/API/TLS tests passed.
+- [ ] Native fleet publication/revocation and browser acceptance (fixtures added; CI pending); real monitored multi-site operation and centrally staged branch configuration lifecycle.
+- [ ] Real VPN-connected remote endpoint media, site NAT/interruption and firewall acceptance, centralized configuration rollout/rollback and robust public NAT traversal/SBC acceptance.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
 - [x] Optional host-enforced named-account MFA policy (privileged roles or all accounts); limit pre-enrollment sessions to identity, setup and logout.
 - [x] Optional private single-issuer OIDC source integration, explicit immutable-subject binding, PKCE and local TOTP, scoped sessions and synthetic provider tests.

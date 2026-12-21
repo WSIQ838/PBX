@@ -18,6 +18,7 @@ from call_archive import CallArchive
 from engine_status import engine_status, deployment_status
 from presence import coarse_presence
 from calendar_presence import CalendarPresence,CalendarConsent,CalendarSignal,CalendarDenied,CalendarLimited
+from branch_fleet import BranchFleet,SiteWrite,SiteAction,BranchReport,FleetDenied,FleetLimited
 from queue_report import queue_report
 from queue_wallboard import report as queue_wallboard_report
 from queue_history_report import report as queue_history_report, csv_export as queue_history_csv, period_csv_export as queue_period_csv
@@ -112,7 +113,7 @@ class Rollback(StrictModel):
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
                mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None, turn_secret:bytes|None=None,
-               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default, internal_chat_enabled:bool=False,personal_messaging_enabled:bool=False,calendar_presence_enabled:bool=False):
+               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default, internal_chat_enabled:bool=False,personal_messaging_enabled:bool=False,calendar_presence_enabled:bool=False,branch_fleet_enabled:bool=False):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -129,7 +130,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         raise RuntimeError("Internal messaging requires the secure HTTPS deployment")
     if calendar_presence_enabled and network.sip_security=="udp":
         raise RuntimeError("Calendar presence requires the secure HTTPS deployment")
+    if branch_fleet_enabled and network.sip_security=="udp":
+        raise RuntimeError("Branch fleet requires the secure HTTPS deployment")
     accounts = Accounts(store)
+    branch_fleet=BranchFleet(store,branch_fleet_enabled,mfa_policy)
     calendar_presence=CalendarPresence(store,calendar_presence_enabled,mfa_policy)
     chat = InternalChat(store,internal_chat_enabled)
     personal_line = PersonalMessaging(store,messaging,inbox_path,personal_messaging_enabled)
@@ -241,7 +245,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
-        if request.url.path.startswith(("/api/portal/chat","/api/portal/sms","/api/messaging/owner","/api/conference-bookings/preview-calendar","/api/portal/calendar-presence","/api/calendar-presence")) and request.method in ("POST","PUT"):
+        if request.url.path.startswith(("/api/portal/chat","/api/portal/sms","/api/messaging/owner","/api/conference-bookings/preview-calendar","/api/portal/calendar-presence","/api/calendar-presence","/api/branch-fleet")) and request.method in ("POST","PUT"):
             try:size=int(request.headers.get("content-length","-1"))
             except ValueError:size=-1
             if not 0 < size <= 8192:
@@ -317,6 +321,43 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def health():
         store.read()
         return {"status": "ok", "component": "admin"}
+
+    def fleet_https(request:Request):
+        if request.url.scheme!="https":raise HTTPException(403,"Branch fleet requires the private HTTPS deployment")
+
+    @app.get("/api/branch-fleet")
+    def fleet_list(request:Request,actor:Principal=Depends(monitor)):
+        fleet_https(request)
+        try:return branch_fleet.listing(actor,request.headers.get("authorization",""))
+        except FleetDenied:raise HTTPException(403,"Branch fleet unavailable")
+
+    @app.post("/api/branch-fleet/sites")
+    def fleet_write(body:SiteWrite,request:Request,actor:Principal=Depends(authorize)):
+        fleet_https(request)
+        try:return branch_fleet.write(actor,request.headers.get("authorization",""),body)
+        except FleetDenied:raise HTTPException(403,"Branch fleet unavailable or confirmation missing")
+        except ValueError:raise HTTPException(422,"Invalid site, duplicate name or fleet capacity reached")
+
+    @app.post("/api/branch-fleet/revoke")
+    def fleet_revoke(body:SiteAction,request:Request,actor:Principal=Depends(authorize)):
+        fleet_https(request)
+        try:return branch_fleet.action(actor,request.headers.get("authorization",""),body)
+        except FleetDenied:raise HTTPException(403,"Branch fleet unavailable or confirmation missing")
+        except ValueError:raise HTTPException(422,"Invalid site action")
+
+    @app.post("/api/branch-fleet/remove")
+    def fleet_remove(body:SiteAction,request:Request,actor:Principal=Depends(authorize)):
+        fleet_https(request)
+        try:return branch_fleet.action(actor,request.headers.get("authorization",""),body,remove=True)
+        except FleetDenied:raise HTTPException(403,"Branch fleet unavailable or confirmation missing")
+        except ValueError:raise HTTPException(422,"Invalid site action")
+
+    @app.post("/api/branch-fleet/publish")
+    def fleet_publish(body:BranchReport,request:Request):
+        fleet_https(request)
+        try:return branch_fleet.publish(request.headers.get("authorization",""),body)
+        except FleetLimited:raise HTTPException(429,"Wait before publishing another branch observation",headers={"Retry-After":"15"})
+        except ValueError:raise HTTPException(422,"Invalid branch report or scope")
 
     @app.get("/api/messaging")
     def list_messages(actor: Principal = Depends(authorize)):
@@ -1207,6 +1248,8 @@ def from_env():
     if personal_messaging_enabled not in ("0","1"):raise RuntimeError("PBX_PERSONAL_MESSAGING must be 0 or 1")
     chat_enabled=os.environ.get("PBX_INTERNAL_CHAT","0")
     if chat_enabled not in ("0","1"):raise RuntimeError("PBX_INTERNAL_CHAT must be 0 or 1")
+    fleet_enabled=os.environ.get("PBX_BRANCH_FLEET","0")
+    if fleet_enabled not in ("0","1"):raise RuntimeError("PBX_BRANCH_FLEET must be 0 or 1")
     calendar_enabled=os.environ.get("PBX_CALENDAR_PRESENCE","0")
     if calendar_enabled not in ("0","1"):raise RuntimeError("PBX_CALENDAR_PRESENCE must be 0 or 1")
     oidc_enabled=os.environ.get("PBX_OIDC","0")
@@ -1218,4 +1261,4 @@ def from_env():
         archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
                             int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
-                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1",personal_messaging_enabled=personal_messaging_enabled=="1",calendar_presence_enabled=calendar_enabled=="1")
+                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1",personal_messaging_enabled=personal_messaging_enabled=="1",calendar_presence_enabled=calendar_enabled=="1",branch_fleet_enabled=fleet_enabled=="1")

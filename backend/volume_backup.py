@@ -116,7 +116,7 @@ def sanitize_restored_state(root):
         tables={r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         if "settings" not in tables:raise ValueError("PBX settings missing")
         conn.execute("PRAGMA secure_delete=ON")
-        for name in ("account_sessions","login_attempts","enrollments","oidc_bindings","declared_availability","calendar_signal_grants","chat_messages","chat_members","portal_sms_attempts","portal_sms_grant","portal_sms_secondary_grants"):
+        for name in ("account_sessions","login_attempts","enrollments","oidc_bindings","declared_availability","calendar_signal_grants","branch_fleet_sites","chat_messages","chat_members","portal_sms_attempts","portal_sms_grant","portal_sms_secondary_grants"):
             if name in tables:conn.execute("DELETE FROM "+name)
         if "device_inventory" in tables:
             conn.execute("UPDATE device_inventory SET claimed_at=NULL,claimed_revision=NULL")

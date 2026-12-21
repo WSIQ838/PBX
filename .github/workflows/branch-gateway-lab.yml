@@ -2,10 +2,10 @@ name: PBX private branch gateway lab
 on:
   pull_request:
     branches: [main]
-    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
+    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','backend/branch_fleet.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
   push:
     branches: [main]
-    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
+    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','backend/branch_fleet.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,6 +16,7 @@ jobs:
     env:
       COMPOSE_PROJECT_NAME: pbx-ci-branch-core-${{ github.run_id }}-${{ github.run_attempt }}
       PBX_DISPOSABLE_BRANCH: '1'
+      PBX_BRANCH_FLEET: '1'
       PBX_VPN_BIND_IP: 10.77.89.1
       PBX_BRANCH_CONFIG_DIR: /tmp/pbx-ci-branch-generated
       PBX_BRANCH_TLS_DIR: /tmp/pbx-ci-branch-tls
@@ -104,6 +105,43 @@ jobs:
           sudo apt-get install -y --no-install-recommends python3-pylibsrtp
       - name: Verify separate registration, anchored media and negative scope
         run: /usr/bin/python3 tests/ci_branch_gateway.py
+      - name: Publish real branch observation into central fleet and revoke
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,os,ssl,subprocess,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          ctx=ssl.create_default_context(cafile="tls/admin.crt")
+          headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"}
+          def call(path,body=None):
+              req=urllib.request.Request("https://127.0.0.1:8445/api/branch-fleet"+path,headers=headers,data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,context=ctx,timeout=15) as response:return json.load(response)
+          assert call("")["sites"]==[]
+          issued=call("/sites",{"name":"Synthetic branch gateway","expected_phones":2,"confirmed":True})
+          secret_path=Path("/tmp/pbx-ci-branch-fleet-token")
+          try:
+              with os.fdopen(os.open(secret_path,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:f.write(issued["credential"]+"\n")
+              cmd=["python3","tools/publish_branch_health.py","--origin","https://127.0.0.1:8445","--ca-file","tls/admin.crt","--credential-file",str(secret_path),"--project","pbx-ci-branch","--extensions","101","102"]
+              report=subprocess.run(cmd,capture_output=True,text=True,timeout=45)
+              assert report.returncode==1 and json.loads(report.stdout)=={"published":True,"status":"degraded"}
+              sites=call("")["sites"];assert len(sites)==1
+              row=sites[0]
+              assert row["identifier"]==issued["identifier"] and row["status"]=="degraded"
+              assert row["upstream_registered"]==2 and row["desk_contacts"]==0 and row["active_channels"]==0 and row["active_calls"]==0
+              assert issued["credential"] not in json.dumps(sites)
+              wrong=cmd.copy();wrong[wrong.index("--ca-file")+1]=str(Path(os.environ["PBX_BRANCH_TLS_DIR"])/"branch.crt")
+              failed=subprocess.run(wrong,capture_output=True,text=True,timeout=45)
+              assert failed.returncode==3 and json.loads(failed.stdout)=={"published":False,"status":"publication-refused"}
+              assert call("")["sites"][0]["last_seen"]==row["last_seen"]
+              call("/revoke",{"identifier":issued["identifier"],"version":issued["version"],"confirmed":True})
+              refused=subprocess.run(cmd,capture_output=True,text=True,timeout=45)
+              assert refused.returncode==3 and json.loads(refused.stdout)=={"published":False,"status":"publication-refused"}
+              revoked=call("")["sites"][0]
+              assert revoked["status"]=="revoked" and revoked["upstream_registered"] is None
+              print("Native branch fleet: live aggregate, verified TLS, wrong CA refusal, credential revocation passed")
+          finally:secret_path.unlink(missing_ok=True)
+          PY
       - name: Failure diagnostics
         if: failure()
         run: |
@@ -117,4 +155,4 @@ jobs:
           docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml down -v || true
           docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml down -v || true
           for ip in 10.77.89.1 10.77.90.1 10.77.91.1 10.77.91.2; do sudo ip addr del "$ip/32" dev lo || true; done
-          rm -rf /tmp/pbx-ci-branch-input.json "$PBX_BRANCH_CONFIG_DIR" "$PBX_BRANCH_TLS_DIR"
+          rm -rf /tmp/pbx-ci-branch-fleet-token /tmp/pbx-ci-branch-input.json "$PBX_BRANCH_CONFIG_DIR" "$PBX_BRANCH_TLS_DIR"

@@ -128,6 +128,79 @@ This command does not apply config or restart anything. Five source tests
 pass; native wrong-CA, registered desk, in-call and clean-teardown
 acceptance checks were added and are awaiting CI.
 
+## Central branch fleet (optional)
+
+The central PBX can maintain up to 50 private branch sites and show the
+latest aggregate observation per site. It does not send commands, receive
+SIP credentials or extension identities, access branch Docker, push
+configuration, apply changes, or place a call. Site health is authenticated
+self-reporting, not independent proof of the network or media path.
+
+1. Start the central PBX with its existing private HTTPS overlay and set
+   `PBX_BRANCH_FLEET=1` in its protected `.env`. Recreate only the admin
+   service using the exact reviewed Compose overlay combination. The
+   remote-phone overlay keeps the central admin port on loopback; this
+   feature does **not** change its bind or firewall.
+2. In the central administration console select **Branch gateways**. An
+   administrator enrolls a site with a unique name and its expected desk
+   count (1–25). The console returns a separate, random 30-day write-only
+   reporting credential once. Keep it in an owner-only file on the designated
+   Linux branch (mode 0600); never put it in command lines, chat, Git or logs.
+   An operations account can read the dashboard but cannot enroll, rotate,
+   remove or view credentials.
+3. Provide an independently authorized, private, loopback-only TCP forward
+   from the branch's `127.0.0.1:18445` to the central host's
+   `127.0.0.1:8445` HTTPS listener. For example, if an independently
+   configured SSH service and forwarding-restricted account already exist,
+   use an approved SSH local forward over the private VPN. Keep both ends
+   loopback-only, verify the SSH host independently, and restrict forwarding
+   permission to the central admin port. Do not expose the administration
+   port or accept an untrusted certificate. The publisher does not create the
+   tunnel or configure SSH/VPN/firewalls.
+4. Securely copy the public CA/certificate trust bundle for the central
+   HTTPS listener onto the branch (not its private key). The certificate
+   must validate for the literal IP `127.0.0.1` used through the tunnel.
+   Run the one-shot publisher on the designated Linux appliance:
+
+```bash
+python3 tools/publish_branch_health.py   --origin https://127.0.0.1:18445   --ca-file /srv/pbx-private/central-admin-ca.pem   --credential-file /srv/pbx-private/fleet-token   --extensions 101 102
+```
+
+Use `--project` when the local gateway has a different Compose project
+name. Supply the complete exact approved extension set locally; only its
+count, registered upstream and desk counts, active calls/channels and UTC
+sample time are sent. The publisher uses verified HTTPS, no proxy,
+no redirects, and refuses non-loopback or non-HTTPS destinations. The
+credential file must be a regular, owner-only file, not a symlink.
+
+Schedule the one-shot command about once per minute with the host's
+authorized scheduler; avoid overlapping processes. Exit codes 0/1/2 mean
+the healthy/degraded/unavailable local observation was accepted by the
+central server; exit 3 means the local configuration or publication failed.
+No command is sent to the gateway by the server. The server rejects replayed
+or out-of-window samples, count mismatches, inconsistent counts and reports
+less than 15 seconds apart. Dashboard values clear when a sample is stale
+(180 seconds), credentials expire/revoke, or the site is reconfigured. A
+missing report is not proof that a site has stopped serving calls.
+
+Use **Edit / rotate** before credential expiry or to update the site's name
+or expected desk count; this immediately invalidates the old reporting
+credential and clears its observation. Coordinate SIP config changes on
+the branch independently. **Revoke** stops reporting without removing the
+site, and **Remove** deletes the registry entry. None affects native SIP
+registrations or running calls. Turning the feature off revokes reporting
+credentials; portable and full-volume recovery clear the fleet registry
+rather than reviving old credentials or observations. Re-enroll each site
+after recovery. The encrypted full-volume archive can contain registry
+metadata and credential hashes, so keep it protected.
+
+Five focused fleet API tests and five publisher tests (including actual
+loopback TLS, wrong CA/hostname refusal before sending credentials, and
+redirect refusal) passed. Native branch publication/revocation and HTTPS
+browser lifecycle checks are included in CI and await execution. Actual
+VPN/tunnel availability, unattended scheduling and physical branch
+operations still require target acceptance.
+
 Verify exact upstream registrations and local contacts. Reject wrong desk
 credentials, unlisted extension destinations, plaintext media, wrong
 central certificate and connections beyond the approved interfaces; validate
@@ -142,6 +215,6 @@ engines with private host aliases, two upstream registrations, approved
 internal routing across both engines, denied targets, and authenticated
 synthetic media. The four source tests and YAML/shell syntax pass locally.
 [Native two-engine CI passed](https://github.com/WSIQ838/PBX/actions/runs/50710924215/job/156481004812): two upstream registrations, rejection of wrong desk credential, unknown destination and plaintext media, actual central call routing, 120 authenticated matching SRTP frames in each direction and zero channels on both engines. A separately injected untrusted central certificate test is added for the next run. Real branch/VPN testing is still required before use. This implementation
-does not automatically install the VPN, manage fleet transport, provision
+does not automatically install the VPN, establish the independently managed fleet tunnel, provision
 firewall rules, support a public NAT traversal solution, provide HA,
 or claim operational SBC equivalence.

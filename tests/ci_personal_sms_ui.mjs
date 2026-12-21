@@ -105,6 +105,27 @@ try{
   assert.match(admin,/^[a-f0-9]{64}$/);
   await evaluate(`(()=>{document.getElementById("token").value=${JSON.stringify(admin)};document.getElementById("login-form").requestSubmit();})()`);
   await until(()=>evaluate("!document.getElementById('shell').hidden && !!document.querySelector('#conferences form')"),"administrator conference editor");
+  await evaluate("document.querySelector('[data-page=branch_fleet]').click()");
+  await until(()=>evaluate("!document.getElementById('fleet-editor').hidden"),"enabled branch fleet editor");
+  await evaluate(`(()=>{const f=document.getElementById('fleet-form');f.elements.name.value='Synthetic browser branch';f.elements.expected_phones.value='2';const old=window.confirm;window.confirm=()=>true;f.requestSubmit();window.confirm=old;})()`);
+  await until(()=>evaluate("!document.getElementById('fleet-secret-panel').hidden && document.getElementById('fleet-secret').type==='password'"),"one-time masked branch credential");
+  await until(()=>evaluate("document.getElementById('fleet-table').textContent.includes('Waiting for report')"),"waiting branch registry row");
+  const fleetPublished=await evaluate(`(async()=>{const raw=document.getElementById('fleet-secret').value;if(!/^pbxbranch_[A-Za-z0-9_-]{43}$/.test(raw))return false;
+    const response=await fetch('/api/branch-fleet/publish',{method:'POST',headers:{Authorization:'Bearer '+raw,'Content-Type':'application/json'},body:JSON.stringify({sampled_at:Math.floor(Date.now()/1000),expected_phones:2,upstream_registered:2,desk_contacts:2,active_channels:0,active_calls:0})});
+    return response.ok&&(await response.json()).accepted;})()`);
+  assert.equal(fleetPublished,true);
+  await evaluate("document.getElementById('fleet-refresh').click()");
+  await until(()=>evaluate("document.getElementById('fleet-table').textContent.includes('Healthy')"),"central branch fleet observation");
+  await evaluate("document.getElementById('fleet-reveal').click()");
+  assert.equal(await evaluate("document.getElementById('fleet-secret').type==='text'"),true);
+  await evaluate("document.querySelector('[data-page=overview]').click()");
+  assert.equal(await evaluate("document.getElementById('fleet-secret').value===''&&document.getElementById('fleet-secret-panel').hidden"),true);
+  await evaluate("document.querySelector('[data-page=branch_fleet]').click()");
+  await until(()=>evaluate("document.getElementById('fleet-table').textContent.includes('Healthy')"),"branch fleet reload");
+  await evaluate(`(()=>{const b=[...document.querySelectorAll('#fleet-table button')].find(x=>x.textContent==='Revoke');const old=window.confirm;window.confirm=()=>true;b.click();window.confirm=old;})()`);
+  await until(()=>evaluate("document.getElementById('fleet-table').textContent.includes('Credential revoked')"),"branch credential revoked");
+  console.log("Native browser branch enrollment, masked credential, aggregate health, navigation cleanup and revocation passed");
+
   await evaluate(`(()=>{
     document.querySelector('[data-page=provisioning]').click();
     const select=document.getElementById('bulk-rotation-extensions');

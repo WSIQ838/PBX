@@ -115,7 +115,7 @@ jobs:
           mkdir -p tls
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=127.0.0.1' -addext 'subjectAltName=IP:127.0.0.1' -keyout tls/admin.key -out tls/admin.crt
           chmod 644 tls/admin.key tls/admin.crt
-          PBX_PERSONAL_MESSAGING=1 PBX_CALENDAR_PRESENCE=1 docker compose -f compose.yaml -f compose.secure.yaml -f compose.inbox.yaml -f compose.messaging.yaml up -d --wait --wait-timeout 120 admin inbox
+          PBX_PERSONAL_MESSAGING=1 PBX_CALENDAR_PRESENCE=1 PBX_BRANCH_FLEET=1 docker compose -f compose.yaml -f compose.secure.yaml -f compose.inbox.yaml -f compose.messaging.yaml up -d --wait --wait-timeout 120 admin inbox
           python3 - <<'PYOWNER'
           import json,os,secrets,ssl,time,urllib.request,urllib.error,urllib.parse
           from datetime import datetime,timezone
@@ -173,7 +173,7 @@ jobs:
           try:
               with os.fdopen(os.open(fixture,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:
                   json.dump({"username":"ci-owner","password":passwords["ci-owner"],"otherPassword":passwords["ci-other"],"peer":peer},f)
-              subprocess.run(["node","tests/ci_personal_sms_ui.mjs"],check=True,timeout=120)
+              subprocess.run(["node","tests/ci_personal_sms_ui.mjs"],check=True,timeout=180)
           finally:fixture.unlink(missing_ok=True)
           assert call("/api/state")["revision"]==state["revision"] and not call("/api/state")["config"]["conferences"]
           assert call("/api/portal/calendar-presence/directory",other)["signals"]=={"101":"busy"}

@@ -39,6 +39,7 @@
       <button data-page="outbound">Outbound routes</button>
       <button data-page="engine">Engine status</button>
       <button data-page="live_calls">Live internal calls</button>
+      <button data-page="branch_fleet">Branch gateways</button>
       <button data-page="calls">Call history</button>
       <button data-page="call_archive">Historical reporting</button>
       <button data-page="queue_report">Queue analytics</button>
@@ -318,6 +319,29 @@
         <form id="oidc-binding-form" class="fieldgrid"><label>Named account<select name="username" required></select></label>
           <label>Provider subject<input name="subject" maxlength="255" required autocomplete="off"></label><button type="submit">Bind identity</button></form>
         <div id="oidc-bindings-table"></div><p class="small">Binding or revoking an identity invalidates current sessions for that account. Local sign-in remains available.</p></div>
+    </section>
+    <section id="branch_fleet" class="page" hidden>
+      <div class="panel">
+        <div class="panel-head"><h2>Branch gateway status</h2><button type="button" id="fleet-refresh" class="secondary">Refresh</button></div>
+        <p id="fleet-status" role="status"></p><div id="fleet-table"></div>
+        <p class="small">Self-reported aggregate observations. A fresh registration count does not independently prove reachability, media, encryption or emergency service availability.</p>
+      </div>
+      <div class="panel" id="fleet-editor" hidden>
+        <h2 id="fleet-form-title">Enroll a branch gateway</h2>
+        <form id="fleet-form" class="fieldgrid" autocomplete="off">
+          <label>Site name<input name="name" required maxlength="60" pattern="[A-Za-z0-9][A-Za-z0-9 ._\-]{0,59}" placeholder="West office"></label>
+          <label>Expected desk phones<input name="expected_phones" type="number" min="1" max="25" value="1" required></label>
+          <div class="form-actions full"><button id="fleet-submit" type="submit">Enroll and issue credential</button><button id="fleet-clear-edit" type="button" class="secondary">Clear</button></div>
+        </form>
+        <p class="small">Editing a site issues a new credential and clears its old observation. This does not change a gateway's SIP configuration or restart an engine.</p>
+        <div id="fleet-secret-panel" hidden>
+          <h3>One-time branch reporting credential</h3>
+          <label>Credential<input id="fleet-secret" type="password" readonly autocomplete="off"></label>
+          <p id="fleet-secret-expiry" class="small"></p>
+          <div class="form-actions"><button type="button" id="fleet-reveal" class="secondary">Reveal credential</button><button type="button" id="fleet-clear-secret" class="secondary">Clear credential</button></div>
+          <p class="small">Store it in a protected file on the designated branch. It cannot be retrieved later. This panel clears after 90 seconds, on navigation or when the tab becomes hidden.</p>
+        </div>
+      </div>
     </section>
     <section id="shared_contacts" class="page" hidden>
       <div class="panel"><div class="panel-head"><h2>Company phone directory</h2><button id="refresh-shared-contacts" type="button" class="secondary">Refresh</button></div>

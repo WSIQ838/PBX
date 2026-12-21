@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", conference_live:"Conference moderation", calls:"Call history", call_archive:"Historical reporting", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", live_calls:"Live internal calls", accounts:"User accounts", shared_contacts:"Shared directory", portal:"My extension", chat:"Internal messages", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
+const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", conference_live:"Conference moderation", calls:"Call history", call_archive:"Historical reporting", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", live_calls:"Live internal calls", branch_fleet:"Branch gateways", accounts:"User accounts", shared_contacts:"Shared directory", portal:"My extension", chat:"Internal messages", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -26,6 +26,7 @@ function showPage(page,directoryNumber="") {
   if(page!=="messaging")clearLineOwner();
   if(page!=="queue_report"){clearQueueHistory();clearQueueWallboard();}
   if(page!=="shared_contacts")clearSharedContacts();
+  if(page!=="branch_fleet")clearFleet();
   if(page!=="webphone")window.PBXWebphone?.close();
   if(page!=="recordings")clearRecordingPlayback();
   if(page!=="messaging")clearInbox();
@@ -33,7 +34,7 @@ function showPage(page,directoryNumber="") {
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();clearDeviceImport();clearBulkRotation();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="portal")loadPortal(); if(page==="chat")openChat(); if(page==="personal_sms")openPersonalSms(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"),directoryNumber);else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="branch_fleet")openFleet(); if(page==="portal")loadPortal(); if(page==="chat")openChat(); if(page==="personal_sms")openPersonalSms(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"),directoryNumber);else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -113,7 +114,7 @@ async function save(change){
 }
 function openConsole(){
   const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&p!=="webphone"&&p!=="chat"&&p!=="personal_sms"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
-    identity.role==="operator"?["engine","live_calls","calls","call_archive","queue_report","conference_live","security"]:["portal","shared_contacts","webphone","chat","personal_sms","security"];
+    identity.role==="operator"?["engine","live_calls","calls","call_archive","queue_report","conference_live","branch_fleet","security"]:["portal","shared_contacts","webphone","chat","personal_sms","security"];
   document.querySelectorAll("nav button").forEach(b=>b.hidden=!allowed.includes(b.dataset.page));
   $("identity-label").textContent=identity.username+" · "+identity.role;
   $("login").hidden=true;$("shell").hidden=false;
@@ -268,7 +269,7 @@ $("oidc-completion").addEventListener("submit",async e=>{
   finally{setBusy(false);}
 });
 void inspectOIDC();
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearBulkRotation();clearInbox();clearContacts();clearSharedContacts();closeChat();clearDeviceImport();clearQueueHistory();clearQueueWallboard();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearBulkRotation();clearInbox();clearContacts();clearSharedContacts();clearFleet();closeChat();clearDeviceImport();clearQueueHistory();clearQueueWallboard();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -1741,6 +1742,106 @@ $("private-import-apply").addEventListener("click",async()=>{
 });
 window.addEventListener("pagehide",clearPrivateImport);
 document.addEventListener("visibilitychange",()=>{if(document.hidden)clearPrivateImport();});
+
+let fleetEpoch=0,fleetBusy=false,fleetReadBusy=false,fleetTimer=null,fleetSecretTimer=null,fleetEdit=null,fleetSecretEpoch=0;
+function clearFleetSecret(){
+  fleetSecretEpoch++;
+  if(fleetSecretTimer!==null){clearTimeout(fleetSecretTimer);fleetSecretTimer=null;}
+  $("fleet-secret").value="";$("fleet-secret").type="password";$("fleet-secret-expiry").textContent="";
+  $("fleet-secret-panel").hidden=true;$("fleet-reveal").textContent="Reveal credential";
+}
+function resetFleetEdit(){
+  fleetEdit=null;$("fleet-form").reset();$("fleet-form-title").textContent="Enroll a branch gateway";
+  $("fleet-submit").textContent="Enroll and issue credential";
+}
+function stopFleetPoll(){
+  if(fleetTimer!==null){clearInterval(fleetTimer);fleetTimer=null;}
+}
+function clearFleet(){
+  fleetEpoch++;fleetBusy=false;fleetReadBusy=false;stopFleetPoll();clearFleetSecret();resetFleetEdit();
+  $("fleet-table").replaceChildren();$("fleet-status").textContent="";$("fleet-editor").hidden=true;
+  $("fleet-submit").disabled=false;
+}
+function fleetActive(epoch,session){
+  return epoch===fleetEpoch&&session===token&&!document.hidden&&!$("branch_fleet").hidden;
+}
+function openFleet(){
+  clearFleet();void loadFleet();if(!document.hidden)fleetTimer=setInterval(()=>{if(!document.hidden)void loadFleet();},30000);
+}
+function renderFleet(data){
+  const admin=identity?.role==="admin";
+  $("fleet-editor").hidden=!data.enabled||!admin;
+  if(!data.enabled){$("fleet-status").textContent="Branch fleet is disabled. Enable the private HTTPS host setting."; $("fleet-table").replaceChildren();return;}
+  $("fleet-status").textContent=data.sites.length+" / 50 sites · reports expire after "+data.fresh_seconds+" seconds";
+  const status={healthy:"Healthy",degraded:"Degraded",unavailable:"Observation unavailable",waiting:"Waiting for report",stale:"Stale",revoked:"Credential revoked",expired:"Credential expired"};
+  function edit(site){
+    if(fleetBusy)return;clearFleetSecret();fleetEdit=site;set("fleet-form",site);
+    $("fleet-form-title").textContent="Edit / rotate "+site.name;$("fleet-submit").textContent="Rotate credential";
+  }
+  table("fleet-table",["Site","Status","Upstream / expected","Desks / expected","Calls / channels","Last report","Credential expires",...(admin?["Actions"]:[])],data.sites.map(site=>[
+    site.name,status[site.status]||"Unknown",site.upstream_registered===null?"—":site.upstream_registered+" / "+site.expected_phones,
+    site.desk_contacts===null?"—":site.desk_contacts+" / "+site.expected_phones,
+    site.active_calls===null?"—":site.active_calls+" / "+site.active_channels,
+    site.last_seen===null?"—":new Date(site.last_seen*1000).toLocaleString(),
+    site.credential_expires===null?"—":new Date(site.credential_expires*1000).toLocaleString(),
+    ...(admin?[[button("Edit / rotate",()=>edit(site)),button("Revoke",()=>fleetAction(site,"revoke"),"danger"),button("Remove",()=>fleetAction(site,"remove"),"danger")]]:[])
+  ]));
+}
+async function loadFleet(){
+  if(fleetBusy||fleetReadBusy||document.hidden||$("branch_fleet").hidden)return;
+  fleetReadBusy=true;const epoch=fleetEpoch,session=token;
+  try{
+    const data=await request("/api/branch-fleet");
+    if(fleetActive(epoch,session)&&!fleetBusy)renderFleet(data);
+  }catch(err){
+    if(fleetActive(epoch,session)){
+      $("fleet-table").replaceChildren();$("fleet-editor").hidden=true;clearFleetSecret();
+      $("fleet-status").textContent=err.message;
+    }
+  }finally{if(epoch===fleetEpoch&&session===token)fleetReadBusy=false;}
+}
+async function fleetAction(site,action){
+  if(fleetBusy||identity?.role!=="admin"||!confirm((action==="remove"?"Remove ":"Revoke reporting for ")+site.name+"? This immediately invalidates the branch credential."))return;
+  fleetBusy=true;clearFleetSecret();const epoch=++fleetEpoch,session=token;fleetReadBusy=false;
+  $("fleet-submit").disabled=true;
+  try{
+    await request("/api/branch-fleet/"+action,"POST",{identifier:site.identifier,version:site.version,confirmed:true});
+    if(fleetActive(epoch,session)){resetFleetEdit();notice("Branch credential "+(action==="remove"?"removed.":"revoked."));}
+  }catch(err){if(fleetActive(epoch,session))notice(err.message,true);}
+  finally{if(epoch===fleetEpoch&&session===token){fleetBusy=false;$("fleet-submit").disabled=false;void loadFleet();}}
+}
+$("fleet-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(fleetBusy||identity?.role!=="admin"||!confirm(fleetEdit?"Rotate this branch's reporting credential? The previous credential will stop working.":"Enroll this branch and generate a reporting credential?"))return;
+  const values=data("fleet-form"),body={identifier:fleetEdit?.identifier||"",version:fleetEdit?.version||0,
+    name:values.name,expected_phones:Number(values.expected_phones),confirmed:true};
+  clearFleetSecret();fleetBusy=true;fleetReadBusy=false;const epoch=++fleetEpoch,session=token,secretEpoch=fleetSecretEpoch;$("fleet-submit").disabled=true;
+  try{
+    const result=await request("/api/branch-fleet/sites","POST",body);
+    if(!fleetActive(epoch,session))return;
+    resetFleetEdit();
+    if(secretEpoch===fleetSecretEpoch&&/^pbxbranch_[A-Za-z0-9_-]{43}$/.test(result.credential)){
+      $("fleet-secret").value=result.credential;$("fleet-secret-panel").hidden=false;
+      $("fleet-secret-expiry").textContent="Expires "+new Date(result.credential_expires*1000).toLocaleString();
+      fleetSecretTimer=setTimeout(clearFleetSecret,90000);
+    }
+    notice(secretEpoch===fleetSecretEpoch?"Branch enrolled or rotated. Save the one-time credential before leaving this page.":"Branch enrolled or rotated, but the credential was cleared. Rotate it again before configuring the gateway.");
+  }catch(err){if(fleetActive(epoch,session))notice(err.message,true);}
+  finally{if(epoch===fleetEpoch&&session===token){fleetBusy=false;$("fleet-submit").disabled=false;void loadFleet();}}
+});
+$("fleet-refresh").addEventListener("click",()=>void loadFleet());
+$("fleet-clear-edit").addEventListener("click",()=>{if(!fleetBusy){resetFleetEdit();clearFleetSecret();}});
+$("fleet-clear-secret").addEventListener("click",clearFleetSecret);
+$("fleet-reveal").addEventListener("click",()=>{
+  const secret=$("fleet-secret");if(!secret.value)return;
+  secret.type=secret.type==="password"?"text":"password";
+  $("fleet-reveal").textContent=secret.type==="text"?"Hide credential":"Reveal credential";
+});
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden){clearFleetSecret();stopFleetPoll();}
+  else if(!$("branch_fleet").hidden&&token){void loadFleet();stopFleetPoll();fleetTimer=setInterval(()=>void loadFleet(),30000);}
+});
+window.addEventListener("pagehide",clearFleet);
 
 let sharedRows=[],sharedEdit=null,sharedSeq=0,sharedBusy=false;
 let sharedImportPlan=null,sharedImportSeq=0,sharedImportBusy=false;

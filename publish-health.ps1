@@ -23,7 +23,7 @@ try {
     if ($OutputFile -cnotmatch '^[A-Za-z]:[\\/].+\.prom$') { throw 'Select an absolute local .prom output path.' }
     if ($ComposeFile.Count -lt 1 -or $ComposeFile.Count -gt 16 -or $AdditionalService.Count -gt 62) { throw 'Invalid scope.' }
     $stage='resolve-python'
-    $python=(Get-Command $PythonExe -CommandType Application -ErrorAction Stop).Source
+    $python=(Get-Command $PythonExe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
     $probeArgs=@{
         ProjectName=$ProjectName;ComposeFile=$ComposeFile;EnvFile=$EnvFile
         AdditionalService=$AdditionalService;AllowPendingDraft=$AllowPendingDraft
@@ -38,8 +38,9 @@ try {
     $expected=@('healthy','degraded','unavailable')[$probeCode]
     # Python validates the entire snapshot, expected project and status
     # before atomically replacing the operator-selected textfile.
+    $stage='run-adapter'
     $null=$raw[0] | & $python (Join-Path $PSScriptRoot 'tools/health_metrics.py') $OutputFile --expected-project $ProjectName --expected-status $expected 2>$null
-    if ($LASTEXITCODE -ne 0) { throw 'Metric publication failed.' }
+    if ($LASTEXITCODE -ne 0) { $stage='adapter-refused';throw 'Metric publication failed.' }
     $stage='complete'
     $published=$true
     $exitCode=$probeCode

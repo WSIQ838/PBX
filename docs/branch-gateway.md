@@ -263,6 +263,45 @@ redirect refusal) passed. [Native branch publication/revocation](https://github.
 VPN/tunnel availability, unattended scheduling and physical branch
 operations still require target acceptance.
 
+## Verified local activation
+
+The current gateway image records exact hashes of the two generated configuration
+files immediately before Asterisk starts. The independent local helper compares
+the protected lifecycle manifest, actual read-only mounts, boot-time hashes and
+current mounted-file hashes; it also queries the running Asterisk engine and
+validates the exact upstream registration scope. This is a startup-input and
+registration observation, not independent proof of every media path or route.
+
+For an existing gateway first install the reviewed new gateway image in a
+maintenance window using the prior manual procedure and verify one known
+selected lifecycle snapshot. Old images have no startup marker and are refused.
+The helper only operates on the local Linux Docker socket, one exact Compose
+project and existing healthy gateway, without building or pulling images.
+Use the same approved local TLS directory and lifecycle root.
+
+```bash
+python3 tools/branch_apply.py --root "$LIFECYCLE_ROOT" --project "$PROJECT" \
+  --tls-dir "$PBX_BRANCH_TLS_DIR" verify --generation "$GENERATION"
+# Review the new snapshot and select it explicitly first using branch_lifecycle.
+# Stop new calls using your independently approved maintenance procedure.
+python3 tools/branch_apply.py --root "$LIFECYCLE_ROOT" --project "$PROJECT" \
+  --tls-dir "$PBX_BRANCH_TLS_DIR" apply --generation "$SELECTED_GENERATION" \
+  --confirm-idle-maintenance
+```
+
+The apply command verifies the previously selected running snapshot, checks for
+zero current calls/channels twice, refuses a retagged image, recreates only the
+gateway, and waits for the selected startup hashes and full upstream
+registration count. A newly arriving call between observation and recreation
+is still possible; the local operator must independently enforce an idle
+maintenance window. Already applied snapshots are verified without restart.
+If verification fails, no second recreation or automatic rollback occurs.
+Review the exact local state and use a deliberate lifecycle rollback followed
+by the same confirmed apply procedure, or manually recover the gateway if its
+state cannot be verified. Do not treat failure as proof that the old process
+is still running. No Docker socket is mounted in the central PBX or exposed
+over a network.
+
 ## Encrypted central configuration delivery (optional)
 
 This is an administrator-approved **pull-to-stage** workflow, not a remote

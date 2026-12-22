@@ -2,10 +2,10 @@ name: PBX private branch gateway lab
 on:
   pull_request:
     branches: [main]
-    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tools/branch_config_delivery.py','tests/test_branch_lifecycle.py','tests/test_branch_delivery.py','backend/branch_fleet.py','backend/branch_capsule.py','backend/branch_delivery.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
+    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tools/branch_apply.py','tests/test_branch_apply.py','tools/branch_config_delivery.py','tests/test_branch_lifecycle.py','tests/test_branch_delivery.py','backend/branch_fleet.py','backend/branch_capsule.py','backend/branch_delivery.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
   push:
     branches: [main]
-    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tools/branch_config_delivery.py','tests/test_branch_lifecycle.py','tests/test_branch_delivery.py','backend/branch_fleet.py','backend/branch_capsule.py','backend/branch_delivery.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
+    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tools/branch_apply.py','tests/test_branch_apply.py','tools/branch_config_delivery.py','tests/test_branch_lifecycle.py','tests/test_branch_delivery.py','backend/branch_fleet.py','backend/branch_capsule.py','backend/branch_delivery.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,6 +50,7 @@ jobs:
           python3 -m unittest discover -s tests -p test_branch_gateway.py -v
           python3 -m unittest discover -s tests -p test_branch_health.py -v
           python3 -m unittest discover -s tests -p test_branch_lifecycle.py -v
+          python3 -m unittest discover -s tests -p test_branch_apply.py -v
       - name: Build central PBX without trunks
         run: |
           docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml up -d --build --wait --wait-timeout 120 admin
@@ -213,11 +214,20 @@ jobs:
           if cli pull "${retrieve[@]}" --ca-file tls/admin.crt; then exit 1; fi
           sudo chgrp "$gateway_gid" "$root/snapshots/$second/"*.conf
           chmod 640 "$root/snapshots/$second/"*.conf
-          pick select --snapshot "$second" --generation 1
-          show_dialplan | grep -F 'PJSIP/103@core-101'
+          python3 tools/branch_lifecycle.py --root "$root" select --snapshot "$second" --generation 1 --confirm
+          verify=(--root "$root" --project pbx-ci-branch --tls-dir "$PBX_BRANCH_TLS_DIR")
+          if python3 tools/branch_apply.py "${verify[@]}" verify --generation 2; then exit 1; fi
+          if python3 tools/branch_apply.py "${verify[@]}" apply --generation 2; then exit 1; fi
+          python3 tools/branch_apply.py "${verify[@]}" apply --generation 2 --confirm-idle-maintenance | python3 -c 'import json,sys;v=json.load(sys.stdin);assert v["status"]=="applied-verified" and v["running_engine_verified"] and v["upstream_registered"]==2'
+          export PBX_BRANCH_CONFIG_DIR="$root/snapshots/$second"
+          python3 tools/branch_apply.py "${verify[@]}" verify --generation 2 | python3 -c 'import json,sys;v=json.load(sys.stdin);assert v["status"]=="startup-verified" and v["running_engine_verified"]'
+          python3 tools/branch_apply.py "${verify[@]}" apply --generation 2 --confirm-idle-maintenance | python3 -c 'import json,sys;assert json.load(sys.stdin)["status"]=="already-applied"'
+          show_dialplan | grep -F 'PJSIP/103@core-101' 
           docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'core show channels count' | grep -E '^0 active channels'
-          pick rollback --generation 2
-          show_dialplan | grep -F 'PJSIP/102@core-101'
+          python3 tools/branch_lifecycle.py --root "$root" rollback --generation 2 --confirm
+          python3 tools/branch_apply.py "${verify[@]}" apply --generation 3 --confirm-idle-maintenance | python3 -c 'import json,sys;v=json.load(sys.stdin);assert v["status"]=="applied-verified" and v["upstream_registered"]==2'
+          export PBX_BRANCH_CONFIG_DIR="$root/snapshots/$first"
+          show_dialplan | grep -F 'PJSIP/102@core-101' 
           if show_dialplan | grep -F 'PJSIP/103@core-101'; then exit 1; fi
           docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'core show channels count' | grep -E '^0 active channels'
           python3 tools/branch_lifecycle.py --root "$root" status | python3 -c 'import json,sys;v=json.load(sys.stdin);assert v["generation"]==3 and v["current_verified"] and v["previous_verified"] and not v["running_engine_verified"]'

@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–22, 2026)
 
 ### Added
+- Stabilized branch fleet freshness/rate regression by injecting a fixed fixture clock instead of relying on HTTP dispatch remaining within one wall-clock second; production thresholds unchanged. Six focused branch fleet tests passed.
 - Recovery-token-only encrypted backup preview, authenticated archive and greeting validation, count-only scope/combined capacity, exact encrypted bytes and target revision confirmation binding, admin UI confirmation, no mutation during preview, legacy restore clients remain compatible. Added SQLite-to-native-PostgreSQL and reverse portable transfer fixture; not full historical or live-state migration.
 - Native PostgreSQL schema v6: transactionally allocated audit IDs survive rollback without gaps; separately provisioned disabled-by-default audit reader with exact narrow grants, fixed loopback endpoint, pinned database UUID, repeatable-read read-only signed checkpoint and existing overlap format. Eleven source cases passed; native reader denial/rollback/overlap fixture added. No production signer deployment or in-place v5 upgrade.
 - Corrected Docker outage acceptance: independent process-only `/livez` while legacy `/healthz`, `/readyz` and state calls fail closed on storage failure; added source regression covering all four routes.

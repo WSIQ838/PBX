@@ -79,6 +79,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Physical supervisor media and actual disclosure/policy acceptance, complete reconciled contact-center reporting, broader AMI/ARI live event and active-call controls.
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
 - [x] Encrypted portable configuration/account/greeting backup and revision-checked draft restoration, with session revocation.
+- [x] Authenticated count-only recovery preview and UI confirmation bound to exact archive and draft revision; bidirectional SQLite/PostgreSQL portable configuration transfer native fixture. Native acceptance pending.
 - [x] Offline full-volume encrypted archive and fresh-project recovery helper with session/enrollment revocation.
 - [x] Explicit optional eighth inbound-message volume in manual/scheduled offline encrypted recovery, exact-scope preflight before extraction, inbox schema/integrity check and scope-separated retention. Windows restore acceptance remains open.
 - [x] Schedulable noninteractive stopped-volume archive helper for reviewed clean Windows checkout, protected passphrase mount, full authentication/readback before exclusive publication, optional verified owned-archive retention and no automatic service stop/start.

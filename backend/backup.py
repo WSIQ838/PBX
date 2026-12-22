@@ -5,6 +5,7 @@ import base64
 import binascii
 from datetime import datetime, timezone
 import hashlib
+import hmac
 from pathlib import Path
 import secrets
 import os
@@ -45,6 +46,7 @@ class BackupRequest(StrictModel):
 class RestoreRequest(BackupRequest):
     revision: int
     archive: str = Field(min_length=1, max_length=MAX_ENCODED)
+    preview_digest: str | None = Field(default=None,pattern=r"^[a-f0-9]{64}$")
 
 
 class PromptRecord(StrictModel):
@@ -170,15 +172,61 @@ def capture(store):
                        config=config.with_secrets(Configuration()),accounts=accounts,prompts=prompts,shared_contacts=shared_contacts)
 
 
-def restore(store,payload: Archive,expected: int,actor: str):
-    # Fully validate assets and configuration before any writes.
-    config=payload.config.with_secrets(Configuration())
+def validated_prompts(payload:Archive):
     prompts={}
     for p in payload.prompts:
         identifier,wav,seconds=canonical_prompt(p.data)
         if identifier!=p.identifier:
             raise ValueError("greeting identifier does not match its content")
         prompts[identifier]=(p.label,wav,seconds)
+    return prompts
+
+
+def restore_digest(data,revision):
+    # A binding to the exact authenticated encrypted archive and draft revision,
+    # not a credential or substitute for the local recovery-token permission.
+    digest=hashlib.sha256(b"pbx-backup-preview/v1\x00"+str(revision).encode("ascii")+b"\x00")
+    digest.update(data)
+    return digest.hexdigest()
+
+
+def archive_data(body):
+    try:
+        return base64.b64decode(body.archive,validate=True)
+    except (binascii.Error,ValueError) as exc:
+        raise ValueError("invalid backup encoding") from exc
+
+
+def preview_backup(store,body:RestoreRequest):
+    if not BACKUP_LOCK.acquire(blocking=False):
+        raise BackupBusy("Another backup operation is active")
+    try:
+        data=archive_data(body)
+        payload=decrypt_archive(data,body.passphrase)
+        prompts=validated_prompts(payload)
+        with store.connect() as c:
+            store.begin_write(c)
+            current,_=store.current(c)
+            if current!=body.revision:
+                raise Conflict("Configuration changed; refresh before previewing")
+            existing={r[0] for r in c.execute("SELECT id FROM prompts")}
+            if len(existing|set(prompts))>MAX_PROMPTS:
+                raise ValueError("greeting libraries exceed the combined capacity")
+        # Never disclose account names, phone numbers, carrier credentials,
+        # audio, hashes or plaintext archive contents in the preview.
+        return {"source_revision":payload.source_revision,"target_revision":current,
+                "extensions":len(payload.config.extensions),"accounts":len(payload.accounts),
+                "shared_contacts":len(payload.shared_contacts),"greetings":len(prompts),
+                "combined_greetings":len(existing|set(prompts)),
+                "preview_digest":restore_digest(data,current),"status":"restore-preview"}
+    finally:
+        BACKUP_LOCK.release()
+
+
+def restore(store,payload: Archive,expected: int,actor: str):
+    # Fully validate assets and configuration before any writes.
+    config=payload.config.with_secrets(Configuration())
+    prompts=validated_prompts(payload)
     with store.connect() as c:
         store.begin_write(c)
         current,previous=store.current(c)
@@ -250,10 +298,10 @@ def import_backup(store,body: RestoreRequest,actor):
     if not BACKUP_LOCK.acquire(blocking=False):
         raise BackupBusy("Another backup operation is active")
     try:
-        try:
-            data=base64.b64decode(body.archive,validate=True)
-        except (binascii.Error,ValueError) as exc:
-            raise ValueError("invalid backup encoding") from exc
+        data=archive_data(body)
+        if body.preview_digest is not None and not hmac.compare_digest(
+                body.preview_digest,restore_digest(data,body.revision)):
+            raise Conflict("Archive or draft changed; preview restore again")
         payload=decrypt_archive(data,body.passphrase)
         return restore(store,payload,body.revision,actor)
     finally:

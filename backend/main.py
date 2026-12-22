@@ -36,7 +36,7 @@ from conference_calendar import upcoming as conference_bookings,calendar as book
 from turn_access import ice_profile,read_secret as read_turn_secret,validate_secret as validate_turn_secret
 from recording_control import DeleteRecording, status as recording_control_status, enqueue as recording_delete, receipt as recording_delete_receipt
 from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments, DeviceEntry, DeviceRemove, DeviceImport, DeviceImportApply
-from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, MAX_ENCODED
+from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, preview_backup, MAX_ENCODED
 from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
 from inbox import inbox_listing
@@ -273,7 +273,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
                 size=-1
             if not 0 < size <= 512_000:
                 return JSONResponse({"detail":"Invalid or oversized holiday preview body"},413)
-        if request.url.path == "/api/backup/restore":
+        if request.url.path in ("/api/backup/restore","/api/backup/preview"):
             if not hmac.compare_digest(request.headers.get("authorization","").encode(),("Bearer "+token).encode()):
                 return JSONResponse({"detail":"Use the local recovery token"},403)
             try:
@@ -523,6 +523,13 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(422,"Backup could not be created; verify stored configuration and greeting files")
         return Response(encrypted,media_type="application/octet-stream",
                         headers={"Content-Disposition":'attachment; filename="pbx-configuration.pbxbackup"'})
+
+    @app.post("/api/backup/preview")
+    def backup_preview(body: RestoreRequest, actor: Principal = Depends(recovery_only)):
+        try:
+            return preview_backup(store,body)
+        except (ValueError,OSError):
+            raise HTTPException(422,"Invalid backup, passphrase or incompatible greeting library")
 
     @app.post("/api/backup/restore")
     def backup_restore(body: RestoreRequest, actor: Principal = Depends(recovery_only)):

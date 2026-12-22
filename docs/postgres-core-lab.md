@@ -93,7 +93,7 @@ other production overlays. The existing SQLite-specific deployment-check,
 independent audit checkpoint, physical and scheduled volume recovery helpers
 cannot operate against this lab database. Do not remove or overwrite an
 existing project or database to initialize it. Portable encrypted
-configuration backup and restore are tested in isolation; a complete native
+configuration backup and restore include a bidirectional SQLite/native rehearsal fixture using the same API, count-only preview, actual login and content-addressed greeting verification. A complete native
 database migration, on-host credential/retention design, coordinated backup,
 PITR, HA and Windows-host deployment remain open.
 

@@ -343,6 +343,48 @@ def run(root,password):
         rejected(prohibited,psycopg.errors.InsufficientPrivilege)
     assert checkpoint()["events"][-1]["action"]=="synthetic-audit-success"
     print("Independent native audit reader, signed overlap, no rollback gap, UUID pinning and least privilege passed")
+    # Transfer the actual portable backup format in both directions using
+    # independent synthetic stores. No direct data file copy or user secrets.
+    sqlite=Store(root/"sqlite-source",root/"sqlite-source-generated")
+    reverse=Store(root/"sqlite-target",root/"sqlite-target-generated")
+    portable_password="Synthetic-portable-account-password-567"
+    portable_sip="synthetic-portable-sip-secret"
+    with TestClient(create_app(sqlite,token,Network())) as source, TestClient(app,base_url="https://testserver") as target:
+        wav=source.post("/api/prompts",headers=header,json={"label":"Migration fixture","data":base64.b64encode(out.getvalue()).decode()})
+        assert wav.status_code==200,wav.status_code
+        prompt_id=wav.json()["identifier"]
+        config={"extensions":[{"number":"770","name":"Portable desk","password":portable_sip}],
+                "auto_attendants":[{"number":"771","name":"Portable menu","prompt":prompt_id,
+                         "choices":[{"digit":"1","destination":"770"}],"fallback":"770"}]}
+        assert source.put("/api/state",headers=header,json={"revision":0,"config":config}).status_code==200
+        assert source.post("/api/accounts",headers=header,json={"create":True,"account":{
+            "username":"portable-user","display_name":"Portable account","role":"user","extension":"770",
+            "password":portable_password}}).status_code==200
+        assert source.put("/api/shared-contacts",headers=header,json={"name":"Portable contact","number":"+12025550101"}).status_code==200
+        encrypted=source.post("/api/backup/export",headers=header,json={"passphrase":passphrase})
+        assert encrypted.status_code==200
+        body={"revision":8,"passphrase":passphrase,"archive":base64.b64encode(encrypted.content).decode()}
+        preview=target.post("/api/backup/preview",headers=header,json=body)
+        assert preview.status_code==200 and preview.json()["greetings"]==1 and preview.json()["accounts"]==1
+        assert reopened.read()[0]==8
+        assert target.post("/api/backup/restore",headers=header,json={**body,"preview_digest":preview.json()["preview_digest"]}).status_code==200
+        assert reopened.read()[0]==9 and reopened.read()[1].extensions[0].password==portable_sip
+        assert reopened.read_prompt(prompt_id)==sqlite.read_prompt(prompt_id)
+        assert target.post("/api/session/login",json={"username":"portable-user","password":portable_password}).status_code==200
+        assert target.get("/api/state",headers=header).json()["generated_revision"]==7
+        exported=target.post("/api/backup/export",headers=header,json={"passphrase":passphrase})
+        assert exported.status_code==200
+        with TestClient(create_app(reverse,token,Network())) as dest:
+            body={"revision":0,"passphrase":passphrase,"archive":base64.b64encode(exported.content).decode()}
+            preview=dest.post("/api/backup/preview",headers=header,json=body)
+            assert preview.status_code==200 and preview.json()["shared_contacts"]==1
+            assert dest.post("/api/backup/restore",headers=header,json={**body,"preview_digest":preview.json()["preview_digest"]}).status_code==200
+            assert reverse.read()[1]==sqlite.read()[1]
+            assert reverse.read_prompt(prompt_id)==sqlite.read_prompt(prompt_id)
+            assert dest.post("/api/session/login",json={"username":"portable-user","password":portable_password}).status_code==200
+        assert sqlite.read()[0]==1
+    print("Authenticated portable SQLite-to-PostgreSQL and PostgreSQL-to-SQLite migration with accounts, prompts, contacts and preview binding passed")
+
 
 
 

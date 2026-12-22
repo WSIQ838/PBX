@@ -124,3 +124,66 @@ the emitted `project` label and adds the exact scrape `job` and
 synchronization. Configure an independent heartbeat for the monitoring
 server and delivery path itself. No remediation, real telephony health
 claim, collector install or notification destination is configured.
+
+## Optional private mutually authenticated metrics exporter
+
+The standalone Python exporter serves only the strictly validated, aggregate
+`.prom` snapshot from the existing Windows health publisher. It does not
+access Docker, the admin API, database, call data or arbitrary files, and
+cannot perform any remediation. It binds **only to 127.0.0.1**, does not
+publish a Docker port, and requires both a valid server certificate and a
+trusted client certificate. Use a separate, dedicated monitoring client CA
+and the existing independently approved private TCP tunnel. Do not expose
+this listener publicly or reuse an unrelated broad client CA.
+
+Prepare a protected directory and the expected one-project metrics file.
+Provision a server certificate with IP SAN `127.0.0.1`, server-auth usage,
+and a matching private key. Separately issue a collector client-auth
+certificate trusted by the exporter. Protect the private keys with the
+operating system ACLs; the exporter process needs read access only. The
+collector retains its own client key and trusts the actual server CA. Do not
+disable TLS hostname or certificate checking.
+
+Example on the PBX Windows host, using the same publisher snapshot path:
+
+```powershell
+python .\tools\health_exporter.py --project pbx --snapshot 'C:\ProtectedMetrics\pbx.prom' --port 9183 --cert 'C:\PBX-Secrets\metrics-server.pem' --key 'C:\PBX-Secrets\metrics-server-key.pem' --client-ca 'C:\PBX-Secrets\monitor-client-ca.pem'
+```
+
+Run under a restricted account, separate from any Docker-access publisher
+identity. Establish the private tunnel from the independent collector to this
+loopback port. Example Prometheus target on the collector, assuming the
+approved tunnel forwards its own local 9183 to the PBX local 9183:
+
+```yaml
+scrape_configs:
+  - job_name: pbx-private
+    scheme: https
+    metrics_path: /metrics
+    scrape_timeout: 5s
+    static_configs:
+      - targets: ['127.0.0.1:9183']
+    tls_config:
+      ca_file: /protected/metrics-server-ca.pem
+      cert_file: /protected/monitor-client.pem
+      key_file: /protected/monitor-client-key.pem
+      server_name: 127.0.0.1
+```
+
+Use the exact project, job and instance labels above when generating the
+existing alert rules; review/adapt actual labels to the collector's
+configuration. The exporter preserves the original timestamp so stale
+publications remain detectable. If the snapshot is absent, invalid, too
+large, wrong-project or a link, only the `pbx_exporter_snapshot_valid`
+gauge (0) is returned and the existing missing-probe alarm can fire. No raw
+file bytes, arbitrary comments or invalid metrics are served. Healthy
+snapshots return only reconstructed allowlisted aggregate values and a
+validity gauge (1). No unrelated HTTP routes are exposed.
+
+The source tests verify real loopback mutual TLS, missing/wrong client
+certificate and wrong server CA denial, exact route/refused methods, stale
+timestamp preservation and malformed-file suppression. Actual private tunnel,
+Windows scheduling/service lifecycle, independent Prometheus scrape and
+notification delivery acceptance remain separate real-host tasks. The
+exporter deliberately uses a small single-request server for a bounded
+private collector, not a public or multi-tenant metrics endpoint.

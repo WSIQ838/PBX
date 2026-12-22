@@ -1,0 +1,59 @@
+name: PBX PostgreSQL staging migration lab
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/postgres_stage.py','tests/test_postgres_stage.py','tests/ci_postgres_stage.py','backend/**','.github/workflows/postgres-migration-lab.yml']
+  push:
+    branches: [main]
+    paths: ['tools/postgres_stage.py','tests/test_postgres_stage.py','tests/ci_postgres_stage.py','backend/**','.github/workflows/postgres-migration-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  staging:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          python3 -m venv .migration-venv
+          .migration-venv/bin/pip install -r backend/requirements.txt httpx==0.28.1
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends postgresql-client
+          fi
+          .migration-venv/bin/python -m unittest discover -s tests -p test_postgres_stage.py -v
+      - name: Start dedicated disposable PostgreSQL
+        run: |
+          set -euo pipefail
+          folder="$RUNNER_TEMP/pbx-migration"
+          mkdir -m 700 "$folder"
+          PBX_MIGRATION_TEST_DIR="$folder" python3 - <<'PY'
+          import os,secrets
+          from pathlib import Path
+          folder=Path(os.environ["PBX_MIGRATION_TEST_DIR"])
+          password=secrets.token_hex(24)
+          for name,text in {
+              "pg.env":"POSTGRES_USER=pbx_migration_lab\nPOSTGRES_DB=pbx_migration_native\nPOSTGRES_PASSWORD="+password+"\n",
+              "pgpass":"127.0.0.1:55432:pbx_migration_native:pbx_migration_lab:"+password+"\n"
+          }.items():
+              with os.fdopen(os.open(folder/name,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as f:f.write(text)
+          PY
+          docker run -d --name pbx-ci-postgres-staging --env-file "$folder/pg.env" \
+            -p 127.0.0.1:55432:5432 postgres:17-alpine
+          for i in $(seq 1 45); do
+            if docker exec pbx-ci-postgres-staging pg_isready -U pbx_migration_lab -d pbx_migration_native -h 127.0.0.1; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Verify actual typed import and tamper refusal
+        run: |
+          PBX_MIGRATION_TEST_DIR="$RUNNER_TEMP/pbx-migration" .migration-venv/bin/python tests/ci_postgres_stage.py
+      - name: Destroy synthetic database and password files
+        if: always()
+        run: |
+          docker rm -fv pbx-ci-postgres-staging || true
+          rm -rf "$RUNNER_TEMP/pbx-migration"

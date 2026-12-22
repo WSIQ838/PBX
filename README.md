@@ -369,6 +369,8 @@ node --check backend/static/app.js
 node tests/test_greeting_audio.js
 ```
 
+**PostgreSQL staging migration:** optional typed, transactional import of a protected sanitized offline control-plane SQLite copy into a dedicated local PostgreSQL staging schema. Independent row counts, exact typed SHA-256 digests and schema/column verification, no overwrite or live runtime switch. Seven focused source tests pass; native PostgreSQL integration fixture added. [Migration rehearsal guide](docs/postgres-staging.md). Runtime SQL compatibility, cross-engine cutover, media/CDR migration and HA remain open.
+
 ## Development decisions
 
 The Windows desktop installer now has an explicit [operator-managed Authenticode signing helper](docs/desktop-client.md#operator-managed-authenticode-signing-release-preparation) that verifies the reviewed unsigned artifact hash, uses an approved local certificate and timestamp service, and validates a separately signed copy without publishing it. No signing certificate is present in CI; production signing and runtime acceptance remain pending.

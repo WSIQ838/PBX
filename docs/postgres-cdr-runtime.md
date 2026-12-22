@@ -60,13 +60,72 @@ docker compose -p pbx-cdr-lab -f compose.yaml -f compose.history-postgres.yaml u
 ```
 
 Do not combine both history overlays. The current archive selection is
-explicit. Selecting PostgreSQL refuses any existing SQLite archive or SQLite
-sidecar. After successful PostgreSQL initialization, a protected marker in
+explicit. Selecting PostgreSQL refuses SQLite sidecars and any existing SQLite archive without an exact owner-created import receipt. After successful PostgreSQL initialization, a protected marker in
 the state volume binds the selected database instance identity and prevents a silent return to SQLite or an accidental switch to a newly initialized database. Disabling historical
 reporting does not delete either archive. Do not delete the marker or volume
-to bypass the guard. A migration and rollback procedure for installed SQLite
-archives remains separate work. Do not run this overlay on an existing
+to bypass the guard. An explicit offline import procedure is documented below; automated rollback remains separate work. Do not run this overlay on an existing
 production project.
+
+## Import an existing SQLite archive into a fresh runtime
+
+Do this only in an **isolated restored test project** after successfully
+backing up the original source using the existing encrypted seven/eight-volume
+recovery process, before selecting PostgreSQL. Stop all source services,
+including admin and Asterisk; no other process may read/write the archive
+during the maintenance window. The helper mounts the selected state volume
+read-only and the bootstrap credential separately, uses only the private DB
+network, and copies the existing owner-only archive into private temporary
+storage. Nothing is deleted or changed in SQLite or the original CSV.
+
+Use the same password variables described above and substitute your approved
+**restored test project** for `pbx-cdr-migration-lab`. Start the pristine
+database only, not admin:
+
+```powershell
+$compose = @('-p','pbx-cdr-migration-lab','-f','compose.yaml','-f','compose.history-postgres.yaml','-f','compose.history-postgres-import.yaml')
+docker compose @compose up -d --build --wait cdr-db
+docker compose @compose run --rm --no-deps --build cdr-import preview --confirm-offline-admin-stopped
+```
+
+The preview validates the exact prior CDR schema, record values and
+autoincrement high-water mark; it returns only a source SHA-256, record count
+and high-water. Review the result and then use that exact source SHA-256:
+
+```powershell
+docker compose @compose run --rm --no-deps cdr-import import --confirm-offline-admin-stopped --confirm-pristine-target --expected-source-sha256 '<preview-source-sha256>'
+```
+
+The single transaction refuses an already selected runtime, any preexisting
+target records, a changed cursor or sequence, or a prior import receipt.
+It inserts original IDs, transactionally restarts the sequence above the old
+high-water, verifies exact typed record counts/digests, and writes an
+owner-controlled receipt bound to the runtime database identity. Do not
+retry a rejected or disconnected import as if rollback were guaranteed;
+inspect the pristine-target/receipt condition first. The source and database
+must remain protected throughout. The supported offline copy is at most
+64 MiB and fewer than 100,000 CDR rows (the cursor counts toward the
+staging-validator bound). Larger archives require a separately reviewed
+streaming importer.
+
+The previous CSV cursor cannot be trusted on a new host or volume. The
+import preserves the invalid/truncation counters, records a reset/rotation,
+and resets the device/inode/position to the bounded initial replay policy.
+The original digest prevents duplicate CDR history when part of the CSV is
+replayed; normal retention again applies when the admin starts. The old
+SQLite archive remains in the state volume unchanged. The runtime accepts
+it only if the exact original protected file digest matches the import
+receipt; otherwise startup refuses. Start only the admin for inspection:
+
+```powershell
+docker compose @compose up -d --wait admin
+```
+
+Review the historical counts/date filters and verify that the backend is
+PostgreSQL before separately enabling any calling. The protected selection
+marker binds the database identity; removing the marker or the old database
+is not a rollback plan. Retain the prior independent encrypted backup.
+Do not deploy a migrated production project until PostgreSQL encrypted
+recovery, real Windows operational acceptance and carrier tests pass.
 
 ## Runtime behavior
 
@@ -89,7 +148,7 @@ credential rotation are not supported. The required Docker DB volume and its
 data must be treated as confidential. The normal seven/eight-volume recovery
 helper **refuses** a selected PostgreSQL CDR state so that it cannot claim
 to back up an archive it does not contain. A tested encrypted logical
-PostgreSQL backup/restore, full offline SQLite-to-runtime import, production
+PostgreSQL backup/restore, production
 network/TLS, and actual Windows operator acceptance are still required.
 Portable configuration backups do not include historical CDRs.
 
@@ -101,4 +160,4 @@ SQLite parity, partial/duplicate/invalid records, retention, native API
 authorization/export, database outage and restart. The image is included
 in the existing image security matrix. Source tests cover the selection
 marker, existing SQLite refusal, secret handling, backup refusal, and sanitized
-API errors. Production carrier traffic is never used.
+API errors. The separate native offline import lab validates original source identity, no overwrite, preserved IDs/high-water, exact receipt, the authorized admin API and duplicate-free CSV replay. Production carrier traffic is never used.

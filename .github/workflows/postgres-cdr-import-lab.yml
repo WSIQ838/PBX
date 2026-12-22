@@ -1,0 +1,99 @@
+name: PBX PostgreSQL CDR offline import lab
+on:
+  pull_request:
+    branches: [main]
+    paths: ['backend/postgres_cdr.py','backend/call_archive.py','backend/Dockerfile','backend/requirements.txt','postgres-cdr/**','compose.history-postgres*.yaml','tools/postgres_cdr_import.py','tools/postgres_stage.py','tests/test_postgres_cdr*.py','.github/workflows/postgres-cdr-import-lab.yml']
+  push:
+    branches: [main]
+    paths: ['backend/postgres_cdr.py','backend/call_archive.py','backend/Dockerfile','backend/requirements.txt','postgres-cdr/**','compose.history-postgres*.yaml','tools/postgres_cdr_import.py','tools/postgres_stage.py','tests/test_postgres_cdr*.py','.github/workflows/postgres-cdr-import-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  migration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      COMPOSE_PROJECT_NAME: pbx-cdr-import-ci
+      COMPOSE_FILE: compose.yaml:compose.history-postgres.yaml:compose.history-postgres-import.yaml
+      PBX_ADMIN_PORT: '18086'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare private disposable project and passwords
+        run: |
+          folder="$RUNNER_TEMP/pbx-cdr-import"
+          mkdir -m 700 "$folder"
+          PBX_CDR_IMPORT_DIR="$folder" python3 - <<'PY'
+          import os,secrets
+          from pathlib import Path
+          folder=Path(os.environ["PBX_CDR_IMPORT_DIR"])
+          for name in ("app-password","bootstrap-password"):
+              path=folder/name
+              path.write_text(secrets.token_hex(32))
+              path.chmod(0o444)
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
+          PY
+          echo "PBX_CDR_POSTGRES_APP_PASSWORD_FILE=$folder/app-password" >> "$GITHUB_ENV"
+          echo "PBX_CDR_POSTGRES_BOOTSTRAP_PASSWORD_FILE=$folder/bootstrap-password" >> "$GITHUB_ENV"
+      - name: Create a real prior SQLite archive without starting the PBX
+        run: |
+          docker compose up -d --build --wait --wait-timeout 120 cdr-db
+          docker compose run --rm -T --no-deps --build --entrypoint python admin - <<'PY'
+          import csv,io,tempfile,time
+          from pathlib import Path
+          from datetime import datetime,timezone
+          from contextlib import closing
+          from call_archive import CallArchive
+          now=int(time.time());stamp=datetime.fromtimestamp(now,timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+          def line(id):
+              f=io.StringIO();csv.writer(f,lineterminator="\n").writerow(["","101","102","internal","","","","","",stamp,stamp,stamp,"20","15","ANSWERED","DOC",id]);return f.getvalue().encode()
+          state=Path("/state")
+          with tempfile.TemporaryDirectory() as tmp:
+              source=Path(tmp)/"Master.csv"
+              source.write_bytes(line("prior-1")+line("prior-2")+line("deleted-highwater"))
+              a=CallArchive(state/"cdr-archive.sqlite3",source,30,1000)
+              assert a.ingest_once(now)==3
+              with closing(a.connect()) as c,c:
+                  c.execute("DELETE FROM cdr_archive WHERE id=3")
+                  c.execute("UPDATE cursor SET invalid=2,rotations=3 WHERE id=1")
+          (state/"ci-replay.csv").write_bytes(line("prior-1")+line("prior-2")+line("new-after-import"))
+          PY
+      - name: Preview exact source and atomically import a pristine target
+        run: |
+          docker compose --profile cdr-import config --format json | python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]["cdr-import"]; assert s["read_only"] and set(s["networks"])=={"cdr-private"}; assert all(v.get("read_only") for v in s["volumes"]); assert not s.get("ports")'
+          preview=$(docker compose run --rm -T --no-deps --build cdr-import preview --confirm-offline-admin-stopped)
+          hash=$(printf '%s' "$preview" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["records"]==2 and r["source_highwater"]==3; print(r["source_sha256"])')
+          if docker compose run --rm -T --no-deps cdr-import import --confirm-offline-admin-stopped --confirm-pristine-target --expected-source-sha256 wrong; then exit 1; fi
+          docker compose run --rm -T --no-deps cdr-import import --confirm-offline-admin-stopped --confirm-pristine-target --expected-source-sha256 "$hash"
+          if docker compose run --rm -T --no-deps cdr-import import --confirm-offline-admin-stopped --confirm-pristine-target --expected-source-sha256 "$hash"; then exit 1; fi
+          echo "PBX_CDR_IMPORT_EXPECTED_HASH=$hash" >> "$GITHUB_ENV"
+      - name: Start real runtime and verify cutover, exact source and replay
+        run: |
+          docker run --rm --network none --user 0:0 -v pbx-cdr-import-ci_state:/state:ro -v pbx-cdr-import-ci_cdr:/cdr --entrypoint python pbx-cdr-import-ci-admin -c 'from pathlib import Path; p=Path("/cdr/Master.csv"); p.write_bytes(Path("/state/ci-replay.csv").read_bytes()); p.chmod(0o644)'
+          docker compose up -d --wait --wait-timeout 120 admin
+          docker compose exec -T -e "EXPECTED_HASH=$PBX_CDR_IMPORT_EXPECTED_HASH" admin python -c 'import os; from pathlib import Path; from postgres_cdr import offline_archive_digest,postgres_selected,PostgresCallArchive; state=Path("/state"); a=PostgresCallArchive(Path("/cdr/Master.csv")); assert a.imported_source()==os.environ["EXPECTED_HASH"]==offline_archive_digest(state); assert postgres_selected(state)==a.instance_id'
+          python3 - <<'PY'
+          import json,time,urllib.request
+          from pathlib import Path
+          token=next(x.split("=",1)[1] for x in Path(".env").read_text().splitlines() if x.startswith("PBX_ADMIN_TOKEN="))
+          req=urllib.request.Request("http://127.0.0.1:18086/api/call-archive",headers={"Authorization":"Bearer "+token})
+          for _ in range(45):
+              result=json.load(urllib.request.urlopen(req,timeout=8))
+              if result["summary"]["records"]==3:break
+              time.sleep(1)
+          else:raise AssertionError("New record not replayed into runtime")
+          assert result["storage"]=="postgresql"
+          rows={r["unique_id"]:r["id"] for r in result["records"]}
+          assert set(rows)=={"prior-1","prior-2","new-after-import"}
+          assert rows["prior-1"]==1 and rows["prior-2"]==2 and rows["new-after-import"]>3
+          assert result["ingest"]["invalid"]==2
+          print("Native offline migration, exact receipt, original untouched, non-overwrite, IDs, replay deduplication and HTTP cutover passed")
+          PY
+          if docker compose run --rm -T --no-deps cdr-import preview --confirm-offline-admin-stopped; then exit 1; fi
+      - name: Remove only disposable project
+        if: always()
+        run: |
+          docker compose down -v || true
+          rm -rf "$RUNNER_TEMP/pbx-cdr-import"

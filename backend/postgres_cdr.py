@@ -2,6 +2,7 @@
 from __future__ import annotations
 from contextlib import contextmanager
 import os
+import hashlib
 from pathlib import Path
 import re
 import stat
@@ -16,6 +17,7 @@ PASSWORD_FILE=Path("/run/pbx-cdr/app-password")
 MARKER="cdr-postgres.enabled"
 MARKER_CONTENT=b"PBX PostgreSQL CDR runtime v1\n"
 SCHEMA_VERSION=1
+MAX_OFFLINE_ARCHIVE_BYTES=64*1024**2
 
 
 def read_password(path=PASSWORD_FILE):
@@ -58,13 +60,36 @@ def postgres_selected(directory):
     return instance
 
 
-def require_fresh_archive(directory):
-    # No implicit migration or silent orphaning of the prior SQLite backlog.
+def sqlite_archive_present(directory):
     directory=Path(directory)
-    for suffix in ("","-wal","-shm","-journal"):
-        path=directory/("cdr-archive.sqlite3"+suffix)
-        if path.exists() or path.is_symlink():
-            raise ArchiveUnavailable("Existing SQLite call archive requires an explicit migration")
+    return any((directory/("cdr-archive.sqlite3"+suffix)).exists() or
+               (directory/("cdr-archive.sqlite3"+suffix)).is_symlink()
+               for suffix in ("","-wal","-shm","-journal"))
+
+
+def offline_archive_digest(directory):
+    """Hash the unchanged offline original; refuse sidecars and unsafe sources."""
+    path=Path(directory)/"cdr-archive.sqlite3"
+    def no_sidecars():
+        if any(os.path.lexists(str(path)+suffix) for suffix in ("-wal","-shm","-journal")):
+            raise ArchiveUnavailable("Existing SQLite call archive requires an explicit migration from a clean offline copy")
+    def identity(info):
+        return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+    try:
+        no_sidecars()
+        fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+        with os.fdopen(fd,"rb") as stream:
+            info=os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid!=os.geteuid()
+                    or info.st_mode&0o077 or not 0<info.st_size<=MAX_OFFLINE_ARCHIVE_BYTES):
+                raise ValueError()
+            before=identity(info)
+            result=hashlib.file_digest(stream,"sha256").hexdigest()
+            if identity(os.fstat(stream.fileno()))!=before or identity(path.lstat())!=before:raise ValueError()
+        no_sidecars()
+        return result
+    except (ValueError,OSError):
+        raise ArchiveUnavailable("Existing SQLite call archive requires an explicit migration from a protected offline copy") from None
 
 
 def mark_postgres(directory,instance):
@@ -77,6 +102,9 @@ def mark_postgres(directory,instance):
         fd=os.open(Path(directory)/MARKER,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
         with os.fdopen(fd,"wb") as stream:
             stream.write(content);stream.flush();os.fsync(stream.fileno())
+        directory_fd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY)
+        try:os.fsync(directory_fd)
+        finally:os.close(directory_fd)
     except FileExistsError:
         if postgres_selected(directory)!=instance:raise ArchiveUnavailable("CDR selection changed")
     except OSError:
@@ -143,6 +171,16 @@ class PostgresCallArchive(CallArchive):
         except self.driver.Error:
             raise ArchiveUnavailable("PostgreSQL CDR archive unavailable") from None
 
+    def imported_source(self):
+        """An optional owner-created receipt records the exact offline source."""
+        with self.transaction() as c:
+            if c.execute("SELECT to_regclass('pbx_cdr.import_receipt') AS relation").fetchone()["relation"] is None:
+                return None
+            row=c.execute("SELECT source_sha256,instance_id::text AS instance FROM pbx_cdr.import_receipt WHERE id=1").fetchone()
+            if not row or row["instance"]!=self.instance_id or not re.fullmatch(r"[a-f0-9]{64}",row["source_sha256"]):
+                raise ArchiveUnavailable("Invalid PostgreSQL CDR import receipt")
+            return row["source_sha256"]
+
     @staticmethod
     def execute(c,sql,args=()):
         # Only the shared archive's fixed SQL templates reach this method.
@@ -163,7 +201,10 @@ def select_archive(directory,source,enabled,backend,days,max_records,password_fi
     if backend=="sqlite":
         if selected:raise ArchiveUnavailable("PostgreSQL CDR selected; explicit offline rollback required")
         return CallArchive(directory/"cdr-archive.sqlite3",source,days,max_records)
-    require_fresh_archive(directory)
+    original=offline_archive_digest(directory) if sqlite_archive_present(directory) else None
     archive=PostgresCallArchive(source,days,max_records,password_file)
+    if original is not None:
+        if archive.imported_source()!=original or offline_archive_digest(directory)!=original:
+            raise ArchiveUnavailable("Existing SQLite call archive requires an explicit verified migration")
     mark_postgres(directory,archive.instance_id)
     return archive

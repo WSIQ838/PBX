@@ -1,0 +1,34 @@
+# Explicit one-shot import helper, only with a stopped source PBX.
+# No admin bootstrap credential mount, no writable source and no public ports.
+services:
+  cdr-import:
+    profiles: [cdr-import]
+    build: ./backend
+    entrypoint: ["python", "/migration-tools/postgres_cdr_import.py"]
+    environment:
+      PYTHONPATH: /app
+    networks: [cdr-private]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    volumes:
+      - state:/state:ro
+      - type: bind
+        source: ./tools/postgres_cdr_import.py
+        target: /migration-tools/postgres_cdr_import.py
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./tools/postgres_stage.py
+        target: /migration-tools/postgres_stage.py
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_CDR_POSTGRES_BOOTSTRAP_PASSWORD_FILE:?Set the independent database bootstrap password file}
+        target: /run/pbx-cdr/bootstrap-password
+        read_only: true
+        bind:
+          create_host_path: false

@@ -84,7 +84,8 @@ database only, not admin:
 ```powershell
 $compose = @('-p','pbx-cdr-migration-lab','-f','compose.yaml','-f','compose.history-postgres.yaml','-f','compose.history-postgres-import.yaml')
 docker compose @compose up -d --build --wait cdr-db
-docker compose @compose run --rm --no-deps --build cdr-import preview --confirm-offline-admin-stopped
+docker compose @compose build cdr-import
+docker compose @compose run --rm --no-deps cdr-import preview --confirm-offline-admin-stopped
 ```
 
 The preview validates the exact prior CDR schema, record values and

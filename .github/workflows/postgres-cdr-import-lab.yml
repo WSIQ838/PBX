@@ -63,7 +63,8 @@ jobs:
       - name: Preview exact source and atomically import a pristine target
         run: |
           docker compose --profile cdr-import config --format json | python3 -c 'import json,sys; s=json.load(sys.stdin)["services"]["cdr-import"]; assert s["read_only"] and set(s["networks"])=={"cdr-private"}; assert all(v.get("read_only") for v in s["volumes"]); assert not s.get("ports")'
-          preview=$(docker compose run --rm -T --no-deps --build cdr-import preview --confirm-offline-admin-stopped)
+          docker compose --profile cdr-import build cdr-import
+          preview=$(docker compose run --rm -T --no-deps cdr-import preview --confirm-offline-admin-stopped)
           hash=$(printf '%s' "$preview" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["records"]==2 and r["source_highwater"]==3; print(r["source_sha256"])')
           if docker compose run --rm -T --no-deps cdr-import import --confirm-offline-admin-stopped --confirm-pristine-target --expected-source-sha256 wrong; then exit 1; fi
           docker compose run --rm -T --no-deps cdr-import import --confirm-offline-admin-stopped --confirm-pristine-target --expected-source-sha256 "$hash"

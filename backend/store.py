@@ -46,6 +46,22 @@ class Store:
     def connect(self):
         return sqlite3.connect(self.path, timeout=15)
 
+    session_order = "rowid"
+
+    def initialize_accounts(self, ddl):
+        with self.connect() as c:
+            c.executescript(ddl)
+            existing={r[1] for r in c.execute("PRAGMA table_info(accounts)")}
+            for field in ("directory_favorites","private_contacts"):
+                if field not in existing:
+                    c.execute("ALTER TABLE accounts ADD COLUMN "+field+" TEXT NOT NULL DEFAULT '[]'")
+
+    def account_connection(self):
+        c=self.connect()
+        c.row_factory=sqlite3.Row
+        c.execute("PRAGMA secure_delete=ON")
+        return c
+
     def begin_write(self, conn):
         conn.execute("BEGIN IMMEDIATE")
 

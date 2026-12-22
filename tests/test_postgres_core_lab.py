@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import Mock
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
-from postgres_core_lab import Connection,PostgresCoreLabStore,CoreUnavailable,MARKER
+from postgres_core_lab import AccountRow,Connection,PostgresCoreLabStore,CoreUnavailable,MARKER
 from store import Store
 
 class CoreLabTests(unittest.TestCase):
@@ -15,6 +15,12 @@ class CoreLabTests(unittest.TestCase):
                                 ("quoted ' ? % data",1))
         raw.execute.assert_called_once_with("UPDATE settings SET data=%s WHERE id=%s",
                                             ("quoted ' ? % data",1))
+
+    def test_named_and_positional_account_row(self):
+        row=AccountRow(("username","enabled"),("test",1))
+        self.assertEqual(tuple(row),("test",1))
+        self.assertEqual(row[0],row["username"])
+        self.assertEqual(dict(row),{"username":"test","enabled":1})
 
     def test_existing_sqlite_or_sidecar_refused(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -1,6 +1,6 @@
 """Native PostgreSQL implementation of the core Store contract in a lab ONLY.
 
-No main.py/Compose runtime selection, account/session store, online migration,
+No main.py/Compose runtime selection, production account retention, online migration,
 cross-volume atomicity or HA. A fixed loopback endpoint is reserved for the
 disposable native CI database; it cannot connect to the CDR service.
 """
@@ -18,7 +18,7 @@ from store import Store
 DB = "pbx_core_lab"
 USER = "pbx_core_lab_app"
 PORT = 55433
-VERSION = 1
+VERSION = 2
 MARKER = "core-postgres-lab.identity"
 
 
@@ -36,7 +36,34 @@ class Connection:
         return self.raw.execute(sql.replace("?","%s"),params)
 
 
+class AccountRow:
+    """Tuple iteration/indexing and named lookup, like SQLite Row."""
+    def __init__(self, names, values):
+        self.names=names
+        self.values=values
+        self.index={name:i for i,name in enumerate(names)}
+
+    def __getitem__(self,key):
+        return self.values[self.index[key] if isinstance(key,str) else key]
+
+    def __iter__(self):
+        return iter(self.values)
+
+    def __len__(self):
+        return len(self.values)
+
+    def keys(self):
+        return self.names
+
+
+def account_row(cursor):
+    names=tuple(col.name for col in (cursor.description or ()))
+    return lambda values:AccountRow(names,values)
+
+
 class PostgresCoreLabStore(Store):
+    session_order="session_order"
+
     def __init__(self, directory: Path, generated: Path, password_file: Path):
         self.instance=None
         self.password_file=Path(password_file)
@@ -120,15 +147,40 @@ class PostgresCoreLabStore(Store):
         # Every core mutation serializes on the singleton, including prompt
         # metadata and generated snapshot publication. Subsequent statements
         # see the newly committed revision under READ COMMITTED.
-        if conn.execute("SELECT id FROM settings WHERE id=1 FOR UPDATE").fetchone()!=(1,):
+        row=conn.execute("SELECT id FROM settings WHERE id=1 FOR UPDATE").fetchone()
+        if row is None or row[0]!=1:
             raise CoreUnavailable("Missing core settings singleton")
 
     def begin_read(self, conn):
-        # The only explicit core preview reads one atomic settings row; the
-        # connection already has an active transaction after identity checks.
-        pass
+        # Called only before the business query. Discard the identity-probe
+        # transaction, then recheck identity inside the consistent read.
+        conn.raw.rollback()
+        conn.raw.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        row=conn.execute("SELECT version,instance_id::text FROM schema_version WHERE id=1").fetchone()
+        if row is None or tuple(row)!=(VERSION,self.instance):
+            raise CoreUnavailable("Core lab database identity changed")
 
     def has_accounts(self, conn):
-        if conn.execute("SELECT to_regclass('pbx_core.accounts')").fetchone()!=(None,):
-            raise CoreUnavailable("Accounts are not supported by the isolated core lab")
-        return False
+        return conn.execute("SELECT to_regclass('pbx_core.accounts')").fetchone()[0] is not None
+
+    def initialize_accounts(self, ddl):
+        # The restricted app never runs DDL. Require all owner-provisioned
+        # tables and explicit columns before any account operation.
+        with self.connect() as conn:
+            for table,fields in {
+                "accounts":"username,display_name,department,role,extension,enabled,salt,password_hash,mfa_secret,mfa_last_step,mfa_pending,mfa_pending_until,directory_favorites,private_contacts",
+                "account_sessions":"digest,username,issued,last_seen,session_order",
+                "shared_contacts":"identifier,version,name,number",
+                "oidc_bindings":"username,provider,subject",
+                "declared_availability":"username,extension,revision,status,expires",
+                "login_attempts":"username,at",
+            }.items():
+                conn.execute("SELECT "+fields+" FROM "+table+" LIMIT 0")
+
+    @contextmanager
+    def account_connection(self):
+        # Explicitly synthetic only. No claim of equivalence to SQLite's
+        # secure_delete setting: PostgreSQL MVCC and WAL keep old versions.
+        with self.connect() as conn:
+            conn.raw.row_factory=account_row
+            yield conn

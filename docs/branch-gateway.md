@@ -331,6 +331,71 @@ desk-phone registration, or successful carrier calls. Rollback reports the
 restored snapshot and the new generation. No config hashes, raw CLI output,
 extension numbers, container identities, or secrets are transmitted.
 
+### Optional systemd monitoring timer (Linux)
+
+The repository includes a one-shot verified-startup monitor and an opt-in systemd
+timer. It publishes health/receipt data only; it never selects, applies,
+retrieves, rolls back, or restarts any configuration. Use it on a reviewed
+Linux branch host, after manual verification and an independently managed
+private TLS tunnel are working. It is not a Windows service or central command
+channel.
+
+The sample units assume a dedicated local `pbx-branch` account and group, a
+root-controlled copy of the reviewed repository at `/opt/pbx`, and the normal
+local Docker socket group `docker`. The service account must own the existing
+lifecycle root and protected monitor/credential files. **Docker socket access
+is equivalent to host administrator access**; restrict this account to an
+approved appliance administrator. Do not expose the socket or mount it into
+the central PBX. Adapt paths and the account only after reviewing the units.
+The root-controlled code must not be writable by the service account.
+
+Create the monitor directory with owner-only permissions. As the service
+account, place the following JSON at
+`/var/lib/pbx-branch/monitor/monitor.json` (mode 0600, parent mode 0700),
+using actual local paths and exact enrolled extension scope. No raw credential
+belongs in this file.
+
+```json
+{
+  "format": 1,
+  "origin": "https://127.0.0.1:18445",
+  "ca_file": "/var/lib/pbx-branch/trust/central-ca.pem",
+  "credential_file": "/var/lib/pbx-branch/monitor/health-token",
+  "project": "pbx-branch",
+  "extensions": ["101", "102"],
+  "lifecycle_root": "/var/lib/pbx-branch/lifecycle",
+  "tls_dir": "/var/lib/pbx-branch/tls"
+}
+```
+
+After preparing the account, scope and protected files, first run one
+observation manually as that same account. Confirm its result in central fleet.
+The provided service units are examples for explicit administrator installation.
+
+```bash
+sudo -u pbx-branch /usr/bin/python3 /opt/pbx/tools/branch_monitor.py \
+  --config /var/lib/pbx-branch/monitor/monitor.json
+sudo install -m 0644 /opt/pbx/branch/systemd/pbx-branch-monitor.service /etc/systemd/system/
+sudo install -m 0644 /opt/pbx/branch/systemd/pbx-branch-monitor.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now pbx-branch-monitor.timer
+systemctl list-timers pbx-branch-monitor.timer
+sudo journalctl -u pbx-branch-monitor.service -n 20 --no-pager
+```
+
+The timer runs once 45 seconds after boot and 60 seconds after each completed
+invocation, with no overlapping systemd runs. Exit 0 is healthy; 1/2 mean a
+degraded/unavailable observation was published and must be reviewed centrally;
+3 means the report was refused and systemd records failure. A timed-out or
+failed publication cannot instantly clear an earlier report, which instead
+expires at the central freshness limit. The service timeout is 150 seconds:
+a concurrent maintenance lock may cause a timeout, so schedule maintenance
+independently and expect stale status during long operations. To disable only
+reporting, run `sudo systemctl disable --now pbx-branch-monitor.timer`. This does
+not alter the gateway or cancel a separately running service invocation.
+Five source tests cover strict configuration and timer policy; real boot,
+tunnel and appliance scheduler acceptance remain required.
+
 ## Encrypted central configuration delivery (optional)
 
 This is an administrator-approved **pull-to-stage** workflow, not a remote

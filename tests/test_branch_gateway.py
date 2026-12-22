@@ -61,6 +61,17 @@ class BranchTests(unittest.TestCase):
             self.assertEqual((out/"pjsip.conf").read_bytes(),orig)
             if sys.platform!="win32":self.assertEqual((out/"pjsip.conf").stat().st_mode&0o777,0o600)
 
+    def test_runtime_build_context_includes_every_copy_source(self):
+        branch=ROOT/"branch"
+        allowed={line[1:] for line in (branch/".dockerignore").read_text().splitlines() if line.startswith("!")}
+        for line in (branch/"Dockerfile").read_text().splitlines():
+            if line.startswith("COPY "):
+                for name in line.split()[1:-1]:
+                    self.assertIn(name,allowed)
+                    self.assertTrue((branch/name).is_file())
+        self.assertIn("entrypoint.sh",allowed)
+        self.assertNotIn("systemd",allowed)
+
     def test_separate_runtime_no_central_state_or_public_management(self):
         compose=(ROOT/"compose.branch-gateway.yaml").read_text()
         self.assertIn("network_mode: host",compose)

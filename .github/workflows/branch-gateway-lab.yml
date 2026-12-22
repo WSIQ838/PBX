@@ -2,10 +2,10 @@ name: PBX private branch gateway lab
 on:
   pull_request:
     branches: [main]
-    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tools/branch_apply.py','tests/test_branch_apply.py','tools/branch_config_delivery.py','tests/test_branch_lifecycle.py','tests/test_branch_delivery.py','backend/branch_fleet.py','backend/branch_capsule.py','backend/branch_delivery.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
+    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tools/branch_apply.py','tools/branch_monitor.py','tests/test_branch_monitor.py','tests/test_branch_apply.py','tools/branch_config_delivery.py','tests/test_branch_lifecycle.py','tests/test_branch_delivery.py','backend/branch_fleet.py','backend/branch_capsule.py','backend/branch_delivery.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
   push:
     branches: [main]
-    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tools/branch_apply.py','tests/test_branch_apply.py','tools/branch_config_delivery.py','tests/test_branch_lifecycle.py','tests/test_branch_delivery.py','backend/branch_fleet.py','backend/branch_capsule.py','backend/branch_delivery.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
+    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tools/branch_apply.py','tools/branch_monitor.py','tests/test_branch_monitor.py','tests/test_branch_apply.py','tools/branch_config_delivery.py','tests/test_branch_lifecycle.py','tests/test_branch_delivery.py','backend/branch_fleet.py','backend/branch_capsule.py','backend/branch_delivery.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,6 +51,8 @@ jobs:
           python3 -m unittest discover -s tests -p test_branch_health.py -v
           python3 -m unittest discover -s tests -p test_branch_lifecycle.py -v
           python3 -m unittest discover -s tests -p test_branch_apply.py -v
+          python3 -m unittest discover -s tests -p test_branch_monitor.py -v
+          systemd-analyze verify branch/systemd/pbx-branch-monitor.service branch/systemd/pbx-branch-monitor.timer
       - name: Build central PBX without trunks
         run: |
           docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml up -d --build --wait --wait-timeout 120 admin
@@ -220,9 +222,18 @@ jobs:
           export PBX_BRANCH_CONFIG_DIR="$root/snapshots/$second"
           python3 tools/branch_apply.py "${verify[@]}" verify --generation 2 | python3 -c 'import json,sys;v=json.load(sys.stdin);assert v["status"]=="startup-verified" and v["running_engine_verified"]'
           python3 tools/branch_apply.py "${verify[@]}" apply --generation 2 --confirm-idle-maintenance | python3 -c 'import json,sys;assert json.load(sys.stdin)["status"]=="already-applied"'
+          MONITOR_ROOT="$root" MONITOR_TLS="$PBX_BRANCH_TLS_DIR" MONITOR_DIR="$delivery" python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          folder=Path(os.environ["MONITOR_DIR"])
+          config={"format":1,"origin":"https://127.0.0.1:8445","ca_file":str(Path("tls/admin.crt").resolve()),
+                  "credential_file":str(folder/"health-token"),"project":"pbx-ci-branch","extensions":["101","102"],
+                  "lifecycle_root":os.environ["MONITOR_ROOT"],"tls_dir":os.environ["MONITOR_TLS"]}
+          with os.fdopen(os.open(folder/"monitor.json",os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as f:json.dump(config,f)
+          PY
           report_startup() {
             set +e
-            python3 tools/publish_branch_health.py --origin https://127.0.0.1:8445 --ca-file tls/admin.crt --credential-file "$delivery/health-token" --project pbx-ci-branch --extensions 101 102 --lifecycle-root "$root" --tls-dir "$PBX_BRANCH_TLS_DIR"
+            python3 tools/branch_monitor.py --config "$delivery/monitor.json"
             rc=$?
             set -e
             test "$rc" -eq 1

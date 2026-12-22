@@ -40,7 +40,7 @@ def ready(store,telemetry,extension,rev,cfg):
 def enqueue(store,telemetry,voice,actor,body):
     now=int(time.time())
     with store.connect() as c:
-        c.execute("BEGIN IMMEDIATE")
+        store.begin_write(c)
         rev,cfg=store.current(c)
         # Recheck assignment at the acceptance transaction boundary.
         user=c.execute("SELECT extension FROM accounts WHERE username=? AND role='user' AND enabled=1",(actor.username,)).fetchone()

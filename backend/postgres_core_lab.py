@@ -13,7 +13,7 @@ import re
 import uuid
 
 from postgres_cdr import read_password, ArchiveUnavailable
-from store import Store
+from store import Store,StoreUnavailable
 
 DB = "pbx_core_lab"
 USER = "pbx_core_lab_app"
@@ -22,7 +22,7 @@ VERSION = 5
 MARKER = "core-postgres-lab.identity"
 
 
-class CoreUnavailable(RuntimeError):
+class CoreUnavailable(StoreUnavailable):
     pass
 
 

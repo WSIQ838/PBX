@@ -105,7 +105,7 @@ def available(store,telemetry,include_participants=False):
 def enqueue(store,telemetry,body,actor):
     now=int(time.time());directory=store.generated/"conference-requests"
     with store.connect() as c:
-        c.execute("BEGIN IMMEDIATE")
+        store.begin_write(c)
         rev,cfg=store.current(c)
         room=next((r for r in cfg.conferences if r.number==body.room and r.moderator_controls),None)
         if room is None:

@@ -60,7 +60,7 @@ def enqueue(store,telemetry,body,actor):
     now=int(time.time());directory=store.generated/"supervisor-requests"
     # The transaction serializes submissions and revision changes. No user input becomes a file path.
     with store.connect() as c:
-        c.execute("BEGIN IMMEDIATE")
+        store.begin_write(c)
         rev,cfg=store.current(c)
         report=read_report(telemetry,now)
         snapshot=(store.generated/"current").resolve().name

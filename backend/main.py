@@ -12,7 +12,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response, RedirectResp
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError, Field, field_validator
 from config import Configuration, Network, StrictModel, matches, extension_number, validate_carrier_security
-from store import Store, Conflict
+from store import Store, Conflict, StoreUnavailable
 from history import recent_calls, filter_calls, csv_report
 from call_archive import ArchiveUnavailable, CallArchive
 from postgres_cdr import select_archive
@@ -311,6 +311,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             return JSONResponse({"detail":str(exc)},429,headers={"Retry-After":"300"})
         return JSONResponse({"detail":str(exc)},401,headers={"WWW-Authenticate":"Bearer"})
 
+    @app.exception_handler(StoreUnavailable)
+    async def store_unavailable(_request,exc):
+        return JSONResponse({"detail":"PBX state unavailable"},503)
+
     @app.exception_handler(Conflict)
     async def conflict(_request, exc):
         return JSONResponse({"detail": str(exc)}, 409)
@@ -419,6 +423,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try: result=inbox_listing(inbox_path,recipient,sender,before)
         except ValueError: raise HTTPException(422,"Invalid inbox number filter")
         with store.connect() as c:
+            store.begin_write(c)
             revision,_=store.current(c)
             store.audit_event(c,"messaging-inbox-read",revision,actor.username)
         return result
@@ -434,6 +439,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
                         "body":m["body"],"media_count":m["media_count"]} for m in inbound["messages"]]
         rows.sort(key=lambda x:(x["at"],x["direction"]))
         with store.connect() as c:
+            store.begin_write(c)
             revision,_=store.current(c)
             store.audit_event(c,"messaging-conversation-read",revision,actor.username)
         return {"sender":sender,"peer":peer,"messages":rows,
@@ -1018,6 +1024,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except SpeechUnavailable:raise HTTPException(503,"Local speech synthesizer unavailable")
         except ValueError:raise HTTPException(422,"Speech preview must be valid and at most 60 seconds")
         with store.connect() as conn:
+            store.begin_write(conn)
             rev,_=store.current(conn)
             store.audit_event(conn,"greeting-speech-preview",rev,actor.username,body.voice)
         return Response(wav,media_type="audio/wav")
@@ -1114,6 +1121,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:content=queue_history_csv(result)
         except ValueError as exc:raise HTTPException(409,str(exc))
         with store.connect() as c:
+            store.begin_write(c)
             rev,_=store.current(c)
             store.audit_event(c,"queue-history-export",rev,actor.username)
         return Response(content,media_type="text/csv",headers={
@@ -1125,6 +1133,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:content=queue_period_csv(result)
         except ValueError as exc:raise HTTPException(409,str(exc))
         with store.connect() as c:
+            store.begin_write(c)
             rev,_=store.current(c)
             store.audit_event(c,"queue-period-export",rev,actor.username)
         return Response(content,media_type="text/csv",headers={
@@ -1179,6 +1188,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:csv,truncated=call_archive.export(**filters)
         except ArchiveUnavailable:raise HTTPException(503,"Historical archive unavailable") from None
         with store.connect() as c:
+            store.begin_write(c)
             rev,_=store.current(c)
             store.audit_event(c,"call-archive-export",rev,actor.username,"truncated" if truncated else "")
         return Response(csv,media_type="text/csv",headers={"Content-Disposition":'attachment; filename="pbx-call-archive.csv"',"X-PBX-Truncated":"1" if truncated else "0"})
@@ -1198,6 +1208,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(422,"Unreadable recording")
         # Never expose the spool path or audio in the activity history.
         with store.connect() as conn:
+            store.begin_write(conn)
             rev,_=store.current(conn)
             store.audit_event(conn,"recording-export" if download else "recording-access",rev,actor.username,identifier)
         headers={"Content-Disposition":f'attachment; filename="pbx-recording-{identifier}.wav"'} if download else {}
@@ -1223,6 +1234,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         if result["status"]=="unavailable":
             raise HTTPException(503,"Call history unavailable")
         with store.connect() as conn:
+            store.begin_write(conn)
             rev,_=store.current(conn)
             store.audit_event(conn,"call-history-export",rev,actor.username)
         return Response(csv_report(result["records"]),media_type="text/csv",

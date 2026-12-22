@@ -1,0 +1,105 @@
+name: PBX PostgreSQL CDR logical recovery lab
+on:
+  pull_request:
+    branches: [main]
+    paths: ['backend/postgres_cdr*.py','backend/call_archive.py','backend/volume_backup.py','backend/Dockerfile','backend/requirements.txt','postgres-cdr/**','compose.history-postgres*.yaml','tests/test_postgres_cdr_logical.py','.github/workflows/postgres-cdr-logical-lab.yml']
+  push:
+    branches: [main]
+    paths: ['backend/postgres_cdr*.py','backend/call_archive.py','backend/volume_backup.py','backend/Dockerfile','backend/requirements.txt','postgres-cdr/**','compose.history-postgres*.yaml','tests/test_postgres_cdr_logical.py','.github/workflows/postgres-cdr-logical-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: pbx-cdr-logical-ci
+      COMPOSE_FILE: compose.yaml:compose.history-postgres.yaml:compose.history-postgres-logical.yaml
+      PBX_ADMIN_PORT: '18089'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare private disposable directories and secrets
+        run: |
+          folder="$RUNNER_TEMP/pbx-cdr-logical"
+          mkdir -m 700 "$folder"
+          mkdir -m 700 "$folder/archives"
+          sudo chown 10001:10001 "$folder/archives"
+          PBX_CI_FOLDER="$folder" python3 - <<'PY'
+          import os,secrets
+          from pathlib import Path
+          folder=Path(os.environ["PBX_CI_FOLDER"])
+          for name in ("app-password","bootstrap-password","passphrase"):
+              path=folder/name
+              path.write_text(secrets.token_hex(32))
+              path.chmod(0o444)
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
+          PY
+          echo "PBX_CDR_POSTGRES_APP_PASSWORD_FILE=$folder/app-password" >> "$GITHUB_ENV"
+          echo "PBX_CDR_POSTGRES_BOOTSTRAP_PASSWORD_FILE=$folder/bootstrap-password" >> "$GITHUB_ENV"
+          echo "PBX_CDR_LOGICAL_PASSPHRASE_FILE=$folder/passphrase" >> "$GITHUB_ENV"
+          echo "PBX_CDR_LOGICAL_ARCHIVE_DIR=$folder/archives" >> "$GITHUB_ENV"
+      - name: Start live admin and seed actual historical archive
+        run: |
+          docker compose --profile cdr-logical config --format json | python3 -c 'import json,sys; d=json.load(sys.stdin); s=d["services"]["cdr-logical"]; assert s["read_only"] and not s.get("ports") and set(s["networks"])=={"cdr-private"}; assert all(v.get("read_only") for v in s["volumes"] if v["target"]!="/archives"); assert not any(v["target"].endswith("bootstrap-password") for v in d["services"]["admin"]["volumes"])'
+          docker compose up -d --build --wait --wait-timeout 120 admin
+          docker compose --profile cdr-logical build cdr-logical
+          docker compose exec -T admin python - <<'PY'
+          from pathlib import Path
+          import csv,io,time
+          from datetime import datetime,timezone
+          from postgres_cdr import PostgresCallArchive,postgres_selected
+          now=int(time.time());stamp=datetime.fromtimestamp(now,timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+          def line(uid):
+              f=io.StringIO();csv.writer(f,lineterminator="\n").writerow(["","101","102","internal","","","","","",stamp,stamp,stamp,"20","15","ANSWERED","DOC",uid]);return f.getvalue().encode()
+          source=Path("/state/ci-logical-source.csv")
+          source.write_bytes(line("first")+line("second")+line("deleted-highwater"))
+          a=PostgresCallArchive(source)
+          assert a.instance_id==postgres_selected(Path("/state"))
+          assert a.ingest_once(now)==3
+          with a.transaction(write=True) as c:
+              c.execute("SELECT id FROM pbx_cdr.cursor_state FOR UPDATE")
+              c.execute("DELETE FROM pbx_cdr.cdr_archive WHERE unique_id='deleted-highwater'")
+          Path("/state/ci-logical-next.csv").write_bytes(line("after-capture"))
+          PY
+      - name: Capture while admin remains active; authenticate and refuse duplicates
+        run: |
+          docker compose run --rm -T --no-deps cdr-logical capture test.pbxcdr
+          result=$(docker compose run --rm -T --no-deps cdr-logical verify test.pbxcdr)
+          hash=$(printf '%s' "$result" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["records"]==2 and r["highwater"]==3; print(r["sha256"])')
+          echo "PBX_CI_LOGICAL_HASH=$hash" >> "$GITHUB_ENV"
+          if docker compose run --rm -T --no-deps cdr-logical capture test.pbxcdr; then exit 1; fi
+          docker compose exec -T admin python -c 'import urllib.request; assert urllib.request.urlopen("http://127.0.0.1:8080/healthz",timeout=5).status==200'
+          docker compose stop admin
+          if docker compose run --rm -T --no-deps cdr-logical restore test.pbxcdr --confirm-admin-stopped --confirm-pristine-target --expected-sha256 "$hash"; then exit 1; fi
+      - name: Restore only into an independently initialized disposable database
+        run: |
+          docker compose stop cdr-db
+          docker compose rm -f cdr-db
+          docker volume rm pbx-cdr-logical-ci_cdr-postgres-data
+          docker compose up -d --wait --wait-timeout 120 cdr-db
+          if docker compose run --rm -T --no-deps cdr-logical restore test.pbxcdr --confirm-admin-stopped --confirm-pristine-target --expected-sha256 wrong; then exit 1; fi
+          docker compose run --rm -T --no-deps cdr-logical restore test.pbxcdr --confirm-admin-stopped --confirm-pristine-target --expected-sha256 "$PBX_CI_LOGICAL_HASH"
+          if docker compose run --rm -T --no-deps cdr-logical restore test.pbxcdr --confirm-admin-stopped --confirm-pristine-target --expected-sha256 "$PBX_CI_LOGICAL_HASH"; then exit 1; fi
+          docker compose up -d --wait --wait-timeout 120 admin
+          docker compose exec -T admin python - <<'PY'
+          from pathlib import Path
+          from postgres_cdr import PostgresCallArchive,postgres_selected
+          source=Path("/state/ci-logical-source.csv")
+          a=PostgresCallArchive(source)
+          assert a.instance_id==postgres_selected(Path("/state"))
+          assert {r["unique_id"]:r["id"] for r in a.query()["records"]}=={"first":1,"second":2}
+          # Exact original CSV identity allows continuation without replaying
+          # the deleted high-water record or allocating an old row ID.
+          with source.open("ab") as f:f.write(Path("/state/ci-logical-next.csv").read_bytes())
+          assert a.ingest_once()==1
+          assert {r["unique_id"]:r["id"] for r in a.query()["records"]}=={"first":1,"second":2,"after-capture":4}
+          print("Live snapshot, archive authentication, exclusive publish, fresh database only, instance and exact cursor continuation passed")
+          PY
+      - name: Remove only disposable project
+        if: always()
+        run: |
+          docker compose down -v || true
+          sudo rm -rf "$RUNNER_TEMP/pbx-cdr-logical"

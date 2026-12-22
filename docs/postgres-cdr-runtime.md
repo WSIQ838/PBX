@@ -165,3 +165,68 @@ authorization/export, database outage and restart. The image is included
 in the existing image security matrix. Source tests cover the selection
 marker, existing SQLite refusal, secret handling, backup refusal, and sanitized
 API errors. The separate native offline import lab validates original source identity, no overwrite, preserved IDs/high-water, exact receipt, the authorized admin API and duplicate-free CSV replay. Production carrier traffic is never used.
+
+## Online encrypted logical CDR snapshots (disposable Linux lab)
+
+The optional overlay `compose.history-postgres-logical.yaml` implements a
+CDR-only logical snapshot without stopping Asterisk or the admin API. It
+briefly serializes against the historical CDR ingester using the same cursor
+lock, copies the records, sequence high-water, cursor, installation UUID and
+optional exact SQLite import receipt, then releases the lock before encrypting.
+Lock or statement timeouts refuse the operation rather than returning partial
+history. The current bounded format supports at most 100,000 rows and a 64 MiB
+encrypted file; larger databases require the existing offline physical recovery.
+No audio, live calls, voicemail, configuration, accounts, inbound messages,
+database roles, credentials or point-in-time WAL recovery are included.
+
+Use the existing dedicated PostgreSQL lab project only. Create a separate
+protected Linux host directory writable by container UID 10001, with no other
+writers, and set `PBX_CDR_LOGICAL_ARCHIVE_DIR` to its absolute path. Provision
+a separate archive passphrase of 18–256 characters in a protected file readable
+by that UID and set `PBX_CDR_LOGICAL_PASSPHRASE_FILE`. Never pass the secret
+on the command line or commit it. The existing independent bootstrap password
+is mounted only in the one-shot helper, not the admin app. The helper has a
+read-only filesystem and state mount, no public ports or SIP network; the
+archive directory is its only persistent writable mount. The helper requires
+an already selected database and matching offline SQLite receipt if present.
+
+Add the overlay to the same explicit Compose project:
+
+```sh
+export COMPOSE_FILE=compose.yaml:compose.history-postgres.yaml:compose.history-postgres-logical.yaml
+docker compose run --rm -T --no-deps --build cdr-logical capture history.pbxcdr
+docker compose run --rm -T --no-deps cdr-logical verify history.pbxcdr
+```
+
+The output includes only status, encrypted-file SHA-256, row count and sequence
+high-water. The archive is authenticated with AES-256-GCM and a fresh
+scrypt-derived key, published owner-only and never overwritten. Keep the
+passphrase and encrypted copies separately; a verified archive is not a
+complete disaster-recovery backup.
+
+Restore is **offline for the admin** and must be into a freshly initialized
+dedicated CDR PostgreSQL 17 database with no history, used sequence, cursor
+activity or import receipt. First independently restore the corresponding PBX
+state and CDR CSV volume from a reviewed backup; the state must already have
+the original database UUID selection marker. Stop admin and Asterisk; do not
+run this against an active production DB or discard an existing database.
+Use the independently verified encrypted-file digest:
+
+```sh
+docker compose run --rm -T --no-deps cdr-logical restore history.pbxcdr \
+  --confirm-admin-stopped --confirm-pristine-target \
+  --expected-sha256 VERIFIED_ENCRYPTED_FILE_SHA256
+```
+
+The confirmations are operator assertions, not Docker-daemon checks. Restore
+verifies state/receipt identity, preserves IDs and sequence high-water and
+restores the exact cursor and original UUID in one transaction, then reads back
+and compares all restored data before commit. Repeat restore into an already
+used database is refused. Start admin only after success and verify historical
+reporting and ingestion. The unchanged underlying CSV identity allows exact
+cursor continuation; a replaced, copied, rotated or truncated CSV is handled
+by the existing bounded replay policy (which may reintroduce retained/deleted
+historical CSV rows or miss rows outside the replay window). This snapshot is
+not synchronized with the other PBX volumes, cannot promise zero data loss,
+and is not HA/PITR. Windows Docker Desktop ownership, operational scheduling,
+off-host storage and production restore remain unverified.

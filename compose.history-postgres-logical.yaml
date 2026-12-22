@@ -1,0 +1,30 @@
+# Explicit one-shot CDR-only capture/verify/restore; no published ports.
+services:
+  cdr-logical:
+    profiles: [cdr-logical]
+    build: ./backend
+    entrypoint: ["python","/app/postgres_cdr_logical.py"]
+    networks: [cdr-private]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    volumes:
+      - state:/state:ro
+      - type: bind
+        source: ${PBX_CDR_POSTGRES_BOOTSTRAP_PASSWORD_FILE:?Set the independent database bootstrap password file}
+        target: /run/pbx-cdr/bootstrap-password
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_CDR_LOGICAL_PASSPHRASE_FILE:?Set a separate archive passphrase file}
+        target: /run/pbx-cdr/logical-passphrase
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_CDR_LOGICAL_ARCHIVE_DIR:?Set a protected archive directory writable by UID 10001}
+        target: /archives
+        bind:
+          create_host_path: false

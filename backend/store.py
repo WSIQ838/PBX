@@ -23,14 +23,10 @@ class Conflict(Exception):
 
 class Store:
     def __init__(self, directory: Path, generated: Path):
-        self.directory, self.generated = directory, generated
-        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
-        generated.mkdir(parents=True, exist_ok=True)
-        if not os.access(directory, os.W_OK) or not os.access(generated, os.W_OK):
-            raise RuntimeError("PBX state/generated named volumes must be writable by admin UID 10001")
+        if os.path.lexists(directory / "core-postgres-lab.identity"):
+            raise RuntimeError("PostgreSQL core lab directory cannot be opened by SQLite")
+        self.prepare_directories(directory, generated)
         self.path = directory / "pbx.sqlite3"
-        self.prompts = directory / "prompts"
-        self.prompts.mkdir(exist_ok=True, mode=0o700)
         with self.connect() as c:
             migrate_core(c,Configuration().model_dump_json())
             # Fail before startup if a legacy/current configuration cannot be
@@ -38,8 +34,26 @@ class Store:
             self.current(c)
         self.path.chmod(0o600)
 
+    def prepare_directories(self, directory, generated):
+        self.directory, self.generated = directory, generated
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        generated.mkdir(parents=True, exist_ok=True)
+        if not os.access(directory, os.W_OK) or not os.access(generated, os.W_OK):
+            raise RuntimeError("PBX state/generated named volumes must be writable by admin UID 10001")
+        self.prompts = directory / "prompts"
+        self.prompts.mkdir(exist_ok=True, mode=0o700)
+
     def connect(self):
         return sqlite3.connect(self.path, timeout=15)
+
+    def begin_write(self, conn):
+        conn.execute("BEGIN IMMEDIATE")
+
+    def begin_read(self, conn):
+        conn.execute("BEGIN")
+
+    def has_accounts(self, conn):
+        return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'").fetchone())
 
     def current(self, conn):
         rev, data = conn.execute("SELECT revision, data FROM settings WHERE id=1").fetchone()
@@ -52,14 +66,14 @@ class Store:
 
     def save(self, expected: int, config: Configuration, actor: str = "local-recovery"):
         with self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.begin_write(c)
             current, previous = self.current(c)
             if expected != current:
                 raise Conflict("Configuration changed; refresh and try again.")
             config = config.with_secrets(previous)
             self.validate_prompts(c, config)
             self.validate_account_extensions(c, config)
-            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1, ?, ?)", (current, previous.model_dump_json()))
+            c.execute("INSERT INTO previous_settings VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,data=excluded.data", (current, previous.model_dump_json()))
             c.execute("UPDATE settings SET revision=?, data=? WHERE id=1", (current + 1, config.model_dump_json()))
             self.audit_event(c, "save", current + 1, actor)
         return current + 1, config
@@ -76,7 +90,7 @@ class Store:
     def import_extensions(self,expected,raw,actor):
         rows=parse_extensions(raw)
         with self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.begin_write(c)
             current,previous=self.current(c)
             if current!=expected:
                 raise Conflict("Configuration changed; refresh and preview again.")
@@ -90,7 +104,7 @@ class Store:
             config=Configuration.model_validate(planned).with_secrets(previous)
             self.validate_prompts(c,config)
             self.validate_account_extensions(c,config)
-            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1,?,?)",(current,previous.model_dump_json()))
+            c.execute("INSERT INTO previous_settings VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,data=excluded.data",(current,previous.model_dump_json()))
             c.execute("UPDATE settings SET revision=?,data=? WHERE id=1",(current+1,config.model_dump_json()))
             self.audit_event(c,"extension-csv-import",current+1,actor,str(len(credentials)))
         return current+1,credentials
@@ -98,7 +112,7 @@ class Store:
     def rotate_sip_password(self, expected: int, number: str, actor: str):
         """Create a new draft secret and return it only to the initiating admin."""
         with self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.begin_write(c)
             current, previous = self.current(c)
             if expected != current:
                 raise Conflict("Configuration changed; refresh and try again.")
@@ -109,7 +123,7 @@ class Store:
             password=secrets.token_hex(24)
             phone["password"]=password
             config=Configuration.model_validate(data).with_secrets(Configuration())
-            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1,?,?)",(current,previous.model_dump_json()))
+            c.execute("INSERT INTO previous_settings VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,data=excluded.data",(current,previous.model_dump_json()))
             c.execute("UPDATE settings SET revision=?,data=? WHERE id=1",(current+1,config.model_dump_json()))
             self.audit_event(c,"sip-credential-rotate",current+1,actor,number)
         return current+1,password
@@ -129,7 +143,7 @@ class Store:
 
     def preview_sip_rotation(self,expected,numbers):
         with self.connect() as c:
-            c.execute("BEGIN")
+            self.begin_read(c)
             revision,config=self.current(c)
             if revision!=expected:raise Conflict("Configuration changed; refresh and preview again.")
             rows,digest=self.rotation_plan(revision,config,numbers)
@@ -137,7 +151,7 @@ class Store:
 
     def rotate_sip_passwords(self,expected,numbers,digest,actor):
         with self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.begin_write(c)
             current,previous=self.current(c)
             if current!=expected:raise Conflict("Configuration changed; refresh and preview again.")
             selected,actual=self.rotation_plan(current,previous,numbers)
@@ -152,7 +166,7 @@ class Store:
                 phone["password"]=secrets.token_hex(24)
                 credentials.append({k:phone[k] for k in ("number","name","password")})
             config=Configuration.model_validate(data).with_secrets(Configuration())
-            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1, ?, ?)",(current,previous.model_dump_json()))
+            c.execute("INSERT INTO previous_settings VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,data=excluded.data",(current,previous.model_dump_json()))
             c.execute("UPDATE settings SET revision=?,data=? WHERE id=1",(current+1,config.model_dump_json()))
             self.audit_event(c,"sip-credential-bulk-rotate",current+1,actor,str(len(selected)))
             return {"revision":current+1,"credentials":sorted(credentials,key=lambda r:r["number"]),"status":"draft-rotated"}
@@ -175,7 +189,7 @@ class Store:
 
     def restore_previous(self, expected: int, expected_previous: int, actor: str = "local-recovery"):
         with self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.begin_write(c)
             current, config = self.current(c)
             row = c.execute("SELECT revision,data FROM previous_settings WHERE id=1").fetchone()
             if current != expected or row is None or row[0] != expected_previous:
@@ -183,7 +197,7 @@ class Store:
             previous = Configuration.model_validate_json(row[1]).with_secrets(Configuration())
             self.validate_prompts(c, previous)
             self.validate_account_extensions(c, previous)
-            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1, ?, ?)", (current,config.model_dump_json()))
+            c.execute("INSERT INTO previous_settings VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,data=excluded.data", (current,config.model_dump_json()))
             c.execute("UPDATE settings SET revision=?,data=? WHERE id=1", (current+1,previous.model_dump_json()))
             self.audit_event(c, "restore", current+1, actor)
         return current+1, previous
@@ -196,7 +210,7 @@ class Store:
     def upload_prompt(self, label: str, encoded: str, actor: str = "local-recovery"):
         identifier, wav, seconds = canonical_prompt(encoded)
         with self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.begin_write(c)
             existing = c.execute("SELECT label FROM prompts WHERE id=?", (identifier,)).fetchone()
             if existing is not None and (self.prompts / (identifier + ".wav")).is_file():
                 return identifier
@@ -210,7 +224,7 @@ class Store:
             try:
                 path.chmod(0o600)
                 os.replace(path, target)
-                c.execute("INSERT OR REPLACE INTO prompts VALUES (?,?,?)", (identifier,label,seconds))
+                c.execute("INSERT INTO prompts VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,seconds=excluded.seconds", (identifier,label,seconds))
                 rev,_=self.current(c)
                 self.audit_event(c,"greeting-upload",rev,actor,identifier)
             finally:
@@ -220,7 +234,7 @@ class Store:
     def read_prompt(self, identifier: str):
         # Check registry and digest inside a lock shared with removal/upload.
         with self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.begin_write(c)
             if not c.execute("SELECT 1 FROM prompts WHERE id=?",(identifier,)).fetchone():
                 raise FileNotFoundError("Greeting not found")
             with (self.prompts/(identifier+".wav")).open("rb") as f:
@@ -231,7 +245,7 @@ class Store:
 
     def remove_prompt(self, identifier: str, expected: int, actor: str):
         with self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.begin_write(c)
             current,config=self.current(c)
             if current!=expected:
                 raise Conflict("Configuration changed; refresh and try again.")
@@ -247,7 +261,7 @@ class Store:
         # Registry transaction commits first. Never unlink a file re-uploaded since that commit.
         # A failed filesystem cleanup leaves only an unregistered, unusable orphan.
         with self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.begin_write(c)
             if c.execute("SELECT 1 FROM prompts WHERE id=?",(identifier,)).fetchone():
                 return False
             try:
@@ -263,14 +277,14 @@ class Store:
                 raise ValueError("referenced greeting or recording notice is not uploaded")
 
     def validate_account_extensions(self, c, config):
-        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'").fetchone():
+        if self.has_accounts(c):
             assigned = {r[0] for r in c.execute("SELECT extension FROM accounts WHERE enabled=1 AND role='user'")}
             if assigned - {e.number for e in config.extensions}:
                 raise ValueError("Disable or reassign enabled user accounts before removing their phone extension")
 
     def update_portal(self, actor, change):
         with self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.begin_write(c)
             current, previous = self.current(c)
             if current != change.revision:
                 raise Conflict("Configuration changed; refresh and try again.")
@@ -283,7 +297,7 @@ class Store:
                 raise ValueError("No phone extension assigned")
             phone.update(change.model_dump(exclude={"revision"},exclude_none=True))
             config = Configuration.model_validate(data).with_secrets(Configuration())
-            c.execute("INSERT OR REPLACE INTO previous_settings VALUES (1,?,?)",(current,previous.model_dump_json()))
+            c.execute("INSERT INTO previous_settings VALUES (1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,data=excluded.data",(current,previous.model_dump_json()))
             c.execute("UPDATE settings SET revision=?,data=? WHERE id=1",(current+1,config.model_dump_json()))
             self.audit_event(c,"user-extension-save",current+1,actor.username,actor.extension)
 
@@ -297,7 +311,7 @@ class Store:
     def generate(self, expected: int, network: Network, actor: str = "local-recovery"):
         # Lock state edits until the complete snapshot is published.
         with self.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.begin_write(c)
             current, config = self.current(c)
             if current != expected:
                 raise Conflict("Configuration changed; refresh and try again.")

@@ -1,0 +1,59 @@
+name: PBX native PostgreSQL core Store lab
+on:
+  pull_request:
+    branches: [main]
+    paths: ['backend/store.py','backend/postgres_core_lab.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tests/*postgres_core_lab.py','.github/workflows/postgres-core-lab.yml']
+  push:
+    branches: [main]
+    paths: ['backend/store.py','backend/postgres_core_lab.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tests/*postgres_core_lab.py','.github/workflows/postgres-core-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install test dependencies
+        run: |
+          python3 -m venv .core-venv
+          .core-venv/bin/pip install -r backend/requirements.txt
+          .core-venv/bin/python -m unittest discover -s tests -p test_postgres_core_lab.py -v
+      - name: Provision disposable PostgreSQL database and separated role
+        run: |
+          folder="$RUNNER_TEMP/pbx-core-lab"
+          mkdir -m 700 "$folder"
+          PBX_CI_FOLDER="$folder" python3 - <<'PY'
+          import os,secrets
+          from pathlib import Path
+          root=Path(os.environ["PBX_CI_FOLDER"])
+          for name,data in {
+              "pg.env":"POSTGRES_USER=pbx_core_lab_bootstrap\nPOSTGRES_DB=pbx_core_lab\nPOSTGRES_PASSWORD="+secrets.token_hex(32)+"\n",
+              "app-password":secrets.token_hex(32)
+          }.items():
+              with os.fdopen(os.open(root/name,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:f.write(data)
+          PY
+          docker run -d --name pbx-ci-postgres-core --env-file "$folder/pg.env" \
+            -p 127.0.0.1:55433:5432 postgres:17-alpine
+          ready=0
+          for i in $(seq 1 45); do
+            if docker exec pbx-ci-postgres-core pg_isready -U pbx_core_lab_bootstrap -d pbx_core_lab -h 127.0.0.1; then ready=1; break; fi
+            sleep 2
+          done
+          [ "$ready" = 1 ]
+          export PBX_CORE_LAB_APP_PASSWORD="$(cat "$folder/app-password")"
+          # Only the short-lived synthetic provisioning process sees this secret.
+          docker exec -i -e PBX_CORE_LAB_APP_PASSWORD -e 'PGOPTIONS=-c log_statement=none -c log_min_error_statement=panic' pbx-ci-postgres-core \
+            psql -X -q -U pbx_core_lab_bootstrap -d pbx_core_lab < tools/postgres_core_lab_schema.sql
+          unset PBX_CORE_LAB_APP_PASSWORD
+          echo "PBX_CORE_LAB_APP_PASSWORD_FILE=$folder/app-password" >> "$GITHUB_ENV"
+      - name: Exercise real PostgreSQL core storage contract
+        run: .core-venv/bin/python tests/ci_postgres_core_lab.py
+      - name: Destroy only synthetic database
+        if: always()
+        run: |
+          docker rm -fv pbx-ci-postgres-core || true
+          rm -rf "$RUNNER_TEMP/pbx-core-lab"

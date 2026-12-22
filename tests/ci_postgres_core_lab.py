@@ -21,6 +21,8 @@ from branch_delivery import BranchDelivery,DeliveryIssue,DeliveryStage,DeliveryA
 from branch_capsule import seal,b64
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from messaging import Messaging,SendMessage,MessageConflict
+from personal_messaging import PersonalMessaging,LineAssign,LineSend
 from internal_chat import InternalChat,ChatSend,ChatRead,ChatConflict,ChatUnavailable
 from accounts import (Accounts,Account,AccountWrite,Principal,Login,AuthError,
                       ContactWrite,MFAStart,MFAConfirm,totp)
@@ -227,6 +229,43 @@ def run(root,password):
     fleet.action(admin,"",SiteAction(identifier=rotated["identifier"],version=rotated["version"],confirmed=True))
     assert fleet.listing(admin,"")["sites"][0]["status"]=="revoked"
     print("Native inventory, exact single-use enrollment, case-insensitive identity, fleet reporting, encrypted delivery and rotation passed")
+    sender="+12025550110";peer="+12025550111";other="+12025550112"
+    def forbidden_transport(*args,**kwargs):
+        raise AssertionError("No external provider traffic is permitted")
+    rejected(lambda:Messaging(reopened,"live",sender,[peer],transport=forbidden_transport),ValueError)
+    messaging=Messaging(reopened,"preview",sender,[peer],history=True,transport=forbidden_transport,
+                        additional_lines='{"'+other+'":["'+peer+'"]}')
+    personal=PersonalMessaging(reopened,messaging,root/"inbox.sqlite3",True)
+    initial=SendMessage(request_id="b"*32,to=peer,body="Synthetic preview",confirmed=True)
+    assert messaging.send(initial,"lab")["status"]=="preview"
+    rejected(lambda:messaging.send(initial,"lab"),MessageConflict)
+    assert messaging.conversation(peer)[0][0]["body"]=="Synthetic preview"
+    assignment=personal.assign(admin,"",LineAssign(username=b.username,extension=b.extension,revision=7,confirmed=True))
+    grant=assignment["grant"]["id"]
+    assert personal.status(b,auth_b)["grant_id"]==grant
+    rejected(lambda:messaging.send(SendMessage(request_id="c"*32,to=peer,body="Blocked",confirmed=True),"lab"),MessageConflict)
+    result=personal.send(b,auth_b,LineSend(grant_id=grant,request_id="d"*32,to=peer,body="Owner preview",confirmed=True))
+    assert result["status"]=="preview"
+    assert [m["body"] for m in personal.thread(b,auth_b,grant,peer)["messages"]]==["Owner preview"]
+    other_raw,other_actor=accounts.login(Login(username="calendar-one",password="Different-synthetic-password-456"))
+    other_auth="Bearer "+other_raw
+    second=personal.assign(admin,"",LineAssign(username=other_actor.username,extension=other_actor.extension,
+                           sender=other,revision=7,confirmed=True))["grant"]["id"]
+    assert personal.send(other_actor,other_auth,LineSend(grant_id=second,request_id="e"*32,to=peer,
+                          body="Other preview",confirmed=True))["status"]=="preview"
+    assert [m["body"] for m in personal.thread(other_actor,other_auth,second,peer)["messages"]]==["Other preview"]
+    # Account revocation removes only that owner's visibility grant/attempt
+    # links; the other line stays assigned and no provider call is made.
+    accounts.write(AccountWrite(account=Account(username=other_actor.username,display_name="Updated",
+                   extension=other_actor.extension,password="Another-synthetic-password-789")),admin)
+    assert personal.admin_status(other)["grant"] is None
+    assert personal.admin_status(sender)["grant"]["id"]==grant
+    personal.revoke(admin,"",grant)
+    assert personal.status(b,auth_b)=={"enabled":False}
+    with reopened.connect() as c:
+        assert c.execute("SELECT COUNT(*) FROM portal_sms_attempts").fetchone()[0]==0
+    print("Native preview-only messaging, origin/order, assigned-line isolation, history and transactional grant revocation passed")
+
 
 
 

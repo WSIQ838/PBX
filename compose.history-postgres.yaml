@@ -1,0 +1,57 @@
+# Opt-in disposable/lab runtime for historical CDRs only.
+# No published database port and no attachment to the SIP network.
+services:
+  admin:
+    environment:
+      PBX_CDR_ARCHIVE: "1"
+      PBX_CDR_ARCHIVE_BACKEND: "postgresql"
+      PBX_CDR_ARCHIVE_DAYS: ${PBX_CDR_ARCHIVE_DAYS:-90}
+      PBX_CDR_ARCHIVE_MAX_ROWS: ${PBX_CDR_ARCHIVE_MAX_ROWS:-100000}
+    volumes:
+      - type: bind
+        source: ${PBX_CDR_POSTGRES_APP_PASSWORD_FILE:?Set an independent 64-hex app password file}
+        target: /run/pbx-cdr/app-password
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [default, cdr-private]
+    depends_on:
+      cdr-db:
+        condition: service_healthy
+  cdr-db:
+    build: ./postgres-cdr
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pbx_cdr_runtime
+      POSTGRES_USER: pbx_cdr_bootstrap
+      POSTGRES_PASSWORD_FILE: /run/pbx-cdr/bootstrap-password
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    networks: [cdr-private]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    volumes:
+      - cdr-postgres-data:/var/lib/postgresql/data
+      - type: bind
+        source: ${PBX_CDR_POSTGRES_APP_PASSWORD_FILE:?Set an independent 64-hex app password file}
+        target: /run/pbx-cdr/app-password
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_CDR_POSTGRES_BOOTSTRAP_PASSWORD_FILE:?Set a separate PostgreSQL administrator password file}
+        target: /run/pbx-cdr/bootstrap-password
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD","pg_isready","-h","127.0.0.1","-U","pbx_cdr_app","-d","pbx_cdr_runtime"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+networks:
+  cdr-private:
+    internal: true
+volumes:
+  cdr-postgres-data:

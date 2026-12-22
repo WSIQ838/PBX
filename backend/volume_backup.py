@@ -12,6 +12,7 @@ import secrets
 import shutil
 import sqlite3
 from schema import identity as core_schema_identity
+from postgres_cdr import MARKER as POSTGRES_CDR_MARKER
 import tarfile
 import tempfile
 
@@ -80,6 +81,9 @@ def validate_inbox(root):
 
 def backup(root,archive,passphrase,include_inbox=False):
     volumes=volume_scope(include_inbox)
+    marker=root/"state"/POSTGRES_CDR_MARKER
+    if marker.exists() or marker.is_symlink():
+        raise ValueError("PostgreSQL CDR volume requires a separate tested recovery procedure")
     if not (root/"state"/"pbx.sqlite3").is_file() or (root/"state"/"pbx.sqlite3").is_symlink():raise ValueError("No regular PBX state database found")
     if any(not (root/name).is_dir() or (root/name).is_symlink() for name in volumes):raise ValueError("A required volume is absent")
     if include_inbox:validate_inbox(root)

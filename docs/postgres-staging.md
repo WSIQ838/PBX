@@ -1,7 +1,7 @@
 # Offline PostgreSQL staging rehearsal
 
 This is a development migration tool, **not a production PostgreSQL runtime
-or HA configuration**. The central PBX continues to use SQLite. Do not point
+or HA configuration**. The central PBX continues to use SQLite. The separate optional [PostgreSQL CDR runtime lab](postgres-cdr-runtime.md) is a different schema and does not load these staging tables. Do not point
 Asterisk or the admin service at the staged schema, run this against a live
 SQLite database, or promote these tables to a production database.
 

@@ -2613,7 +2613,7 @@ async function loadCallArchive(before=null){
       $("archive-status").textContent="Historical archive is disabled. Enable the optional host configuration.";
       $("archive-summary").textContent="";$("archive-table").replaceChildren();$("archive-daily").replaceChildren();return;
     }
-    $("archive-status").textContent=r.status+" · "+r.retention_days+" day retention · at most "+r.max_records.toLocaleString()+" records"+
+    $("archive-status").textContent=(r.storage==="postgresql"?"PostgreSQL":"SQLite")+" · "+r.status+" · "+r.retention_days+" day retention · at most "+r.max_records.toLocaleString()+" records"+
       (r.ingest.initial_truncated?" · Initial import was limited to the recent file tail.":"")+
       (r.ingest.rotations?" · CDR rotation/reset observed: "+r.ingest.rotations:"")+
       (r.ingest.invalid?" · Rejected records: "+r.ingest.invalid:"");
@@ -2621,7 +2621,7 @@ async function loadCallArchive(before=null){
     table("archive-table",["Started (UTC)","Source","Destination","Context","Duration (s)","Answered (s)","Disposition"],r.records.map(x=>[x.start_utc,x.source,x.destination,x.context,x.duration_seconds,x.answered_seconds,x.disposition]));
     table("archive-daily",["Date","Records","Answered","Answered seconds"],r.daily.map(d=>[d.day,d.records,d.answered,d.answered_seconds]));
     $("archive-export").disabled=false;$("archive-first").disabled=before===null;$("archive-next").disabled=archiveNext===null;
-  }catch(err){if(sequence===archiveSequence)$("archive-status").textContent=err.message;}
+  }catch(err){if(sequence===archiveSequence){$("archive-status").textContent=err.message;$("archive-summary").textContent="";$("archive-table").replaceChildren();$("archive-daily").replaceChildren();$("archive-export").disabled=true;$("archive-first").disabled=true;$("archive-next").disabled=true;archiveNext=null;}}
 }
 $("archive-filter").addEventListener("submit",e=>{e.preventDefault();loadCallArchive();});
 $("archive-clear").addEventListener("click",()=>{$("archive-filter").reset();loadCallArchive();});

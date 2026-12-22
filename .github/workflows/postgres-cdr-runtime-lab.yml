@@ -1,0 +1,91 @@
+name: PBX PostgreSQL CDR runtime lab
+on:
+  pull_request:
+    branches: [main]
+    paths: ['backend/**', 'postgres-cdr/**', 'compose.yaml', 'compose.history-postgres.yaml', 'tests/test_postgres_cdr.py', 'tests/ci_postgres_cdr_runtime.py', '.github/workflows/postgres-cdr-runtime-lab.yml']
+  push:
+    branches: [main]
+    paths: ['backend/**', 'postgres-cdr/**', 'compose.yaml', 'compose.history-postgres.yaml', 'tests/test_postgres_cdr.py', 'tests/ci_postgres_cdr_runtime.py', '.github/workflows/postgres-cdr-runtime-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      COMPOSE_PROJECT_NAME: pbx-postgres-cdr-ci
+      COMPOSE_FILE: compose.yaml:compose.history-postgres.yaml
+      PBX_ADMIN_PORT: '18085'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare independent synthetic secrets
+        run: |
+          folder="$RUNNER_TEMP/pbx-cdr-runtime"
+          mkdir -m 700 "$folder"
+          PBX_CDR_CI_DIR="$folder" python3 - <<'PY'
+          import os,secrets
+          from pathlib import Path
+          folder=Path(os.environ["PBX_CDR_CI_DIR"])
+          for name in ("app-password","bootstrap-password"):
+              path=folder/name
+              with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as f:f.write(secrets.token_hex(32))
+              # Different unprivileged container UIDs need read access; the
+              # host parent directory remains private.
+              path.chmod(0o444)
+          text=Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32))
+          Path(".env").write_text(text)
+          PY
+          echo "PBX_CDR_POSTGRES_APP_PASSWORD_FILE=$folder/app-password" >> "$GITHUB_ENV"
+          echo "PBX_CDR_POSTGRES_BOOTSTRAP_PASSWORD_FILE=$folder/bootstrap-password" >> "$GITHUB_ENV"
+      - name: Verify private topology and launch database
+        run: |
+          docker compose config --format json | python3 -c 'import sys,json; d=json.load(sys.stdin); db=d["services"]["cdr-db"]; assert not db.get("ports"); assert set(db["networks"])=={"cdr-private"}; assert d["networks"]["cdr-private"]["internal"]; assert set(d["services"]["admin"]["networks"])=={"default","cdr-private"}; assert "cdr-private" not in d["services"]["asterisk"]["networks"]'
+          docker compose up -d --build --wait --wait-timeout 120 cdr-db
+      - name: Exercise actual PostgreSQL runtime and SQLite parity
+        run: |
+          docker compose run --rm -T --no-deps --build -e PBX_CI_POSTGRES_CDR=1 --entrypoint python admin - < tests/ci_postgres_cdr_runtime.py
+      - name: Verify real admin API using PostgreSQL and database outage
+        run: |
+          docker compose up -d --wait --wait-timeout 120 admin
+          python3 - <<'PY'
+          import json,urllib.error,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          base="http://127.0.0.1:18085"
+          try:urllib.request.urlopen(base+"/api/call-archive",timeout=8)
+          except urllib.error.HTTPError as e:assert e.code==401
+          else:raise AssertionError("Unauthenticated archive access")
+          def get(path):return urllib.request.urlopen(urllib.request.Request(base+path,headers={"Authorization":"Bearer "+token}),timeout=10)
+          result=json.load(get("/api/call-archive?source=API-ONLY"))
+          assert result["storage"]=="postgresql" and result["summary"]["records"]==1
+          assert result["records"][0]["unique_id"]=="api-final"
+          assert b"api-final" in get("/api/call-archive/export?source=API-ONLY").read()
+          PY
+          docker compose stop cdr-db
+          python3 - <<'PY'
+          import urllib.error,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          base="http://127.0.0.1:18085"
+          try:urllib.request.urlopen(urllib.request.Request(base+"/api/call-archive",headers={"Authorization":"Bearer "+token}),timeout=12)
+          except urllib.error.HTTPError as e:assert e.code==503 and b"Historical archive unavailable" in e.read()
+          else:raise AssertionError("Unavailable database not reported")
+          assert urllib.request.urlopen(base+"/healthz",timeout=5).status==200
+          PY
+          docker compose up -d --wait --wait-timeout 120 cdr-db
+          python3 - <<'PY'
+          import json,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          req=urllib.request.Request("http://127.0.0.1:18085/api/call-archive?source=API-ONLY",headers={"Authorization":"Bearer "+token})
+          assert json.load(urllib.request.urlopen(req,timeout=12))["summary"]["records"]==1
+          print("Native admin API, authorization, export, outage and database restart passed")
+          PY
+      - name: Remove only disposable project
+        if: always()
+        run: |
+          docker compose down -v || true
+          rm -rf "$RUNNER_TEMP/pbx-cdr-runtime"

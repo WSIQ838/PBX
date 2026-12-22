@@ -90,7 +90,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Versioned transactional SQLite core migration and forward-version/application identity guard, legacy preservation, startup rollback and future full-volume refusal.
 - [x] Offline PostgreSQL typed staging rehearsal with sanitized control-plane state, independent count/digest/column verification, exact source schema metadata, no overwrite, and read-only re-verification; seven source tests passed, native PostgreSQL lab passed.
 - [x] Optional CDR archive and inbound-message SQLite sources in the same PostgreSQL staging transaction, strict auxiliary contracts, CDR high-water inventory and exact digest verification; two additional source tests passed, expanded native PostgreSQL lab passed.
-- [ ] PostgreSQL runtime SQL/trigger/constraint compatibility, production cutover and full multi-volume migration, independent native application acceptance and high availability.
+- [x] Optional PostgreSQL historical CDR runtime, isolated single-source database, constrained role, shared ingestion/analytics, selection guard, API outage handling, source tests and dedicated native runtime fixture.
+- [ ] Offline existing CDR archive import into the runtime and encrypted PostgreSQL data recovery, core PostgreSQL runtime SQL/trigger/constraint compatibility, production cutover and full multi-volume migration, independent native application acceptance and high availability.
 
 ## Milestone 3 — Endpoint administration
 - [x] Manual generic SIP setup profiles and administrator-only credential rotation with limited disclosure.

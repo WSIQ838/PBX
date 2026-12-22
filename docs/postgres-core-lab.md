@@ -1,0 +1,46 @@
+# Native PostgreSQL core Store contract lab
+
+This is a code-level migration milestone, **not** a new deployment mode.
+The normal admin server continues to use SQLite. The previous typed
+migration rehearsal is separate, and the optional PostgreSQL CDR service is
+not reused for configuration state.
+
+The isolated implementation in `backend/postgres_core_lab.py` runs the actual
+shared `Store` state methods against constrained native PostgreSQL tables:
+
+- Singleton settings and previous revision, with optimistic revision checks
+  and standard SQL conflict-update semantics.
+- Database row lock shared by all core write operations, serializing
+  configuration edits, credential changes and prompt/snapshot publication.
+- Draft rollback, independent SIP credential rotation, audit pruning and
+  unchanged generated configuration format.
+- Prompt metadata, stable calendar installation identity and separately
+  mounted prompt/generated files.
+- Dedicated least-privilege application role, explicit database/schema
+  identity, driver timeout, parameter binding, and no implicit libpq routing.
+- Local core-lab marker preventing accidental SQLite initialization in the
+  same directory. An existing SQLite database or sidecar is refused.
+
+The native CI workflow initializes a disposable PostgreSQL 17 database and
+uses the real Store methods to verify concurrent revision conflicts,
+transactional rollback, credential rotation, generated configuration, prompt
+upload/removal, audit, identity stability and database role restrictions.
+The fixed loopback port is reserved for this synthetic database in CI. No
+production PBX port, existing database, customer data or credentials are
+involved.
+
+## Still required before enabling the admin API
+
+Accounts and sessions, MFA, directory/contact grants, enrollment, messaging,
+calendar presence, OIDC, branch fleet, and all other control-plane feature
+schemas and SQL need native implementation and independent tests. SQLite
+secure-delete semantics cannot be silently mapped to PostgreSQL MVCC/WAL;
+retention, encrypted storage and deletion requirements need explicit design.
+Tools that currently read the SQLite file directly (deployment checks,
+signed audit checkpoint, physical recovery and scheduled backups) need
+PostgreSQL-aware implementations. An offline migration needs exact constraints,
+stable identities, secret handling, and application-level verification.
+Filesystem publication must also be reconciled against database commit
+failures before a production rollout. HA additionally requires fencing,
+replication, failover and independent recovery acceptance. Do not connect this
+lab class to the running PBX or treat it as a supported migration target.

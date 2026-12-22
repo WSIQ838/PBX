@@ -74,6 +74,28 @@ class ApplyTests(unittest.TestCase):
         with self.assertRaises(Refused):verify_current(self.life,self.engine,1,expected_scope={"999"})
         self.assertEqual(verify_current(self.life,self.engine,1,expected_scope={"101"})["snapshot"],self.first)
 
+    def test_waits_for_registration_without_recreating_again(self):
+        self.life.select(self.second,1,True)
+        self.engine.upstream=0
+        ticks=[]
+        def sleep(seconds):
+            ticks.append(seconds)
+            self.engine.upstream=1
+        result=apply_selected(self.life,self.engine,2,True,sleep=sleep)
+        self.assertEqual(result["status"],"applied-verified")
+        self.assertEqual(ticks,[2])
+        self.assertEqual(len(self.engine.actions),1)
+
+    def test_refuses_engine_replacement_during_wait(self):
+        self.life.select(self.second,1,True)
+        self.engine.upstream=0
+        def sleep(_):
+            self.engine.upstream=1
+            self.engine.id="d"*64
+            self.engine.started="unexpected"
+        with self.assertRaises(Refused):apply_selected(self.life,self.engine,2,True,sleep=sleep)
+        self.assertEqual(len(self.engine.actions),1)
+
     def test_failure_does_not_implicitly_rollback_or_retry(self):
         self.life.select(self.second,1,True);self.engine.fail=True
         with self.assertRaises(Refused):apply_selected(self.life,self.engine,2,True)

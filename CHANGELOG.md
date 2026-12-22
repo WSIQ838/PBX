@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–21, 2026)
 
 ### Added
+- Corrected native gateway startup registration parsing after the PR #8 post-merge lab observed an Unregistered row with an elapsed expiry (e.g. `exp. 2s ago`). Expired rows never count as registered; activation waits for actual registration and rejects an unexpected container replacement during verification. Three additional source tests.
 - Local regression: 321 Python tests and 21 webphone, 5 desktop/TURN, and 2 calendar/greeting JavaScript tests passed before the timer follow-up. Corrected the branch image Docker context allowlist after the first native build refused the missing entrypoint; added a source test for all Dockerfile COPY inputs.
 - Optional scheduled Linux branch monitor: strict owner-only JSON configuration and systemd oneshot/timer units using existing verified-startup health publisher, no remote commands or auto-apply, bounded service timeout and safe failure status. Five focused source tests passed; host scheduler/VPN acceptance pending.
 - Optional branch startup evidence: generation/snapshot reporting from native local verification, strict enrolled-scope checking, stale/revoked/unavailable clearing, delivery package comparison in the central dashboard, and explicit rollback observation. No extra credential or remote activation capability.

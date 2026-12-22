@@ -9,7 +9,6 @@ import hmac
 import json
 import re
 import secrets
-import sqlite3
 import struct
 import time
 from dataclasses import dataclass
@@ -257,8 +256,7 @@ def session_digest(token):
 class Accounts:
     def __init__(self, store):
         self.store = store
-        with store.connect() as c:
-            c.executescript("""
+        store.initialize_accounts("""
                 CREATE TABLE IF NOT EXISTS accounts (
                     username TEXT PRIMARY KEY,
                     display_name TEXT NOT NULL,
@@ -296,21 +294,14 @@ class Accounts:
                     username TEXT NOT NULL, at INTEGER NOT NULL
                 );
             """)
-            if "directory_favorites" not in {r[1] for r in c.execute("PRAGMA table_info(accounts)")}:
-                c.execute("ALTER TABLE accounts ADD COLUMN directory_favorites TEXT NOT NULL DEFAULT '[]'")
-            if "private_contacts" not in {r[1] for r in c.execute("PRAGMA table_info(accounts)")}:
-                c.execute("ALTER TABLE accounts ADD COLUMN private_contacts TEXT NOT NULL DEFAULT '[]'")
 
     def conn(self):
-        c = self.store.connect()
-        c.row_factory = sqlite3.Row
-        c.execute("PRAGMA secure_delete=ON")
-        return c
+        return self.store.account_connection()
 
     def throttle(self, name, now):
         # Persist attempts (including failures) before expensive password work.
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             c.execute("DELETE FROM login_attempts WHERE at<=?", (now-ATTEMPT_WINDOW,))
             total = c.execute("SELECT COUNT(*) FROM login_attempts").fetchone()[0]
             own = c.execute("SELECT COUNT(*) FROM login_attempts WHERE username=?", (name,)).fetchone()[0]
@@ -332,7 +323,7 @@ class Accounts:
     def write(self, body: AccountWrite, actor: Principal):
         a = body.account
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             row = c.execute("SELECT * FROM accounts WHERE username=?", (a.username,)).fetchone()
             if body.create != (row is None):
                 raise ValueError("Account already exists or was removed")
@@ -370,7 +361,7 @@ class Accounts:
     def availability(self,actor,revision):
         now=int(time.time())
         with self.conn() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             if not c.execute("SELECT 1 FROM accounts WHERE username=? AND role='user' AND enabled=1 AND extension=?",
                              (actor.username,actor.extension)).fetchone():raise ContactConflict("Account assignment changed")
             rev,cfg=self.store.current(c)
@@ -387,7 +378,7 @@ class Accounts:
     def update_availability(self,actor,change):
         now=int(time.time())
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             if not c.execute("SELECT 1 FROM accounts WHERE username=? AND role='user' AND enabled=1 AND extension=?",
                              (actor.username,actor.extension)).fetchone():raise ContactConflict("Account assignment changed")
             rev,cfg=self.store.current(c)
@@ -410,7 +401,7 @@ class Accounts:
 
     def update_favorite(self, actor, change):
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             row=c.execute("SELECT directory_favorites FROM accounts WHERE username=? AND role='user' AND enabled=1 AND extension=?",(actor.username,actor.extension)).fetchone()
             if not row:raise ValueError("Account assignment changed")
             _,config=self.store.current(c)
@@ -440,12 +431,12 @@ class Accounts:
 
     def own_contacts(self,actor):
         with self.conn() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             return self._contact_list(self._contacts(c,actor))
 
     def write_contact(self,actor,change):
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             entries=self._contacts(c,actor)
             old=next((x for x in entries if x.identifier==change.identifier),None)
             if change.identifier and (old is None or old.version!=change.version):
@@ -461,7 +452,7 @@ class Accounts:
 
     def remove_contact(self,actor,change):
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             entries=self._contacts(c,actor)
             old=next((x for x in entries if x.identifier==change.identifier),None)
             if old is None or old.version!=change.version:raise ContactConflict("Contact was changed or removed")
@@ -501,13 +492,13 @@ class Accounts:
 
     def preview_private_import(self,actor,authorization,change):
         with self.conn() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             return self._private_import_plan(c,actor,authorization,change)[0]
 
     def apply_private_import(self,actor,authorization,change):
         if not change.confirmed:raise ValueError("Explicit private import confirmation required")
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             plan,existing=self._private_import_plan(c,actor,authorization,change)
             if not hmac.compare_digest(plan["digest"],change.digest):raise ContactConflict("Private import changed after preview")
             if not plan["can_apply"]:raise ValueError("Resolve conflicts or capacity")
@@ -546,13 +537,13 @@ class Accounts:
 
     def shared_contacts(self,actor):
         with self.conn() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             self._shared_access(c,actor)
             return self._shared_rows(c)
 
     def write_shared_contact(self,actor,change):
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             revision=self._shared_access(c,actor,write=True)
             rows=self._shared_rows(c)
             old=next((x for x in rows if x["identifier"]==change.identifier),None)
@@ -597,13 +588,13 @@ class Accounts:
 
     def preview_directory_import(self,actor,change):
         with self.conn() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             self._shared_access(c,actor,write=True)
             return self._directory_plan(c,actor,change)[0]
 
     def apply_directory_import(self,actor,change):
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             revision=self._shared_access(c,actor,write=True)
             plan,existing=self._directory_plan(c,actor,change)
             if not hmac.compare_digest(plan["digest"],change.digest):
@@ -626,7 +617,7 @@ class Accounts:
 
     def remove_shared_contact(self,actor,change):
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             revision=self._shared_access(c,actor,write=True)
             result=c.execute("DELETE FROM shared_contacts WHERE identifier=? AND version=?",(change.identifier,change.version))
             if result.rowcount!=1:raise ContactConflict("Shared contact was changed or removed")
@@ -635,7 +626,7 @@ class Accounts:
 
     def reset_mfa(self, name, actor):
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             if not c.execute("SELECT 1 FROM accounts WHERE username=?", (name,)).fetchone():
                 raise ValueError("Account not found")
             c.execute("UPDATE accounts SET mfa_secret='',mfa_last_step=-1,mfa_pending='',mfa_pending_until=0 WHERE username=?", (name,))
@@ -655,7 +646,7 @@ class Accounts:
     def write_oidc_binding(self,provider,username,subject,actor):
         if not actor.recovery:raise AuthError("Local recovery administrator required")
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             row=c.execute("SELECT enabled,mfa_secret FROM accounts WHERE username=?",(username,)).fetchone()
             if not row or not row["enabled"] or not row["mfa_secret"]:
                 raise ValueError("An enabled named account with enrolled local TOTP is required")
@@ -669,7 +660,7 @@ class Accounts:
     def revoke_oidc_binding(self,username,actor):
         if not actor.recovery:raise AuthError("Local recovery administrator required")
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             c.execute("DELETE FROM oidc_bindings WHERE username=?",(username,))
             c.execute("DELETE FROM account_sessions WHERE username=?",(username,))
             self.store.audit_event(c,"oidc-binding-revoke",self.store.current(c)[0],actor.username,username)
@@ -684,10 +675,10 @@ class Accounts:
     def _issue_session(self,c,row,now,action):
         self.clean_sessions(c,now)
         username=row["username"]
-        c.execute("""DELETE FROM account_sessions WHERE username=? AND digest NOT IN
-                     (SELECT digest FROM account_sessions WHERE username=? ORDER BY issued DESC,rowid DESC LIMIT 3)""",(username,username))
+        c.execute(f"""DELETE FROM account_sessions WHERE username=? AND digest NOT IN
+                     (SELECT digest FROM account_sessions WHERE username=? ORDER BY issued DESC,{self.store.session_order} DESC LIMIT 3)""",(username,username))
         raw="pbxs_"+secrets.token_urlsafe(32)
-        c.execute("INSERT INTO account_sessions VALUES(?,?,?,?)",(session_digest(raw),username,now,now))
+        c.execute("INSERT INTO account_sessions(digest,username,issued,last_seen) VALUES(?,?,?,?)",(session_digest(raw),username,now,now))
         self.store.audit_event(c,action,self.store.current(c)[0],username)
         return raw,self.principal(row)
 
@@ -696,7 +687,7 @@ class Accounts:
         # local TOTP independently from all provider claims.
         now=int(time.time());self.throttle(username,now)
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             row=c.execute("""SELECT a.* FROM accounts a JOIN oidc_bindings b ON a.username=b.username
                              WHERE a.username=? AND b.provider=? AND b.subject=? AND a.enabled=1 AND a.mfa_secret<>''""",
                           (username,provider,subject)).fetchone()
@@ -710,7 +701,7 @@ class Accounts:
         now = int(time.time())
         self.throttle(body.username, now)
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             row = c.execute("SELECT * FROM accounts WHERE username=?", (body.username,)).fetchone()
             # A missing user still incurs the same expensive KDF.
             valid = verify_password(body.password,row["salt"] if row else bytes(16),
@@ -729,7 +720,7 @@ class Accounts:
             raise AuthError("Invalid or expired session")
         now = int(time.time())
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             self.clean_sessions(c, now)
             row = c.execute("""SELECT a.* FROM accounts a JOIN account_sessions s ON a.username=s.username
                                WHERE s.digest=? AND a.enabled=1""", (session_digest(raw),)).fetchone()
@@ -741,6 +732,7 @@ class Accounts:
     def logout(self, raw):
         if re.fullmatch(r"pbxs_[A-Za-z0-9_-]{43}",raw):
             with self.conn() as c:
+                self.store.begin_write(c)
                 c.execute("DELETE FROM account_sessions WHERE digest=?", (session_digest(raw),))
 
     def verify_actor(self, c, actor, password):
@@ -753,7 +745,7 @@ class Accounts:
         now=int(time.time())
         self.throttle(actor.username, now)
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             row=self.verify_actor(c, actor, body.current_password)
             if row["mfa_secret"] and accepted_step(row["mfa_secret"],body.code,row["mfa_last_step"],now) is None:
                 raise AuthError("Invalid password or authenticator code")
@@ -768,7 +760,7 @@ class Accounts:
         now=int(time.time())
         self.throttle(actor.username, now)
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             row=self.verify_actor(c,actor,body.password)
             if row["mfa_secret"]:
                 raise AuthError("MFA already enabled; use recovery reset if necessary")
@@ -782,7 +774,7 @@ class Accounts:
         now=int(time.time())
         self.throttle(actor.username, now)
         with self.conn() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             row=c.execute("SELECT * FROM accounts WHERE username=? AND enabled=1", (actor.username,)).fetchone()
             if not row or row["mfa_secret"] or not row["mfa_pending"] or row["mfa_pending_until"]<=now:
                 raise AuthError("MFA setup expired; restart enrollment")

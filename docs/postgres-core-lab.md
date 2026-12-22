@@ -18,6 +18,7 @@ shared `Store` state methods against constrained native PostgreSQL tables:
   mounted prompt/generated files.
 - Dedicated least-privilege application role, explicit database/schema
   identity, driver timeout, parameter binding, and no implicit libpq routing.
+- Native account/session schema v2 with original account code, binary password hashes, stable session insertion order, unique enabled extension assignment, MFA/OIDC binding, contact and availability tables. The PostgreSQL lab handles synthetic data only; no equivalent secure-delete claim.
 - Local core-lab marker preventing accidental SQLite initialization in the
   same directory. An existing SQLite database or sidecar is refused.
 
@@ -31,9 +32,12 @@ involved.
 
 ## Still required before enabling the admin API
 
-Accounts and sessions, MFA, directory/contact grants, enrollment, messaging,
-calendar presence, OIDC, branch fleet, and all other control-plane feature
-schemas and SQL need native implementation and independent tests. SQLite
+The synthetic named-account/session contract now uses native PostgreSQL;
+production account/session migration, endpoint integration, full API
+permission tests and retention/security acceptance remain open. Enrollment,
+messaging, calendar-presence grants, branch fleet and all remaining
+control-plane feature schemas and SQL need native implementation and
+independent tests. SQLite
 secure-delete semantics cannot be silently mapped to PostgreSQL MVCC/WAL;
 retention, encrypted storage and deletion requirements need explicit design.
 Tools that currently read the SQLite file directly (deployment checks,

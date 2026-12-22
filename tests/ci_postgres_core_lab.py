@@ -6,6 +6,7 @@ from pathlib import Path
 import os
 import sys
 import tempfile
+import time
 from unittest.mock import patch
 import wave
 
@@ -13,6 +14,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
 from config import Configuration,Network
 from postgres_core_lab import PostgresCoreLabStore,CoreUnavailable
 from store import Store,Conflict
+from accounts import (Accounts,Account,AccountWrite,Principal,Login,AuthError,
+                      ContactWrite,MFAStart,MFAConfirm,totp)
 
 def rejected(call,kind):
     try:
@@ -76,6 +79,60 @@ def run(root,password):
         rejected(disallowed,CoreUnavailable)
     assert reopened.read()[0]==5
     print("Native core Store: CAS/concurrency, rollback, secrets, generated config, prompt metadata/files, audit, stable identity and constrained role passed")
+    accounts=Accounts(reopened)
+    admin=Principal("local-recovery","admin",recovery=True)
+    password="Synthetic-account-secret-123"
+    def create(username,extension):
+        accounts.write(AccountWrite(create=True,account=Account(username=username,display_name=username,
+            extension=extension,password=password)),admin)
+    create("lab-user","101")
+    create("second-user","102")
+    rejected(lambda:create("duplicate-user","101"),ValueError)
+    # Both tuple and named-row access and dict conversion are used by
+    # the original account implementation, not a replacement API.
+    assert {r["username"] for r in accounts.list()}=={"lab-user","second-user"}
+    rejected(lambda:accounts.login(Login(username="lab-user",password="wrong")),AuthError)
+    raw,actor=accounts.login(Login(username="lab-user",password=password))
+    assert accounts.resolve(raw)==actor and actor.extension=="101"
+    assert accounts.own_contacts(actor)==[]
+    private=accounts.write_contact(actor,ContactWrite(name="Private",number="+12025550101"))
+    assert len(private)==1 and accounts.own_contacts(actor)==private
+    shared=accounts.write_shared_contact(admin,ContactWrite(name="Shared",number="+12025550102"))
+    assert len(shared)==1 and accounts.shared_contacts(actor)==shared
+    # Core draft and accounts share the same lock and the assignment constraint.
+    rejected(lambda:reopened.save(5,Configuration()),ValueError)
+    assert reopened.read()[0]==5
+    with accounts.conn() as c:
+        row=c.execute("SELECT salt,password_hash FROM accounts WHERE username=?",("lab-user",)).fetchone()
+        assert len(row["salt"])==16 and len(row["password_hash"])==32 and row["password_hash"]!=password.encode()
+    now=int(time.time())
+    with patch("accounts.time.time",return_value=now):
+        secret=accounts.start_mfa(actor,MFAStart(password=password))["secret"]
+        code=totp(secret,now//30)
+        accounts.confirm_mfa(actor,MFAConfirm(code=code))
+        rejected(lambda:accounts.resolve(raw),AuthError)
+        rejected(lambda:accounts.login(Login(username="lab-user",password=password,code=code)),AuthError)
+    with patch("accounts.time.time",return_value=now+30):
+        raw,actor=accounts.login(Login(username="lab-user",password=password,code=totp(secret,now//30+1)))
+        assert actor.mfa
+        accounts.write_oidc_binding("lab-provider","lab-user","synthetic-subject",admin)
+        rejected(lambda:accounts.resolve(raw),AuthError)
+        assert accounts.oidc_account("lab-provider","synthetic-subject")=="lab-user"
+    with patch("accounts.time.time",return_value=now+60):
+        raw,actor=accounts.login_oidc("lab-user","lab-provider","synthetic-subject",totp(secret,now//30+2))
+        assert accounts.resolve(raw).mfa
+        accounts.reset_mfa("lab-user",admin)
+        rejected(lambda:accounts.resolve(raw),AuthError)
+        rejected(lambda:accounts.oidc_account("lab-provider","synthetic-subject"),AuthError)
+    # Equal-second sessions retain exact insertion ordering without SQLite rowid.
+    with patch("accounts.time.time",return_value=now+90):
+        tokens=[accounts.login(Login(username="second-user",password=password))[0] for _ in range(5)]
+        rejected(lambda:accounts.resolve(tokens[0]),AuthError)
+        for token in tokens[1:]:
+            assert accounts.resolve(token).username=="second-user"
+        accounts.logout(tokens[-1])
+        rejected(lambda:accounts.resolve(tokens[-1]),AuthError)
+    print("Native account assignment, hashed credentials, session revocation/order, MFA replay denial, OIDC binding and private/shared directory passed")
 
 
 if __name__=="__main__":

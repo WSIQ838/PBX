@@ -135,13 +135,15 @@ class DockerGateway:
         self.compose(["up","-d","--no-build","--pull","never","--no-deps","--force-recreate",
                       "--wait","--wait-timeout","120","gateway"],folder,timeout=150)
 
-def verify_current(life,engine,expected_generation=None):
+def verify_current(life,engine,expected_generation=None,expected_scope=None):
     with life.locked():
         state=life.state()
         if expected_generation is not None and state["generation"]!=expected_generation:
             raise Refused("Selection changed; refresh")
         if not state["current"]:raise Refused("No selected snapshot")
         folder=life.snapshots/state["current"];meta=life.manifest(state["current"])
+        if expected_scope is not None and phone_scope(folder,meta)!=expected_scope:
+            raise Refused("Snapshot phone scope differs from publisher scope")
         before=engine.inspect(folder);runtime=engine.runtime(before,folder,meta)
         after=engine.inspect(folder)
         if before["id"]!=after["id"] or before["started"]!=after["started"]:
@@ -161,6 +163,8 @@ def apply_selected(life,engine,expected_generation,confirmed,wait_seconds=60,sle
         if all(info["mounts"][dst]==folder/name for dst,name in CONFIG.items()):
             values=engine.runtime(info,folder,meta)
             if values["upstream_registered"]!=meta["phones"]:raise Refused("Selected gateway upstream registration incomplete")
+            final=engine.inspect(folder)
+            if final["id"]!=info["id"] or final["started"]!=info["started"]:raise Refused("Gateway changed during verification")
             return {"status":"already-applied","generation":expected_generation,"snapshot":state["current"],
                     "running_engine_verified":True,**values}
         if (meta["format"]==2 and meta["source_generation"]==expected_generation-1

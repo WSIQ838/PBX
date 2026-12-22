@@ -70,6 +70,10 @@ class ApplyTests(unittest.TestCase):
         self.assertEqual(len(self.engine.actions),2)
         self.assertEqual(self.life.status()["generation"],3)
 
+    def test_exact_publisher_scope_required(self):
+        with self.assertRaises(Refused):verify_current(self.life,self.engine,1,expected_scope={"999"})
+        self.assertEqual(verify_current(self.life,self.engine,1,expected_scope={"101"})["snapshot"],self.first)
+
     def test_failure_does_not_implicitly_rollback_or_retry(self):
         self.life.select(self.second,1,True);self.engine.fail=True
         with self.assertRaises(Refused):apply_selected(self.life,self.engine,2,True)

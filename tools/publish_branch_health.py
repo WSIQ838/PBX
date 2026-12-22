@@ -13,11 +13,14 @@ from pathlib import Path
 import re
 import ssl
 import stat
+import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from branch_health import probe
+from branch_health import PROJECT, expected_numbers, probe
+from branch_apply import DockerGateway, verify_current
+from branch_lifecycle import Lifecycle
 
 TOKEN = re.compile(r"pbxbranch_[A-Za-z0-9_-]{43}")
 MAX_RESPONSE=1024
@@ -97,6 +100,32 @@ def send(origin,ca_file,secret,body):
             raise ValueError("Unexpected fleet response")
 
 
+def deployment_probe(project,values,root,tls_dir):
+    scope=expected_numbers(values)
+    if not PROJECT.fullmatch(project):raise ValueError("Invalid project")
+    # Explicit mode: a failed boot verification publishes unavailable, clearing
+    # the previous receipt instead of implying the selected snapshot is running.
+    report={"timestamp_utc":datetime.now(timezone.utc).isoformat(),"project":project,
+            "status":"unavailable","issues":[],"expected_phones":len(scope),
+            **{key:None for key in FIELDS[1:]}}
+    try:
+        result=verify_current(Lifecycle(root),DockerGateway(project,tls_dir),expected_scope=scope)
+        if (result["status"]!="startup-verified" or result["running_engine_verified"] is not True
+                or not re.fullmatch(r"[a-f0-9]{32}",result["snapshot"])
+                or type(result["generation"]) is not int or not 1<=result["generation"]<2**31
+                or result["expected_phones"]!=len(scope) or any(result[k] is None for k in FIELDS)):
+            raise ValueError("Invalid deployment evidence")
+        counts={k:result[k] for k in FIELDS}
+        status="healthy" if counts["upstream_registered"]==counts["desk_contacts"]==len(scope) else "degraded"
+        candidate={**report,**counts,"status":status}
+        body=payload(candidate)
+        body["deployment"]={"snapshot":result["snapshot"],"generation":result["generation"]}
+        return candidate,0 if status=="healthy" else 1,body
+    except (OSError,ValueError,TypeError,KeyError,OverflowError,subprocess.SubprocessError,RecursionError):
+        report["timestamp_utc"]=datetime.now(timezone.utc).isoformat()
+        return report,2,payload(report)
+
+
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--origin",required=True,help="Explicit forwarded origin, e.g. https://127.0.0.1:18445")
@@ -104,12 +133,18 @@ def main(argv=None):
     parser.add_argument("--credential-file",required=True)
     parser.add_argument("--project",default="pbx-branch")
     parser.add_argument("--extensions",nargs="+",required=True)
+    parser.add_argument("--lifecycle-root",help="Opt in to local startup verification")
+    parser.add_argument("--tls-dir",help="Gateway TLS mount directory; required with lifecycle root")
     args=parser.parse_args(argv)
     try:
         endpoint(args.origin)
         secret=read_secret(args.credential_file)
-        report,code=probe(args.project,args.extensions)
-        body=payload(report)
+        if bool(args.lifecycle_root)!=bool(args.tls_dir):raise ValueError("Both deployment options are required")
+        if args.lifecycle_root:
+            report,code,body=deployment_probe(args.project,args.extensions,args.lifecycle_root,args.tls_dir)
+        else:
+            report,code=probe(args.project,args.extensions)
+            body=payload(report)
     except (OSError,ValueError,TypeError,OverflowError):
         print(json.dumps({"published":False,"status":"local-configuration-refused"}))
         return 3

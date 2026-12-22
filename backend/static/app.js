@@ -1771,6 +1771,9 @@ function fleetActive(epoch,session){
 function openFleet(){
   clearFleet();void loadFleet();if(!document.hidden)fleetTimer=setInterval(()=>{if(!document.hidden)void loadFleet();},30000);
 }
+function deploymentLabel(site){
+  return site.deployment?site.deployment.snapshot+" · generation "+site.deployment.generation:"—";
+}
 function renderFleet(data){
   const admin=identity?.role==="admin";
   $("fleet-editor").hidden=!data.enabled||!admin;
@@ -1781,10 +1784,11 @@ function renderFleet(data){
     if(fleetBusy)return;clearFleetSecret();fleetEdit=site;set("fleet-form",site);
     $("fleet-form-title").textContent="Edit / rotate "+site.name;$("fleet-submit").textContent="Rotate credential";
   }
-  table("fleet-table",["Site","Status","Upstream / expected","Desks / expected","Calls / channels","Last report","Credential expires",...(admin?["Actions"]:[])],data.sites.map(site=>[
+  table("fleet-table",["Site","Status","Upstream / expected","Desks / expected","Calls / channels","Reported startup","Last report","Credential expires",...(admin?["Actions"]:[])],data.sites.map(site=>[
     site.name,status[site.status]||"Unknown",site.upstream_registered===null?"—":site.upstream_registered+" / "+site.expected_phones,
     site.desk_contacts===null?"—":site.desk_contacts+" / "+site.expected_phones,
     site.active_calls===null?"—":site.active_calls+" / "+site.active_channels,
+    deploymentLabel(site),
     site.last_seen===null?"—":new Date(site.last_seen*1000).toLocaleString(),
     site.credential_expires===null?"—":new Date(site.credential_expires*1000).toLocaleString(),
     ...(admin?[[button("Edit / rotate",()=>edit(site)),button("Revoke",()=>fleetAction(site,"revoke"),"danger"),button("Remove",()=>fleetAction(site,"remove"),"danger")]]:[])
@@ -1794,11 +1798,11 @@ function renderDelivery(data){
   clearDelivery();
   if(identity?.role!=="admin"||!data.enabled)return;
   $("delivery-panel").hidden=false;
-  $("delivery-status").textContent="Encrypted packages only. Local approval and engine recreation remain separate.";
-  table("delivery-table",["Site","Retrieval grant","Package","Expires","Delivery revision","Actions"],data.sites.map(site=>[
+  $("delivery-status").textContent="Encrypted packages only. Startup evidence is branch-reported, not centrally attested. Local approval and engine recreation remain separate.";
+  table("delivery-table",["Site","Retrieval grant","Package","Expires","Delivery revision","Reported startup","Package match","Actions"],data.sites.map(site=>[
     site.name,site.status==="active"?"Active":"Unavailable",
     site.package||"—",site.package_expires?new Date(site.package_expires*1000).toLocaleString():"—",
-    String(site.revision),site.status==="active"?[
+    String(site.revision),deploymentLabel(site),site.package&&site.deployment?(site.package===site.deployment.snapshot?"Matches active package":"Different snapshot"):"—",site.status==="active"?[
       ...(site.package?[button("Withdraw",()=>deliveryAction(site,"withdraw"),"danger")]:[]),
       button("Revoke retrieval",()=>deliveryAction(site,"revoke"),"danger")
     ]:"—"

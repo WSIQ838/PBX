@@ -64,6 +64,18 @@ class SiteAction(StrictModel):
         return v
 
 
+class DeploymentObservation(StrictModel):
+    """Branch-reported startup evidence; not central attestation or a command."""
+    snapshot:str
+    generation:Annotated[int,Field(strict=True,ge=1,le=2**31-1)]
+
+    @field_validator("snapshot")
+    @classmethod
+    def snapshot_valid(cls,v):
+        if not IDENTIFIER.fullmatch(v):raise ValueError("Invalid snapshot identifier")
+        return v
+
+
 class BranchReport(StrictModel):
     sampled_at:Annotated[int,Field(strict=True,ge=1,le=2**40)]
     expected_phones:PhoneCount
@@ -71,6 +83,7 @@ class BranchReport(StrictModel):
     desk_contacts:RegistrationCount|None
     active_channels:Count|None
     active_calls:Count|None
+    deployment:DeploymentObservation|None=None
 
     @model_validator(mode="after")
     def consistent(self):
@@ -80,6 +93,8 @@ class BranchReport(StrictModel):
             raise ValueError("Channel observation must be complete or unavailable")
         if self.active_calls is not None and self.active_calls>self.active_channels:
             raise ValueError("Inconsistent active call count")
+        if self.deployment is not None and None in (self.upstream_registered,self.desk_contacts,self.active_channels,self.active_calls):
+            raise ValueError("Deployment observation requires complete native counts")
         return self
 
     def derived_status(self):
@@ -127,7 +142,7 @@ class BranchFleet:
         ident,name,expected,version,digest,expires,last,sampled,report=row
         result={"identifier":ident,"name":name,"expected_phones":expected,"version":version,
                 "credential_expires":expires if digest else None,"last_seen":last or None,"sampled_at":None,
-                "status":"revoked","upstream_registered":None,"desk_contacts":None,"active_channels":None,"active_calls":None}
+                "status":"revoked","upstream_registered":None,"desk_contacts":None,"active_channels":None,"active_calls":None,"deployment":None}
         if not digest:return result
         if expires<=now:
             result["status"]="expired";return result

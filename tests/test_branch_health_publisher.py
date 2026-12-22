@@ -58,6 +58,26 @@ class PublisherTests(unittest.TestCase):
             fifo=Path(tmp)/"fifo";os.mkfifo(fifo,0o600)
             with self.assertRaises(ValueError):publisher.read_secret(fifo)
 
+    def test_opt_in_deployment_publisher_and_unavailable_clearing(self):
+        args=["--origin","https://127.0.0.1:18445","--ca-file","ca","--credential-file","token",
+              "--extensions","101","102","--lifecycle-root","root","--tls-dir","tls"]
+        result={"status":"startup-verified","running_engine_verified":True,"snapshot":"a"*32,"generation":2,
+                **{k:REPORT[k] for k in publisher.FIELDS}}
+        with patch.object(publisher,"read_secret",return_value=SECRET),patch.object(publisher,"Lifecycle"),patch.object(publisher,"DockerGateway"),patch.object(publisher,"verify_current",return_value=result) as verify,patch.object(publisher,"send") as send,patch("builtins.print"):
+            self.assertEqual(publisher.main(args),1)
+            self.assertEqual(verify.call_args.kwargs["expected_scope"],{"101","102"})
+            body=send.call_args.args[3]
+            self.assertEqual(body["deployment"],{"snapshot":"a"*32,"generation":2})
+            self.assertEqual(set(body),{"sampled_at",*publisher.FIELDS,"deployment"})
+            verify.side_effect=ValueError("private details")
+            self.assertEqual(publisher.main(args),2)
+            body=send.call_args.args[3]
+            self.assertNotIn("deployment",body)
+            self.assertTrue(all(body[k] is None for k in publisher.FIELDS[1:]))
+            send.reset_mock()
+            self.assertEqual(publisher.main(args[:-2]),3)
+            send.assert_not_called()
+
     def test_one_shot_sanitized_status_and_exit(self):
         args=["--origin","https://127.0.0.1:18445","--ca-file","synthetic-ca","--credential-file","synthetic-token","--extensions","101","102"]
         with patch.object(publisher,"read_secret",return_value=SECRET),patch.object(publisher,"probe",return_value=(REPORT,1)),patch.object(publisher,"send") as send,patch("builtins.print") as output:

@@ -302,6 +302,35 @@ state cannot be verified. Do not treat failure as proof that the old process
 is still running. No Docker socket is mounted in the central PBX or exposed
 over a network.
 
+### Report verified startup to the private fleet
+
+Optionally add the two verification flags to the existing one-shot Linux
+health-publisher command. All other publisher requirements (private forwarded
+HTTPS origin, trusted CA bundle, protected health credential, exact extension
+scope, and rate/freshness limits) remain unchanged.
+
+```bash
+python3 tools/publish_branch_health.py --origin "$FLEET_ORIGIN" \
+  --ca-file "$FLEET_CA" --credential-file "$HEALTH_TOKEN_FILE" \
+  --project "$PROJECT" --extensions 101 102 \
+  --lifecycle-root "$LIFECYCLE_ROOT" --tls-dir "$PBX_BRANCH_TLS_DIR"
+```
+
+The optional receipt contains only the opaque locally verified snapshot ID and
+selection generation; the existing aggregate counts come from the same local
+observation. The exact selected extension set must match the supplied local
+scope. When startup verification fails, the publisher sends an unavailable
+observation without a receipt (exit 2); this clears prior evidence if the
+publication succeeds. A publication failure cannot clear the central report
+immediately, but the usual 180-second staleness limit removes evidence.
+A normal health-only observation also clears it. Revocation, expiration,
+rotation and restore continue to invalidate evidence. The central administrator
+can compare the receipt with the active package ID; a matching receipt is a
+branch-reported startup observation, not remote attestation or proof of media,
+desk-phone registration, or successful carrier calls. Rollback reports the
+restored snapshot and the new generation. No config hashes, raw CLI output,
+extension numbers, container identities, or secrets are transmitted.
+
 ## Encrypted central configuration delivery (optional)
 
 This is an administrator-approved **pull-to-stage** workflow, not a remote

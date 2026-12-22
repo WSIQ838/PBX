@@ -94,6 +94,22 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(self.store.read()[0],1)
         self.assertEqual(self.store.read()[1].outbound,[])
 
+    def test_deployment_receipt_strict_and_fresh(self):
+        raw=self.issue()["credential"];stamp=int(time.time())
+        receipt={"snapshot":"a"*32,"generation":2}
+        for bad in ({**receipt,"snapshot":"secret"}, {**receipt,"generation":True},
+                    {**receipt,"generation":0}, {**receipt,"container":"hidden"}):
+            self.assertEqual(self.push(raw,deployment=bad).status_code,422)
+        self.assertEqual(self.push(raw,deployment=receipt,desk_contacts=None).status_code,422)
+        self.assertEqual(self.push(raw,deployment=receipt,desk_contacts=0,sampled_at=stamp).status_code,200)
+        self.assertEqual(self.listing()[0]["deployment"],receipt)
+        self.assertEqual(self.listing()[0]["status"],"degraded")
+        with self.store.connect() as c:c.execute("UPDATE branch_fleet_sites SET last_seen=?",(stamp-181,))
+        self.assertIsNone(self.listing()[0]["deployment"])
+        self.assertEqual(self.push(raw,sampled_at=stamp+1,upstream_registered=None).status_code,200)
+        self.assertIsNone(self.listing()[0]["deployment"])
+        self.assertEqual(self.listing()[0]["status"],"unavailable")
+
     def test_freshness_rate_and_scope(self):
         raw=self.issue()["credential"];stamp=int(time.time())
         self.assertEqual(self.push(raw,sampled_at=stamp-121).status_code,422)

@@ -111,11 +111,12 @@ try{
   await until(()=>evaluate("!document.getElementById('fleet-secret-panel').hidden && document.getElementById('fleet-secret').type==='password'"),"one-time masked branch credential");
   await until(()=>evaluate("document.getElementById('fleet-table').textContent.includes('Waiting for report')"),"waiting branch registry row");
   const fleetPublished=await evaluate(`(async()=>{const raw=document.getElementById('fleet-secret').value;if(!/^pbxbranch_[A-Za-z0-9_-]{43}$/.test(raw))return false;
-    const response=await fetch('/api/branch-fleet/publish',{method:'POST',headers:{Authorization:'Bearer '+raw,'Content-Type':'application/json'},body:JSON.stringify({sampled_at:Math.floor(Date.now()/1000),expected_phones:2,upstream_registered:2,desk_contacts:2,active_channels:0,active_calls:0})});
+    const response=await fetch('/api/branch-fleet/publish',{method:'POST',headers:{Authorization:'Bearer '+raw,'Content-Type':'application/json'},body:JSON.stringify({sampled_at:Math.floor(Date.now()/1000),expected_phones:2,upstream_registered:2,desk_contacts:2,active_channels:0,active_calls:0,deployment:{snapshot:"a".repeat(32),generation:2}})});
     return response.ok&&(await response.json()).accepted;})()`);
   assert.equal(fleetPublished,true);
   await evaluate("document.getElementById('fleet-refresh').click()");
   await until(()=>evaluate("document.getElementById('fleet-table').textContent.includes('Healthy')"),"central branch fleet observation");
+  assert.equal(await evaluate("document.getElementById('fleet-table').textContent.includes('generation 2')"),true);
   await evaluate("document.getElementById('fleet-reveal').click()");
   assert.equal(await evaluate("document.getElementById('fleet-secret').type==='text'"),true);
   await evaluate("document.querySelector('[data-page=overview]').click()");
@@ -123,6 +124,7 @@ try{
   await evaluate("document.querySelector('[data-page=branch_fleet]').click()");
   await until(()=>evaluate("document.getElementById('fleet-table').textContent.includes('Healthy')"),"branch fleet reload");
   await until(()=>evaluate("!document.getElementById('delivery-panel').hidden&&document.getElementById('delivery-table').textContent.includes('Synthetic browser branch')"),"delivery metadata panel");
+  assert.equal(await evaluate("document.getElementById('delivery-table').textContent.includes('generation 2')"),true);
   const recipientPub=generateKeyPairSync("x25519").publicKey.export({type:"spki",format:"der"}).subarray(-32).toString("base64url");
   const signerPub=generateKeyPairSync("ed25519").publicKey.export({type:"spki",format:"der"}).subarray(-32).toString("base64url");
   assert.equal(await evaluate(`(async()=>{const data=await request('/api/branch-delivery');const site=data.sites.find(s=>s.name==='Synthetic browser branch');
@@ -135,6 +137,7 @@ try{
   console.log("Native browser encrypted delivery metadata, separate grant and revoke passed");
   await evaluate(`(()=>{const b=[...document.querySelectorAll('#fleet-table button')].find(x=>x.textContent==='Revoke');const old=window.confirm;window.confirm=()=>true;b.click();window.confirm=old;})()`);
   await until(()=>evaluate("document.getElementById('fleet-table').textContent.includes('Credential revoked')"),"branch credential revoked");
+  assert.equal(await evaluate("!document.getElementById('fleet-table').textContent.includes('generation 2')"),true);
   console.log("Native browser branch enrollment, masked credential, aggregate health, navigation cleanup and revocation passed");
 
   await evaluate(`(()=>{

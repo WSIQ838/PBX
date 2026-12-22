@@ -15,6 +15,12 @@ from config import Configuration,Network
 from postgres_core_lab import PostgresCoreLabStore,CoreUnavailable
 from store import Store,Conflict
 from calendar_presence import CalendarPresence,CalendarSignal
+from enrollment import Enrollments,EnrollmentRequest,DeviceEntry,DeviceRemove
+from branch_fleet import BranchFleet,SiteWrite,SiteAction,BranchReport
+from branch_delivery import BranchDelivery,DeliveryIssue,DeliveryStage,DeliveryAction
+from branch_capsule import seal,b64
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from internal_chat import InternalChat,ChatSend,ChatRead,ChatConflict,ChatUnavailable
 from accounts import (Accounts,Account,AccountWrite,Principal,Login,AuthError,
                       ContactWrite,MFAStart,MFAConfirm,totp)
@@ -177,6 +183,51 @@ def run(root,password):
         assert c.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0]==0
         assert c.execute("SELECT COUNT(*) FROM calendar_signal_grants").fetchone()[0]==0
     print("Native calendar and chat: consent, message ordering/read scope, revision and account revocation triggers passed")
+    # Existing production enrollment and inventory methods, no real phone.
+    inventory=Enrollments(reopened)
+    network=Network(external_host="pbx.example.invalid",sip_security="tls-srtp",sip_port=5061)
+    assert reopened.generate(7,network)==7
+    inventory.save_device(DeviceEntry(extension="103",asset_tag="Asset-A",model="Synthetic Yealink",
+                          mac="021122334455",template="yealink-v73"),"lab")
+    rejected(lambda:inventory.save_device(DeviceEntry(extension="104",asset_tag="asset-a",
+             model="Synthetic",mac="021122334456"),"lab"),ValueError)
+    invite=inventory.issue(EnrollmentRequest(revision=7,extension="103",format="yealink-v73",mac="021122334455"),network,"lab")
+    token,file=invite["path"].split("/")[-2:]
+    body,mime=inventory.claim(token,file,network)
+    assert mime=="text/plain" and "account.1.auth_name = 103" in body
+    rejected(lambda:inventory.claim(token,file,network),FileNotFoundError)
+    assert inventory.inventory(network)["devices"][0]["current_claim"]
+    inventory.remove_device(DeviceRemove(extension="103",version=1),"lab")
+    assert inventory.inventory(network)["devices"]==[]
+    # Fleet credentials and separately scoped encrypted delivery.
+    fleet=BranchFleet(reopened,True)
+    delivery=BranchDelivery(reopened,fleet,True)
+    site=fleet.write(admin,"",SiteWrite(name="Branch-A",expected_phones=1,confirmed=True))
+    rejected(lambda:fleet.write(admin,"",SiteWrite(name="branch-a",expected_phones=1,confirmed=True)),ValueError)
+    stamp=int(time.time())
+    fleet.publish("Bearer "+site["credential"],BranchReport(sampled_at=stamp,expected_phones=1,
+                  upstream_registered=1,desk_contacts=1,active_channels=0,active_calls=0))
+    assert fleet.listing(admin,"")["sites"][0]["status"]=="healthy"
+    recipient=X25519PrivateKey.generate()
+    signer=Ed25519PrivateKey.generate()
+    scope=dict(identifier=site["identifier"],site_version=site["version"],confirmed=True)
+    separate=delivery.issue(admin,"",DeliveryIssue(**scope,revision=0,
+                recipient=b64(recipient.public_key().public_bytes_raw()),
+                signer=b64(signer.public_key().public_bytes_raw())))
+    assert delivery.pull("Bearer "+separate["credential"])=={"capsule":None}
+    capsule=seal(b"synthetic encrypted capsule",site["identifier"],1,1,
+                 recipient.public_key().public_bytes_raw(),signer.private_bytes_raw())
+    stage=delivery.stage(admin,"",DeliveryStage(**scope,revision=separate["revision"],capsule=capsule))
+    assert delivery.pull("Bearer "+separate["credential"])["capsule"]==capsule
+    delivery.action(admin,"",DeliveryAction(**scope,revision=stage["revision"]))
+    assert delivery.pull("Bearer "+separate["credential"])=={"capsule":None}
+    rotated=fleet.write(admin,"",SiteWrite(identifier=site["identifier"],version=site["version"],name="Branch-A",
+                                           expected_phones=1,confirmed=True))
+    rejected(lambda:delivery.pull("Bearer "+separate["credential"]),AuthError)
+    fleet.action(admin,"",SiteAction(identifier=rotated["identifier"],version=rotated["version"],confirmed=True))
+    assert fleet.listing(admin,"")["sites"][0]["status"]=="revoked"
+    print("Native inventory, exact single-use enrollment, case-insensitive identity, fleet reporting, encrypted delivery and rotation passed")
+
 
 
 

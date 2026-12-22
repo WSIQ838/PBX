@@ -48,13 +48,14 @@ class DeliveryStage(DeliveryAction):
 class BranchDelivery:
     def __init__(self,store,fleet,enabled,now=time.time):
         self.store,self.fleet,self.enabled,self.now=store,fleet,enabled,now
-        with store.connect() as c:
-            c.execute("""CREATE TABLE IF NOT EXISTS branch_delivery_sites(
+        store.initialize_feature("branch_delivery","""CREATE TABLE IF NOT EXISTS branch_delivery_sites(
               identifier TEXT PRIMARY KEY, site_version INTEGER NOT NULL, revision INTEGER NOT NULL,
               digest TEXT UNIQUE, expires INTEGER NOT NULL, recipient TEXT NOT NULL, signer TEXT NOT NULL,
               package_id TEXT NOT NULL DEFAULT '', package_expires INTEGER NOT NULL DEFAULT 0,
-              capsule TEXT NOT NULL DEFAULT '')""")
-            c.execute("PRAGMA secure_delete=ON")
+              capsule TEXT NOT NULL DEFAULT '');""")
+        with store.connect() as c:
+            store.enable_secure_delete(c)
+            store.begin_write(c)
             if not enabled:c.execute("DELETE FROM branch_delivery_sites")
             else:
                 c.execute("""DELETE FROM branch_delivery_sites WHERE NOT EXISTS (
@@ -86,13 +87,13 @@ class BranchDelivery:
     def listing(self,actor,authorization):
         if not self.enabled:return {"enabled":False,"sites":[]}
         with self.store.connect() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             self._access(c,actor,authorization)
             now=int(self.now())
             rows=c.execute("""SELECT f.identifier,f.name,f.version,f.expected_phones,f.digest,f.expires,f.last_seen,f.sampled_at,f.report,
                  d.revision,d.digest,d.expires,d.recipient,d.signer,d.package_id,d.package_expires
                  FROM branch_fleet_sites f LEFT JOIN branch_delivery_sites d
-                 ON f.identifier=d.identifier AND f.version=d.site_version ORDER BY f.name COLLATE NOCASE""").fetchall()
+                 ON f.identifier=d.identifier AND f.version=d.site_version ORDER BY lower(f.name)""").fetchall()
             if len(rows)>LIMIT:raise FleetDenied("Fleet registry exceeds limit")
             result=[]
             for ident,name,version,count,health,health_exp,last,sampled,report,rev,digest,exp,recipient,signer,package,pkg_exp in rows:
@@ -111,7 +112,7 @@ class BranchDelivery:
         # Independently provisioned public keys must not be the same byte value.
         if body.recipient==body.signer:raise ValueError("Independent key pairs required")
         with self.store.connect() as c:
-            c.execute("PRAGMA secure_delete=ON");c.execute("BEGIN IMMEDIATE")
+            self.store.enable_secure_delete(c);self.store.begin_write(c)
             self._access(c,actor,authorization)
             now=int(self.now());site,row=self._scope(c,body,now)
             if c.execute("""SELECT 1 FROM branch_delivery_sites d JOIN branch_fleet_sites f
@@ -134,7 +135,7 @@ class BranchDelivery:
     def stage(self,actor,authorization,body):
         if not body.confirmed:raise FleetDenied("Explicit package staging confirmation required")
         with self.store.connect() as c:
-            c.execute("PRAGMA secure_delete=ON");c.execute("BEGIN IMMEDIATE")
+            self.store.enable_secure_delete(c);self.store.begin_write(c)
             self._access(c,actor,authorization)
             now=int(self.now());site,row=self._scope(c,body,now)
             if not row or not row[3] or row[4]<=now:raise FleetDenied("Active delivery grant required")
@@ -150,7 +151,7 @@ class BranchDelivery:
     def action(self,actor,authorization,body,revoke=False):
         if not body.confirmed:raise FleetDenied("Explicit delivery action confirmation required")
         with self.store.connect() as c:
-            c.execute("PRAGMA secure_delete=ON");c.execute("BEGIN IMMEDIATE")
+            self.store.enable_secure_delete(c);self.store.begin_write(c)
             self._access(c,actor,authorization)
             now=int(self.now());_,row=self._scope(c,body,now)
             if not row:raise Conflict("No delivery enrollment")
@@ -167,7 +168,7 @@ class BranchDelivery:
         if not self.enabled or not TOKEN.fullmatch(raw):raise AuthError("Invalid delivery credential")
         now=int(self.now())
         with self.store.connect() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             row=c.execute("""SELECT d.identifier,d.package_id,d.package_expires,d.capsule,d.recipient,d.signer,
                f.expected_phones,d.expires,f.expires FROM branch_delivery_sites d JOIN branch_fleet_sites f
                ON f.identifier=d.identifier AND f.version=d.site_version

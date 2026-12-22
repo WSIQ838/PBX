@@ -12,8 +12,8 @@ CREATE SCHEMA pbx_core;
 REVOKE ALL ON SCHEMA pbx_core FROM PUBLIC;
 GRANT USAGE ON SCHEMA pbx_core TO pbx_core_lab_app;
 CREATE TABLE pbx_core.schema_version (id integer PRIMARY KEY CHECK(id=1),
-    version integer NOT NULL CHECK(version=3), instance_id uuid NOT NULL DEFAULT gen_random_uuid());
-INSERT INTO pbx_core.schema_version(id,version) VALUES(1,3);
+    version integer NOT NULL CHECK(version=4), instance_id uuid NOT NULL DEFAULT gen_random_uuid());
+INSERT INTO pbx_core.schema_version(id,version) VALUES(1,4);
 CREATE TABLE pbx_core.settings (id integer PRIMARY KEY CHECK(id=1),
     revision bigint NOT NULL CHECK(revision>=0), data text NOT NULL);
 INSERT INTO pbx_core.settings VALUES(1,0,'{}');
@@ -136,4 +136,23 @@ $$;
 CREATE TRIGGER binding_privacy_change AFTER INSERT OR UPDATE OR DELETE ON pbx_core.oidc_bindings
 FOR EACH ROW EXECUTE FUNCTION pbx_core.binding_privacy_revocation();
 REVOKE ALL ON FUNCTION pbx_core.calendar_revision_revocation(),pbx_core.account_privacy_revocation(),pbx_core.binding_privacy_revocation() FROM PUBLIC;
+CREATE TABLE pbx_core.enrollments(
+    digest text PRIMARY KEY,extension text UNIQUE,revision bigint,kind text,mac text,expires bigint,issuer text);
+CREATE TABLE pbx_core.device_inventory(
+    extension text PRIMARY KEY,version bigint NOT NULL,asset_tag text NOT NULL,
+    model text NOT NULL,mac text NOT NULL UNIQUE,template text NOT NULL,
+    claimed_at bigint,claimed_revision bigint);
+-- Asset tags and site labels are restricted to ASCII by the application;
+-- the C collation matches SQLite NOCASE's ASCII-only case folding.
+CREATE UNIQUE INDEX device_asset_nocase ON pbx_core.device_inventory(lower(asset_tag COLLATE "C"));
+CREATE TABLE pbx_core.branch_fleet_sites(
+    identifier text PRIMARY KEY,name text NOT NULL,expected_phones integer NOT NULL,version bigint NOT NULL,
+    digest text UNIQUE,expires bigint NOT NULL DEFAULT 0,last_seen bigint NOT NULL DEFAULT 0,
+    sampled_at bigint NOT NULL DEFAULT 0,report text NOT NULL DEFAULT '');
+CREATE UNIQUE INDEX branch_name_nocase ON pbx_core.branch_fleet_sites(lower(name COLLATE "C"));
+CREATE TABLE pbx_core.branch_delivery_sites(
+    identifier text PRIMARY KEY,site_version bigint NOT NULL,revision bigint NOT NULL,
+    digest text UNIQUE,expires bigint NOT NULL,recipient text NOT NULL,signer text NOT NULL,
+    package_id text NOT NULL DEFAULT '',package_expires bigint NOT NULL DEFAULT 0,capsule text NOT NULL DEFAULT '');
+GRANT SELECT,INSERT,UPDATE,DELETE ON pbx_core.enrollments,pbx_core.device_inventory,pbx_core.branch_fleet_sites,pbx_core.branch_delivery_sites TO pbx_core_lab_app;
 COMMIT;

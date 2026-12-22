@@ -176,14 +176,13 @@ def render_profile(phone,network,kind):
 class Enrollments:
     def __init__(self,store):
         self.store=store
-        with store.connect() as c:
-            c.execute("""CREATE TABLE IF NOT EXISTS enrollments(
+        store.initialize_feature("enrollment","""CREATE TABLE IF NOT EXISTS enrollments(
               digest TEXT PRIMARY KEY, extension TEXT UNIQUE, revision INTEGER, kind TEXT,
-              mac TEXT, expires INTEGER, issuer TEXT)""")
-            c.execute("""CREATE TABLE IF NOT EXISTS device_inventory(
+              mac TEXT, expires INTEGER, issuer TEXT);
+            CREATE TABLE IF NOT EXISTS device_inventory(
               extension TEXT PRIMARY KEY, version INTEGER NOT NULL, asset_tag TEXT NOT NULL COLLATE NOCASE UNIQUE,
               model TEXT NOT NULL, mac TEXT NOT NULL UNIQUE, template TEXT NOT NULL,
-              claimed_at INTEGER, claimed_revision INTEGER)""")
+              claimed_at INTEGER, claimed_revision INTEGER);""")
 
     def snapshot_matches(self,revision,network):
         try:
@@ -195,7 +194,7 @@ class Enrollments:
     def inventory(self,network):
         now=int(time.time())
         with self.store.connect() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             rev,cfg=self.store.current(c)
             valid={e.number for e in cfg.extensions}
             applied=self.snapshot_matches(rev,network)
@@ -256,14 +255,14 @@ class Enrollments:
     def preview_import(self,body):
         entries=body.entries()
         with self.store.connect() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             plan,_=self._import_plan(c,body,entries)
         return plan
 
     def apply_import(self,body,actor):
         entries=body.entries()
         with self.store.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             plan,add=self._import_plan(c,body,entries)
             if not secrets.compare_digest(plan["digest"],body.digest):
                 raise Conflict("Inventory or enrollment changed; preview again")
@@ -277,7 +276,7 @@ class Enrollments:
 
     def save_device(self,body,actor):
         with self.store.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             rev,cfg=self.store.current(c)
             if not any(e.number==body.extension for e in cfg.extensions):raise ValueError("Unknown extension")
             old=c.execute("SELECT version FROM device_inventory WHERE extension=?",(body.extension,)).fetchone()
@@ -286,7 +285,7 @@ class Enrollments:
             if body.version>=2**31-1:raise ValueError("Device version limit reached")
             if not old and c.execute("SELECT COUNT(*) FROM device_inventory").fetchone()[0]>=500:
                 raise ValueError("Inventory capacity reached")
-            if c.execute("SELECT 1 FROM device_inventory WHERE extension!=? AND (asset_tag=? COLLATE NOCASE OR mac=?)",
+            if c.execute("SELECT 1 FROM device_inventory WHERE extension!=? AND (lower(asset_tag)=lower(?) OR mac=?)",
                          (body.extension,body.asset_tag,body.mac)).fetchone():raise ValueError("Device MAC or asset tag is already assigned")
             c.execute("""INSERT INTO device_inventory(extension,version,asset_tag,model,mac,template,claimed_at,claimed_revision)
                          VALUES(?,?,?,?,?,?,NULL,NULL) ON CONFLICT(extension) DO UPDATE SET version=excluded.version,
@@ -298,7 +297,7 @@ class Enrollments:
 
     def remove_device(self,body,actor):
         with self.store.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             rev,_=self.store.current(c)
             if c.execute("DELETE FROM device_inventory WHERE extension=? AND version=?",(body.extension,body.version)).rowcount!=1:
                 raise Conflict("Device inventory changed; refresh")
@@ -313,7 +312,7 @@ class Enrollments:
         now=int(time.time())
         raw=secrets.token_urlsafe(32)
         with self.store.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             rev,config=self.store.current(c)
             if rev!=req.revision or not self.snapshot_matches(rev,network):
                 raise Conflict("Generate the current TLS-only draft before issuing an enrollment")
@@ -331,7 +330,7 @@ class Enrollments:
         if not TOKEN_RE.fullmatch(raw) or network.sip_security!="tls-srtp":raise FileNotFoundError()
         now=int(time.time())
         with self.store.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             row=c.execute("SELECT extension,revision,kind,mac,expires,issuer FROM enrollments WHERE digest=?",(digest(raw),)).fetchone()
             if not row:raise FileNotFoundError()
             extension,revision,kind,mac,expires,issuer=row
@@ -349,7 +348,7 @@ class Enrollments:
 
     def revoke(self,extension,actor):
         with self.store.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             rev,_=self.store.current(c)
             c.execute("DELETE FROM enrollments WHERE extension=?",(extension,))
             self.store.audit_event(c,"phone-enrollment-revoked",rev,actor,extension)

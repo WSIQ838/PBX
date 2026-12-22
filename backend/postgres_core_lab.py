@@ -18,7 +18,7 @@ from store import Store
 DB = "pbx_core_lab"
 USER = "pbx_core_lab_app"
 PORT = 55433
-VERSION = 3
+VERSION = 4
 MARKER = "core-postgres-lab.identity"
 
 
@@ -166,8 +166,10 @@ class PostgresCoreLabStore(Store):
         if row is None or tuple(row)!=(VERSION,self.instance):
             raise CoreUnavailable("Core lab database identity changed")
 
-    def has_accounts(self, conn):
-        return conn.execute("SELECT to_regclass('pbx_core.accounts')").fetchone()[0] is not None
+    def has_table(self,conn,name):
+        if not re.fullmatch(r"[a-z_][a-z0-9_]{0,62}",name):
+            raise CoreUnavailable("Unexpected feature table")
+        return conn.execute("SELECT to_regclass(?)",("pbx_core."+name,)).fetchone()[0] is not None
 
     def initialize_accounts(self, ddl):
         # The restricted app never runs DDL. Require all owner-provisioned
@@ -185,6 +187,10 @@ class PostgresCoreLabStore(Store):
 
     def initialize_feature(self,name,ddl):
         contracts={
+            "enrollment":{"enrollments":"digest,extension,revision,kind,mac,expires,issuer",
+                          "device_inventory":"extension,version,asset_tag,model,mac,template,claimed_at,claimed_revision"},
+            "branch_fleet":{"branch_fleet_sites":"identifier,name,expected_phones,version,digest,expires,last_seen,sampled_at,report"},
+            "branch_delivery":{"branch_delivery_sites":"identifier,site_version,revision,digest,expires,recipient,signer,package_id,package_expires,capsule"},
             "calendar_presence":{"calendar_signal_grants":"username,extension,revision,digest,expires,last_seen,status,status_expires"},
             "internal_chat":{"chat_members":"username,extension,member_id",
                              "chat_messages":"id,sender,recipient,at,body,seen,message_order"},

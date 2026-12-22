@@ -100,6 +100,16 @@ def seed(archive,staging,receipts,key,instance,sequence,anchor):
     return {"status":"seeded","sequence":sequence,"receipt_sha256":anchor}
 
 
+def staged_record(path,key,instance):
+    raw=read_protected(path,MAX_FILE)
+    digest=hashlib.sha256(raw).hexdigest()
+    if path.name!=f"audit-{digest}.json":raise ValueError("Staged digest mismatch")
+    doc=json.loads(raw,object_pairs_hook=unique)
+    data=verify(doc,key,instance)
+    if canonical(doc)!=raw or not data["events"]:raise ValueError("Invalid staged evidence")
+    return digest,data["created_at"],doc
+
+
 def drain(archive,staging,receipts,key,instance,now=None,remove=False):
     archive,staging,receipts=scope(archive,staging,receipts)
     now=now or datetime.now(timezone.utc)
@@ -112,13 +122,11 @@ def drain(archive,staging,receipts,key,instance,now=None,remove=False):
     candidates={}
     for path in staging.iterdir():
         if not NAME.fullmatch(path.name) or len(candidates)>=MAX_STAGED:raise ValueError("Invalid staging scope")
-        raw=read_protected(path,MAX_FILE)
-        digest=hashlib.sha256(raw).hexdigest()
-        if path.name!=f"audit-{digest}.json":raise ValueError("Staged digest mismatch")
-        doc=json.loads(raw,object_pairs_hook=unique)
-        data=verify(doc,key,instance)
-        if canonical(doc)!=raw or not data["events"]:raise ValueError("Invalid staged evidence")
-        candidates[digest]=(path,doc,data)
+        digest,created,doc=staged_record(path,key,instance)
+        # Keep only bounded metadata for the spool; never accumulate hundreds
+        # of potentially multi-MiB signed documents in collector memory.
+        candidates[digest]=(path,created)
+        del doc
     # Determine exact previously accepted documents without trusting staging
     # timestamps or filenames as evidence of archive acceptance.
     accepted=set()
@@ -129,16 +137,19 @@ def drain(archive,staging,receipts,key,instance,now=None,remove=False):
             if digest in candidates:accepted.add(digest)
     finally:conn.close()
     pending=[]
-    for digest,(path,doc,data) in candidates.items():
+    for digest,(path,created) in candidates.items():
         if digest in accepted:continue
-        check_fresh(data,now)
-        pending.append((datetime.fromisoformat(data["created_at"]),digest,doc))
+        check_fresh({"created_at":created},now)
+        pending.append((datetime.fromisoformat(created),digest))
     pending.sort(key=lambda item:(item[0],item[1]))
     if any(a[0]==b[0] for a,b in zip(pending,pending[1:])):raise ValueError("Conflicting staged creation times")
     advanced=False
     if pending:
         if sum(1 for _ in receipts.iterdir())>=MAX_RECEIPTS:raise ValueError("Receipt capacity reached")
-        _,digest,doc=pending[0]
+        _,digest=pending[0]
+        path,created=candidates[digest]
+        actual,observed,doc=staged_record(path,key,instance)
+        if (actual,observed)!=(digest,created):raise ValueError("Staged document changed before append")
         result=append(archive,doc,key,instance,seq,anchor,now)
         if result["status"]!="accepted" or result["sequence"]!=seq+1:raise ValueError("Unexpected archive receipt")
         # Separate durable publication; failure stops rather than advancing
@@ -152,8 +163,8 @@ def drain(archive,staging,receipts,key,instance,now=None,remove=False):
         if (verified["sequence"],verified["receipt_sha256"])!=(seq,anchor) or current_receipt(receipts,instance)!=(seq,anchor):
             raise ValueError("Archive or external receipt changed before cleanup")
         for digest in accepted:
-            path,doc,_=candidates[digest]
-            if read_protected(path,MAX_FILE)!=canonical(doc):raise ValueError("Staged document changed before cleanup")
+            path,_=candidates[digest]
+            if hashlib.sha256(read_protected(path,MAX_FILE)).hexdigest()!=digest:raise ValueError("Staged document changed before cleanup")
             path.unlink();pruned+=1
         fd=os.open(staging,os.O_RDONLY|os.O_DIRECTORY)
         try:os.fsync(fd)

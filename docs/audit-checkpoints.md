@@ -210,6 +210,8 @@ no-overlap policy and bounded execution time):
 python3 tools/audit_drain.py drain --archive /protected/archive/audit.sqlite3   --staging /protected/incoming --receipts /external-receipts/pbx-main   --public /protected/verify.pem --instance pbx-main   --confirm-independent-receipt-storage
 ```
 
+The spool scan validates one document at a time and retains only its bounded
+metadata, re-reading and re-verifying the selected document before append.
 It validates the entire archive against the latest independently retained
 receipt and refuses a longer/unconfirmed archive tip, unexpected receipt
 gap, stale new checkpoint, conflicting timestamp or changed overlap. If
@@ -228,7 +230,8 @@ The independent receipt directory must truly be external and independently
 retained (prefer retention-locked media). A separate local folder alone
 cannot defeat a privileged compromised collector. This helper does not
 provide WORM guarantees, configure a scheduler, create storage, or send
-notifications. Four focused source cases cover explicit seed, ordered append,
-accepted-copy cleanup, external scope, stale/tampered staging and refusal to
+notifications. Five focused source cases cover explicit seed, ordered append,
+accepted-copy cleanup, external scope, stale/tampered staging, selected-document
+revalidation and refusal to
 advance after an unconfirmed external receipt. Real off-host scheduling,
 receipt retention, clock monitoring, and field acceptance remain required.

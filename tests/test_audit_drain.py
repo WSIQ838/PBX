@@ -10,7 +10,7 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
-from audit_drain import seed,drain,current_receipt
+from audit_drain import seed,drain,current_receipt,staged_record
 from audit_archive import initialize,verify_archive
 from audit_checkpoint import canonical,FORMAT,key_fingerprint
 from audit_transport import stage
@@ -65,6 +65,19 @@ class AuditDrainTests(unittest.TestCase):
         with self.assertRaises(ValueError):self.drain(remove=True)
         self.assertEqual(verify_archive(self.archive,self.pub,INSTANCE,1,self.initial["receipt_sha256"])["sequence"],1)
         self.assertEqual(len(list(self.spool.iterdir())),1)
+    def test_selected_checkpoint_revalidated_after_spool_scan(self):
+        self.seed();self.stage(2,1)
+        invoked=0
+        def changed(path,key,instance):
+            nonlocal invoked
+            invoked+=1
+            if invoked==2:path.write_bytes(b"changed after scan")
+            return staged_record(path,key,instance)
+        with patch("audit_drain.staged_record",side_effect=changed):
+            with self.assertRaises(ValueError):self.drain(remove=True)
+        self.assertEqual(invoked,2)
+        self.assertEqual(verify_archive(self.archive,self.pub,INSTANCE,1,self.initial["receipt_sha256"])["sequence"],1)
+
     def test_stale_unknown_and_tampered_staging_refused(self):
         self.seed()
         self.stage(2,1)

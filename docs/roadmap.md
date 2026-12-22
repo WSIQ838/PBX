@@ -106,6 +106,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Native PostgreSQL isolated admin HTTP API application fixture, portable encrypted configuration backup/restore, transaction hooks across active-call-control paths and sanitized unavailable-state response; focused SQLite regression and [native API tests passed](https://github.com/WSIQ838/PBX/actions/runs/51196374267).
 - [x] Explicit private disposable Docker PostgreSQL control-plane runtime overlay, new-volume/pristine-target guard, dedicated roles/network, separate readiness probe and no SQLite fallback; native CI and source tests.
 - [x] Native PostgreSQL startup catalog/ownership/privilege/revocation-function fingerprint guard, missing or disabled trigger/inherited-role native refusal fixture and source fingerprint tests.
+- [x] Native PostgreSQL transactionally allocated audit IDs, independent disabled-by-default read-only signer role and exact UUID/grants, signed overlap-compatible loopback checkpoint fixture. Native acceptance pending.
 - [ ] Native Docker control-plane runtime and catalog guard acceptance results, production account/session/grant and remaining control-plane SQL/storage semantics, complete runtime selection/migration, real-host logical recovery acceptance, coordinated cross-volume online backup, PITR, production cutover and full multi-volume migration, independent native application acceptance and high availability.
 
 ## Milestone 3 — Endpoint administration

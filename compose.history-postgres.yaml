@@ -29,6 +29,7 @@ services:
       POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
     networks: [cdr-private]
     security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
     volumes:
       - cdr-postgres-data:/var/lib/postgresql/data
       - type: bind

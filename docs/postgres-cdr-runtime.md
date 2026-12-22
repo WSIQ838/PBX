@@ -9,11 +9,11 @@ migration, HA, streaming replication or a production cutover.
 
 The normal `compose.yaml` and `compose.history.yaml` retain the SQLite archive.
 For an entirely new **disposable** project, `compose.history-postgres.yaml` adds
-a dedicated PostgreSQL 17 service with a separate named data volume, no
+a dedicated nonroot PostgreSQL 17 service with a separate fresh named data volume, no
 published database port, and an internal Docker network joined only by the
 admin and CDR database. The application uses the fixed `cdr-db:5432` endpoint,
 `pbx_cdr_runtime` database and `pbx_cdr_app` role. The bootstrap administrator
-is never provided to the app. Versioned schema initialization creates the
+is never provided to the app. The image removes the unused upstream root-to-user switching binary because the service starts directly as the postgres user. Versioned schema initialization creates the
 tables, unique digest and retention index, singleton cursor and narrowly scoped
 table/sequence grants; the runtime role cannot create schemas, alter version
 metadata, administer the database or create temporary tables.

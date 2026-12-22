@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–21, 2026)
 
 ### Added
+- Native CDR runtime lab feedback: pin the Psycopg binary wheel for Alpine runtime availability; run the database directly as its postgres UID and remove the unused vulnerable gosu binary rather than exempting it from image security scanning.
 - Optional restricted PostgreSQL 17 historical CDR runtime, shared SQLite/PostgreSQL ingestion and report logic, private network, independent bootstrap/app secret files, versioned schema and rights, consistent reports, transactional cursor locking, sticky explicit selection and refusal of incomplete volume recovery. Five source tests and dedicated real PostgreSQL/HTTP CI; actual migration, DB recovery and HA not yet implemented.
 - Corrected unsupported Docker Compose `run --no-build` in scheduled Windows recovery and the new disposable eight-volume fixture (the native lab successfully restored the legacy seven-volume archive before encountering the unsupported flag). Explicit builds remain before the final offline/revision checks.
 - Native disposable browser fixture waits for a real loopback DevTools page for up to 60 seconds and fails explicitly on spawn/exit errors. This only changes browser startup readiness; SIP/DTLS/RTP assertions and deadlines are unchanged.

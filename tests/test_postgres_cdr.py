@@ -9,7 +9,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"backend"))
 from call_archive import ArchiveUnavailable, CallArchive, parse
-from postgres_cdr import MARKER,marker_bytes,read_password,select_archive,postgres_selected
+from postgres_cdr import MARKER,marker_bytes,read_password,select_archive,postgres_selected,offline_archive_digest
 from volume_backup import VOLUMES,backup
 from config import Network
 from main import create_app
@@ -60,6 +60,25 @@ class PostgresCDRSourceTests(unittest.TestCase):
         (self.path/MARKER).write_text("unknown")
         with self.assertRaises(ArchiveUnavailable):
             select_archive(self.path,self.source,"1","postgresql",90,1000)
+
+    def test_existing_sqlite_requires_exact_receipt_and_is_not_modified(self):
+        p=self.path/"cdr-archive.sqlite3"
+        CallArchive(p,self.source,max_records=1000)
+        original=p.read_bytes()
+        digest=offline_archive_digest(self.path)
+        with patch("postgres_cdr.PostgresCallArchive") as pg:
+            pg.return_value.instance_id=INSTANCE
+            pg.return_value.imported_source.return_value="0"*64
+            with self.assertRaisesRegex(ArchiveUnavailable,"verified migration"):
+                select_archive(self.path,self.source,"1","postgresql",90,1000)
+            self.assertFalse((self.path/MARKER).exists())
+            pg.return_value.imported_source.return_value=digest
+            select_archive(self.path,self.source,"1","postgresql",90,1000)
+            self.assertEqual(p.read_bytes(),original)
+            self.assertEqual(postgres_selected(self.path),INSTANCE)
+            with sqlite3.connect(p) as c:c.execute("UPDATE cursor SET invalid=1 WHERE id=1")
+            with self.assertRaisesRegex(ArchiveUnavailable,"verified migration"):
+                select_archive(self.path,self.source,"1","postgresql",90,1000)
 
     def test_secret_regular_file_strict_format_and_no_symlink(self):
         p=self.path/"secret";p.write_bytes(b"a"*64+b"\r\n")

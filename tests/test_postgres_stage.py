@@ -19,6 +19,8 @@ from store import Store
 from config import Configuration,Network
 from main import create_app
 from accounts import Accounts
+from call_archive import CallArchive
+from inbox import InboxWriter
 
 
 class MigrationTests(unittest.TestCase):
@@ -112,6 +114,45 @@ class MigrationTests(unittest.TestCase):
             args[args.index("pbx_migration_test")]="production"
             self.assertEqual(pg.main(args+["--confirm-isolated-target"]),1)
             run.assert_not_called()
+    def auxiliary(self):
+        cdr=self.path.parent/"cdr-archive.sqlite3"
+        archive=CallArchive(cdr,self.root/"Master.csv")
+        with closing(archive.connect()) as c,c:
+            c.execute("INSERT INTO cdr_archive(digest,start_utc,source,destination,context,duration_seconds,answered_seconds,disposition,unique_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                      ("a"*64,"2026-12-21 10:00:00","101","102","test",5,4,"ANSWERED","synthetic"))
+            c.execute("INSERT INTO cdr_archive(digest,start_utc,source,destination,context,duration_seconds,answered_seconds,disposition,unique_id) VALUES (?,?,?,?,?,?,?,?,?)",
+                      ("b"*64,"2026-12-21 10:00:00","101","102","test",5,4,"ANSWERED","synthetic2"))
+            c.execute("DELETE FROM cdr_archive WHERE id=2")
+        inbox=self.path.parent/"messages.sqlite3"
+        writer=InboxWriter(inbox,["+12025550101"],["+12025550102"])
+        with closing(writer.connect()) as c,c:
+            c.execute("INSERT INTO inbox VALUES (?,?,?,?,?,?,?)",("c"*64,1,"2026-12-21T00:00:00Z","+12025550102","+12025550101","synthetic\tmessage",0))
+        inbox.chmod(0o600)
+        return cdr,inbox
+
+    def test_auxiliary_sources_and_sequence_inventory(self):
+        cdr,inbox=self.auxiliary()
+        before=[p.read_bytes() for p in (self.path,cdr,inbox)]
+        snap=pg.snapshot(self.path,cdr,inbox)
+        self.assertEqual(snap.summary()["sources"],["control","cdr","inbox"])
+        self.assertEqual(next(t for t in snap.tables if t.name=="cdr_archive").rows[0][0],1)
+        self.assertEqual(next(s for s in snap.sources if s["kind"]=="cdr")["sequences"],[("cdr_archive",2)])
+        sql=pg.script(snap,"pbx_migration_test",True)
+        self.assertIn('CREATE TABLE "pbx_migration_stage"."cdr_archive"',sql)
+        self.assertIn('CREATE TABLE "pbx_migration_stage"."inbox"',sql)
+        self.assertEqual([p.read_bytes() for p in (self.path,cdr,inbox)],before)
+        self.assertNotEqual(snap.manifest(),pg.snapshot(self.path).manifest())
+
+    def test_auxiliary_schema_and_duplicate_source_refusal(self):
+        cdr,inbox=self.auxiliary()
+        for args in ((self.path,cdr,cdr),(self.path,inbox,cdr),(self.path,self.path,inbox)):
+            with self.assertRaises(pg.Refused):pg.snapshot(*args)
+        with sqlite3.connect(cdr) as c:c.execute("UPDATE sqlite_sequence SET seq=0")
+        with self.assertRaises(pg.Refused):pg.snapshot(self.path,cdr,inbox)
+        with sqlite3.connect(cdr) as c:c.execute("UPDATE sqlite_sequence SET seq=2")
+        with sqlite3.connect(inbox) as c:c.execute("ALTER TABLE inbox ADD COLUMN extra TEXT")
+        with self.assertRaises(pg.Refused):pg.snapshot(self.path,cdr,inbox)
+
     def test_copy_and_canonical_escaping(self):
         self.assertEqual(pg.copy_field(None,"TEXT"),r"\N")
         self.assertEqual(pg.copy_field(r"\.","TEXT"),r"\\.")

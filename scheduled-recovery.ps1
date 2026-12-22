@@ -90,7 +90,8 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Recovery image build failed.' }
     Verify-RecoveryCheckout
     Verify-OfflineVolumes
-    & docker @composeArgs run --rm -T --no-deps --no-build recovery $Project ([string]$Retain) @scopeArgs
+    # Compose run has --build, not --no-build. The reviewed image was built above.
+    & docker @composeArgs run --rm -T --no-deps recovery $Project ([string]$Retain) @scopeArgs
     if ($LASTEXITCODE -ne 0) { throw 'Scheduled volume archive failed. Source containers were not modified.' }
     Write-Host 'Encrypted offline archive created and authenticated. No services started or stopped. A separate restore drill remains required.'
 } finally {

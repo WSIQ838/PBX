@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–21, 2026)
 
 ### Added
+- Corrected unsupported Docker Compose `run --no-build` in scheduled Windows recovery and the new disposable eight-volume fixture (the native lab successfully restored the legacy seven-volume archive before encountering the unsupported flag). Explicit builds remain before the final offline/revision checks.
 - Native disposable browser fixture waits for a real loopback DevTools page for up to 60 seconds and fails explicitly on spawn/exit errors. This only changes browser startup readiness; SIP/DTLS/RTP assertions and deadlines are unchanged.
 - Optional eighth inbound-message volume in offline manual/scheduled encrypted recovery, exact archive-scope preflight before extraction, inbox schema/integrity validation, separate retention namespace and legacy compatibility. Three additional focused regression cases; Windows restore acceptance remains open.
 - Extended PostgreSQL staging to optional distinct, protected CDR archive and inbound-message SQLite sources in the same typed transaction, with exact auxiliary schemas, CDR sequence inventory, duplicate-source and changed-schema refusal, and combined resource bounds. Two additional source tests pass; expanded native fixture added. Format-2 rehearsals require a fresh isolated database.

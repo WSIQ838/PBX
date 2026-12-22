@@ -1,0 +1,42 @@
+name: PBX offline inbox recovery lab
+on:
+  push:
+    branches: [main]
+    paths: ['backend/volume_backup.py', 'backend/scheduled_volume_backup.py', 'backend/inbox.py', 'backend/Dockerfile', 'compose.recovery*.yaml', 'recovery.ps1', 'scheduled-recovery.ps1', '.github/workflows/recovery-inbox-lab.yml']
+  pull_request:
+    branches: [main]
+    paths: ['backend/volume_backup.py', 'backend/scheduled_volume_backup.py', 'backend/inbox.py', 'backend/Dockerfile', 'compose.recovery*.yaml', 'recovery.ps1', 'scheduled-recovery.ps1', '.github/workflows/recovery-inbox-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      PBX_RECOVERY_DIR: /tmp/pbx-ci-inbox-archives
+      PBX_RECOVERY_SECRET_FILE: /tmp/pbx-ci-inbox-passphrase
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Prepare synthetic stopped eight-volume source
+        run: |
+          install -d -m 700 "$PBX_RECOVERY_DIR"
+          umask 077
+          printf '%s\n' 'Disposable-ci-inbox-offline-passphrase' > "$PBX_RECOVERY_SECRET_FILE"
+          docker compose -p pbx-inbox-source -f compose.recovery.yaml -f compose.recovery-restore.yaml -f compose.recovery-inbox-restore.yaml run --rm -T --no-deps --build --entrypoint python recovery -c 'import os,sqlite3; from pathlib import Path; from inbox import InboxWriter; root=Path("/volumes"); state=sqlite3.connect(root/"state"/"pbx.sqlite3"); state.executescript("CREATE TABLE settings(value TEXT); INSERT INTO settings VALUES (\"synthetic\"); CREATE TABLE account_sessions(token TEXT); INSERT INTO account_sessions VALUES (\"revoked\");"); state.close(); p=root/"inbound-messages"/"messages.sqlite3"; InboxWriter(p,["+12025550101"],["+12025550102"]); c=sqlite3.connect(p); c.execute("INSERT INTO inbox VALUES(?,?,?,?,?,?,?)",("ci-fixture",1,"2026-01-01","+12025550102","+12025550101","synthetic offline inbox",0)); c.commit(); c.close(); os.chown(p,10001,10001); os.chown(p.parent,10001,10001); p.chmod(0o600); p.parent.chmod(0o700)'
+      - name: Archive exact scope through network-disabled read-only mounts
+        run: |
+          docker compose -p pbx-inbox-source -f compose.recovery.yaml -f compose.recovery-scheduled.yaml -f compose.recovery-inbox.yaml config --format json | python3 -c 'import sys,json; s=json.load(sys.stdin)["services"]["recovery"]; assert s["network_mode"]=="none"; v=[x for x in s["volumes"] if x["target"].startswith("/volumes/")]; assert len(v)==8 and all(x["read_only"] for x in v)'
+          docker compose -p pbx-inbox-source -f compose.recovery.yaml -f compose.recovery-scheduled.yaml -f compose.recovery-inbox.yaml run --rm -T --no-deps recovery pbx-inbox-source 0 --include-inbox
+      - name: Restore exact inbox bytes and ownership to fresh project
+        run: |
+          name=$(basename "$(find "$PBX_RECOVERY_DIR" -maxdepth 1 -type f -name 'scheduled8-pbx-inbox-source-*.pbxvolume' -print -quit)")
+          test -n "$name"
+          docker compose -p pbx-inbox-target -f compose.recovery.yaml -f compose.recovery-restore.yaml -f compose.recovery-inbox-restore.yaml run --rm -T --no-deps --build --entrypoint python recovery -c 'import sqlite3,sys,stat; from pathlib import Path; from volume_backup import restore; root=Path("/volumes"); restore(root,Path("/archives")/sys.argv[1],"Disposable-ci-inbox-offline-passphrase",include_inbox=True); state=sqlite3.connect(root/"state"/"pbx.sqlite3"); assert state.execute("SELECT COUNT(*) FROM account_sessions").fetchone()[0]==0; db=root/"inbound-messages"/"messages.sqlite3"; assert db.stat().st_uid==10001 and db.stat().st_gid==10001 and stat.S_IMODE(db.stat().st_mode)==0o600; assert db.parent.stat().st_uid==10001 and stat.S_IMODE(db.parent.stat().st_mode)==0o700; c=sqlite3.connect(db); assert c.execute("SELECT body FROM inbox").fetchall()==[("synthetic offline inbox",)]' "$name"
+      - name: Remove only disposable resources
+        if: always()
+        run: |
+          for project in pbx-inbox-source pbx-inbox-target; do
+            docker compose -p "$project" -f compose.recovery.yaml -f compose.recovery-restore.yaml -f compose.recovery-inbox-restore.yaml down -v
+          done
+          sudo rm -rf "$PBX_RECOVERY_DIR" "$PBX_RECOVERY_SECRET_FILE"

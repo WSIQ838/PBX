@@ -1,0 +1,25 @@
+name: PBX private audit transport lab
+on:
+  pull_request:
+    branches: [main]
+    paths: ['tools/audit_transport.py','tools/audit_archive.py','tools/health_exporter.py','backend/audit_checkpoint.py','backend/requirements.txt','tests/test_audit_transport.py','tests/test_audit_archive.py','tests/test_audit_checkpoint.py','.github/workflows/audit-transport-lab.yml']
+  push:
+    branches: [main]
+    paths: ['tools/audit_transport.py','tools/audit_archive.py','tools/health_exporter.py','backend/audit_checkpoint.py','backend/requirements.txt','tests/test_audit_transport.py','tests/test_audit_archive.py','tests/test_audit_checkpoint.py','.github/workflows/audit-transport-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  transport:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate private mTLS transport and existing independent archive
+        run: |
+          python3 -m venv .test-venv
+          .test-venv/bin/pip install -r backend/requirements.txt
+          command -v openssl
+          .test-venv/bin/python -m unittest discover -s tests -p 'test_audit_*.py' -v

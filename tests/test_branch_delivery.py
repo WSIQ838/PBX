@@ -104,6 +104,25 @@ class ApiTests(unittest.TestCase):
     def pull(self,credential):
         return self.client.get(PATH+"/pull",headers=bearer(credential))
 
+    def test_deployment_receipt_is_scoped_to_site_and_fresh(self):
+        grant=self.issue();capsule=self.capsule()
+        self.assertEqual(self.push(capsule).status_code,200)
+        receipt={"snapshot":capsule["package"],"generation":1}
+        report={"sampled_at":int(time.time()),"expected_phones":1,"upstream_registered":1,
+                "desk_contacts":0,"active_channels":0,"active_calls":0,"deployment":receipt}
+        self.assertEqual(self.client.post(FLEET+"/publish",headers=bearer(grant["credential"]),json=report).status_code,401)
+        self.assertEqual(self.client.post(FLEET+"/publish",headers=bearer(self.a["credential"]),json=report).status_code,200)
+        def rows():
+            response=self.client.get(PATH,headers=AUTH)
+            self.assertEqual(response.status_code,200)
+            return {s["identifier"]:s for s in response.json()["sites"]}
+        first=rows()
+        self.assertEqual(first[self.a["identifier"]]["deployment"],receipt)
+        self.assertEqual(first[self.a["identifier"]]["package"],receipt["snapshot"])
+        self.assertIsNone(first[self.b["identifier"]]["deployment"])
+        with self.store.connect() as c:c.execute("UPDATE branch_fleet_sites SET last_seen=? WHERE identifier=?",(int(time.time())-181,self.a["identifier"]))
+        self.assertIsNone(rows()[self.a["identifier"]]["deployment"])
+
     def test_permissions_token_separation_and_stage_scope(self):
         self.assertEqual(self.client.get(PATH).status_code,401)
         for role in ("operator","user"):

@@ -115,7 +115,10 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] [Native fleet publication/revocation](https://github.com/WSIQ838/PBX/actions/runs/50753749834) and [browser acceptance](https://github.com/WSIQ838/PBX/actions/runs/50753749863) passed.
 - [x] Optional encrypted central branch configuration delivery: independent scoped retrieval grants, signed expiring site-bound capsules, central staging/withdraw/revoke, locally verified TLS pull and generation-bound staging; eight focused tests passed.
 - [x] [Native encrypted delivery and rollback](https://github.com/WSIQ838/PBX/actions/runs/50851565683/job/156949694351) and [browser grant metadata/revocation](https://github.com/WSIQ838/PBX/actions/runs/50851565618/job/156949694714) passed.
-- [ ] Real monitored multi-site operations and fully coordinated rollout; final secure-carrier fixture regression rerun required.
+- [x] Local verified branch activation helper, protected boot-time configuration hashes, exact image and mount checks, idle-maintenance confirmation, startup and registration verification, explicit rollback; nine source tests passed, native fixture pending.
+- [x] Optional verified-startup receipts through the existing write-only health grant, freshness/revocation checks, central delivery package comparison, and explicit rollback evidence; native receipt and browser fixture pending.
+- [x] Optional Linux systemd one-shot monitoring timer with protected configuration, strict private loopback origin, exact scope and sanitized logs. Five source tests passed; real site scheduling and tunnel acceptance pending.
+- [ ] Real monitored multi-site operations and fully coordinated rollout; [secure-carrier fixture regression and all nine post-merge workflows passed](https://github.com/WSIQ838/PBX/commit/3d06ce1e30ddab6580b643bc64fc6eabccc76138/checks).
 - [ ] Real VPN-connected remote endpoint media, site NAT/interruption and firewall acceptance, centralized configuration rollout/rollback and robust public NAT traversal/SBC acceptance.
 - [x] Named local accounts, three scoped roles, department metadata, actor-attributed activity, expiring/revocable sessions, optional TOTP MFA and local recovery reset.
 - [x] Optional host-enforced named-account MFA policy (privileged roles or all accounts); limit pre-enrollment sessions to identity, setup and logout.

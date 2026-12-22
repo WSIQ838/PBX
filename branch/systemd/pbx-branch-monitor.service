@@ -1,0 +1,20 @@
+[Unit]
+Description=PBX private branch startup and health observation
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# This account must own the local lifecycle and monitor configuration.
+# Docker socket access is host-administrator-equivalent.
+User=pbx-branch
+Group=pbx-branch
+SupplementaryGroups=docker
+WorkingDirectory=/opt/pbx
+ExecStart=/usr/bin/python3 /opt/pbx/tools/branch_monitor.py --config /var/lib/pbx-branch/monitor/monitor.json
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=150
+# A degraded/unavailable observation was still successfully published.
+# Publication/configuration refusal (3) remains a failed unit.
+SuccessExitStatus=1 2

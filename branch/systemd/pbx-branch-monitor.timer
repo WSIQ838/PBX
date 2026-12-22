@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodically publish private PBX branch observation
+
+[Timer]
+OnBootSec=45s
+OnUnitInactiveSec=60s
+AccuracySec=5s
+Unit=pbx-branch-monitor.service
+
+[Install]
+WantedBy=timers.target

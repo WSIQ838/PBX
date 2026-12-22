@@ -263,6 +263,139 @@ redirect refusal) passed. [Native branch publication/revocation](https://github.
 VPN/tunnel availability, unattended scheduling and physical branch
 operations still require target acceptance.
 
+## Verified local activation
+
+The current gateway image records exact hashes of the two generated configuration
+files immediately before Asterisk starts. The independent local helper compares
+the protected lifecycle manifest, actual read-only mounts, boot-time hashes and
+current mounted-file hashes; it also queries the running Asterisk engine and
+validates the exact upstream registration scope. This is a startup-input and
+registration observation, not independent proof of every media path or route.
+
+For an existing gateway first install the reviewed new gateway image in a
+maintenance window using the prior manual procedure and verify one known
+selected lifecycle snapshot. Old images have no startup marker and are refused.
+The helper only operates on the local Linux Docker socket, one exact Compose
+project and existing healthy gateway, without building or pulling images.
+Use the same approved local TLS directory and lifecycle root.
+
+```bash
+python3 tools/branch_apply.py --root "$LIFECYCLE_ROOT" --project "$PROJECT" \
+  --tls-dir "$PBX_BRANCH_TLS_DIR" verify --generation "$GENERATION"
+# Review the new snapshot and select it explicitly first using branch_lifecycle.
+# Stop new calls using your independently approved maintenance procedure.
+python3 tools/branch_apply.py --root "$LIFECYCLE_ROOT" --project "$PROJECT" \
+  --tls-dir "$PBX_BRANCH_TLS_DIR" apply --generation "$SELECTED_GENERATION" \
+  --confirm-idle-maintenance
+```
+
+The apply command verifies the previously selected running snapshot, checks for
+zero current calls/channels twice, refuses a retagged image, recreates only the
+gateway, and waits for the selected startup hashes and full upstream
+registration count. A newly arriving call between observation and recreation
+is still possible; the local operator must independently enforce an idle
+maintenance window. Already applied snapshots are verified without restart.
+If verification fails, no second recreation or automatic rollback occurs.
+Review the exact local state and use a deliberate lifecycle rollback followed
+by the same confirmed apply procedure, or manually recover the gateway if its
+state cannot be verified. Do not treat failure as proof that the old process
+is still running. No Docker socket is mounted in the central PBX or exposed
+over a network.
+
+### Report verified startup to the private fleet
+
+Optionally add the two verification flags to the existing one-shot Linux
+health-publisher command. All other publisher requirements (private forwarded
+HTTPS origin, trusted CA bundle, protected health credential, exact extension
+scope, and rate/freshness limits) remain unchanged.
+
+```bash
+python3 tools/publish_branch_health.py --origin "$FLEET_ORIGIN" \
+  --ca-file "$FLEET_CA" --credential-file "$HEALTH_TOKEN_FILE" \
+  --project "$PROJECT" --extensions 101 102 \
+  --lifecycle-root "$LIFECYCLE_ROOT" --tls-dir "$PBX_BRANCH_TLS_DIR"
+```
+
+The optional receipt contains only the opaque locally verified snapshot ID and
+selection generation; the existing aggregate counts come from the same local
+observation. The exact selected extension set must match the supplied local
+scope. When startup verification fails, the publisher sends an unavailable
+observation without a receipt (exit 2); this clears prior evidence if the
+publication succeeds. A publication failure cannot clear the central report
+immediately, but the usual 180-second staleness limit removes evidence.
+A normal health-only observation also clears it. Revocation, expiration,
+rotation and restore continue to invalidate evidence. The central administrator
+can compare the receipt with the active package ID; a matching receipt is a
+branch-reported startup observation, not remote attestation or proof of media,
+desk-phone registration, or successful carrier calls. Rollback reports the
+restored snapshot and the new generation. No config hashes, raw CLI output,
+extension numbers, container identities, or secrets are transmitted.
+
+### Optional systemd monitoring timer (Linux)
+
+The repository includes a one-shot verified-startup monitor and an opt-in systemd
+timer. It publishes health/receipt data only; it never selects, applies,
+retrieves, rolls back, or restarts any configuration. Use it on a reviewed
+Linux branch host, after manual verification and an independently managed
+private TLS tunnel are working. It is not a Windows service or central command
+channel.
+
+The sample units assume a dedicated local `pbx-branch` account and group, a
+root-controlled copy of the reviewed repository at `/opt/pbx`, and the normal
+local Docker socket group `docker`. The service account must own the existing
+lifecycle root and protected monitor/credential files. **Docker socket access
+is equivalent to host administrator access**; restrict this account to an
+approved appliance administrator. Do not expose the socket or mount it into
+the central PBX. Adapt paths and the account only after reviewing the units.
+The root-controlled code must not be writable by the service account.
+
+Create the monitor directory with owner-only permissions. As the service
+account, place the following JSON at
+`/var/lib/pbx-branch/monitor/monitor.json` (mode 0600, parent mode 0700),
+using actual local paths and exact enrolled extension scope. No raw credential
+belongs in this file.
+
+```json
+{
+  "format": 1,
+  "origin": "https://127.0.0.1:18445",
+  "ca_file": "/var/lib/pbx-branch/trust/central-ca.pem",
+  "credential_file": "/var/lib/pbx-branch/monitor/health-token",
+  "project": "pbx-branch",
+  "extensions": ["101", "102"],
+  "lifecycle_root": "/var/lib/pbx-branch/lifecycle",
+  "tls_dir": "/var/lib/pbx-branch/tls"
+}
+```
+
+After preparing the account, scope and protected files, first run one
+observation manually as that same account. Confirm its result in central fleet.
+The provided service units are examples for explicit administrator installation.
+
+```bash
+sudo -u pbx-branch /usr/bin/python3 /opt/pbx/tools/branch_monitor.py \
+  --config /var/lib/pbx-branch/monitor/monitor.json
+sudo install -m 0644 /opt/pbx/branch/systemd/pbx-branch-monitor.service /etc/systemd/system/
+sudo install -m 0644 /opt/pbx/branch/systemd/pbx-branch-monitor.timer /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now pbx-branch-monitor.timer
+systemctl list-timers pbx-branch-monitor.timer
+sudo journalctl -u pbx-branch-monitor.service -n 20 --no-pager
+```
+
+The timer runs once 45 seconds after boot and 60 seconds after each completed
+invocation, with no overlapping systemd runs. Exit 0 is healthy; 1/2 mean a
+degraded/unavailable observation was published and must be reviewed centrally;
+3 means the report was refused and systemd records failure. A timed-out or
+failed publication cannot instantly clear an earlier report, which instead
+expires at the central freshness limit. The service timeout is 150 seconds:
+a concurrent maintenance lock may cause a timeout, so schedule maintenance
+independently and expect stale status during long operations. To disable only
+reporting, run `sudo systemctl disable --now pbx-branch-monitor.timer`. This does
+not alter the gateway or cancel a separately running service invocation.
+Five source tests cover strict configuration and timer policy; real boot,
+tunnel and appliance scheduler acceptance remain required.
+
 ## Encrypted central configuration delivery (optional)
 
 This is an administrator-approved **pull-to-stage** workflow, not a remote

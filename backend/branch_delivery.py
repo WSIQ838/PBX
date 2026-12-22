@@ -89,20 +89,21 @@ class BranchDelivery:
             c.execute("BEGIN")
             self._access(c,actor,authorization)
             now=int(self.now())
-            rows=c.execute("""SELECT f.identifier,f.name,f.version,f.expected_phones,f.digest,f.expires,
+            rows=c.execute("""SELECT f.identifier,f.name,f.version,f.expected_phones,f.digest,f.expires,f.last_seen,f.sampled_at,f.report,
                  d.revision,d.digest,d.expires,d.recipient,d.signer,d.package_id,d.package_expires
                  FROM branch_fleet_sites f LEFT JOIN branch_delivery_sites d
                  ON f.identifier=d.identifier AND f.version=d.site_version ORDER BY f.name COLLATE NOCASE""").fetchall()
             if len(rows)>LIMIT:raise FleetDenied("Fleet registry exceeds limit")
             result=[]
-            for ident,name,version,count,health,health_exp,rev,digest,exp,recipient,signer,package,pkg_exp in rows:
+            for ident,name,version,count,health,health_exp,last,sampled,report,rev,digest,exp,recipient,signer,package,pkg_exp in rows:
                 active=bool(health and health_exp>now and digest and exp>now)
+                deployment=self.fleet._row((ident,name,count,version,health,health_exp,last,sampled,report),now)["deployment"]
                 result.append({"identifier":ident,"name":name,"site_version":version,"expected_phones":count,
                     "revision":rev or 0,"status":"active" if active else "unavailable",
                     "credential_expires":exp if active else None,"recipient":recipient if active else None,
                     "signer":signer if active else None,
                     "package":package if active and pkg_exp>now else None,
-                    "package_expires":pkg_exp if active and pkg_exp>now else None})
+                    "package_expires":pkg_exp if active and pkg_exp>now else None,"deployment":deployment})
             return {"enabled":True,"sites":result}
 
     def issue(self,actor,authorization,body):

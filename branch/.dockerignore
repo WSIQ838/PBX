@@ -7,3 +7,4 @@
 !http.conf
 !rtp.conf
 !logger.conf
+!entrypoint.sh

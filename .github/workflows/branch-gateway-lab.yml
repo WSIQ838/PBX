@@ -2,10 +2,10 @@ name: PBX private branch gateway lab
 on:
   pull_request:
     branches: [main]
-    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tools/branch_config_delivery.py','tests/test_branch_lifecycle.py','tests/test_branch_delivery.py','backend/branch_fleet.py','backend/branch_capsule.py','backend/branch_delivery.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
+    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tools/branch_apply.py','tools/branch_monitor.py','tests/test_branch_monitor.py','tests/test_branch_apply.py','tools/branch_config_delivery.py','tests/test_branch_lifecycle.py','tests/test_branch_delivery.py','backend/branch_fleet.py','backend/branch_capsule.py','backend/branch_delivery.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
   push:
     branches: [main]
-    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tools/branch_config_delivery.py','tests/test_branch_lifecycle.py','tests/test_branch_delivery.py','backend/branch_fleet.py','backend/branch_capsule.py','backend/branch_delivery.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
+    paths: ['branch/**','compose.branch-gateway.yaml','tools/build_branch_gateway.py','tools/branch_health.py','tools/publish_branch_health.py','tools/branch_lifecycle.py','tools/branch_apply.py','tools/branch_monitor.py','tests/test_branch_monitor.py','tests/test_branch_apply.py','tools/branch_config_delivery.py','tests/test_branch_lifecycle.py','tests/test_branch_delivery.py','backend/branch_fleet.py','backend/branch_capsule.py','backend/branch_delivery.py','backend/main.py','compose.yaml','tests/test_branch_fleet.py','tests/test_branch_health_publisher.py','tests/test_branch_gateway.py','tests/test_branch_health.py','tests/ci_branch_gateway.py','backend/config.py','asterisk/**','compose.secure.yaml','compose.remote-phone.yaml','.github/workflows/branch-gateway-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -50,6 +50,9 @@ jobs:
           python3 -m unittest discover -s tests -p test_branch_gateway.py -v
           python3 -m unittest discover -s tests -p test_branch_health.py -v
           python3 -m unittest discover -s tests -p test_branch_lifecycle.py -v
+          python3 -m unittest discover -s tests -p test_branch_apply.py -v
+          python3 -m unittest discover -s tests -p test_branch_monitor.py -v
+          systemd-analyze verify branch/systemd/pbx-branch-monitor.service branch/systemd/pbx-branch-monitor.timer
       - name: Build central PBX without trunks
         run: |
           docker compose -f compose.yaml -f compose.secure.yaml -f compose.remote-phone.yaml up -d --build --wait --wait-timeout 120 admin
@@ -189,7 +192,9 @@ jobs:
           request=urllib.request.Request("https://127.0.0.1:8445/api/branch-fleet/sites",data=json.dumps(body).encode(),
               headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
           with urllib.request.urlopen(request,context=ssl.create_default_context(cafile="tls/admin.crt"),timeout=15) as r:
-              print(json.load(r)["identifier"])
+              issued=json.load(r)
+              with os.fdopen(os.open("/tmp/pbx-ci-branch-delivery/health-token",os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as f:f.write(issued["credential"]+"\n")
+              print(issued["identifier"])
           PY
           )"
           [[ "$site" =~ ^[a-f0-9]{32}$ ]]
@@ -207,19 +212,63 @@ jobs:
           test "$(python3 tools/branch_lifecycle.py --root "$root" current-path)" = "$root/snapshots/$first"
           show_dialplan | grep -F 'PJSIP/102@core-101'
           if show_dialplan | grep -F 'PJSIP/103@core-101'; then exit 1; fi
+          sudo chgrp "$gateway_gid" "$root/snapshots/$second/"*.conf
+          chmod 640 "$root/snapshots/$second/"*.conf
+          python3 tools/branch_lifecycle.py --root "$root" select --snapshot "$second" --generation 1 --confirm
+          verify=(--root "$root" --project pbx-ci-branch --tls-dir "$PBX_BRANCH_TLS_DIR")
+          if python3 tools/branch_apply.py "${verify[@]}" verify --generation 2; then exit 1; fi
+          if python3 tools/branch_apply.py "${verify[@]}" apply --generation 2; then exit 1; fi
+          python3 tools/branch_apply.py "${verify[@]}" apply --generation 2 --confirm-idle-maintenance | python3 -c 'import json,sys;v=json.load(sys.stdin);assert v["status"]=="applied-verified" and v["running_engine_verified"] and v["upstream_registered"]==2'
+          export PBX_BRANCH_CONFIG_DIR="$root/snapshots/$second"
+          python3 tools/branch_apply.py "${verify[@]}" verify --generation 2 | python3 -c 'import json,sys;v=json.load(sys.stdin);assert v["status"]=="startup-verified" and v["running_engine_verified"]'
+          python3 tools/branch_apply.py "${verify[@]}" apply --generation 2 --confirm-idle-maintenance | python3 -c 'import json,sys;assert json.load(sys.stdin)["status"]=="already-applied"'
+          MONITOR_ROOT="$root" MONITOR_TLS="$PBX_BRANCH_TLS_DIR" MONITOR_DIR="$delivery" python3 - <<'PY'
+          import json,os
+          from pathlib import Path
+          folder=Path(os.environ["MONITOR_DIR"])
+          config={"format":1,"origin":"https://127.0.0.1:8445","ca_file":str(Path("tls/admin.crt").resolve()),
+                  "credential_file":str(folder/"health-token"),"project":"pbx-ci-branch","extensions":["101","102"],
+                  "lifecycle_root":os.environ["MONITOR_ROOT"],"tls_dir":os.environ["MONITOR_TLS"]}
+          with os.fdopen(os.open(folder/"monitor.json",os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as f:json.dump(config,f)
+          PY
+          report_startup() {
+            set +e
+            python3 tools/branch_monitor.py --config "$delivery/monitor.json"
+            rc=$?
+            set -e
+            test "$rc" -eq 1
+          }
+          check_receipt() {
+            SITE="$site" SNAPSHOT="$1" GENERATION="$2" PACKAGE="$second" python3 - <<'PY'
+          import json,os,ssl,urllib.request
+          from pathlib import Path
+          token=Path("/tmp/pbx-ci-branch-delivery/admin-token").read_text().strip()
+          ctx=ssl.create_default_context(cafile="tls/admin.crt")
+          for path in ("branch-fleet","branch-delivery"):
+              req=urllib.request.Request("https://127.0.0.1:8445/api/"+path,headers={"Authorization":"Bearer "+token})
+              with urllib.request.urlopen(req,context=ctx,timeout=15) as r:
+                  site=next(v for v in json.load(r)["sites"] if v["identifier"]==os.environ["SITE"])
+                  assert site["deployment"]=={"snapshot":os.environ["SNAPSHOT"],"generation":int(os.environ["GENERATION"])}
+                  if path=="branch-delivery":assert site["package"]==os.environ["PACKAGE"]
+          PY
+          }
+          report_startup
+          check_receipt "$second" 2
+          show_dialplan | grep -F 'PJSIP/103@core-101' 
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'core show channels count' | grep -E '^0 active channels'
+          python3 tools/branch_lifecycle.py --root "$root" rollback --generation 2 --confirm
+          python3 tools/branch_apply.py "${verify[@]}" apply --generation 3 --confirm-idle-maintenance | python3 -c 'import json,sys;v=json.load(sys.stdin);assert v["status"]=="applied-verified" and v["upstream_registered"]==2'
+          export PBX_BRANCH_CONFIG_DIR="$root/snapshots/$first"
+          show_dialplan | grep -F 'PJSIP/102@core-101' 
+          if show_dialplan | grep -F 'PJSIP/103@core-101'; then exit 1; fi
+          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'core show channels count' | grep -E '^0 active channels'
+          sleep 15
+          report_startup
+          check_receipt "$first" 3
           cli withdraw "${admin[@]}" --revision 2
           cli pull "${retrieve[@]}" --ca-file tls/admin.crt | python3 -c 'import sys,json;assert json.load(sys.stdin)["status"]=="no-package"'
           cli revoke "${admin[@]}" --revision 3
           if cli pull "${retrieve[@]}" --ca-file tls/admin.crt; then exit 1; fi
-          sudo chgrp "$gateway_gid" "$root/snapshots/$second/"*.conf
-          chmod 640 "$root/snapshots/$second/"*.conf
-          pick select --snapshot "$second" --generation 1
-          show_dialplan | grep -F 'PJSIP/103@core-101'
-          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'core show channels count' | grep -E '^0 active channels'
-          pick rollback --generation 2
-          show_dialplan | grep -F 'PJSIP/102@core-101'
-          if show_dialplan | grep -F 'PJSIP/103@core-101'; then exit 1; fi
-          docker compose -p pbx-ci-branch -f compose.branch-gateway.yaml exec -T gateway asterisk -rx 'core show channels count' | grep -E '^0 active channels'
           python3 tools/branch_lifecycle.py --root "$root" status | python3 -c 'import json,sys;v=json.load(sys.stdin);assert v["generation"]==3 and v["current_verified"] and v["previous_verified"] and not v["running_engine_verified"]'
           echo "Selected branch snapshots loaded only after explicit recreation; prior exact dialplan restored"
       - name: Failure diagnostics

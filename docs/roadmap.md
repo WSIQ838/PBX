@@ -87,7 +87,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Independent off-host signed checkpoint archive reference tool, explicit baseline and independently retained tip receipt, fresh overlapping append transactions, full receipt-chain verification, stale anchor/rollback/truncation rejection and four source tests; [native Docker signed-output step passed](https://github.com/WSIQ838/PBX/actions/runs/50708533333/job/156473519914). Actual remote transport, continuous operation and retention-locked storage remain open.
 - [ ] Real Windows apply/rollback drills, live service checks, real scheduled full-volume disaster recovery operation and fresh-host restoration, continuously off-host anchored/append-only audit and independent centralized monitoring.
 - [x] Versioned transactional SQLite core migration and forward-version/application identity guard, legacy preservation, startup rollback and future full-volume refusal.
-- [ ] PostgreSQL runtime compatibility, cross-engine schema/data migration and high availability.
+- [x] Offline PostgreSQL typed staging rehearsal with sanitized control-plane state, independent count/digest/column verification, exact source schema metadata, no overwrite, and read-only re-verification; seven source tests passed, native fixture added.
+- [ ] PostgreSQL runtime SQL/trigger/constraint compatibility, production cutover and full multi-volume migration, independent native application acceptance and high availability.
 
 ## Milestone 3 — Endpoint administration
 - [x] Manual generic SIP setup profiles and administrator-only credential rotation with limited disclosure.

@@ -54,6 +54,19 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(report["desk_contacts"], 1)
         self.assertEqual(len(report["issues"]), 2)
 
+    def test_expired_registration_status_is_degraded_not_unparseable(self):
+        # Observed natively during the post-recreation registration race.
+        for status in ("Unregistered", "Registered", "Rejected", "Stopped"):
+            with self.subTest(status=status):
+                reg=REG.replace("Registered        (exp. 59s)",f"{status}        (exp. 2s ago)")
+                report,code=self.run_probe(reg)
+                self.assertEqual(code,1)
+                self.assertEqual(report["upstream_registered"],1)
+                self.assertEqual(report["status"],"degraded")
+        report,code=self.run_probe(REG.replace("59s","59s ago extra"))
+        self.assertEqual(code,2)
+        self.assertIsNone(report["upstream_registered"])
+
     def test_incomplete_and_unexpected_fail_closed(self):
         for reg in (REG.replace("found: 2","found: 3"), REG.replace("core-auth-101","core-auth-102"),
                     REG.replace("core-reg-102","core-reg-103"), REG.replace("Registered","Unknown"),

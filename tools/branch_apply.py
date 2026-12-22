@@ -187,9 +187,13 @@ def apply_selected(life,engine,expected_generation,confirmed,wait_seconds=60,sle
         # remains explicit; recovery is a separate operator action.
         engine.recreate(folder)
         deadline=clock()+wait_seconds
+        recreated=None
         while True:
             new=engine.inspect(folder)
             if new["id"]==info["id"] or new["image"]!=info["image"]:raise Refused("Unexpected recreated engine")
+            identity=(new["id"],new["started"])
+            if recreated is not None and identity!=recreated:raise Refused("Recreated gateway changed during verification")
+            recreated=identity
             values=engine.runtime(new,folder,meta)
             if values["upstream_registered"]==meta["phones"]:
                 final=engine.inspect(folder)

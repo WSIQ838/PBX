@@ -13,7 +13,7 @@ from build_branch_gateway import number
 ROOT = Path(__file__).resolve().parents[1]
 PROJECT = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 MAX_OUTPUT = 64 * 1024
-REG = re.compile(r"core-reg-([1-9][0-9]{2,3})/sips:[^\s]+\s+core-auth-([1-9][0-9]{2,3})\s+(Registered|Unregistered|Rejected|Stopped)(?:\s+\(exp\. [0-9]+s\))?")
+REG = re.compile(r"core-reg-([1-9][0-9]{2,3})/sips:[^\s]+\s+core-auth-([1-9][0-9]{2,3})\s+(Registered|Unregistered|Rejected|Stopped)(?:\s+\(exp\. [0-9]+s( ago)?\))?")
 CONTACT = re.compile(r"Contact:\s+((?:core-)?[1-9][0-9]{2,3})/sips?:\S+\s+[0-9a-fA-F]+\s+(?:Avail|Unavail|NonQual|Unknown|Created|Removed)\s+(?:nan|[0-9]+(?:\.[0-9]+)?)")
 
 
@@ -54,13 +54,15 @@ def table(raw, row_pattern, header):
 
 def registrations(raw, expected):
     statuses = {}
-    for ext, auth, status in table(raw, REG, r"^<Registration/ServerURI"):
+    for ext, auth, status, expired in table(raw, REG, r"^<Registration/ServerURI"):
         if ext != auth or ext not in expected or ext in statuses:
             raise ValueError("Unexpected registration scope")
-        statuses[ext] = status
+        # Asterisk can display a stale expiration during the registration
+        # state transition. Never count an expired registration as active.
+        statuses[ext] = status == "Registered" and expired is None
     if statuses.keys() != expected:
         raise ValueError("Incomplete registration scope")
-    return sum(status == "Registered" for status in statuses.values())
+    return sum(statuses.values())
 
 
 def contacts(raw, expected):

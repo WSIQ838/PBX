@@ -7,7 +7,7 @@ SQLite database, or promote these tables to a production database.
 
 The rehearsal imports an owner-only, versioned, sanitized offline copy of
 the control-plane `pbx.sqlite3` into real PostgreSQL typed tables in a new
-`pbx_migration_stage` schema. SQLite DDL, indexes and triggers are preserved
+`pbx_migration_stage` schema. Optional protected offline CDR archive and inbound message databases can be staged in the same transaction. SQLite DDL, indexes and triggers are preserved
 as inert inventory metadata, not executed. Declared INTEGER, TEXT, REAL and
 BLOB fields map to BIGINT, TEXT, DOUBLE PRECISION and BYTEA. Required fields
 and primary keys are enforced; SQLite-specific unique/index/check/trigger
@@ -28,9 +28,9 @@ refused rather than silently dropped.
    links, OIDC bindings, availability/branch grants, chat membership/history
    and personal SMS grants, and resets device claims and pending MFA.
    This tool requires those fields already sanitized; it does not mutate
-   or sanitize the source. Historical CDR and inbox databases, recorded
-   audio, voicemail, greetings and generated files are separate volumes
-   and still require their own migration/recovery.
+   or sanitize the source. Historical CDR and inbox files are optional separate inputs below; recorded
+   audio, voicemail, greetings and generated files are separate volumes and
+   still require their own migration/recovery.
 3. Install the existing backend Python dependencies and PostgreSQL client
    `psql` on a trusted Linux operator machine. Provision a separate, empty
    PostgreSQL database whose name starts with `pbx_migration_`, with a
@@ -46,6 +46,22 @@ refused rather than silently dropped.
    after the rehearsal. Do not upload the state or SQL to issue trackers.
 
 ## Run
+
+The control-plane database is mandatory. Optionally include
+`--cdr-source "$OFFLINE_CDR_COPY"` and
+`--inbox-source "$OFFLINE_INBOX_COPY"` before the command in all three
+operations. These must be distinct, owner-only, offline copies of
+`cdr-archive.sqlite3` and `messages.sqlite3` from their existing state and
+inbound-message volumes. Stop the corresponding writer before taking the
+copy and do not ignore SQLite WAL/journal files. Both auxiliary inputs are
+unversioned in the existing runtime, so the tool requires their exact known
+table and column contracts. Unexpected schema changes, extra tables, triggers
+or invalid CDR sequence/cursor are refused. The CDR high-water sequence and
+old CSV cursor are preserved as staging data/inert inventory, not resumed.
+An earlier format-1 control-plane-only rehearsal is not overwritten;
+rehearse with a new empty database using this format-2 tool. The original
+Asterisk CSV and any media remain independently recoverable volumes.
+
 
 Preview checks the recognized SQLite schema and types without connecting to
 PostgreSQL:
@@ -93,7 +109,7 @@ read-only verification against the same source. A second stage attempt
 refuses an existing schema. Successful output explicitly says
 `runtime_compatible: false`.
 
-The source/encoded row budget is 64 MiB and at most 100,000 rows. Larger
+The combined source/encoded row budget is 64 MiB and at most 100,000 rows across all supplied databases. Larger
 installations require a separately reviewed streaming migration. This is a
 data and schema rehearsal, not replication, automatic failover, live
 cutover, restoration of separate media volumes, or a replacement for testing

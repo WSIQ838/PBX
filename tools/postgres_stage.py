@@ -33,8 +33,8 @@ MAX_BYTES=64*1024*1024
 MAX_ROWS=100_000
 IDENT=re.compile(r"[a-z_][a-z0-9_]{0,62}")
 DATABASE=re.compile(r"pbx_migration_[a-z0-9_]{1,40}")
-# The control-plane database only. Separate CDR, inbox and media volumes are
-# intentionally outside this tool's scope. Refuse unexpected feature tables.
+# Recognized control-plane tables. Separate CDR and inbox replicas have
+# their own exact unversioned schema contracts below.
 TABLES=set(CORE_COLUMNS)|{
     "accounts","account_sessions","shared_contacts","oidc_bindings",
     "declared_availability","login_attempts","enrollments","device_inventory",
@@ -50,6 +50,27 @@ EMPTY_REQUIRED={
     "chat_members","portal_sms_attempts","portal_sms_grant","portal_sms_secondary_grants",
 }
 TYPES={"INTEGER":"bigint","TEXT":"text","REAL":"double precision","BLOB":"bytea"}
+# Derived from the actual CallArchive and InboxWriter schemas. Auxiliary
+# sources are unversioned; require exact column order, type, nullability and PK.
+AUXILIARY={
+    "cdr": {
+        "cdr_archive":(("id","INTEGER",True,1),("digest","TEXT",True,0),
+                       ("start_utc","TEXT",True,0),("source","TEXT",True,0),
+                       ("destination","TEXT",True,0),("context","TEXT",True,0),
+                       ("duration_seconds","INTEGER",True,0),("answered_seconds","INTEGER",True,0),
+                       ("disposition","TEXT",True,0),("unique_id","TEXT",True,0)),
+        "cursor":(("id","INTEGER",True,1),("device","INTEGER",False,0),("inode","INTEGER",False,0),
+                  ("position","INTEGER",True,0),("prefix_length","INTEGER",True,0),
+                  ("prefix_hash","TEXT",True,0),("skipping","INTEGER",True,0),
+                  ("invalid","INTEGER",True,0),("initial_truncated","INTEGER",True,0),
+                  ("rotations","INTEGER",True,0),("last_sync","INTEGER",True,0)),
+    },
+    "inbox": {
+        "inbox":(("fingerprint","TEXT",True,1),("inserted","INTEGER",True,0),("received","TEXT",True,0),
+                 ("sender","TEXT",True,0),("recipient","TEXT",True,0),("body","TEXT",True,0),
+                 ("media_count","INTEGER",True,0)),
+    },
+}
 
 
 class Refused(ValueError):pass
@@ -107,17 +128,17 @@ class Table:
 @dataclass
 class Snapshot:
     tables:list[Table]
-    objects:list
+    sources:list
     size:int
 
     def manifest(self):
-        return canonical({"format":1,"application_id":APPLICATION_ID,"schema_version":CORE_SCHEMA_VERSION,
-            "objects":self.objects,"tables":[{"name":t.name,"rows":len(t.rows),"digest":t.digest,
+        return canonical({"format":2,"application_id":APPLICATION_ID,"schema_version":CORE_SCHEMA_VERSION,
+            "sources":self.sources,"tables":[{"name":t.name,"rows":len(t.rows),"digest":t.digest,
                 "columns":[{"name":c.name,"kind":c.kind,"required":c.required,"primary":c.primary}
                            for c in t.columns]} for t in self.tables]})
 
     def summary(self):
-        return {"tables":len(self.tables),"rows":sum(len(t.rows) for t in self.tables),"schema_version":CORE_SCHEMA_VERSION}
+        return {"sources":[source["kind"] for source in self.sources],"tables":len(self.tables),"rows":sum(len(t.rows) for t in self.tables),"schema_version":CORE_SCHEMA_VERSION}
 
 
 def protected(path):
@@ -137,28 +158,33 @@ def offline_info(path):
     return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
 
 
-def snapshot(source):
-    path=Path(source).absolute()
-    before=offline_info(path)
-    budget=0;count=0;tables=[]
+def source_snapshot(path,kind,before,budget,count):
+    tables=[]
     # immutable=1 is valid only for the explicitly confirmed offline copy, not
     # a running SQLite state file. Refuse sidecars and changing file identity.
     with closing(sqlite3.connect(path.as_uri()+"?mode=ro&immutable=1",uri=True)) as conn:
         conn.execute("PRAGMA query_only=ON")
         conn.execute("PRAGMA trusted_schema=OFF")
-        if identity(conn)!=CORE_SCHEMA_VERSION or conn.execute("PRAGMA application_id").fetchone()!=(APPLICATION_ID,):
-            raise Refused("Recognized versioned PBX state required")
+        app=conn.execute("PRAGMA application_id").fetchone()[0]
+        version=conn.execute("PRAGMA user_version").fetchone()[0]
         if conn.execute("PRAGMA quick_check").fetchall()!=[("ok",)]:raise Refused("SQLite integrity check failed")
-        integrity(conn)
-        for (data,) in conn.execute("SELECT data FROM settings UNION ALL SELECT data FROM previous_settings"):
-            Configuration.model_validate_json(data)
+        if kind=="control":
+            if identity(conn)!=CORE_SCHEMA_VERSION or app!=APPLICATION_ID:
+                raise Refused("Recognized versioned PBX state required")
+            integrity(conn)
+            for (data,) in conn.execute("SELECT data FROM settings UNION ALL SELECT data FROM previous_settings"):
+                Configuration.model_validate_json(data)
+        elif (app,version)!=(0,0):raise Refused("Unrecognized auxiliary SQLite version")
         objects=conn.execute("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name").fetchall()
-        names={name for kind,name,_,_ in objects if kind=="table"}
-        if not set(CORE_COLUMNS)<=names or not names<=TABLES:raise Refused("Unsupported control-plane tables")
-        for kind,name,table,ddl in objects:
-            if kind not in ("table","index","trigger") or table not in names or not IDENT.fullmatch(name) or type(ddl) is not str:
+        names={name for obj,name,_,_ in objects if obj=="table"}
+        if kind=="control":
+            if not set(CORE_COLUMNS)<=names or not names<=TABLES:raise Refused("Unsupported control-plane tables")
+        elif names!=AUXILIARY[kind].keys():raise Refused("Unexpected auxiliary tables")
+        for obj,name,table,ddl in objects:
+            if obj not in ("table","index","trigger") or table not in names or not IDENT.fullmatch(name) or type(ddl) is not str:
                 raise Refused("Unsupported source schema object")
-            if kind=="table" and not re.match(r"CREATE TABLE\s",ddl,re.I):raise Refused("Unsupported source table")
+            if obj=="table" and not re.match(r"CREATE TABLE\s",ddl,re.I):raise Refused("Unsupported source table")
+            if kind!="control" and obj=="trigger":raise Refused("Unexpected auxiliary trigger")
         budget+=len(canonical(objects))
         for name in sorted(names):
             cols=[]
@@ -166,11 +192,13 @@ def snapshot(source):
                 if hidden or declared.upper() not in TYPES or not IDENT.fullmatch(column):raise Refused("Unsupported source column")
                 cols.append(Column(column,declared.upper(),bool(required or primary),primary))
             if not cols or len(cols)>64:raise Refused("Unsupported column count")
+            if kind!="control" and tuple((c.name,c.kind,c.required,c.primary) for c in cols)!=AUXILIARY[kind][name]:
+                raise Refused("Unexpected auxiliary column contract")
             key=sorted(c.primary for c in cols if c.primary)
             if key!=list(range(1,len(key)+1)):raise Refused("Unsupported primary key")
             rows=[]
             for row in conn.execute("SELECT "+",".join(qi(c.name) for c in cols)+" FROM "+qi(name)):
-                if name in EMPTY_REQUIRED:raise Refused("Source must first undergo recovery grant revocation")
+                if kind=="control" and name in EMPTY_REQUIRED:raise Refused("Source must first undergo recovery grant revocation")
                 if any(value is None and c.required for value,c in zip(row,cols)):raise Refused("Required source value missing")
                 if name=="accounts":
                     by_name=dict(zip((c.name for c in cols),row))
@@ -183,8 +211,41 @@ def snapshot(source):
                 if budget>MAX_BYTES or count>MAX_ROWS:raise Refused("Staging data exceeds bounded rehearsal capacity")
                 rows.append(row)
             tables.append(Table(name,cols,rows))
+        sequences=[]
+        has_sequence=conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sqlite_sequence'").fetchone()
+        if kind=="cdr":
+            # Preserve the autoincrement high-water mark, but do not start a
+            # runtime sequence or resume the old CSV ingestion cursor.
+            if not has_sequence:raise Refused("CDR sequence table missing")
+            sequences=conn.execute("SELECT name,seq FROM sqlite_sequence").fetchall()
+            cdr=next(t for t in tables if t.name=="cdr_archive")
+            cursor=next(t for t in tables if t.name=="cursor")
+            if len(cursor.rows)!=1 or cursor.rows[0][0]!=1:raise Refused("Invalid CDR cursor")
+            if (len(sequences)>1 or any(name!="cdr_archive" or type(seq) is not int or seq<0 for name,seq in sequences)
+                    or (cdr.rows and (not sequences or sequences[0][1]<max(r[0] for r in cdr.rows)))):
+                raise Refused("Invalid CDR sequence")
+        elif has_sequence:raise Refused("Unexpected source sequence")
     if offline_info(path)!=before:raise Refused("Offline source changed")
-    return Snapshot(tables,objects,before[2])
+    return tables,{"kind":kind,"application_id":app,"schema_version":version,"objects":objects,"sequences":sequences},budget,count
+
+
+def snapshot(source,cdr_source=None,inbox_source=None):
+    inputs=[("control",source)]
+    if cdr_source is not None:inputs.append(("cdr",cdr_source))
+    if inbox_source is not None:inputs.append(("inbox",inbox_source))
+    files=[(kind,Path(path).absolute()) for kind,path in inputs]
+    before=[offline_info(path) for _,path in files]
+    if len({info[:2] for info in before})!=len(files):raise Refused("Source databases must be distinct")
+    size=sum(i[2] for i in before)
+    if size>MAX_BYTES:raise Refused("Combined source size exceeds capacity")
+    tables=[];sources=[];budget=0;count=0
+    for (kind,path),info in zip(files,before,strict=True):
+        ts,meta,budget,count=source_snapshot(path,kind,info,budget,count)
+        tables.extend(ts);sources.append(meta)
+    if any(offline_info(path)!=info for (_,path),info in zip(files,before,strict=True)):
+        raise Refused("Offline source changed")
+    if len({t.name for t in tables})!=len(tables):raise Refused("Source table collision")
+    return Snapshot(tables,sources,size)
 
 
 def qualified(name):return qi(SCHEMA)+"."+qi(name)
@@ -276,6 +337,8 @@ def execute(snap,db,user,port,passfile,stage):
 def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source",required=True)
+    parser.add_argument("--cdr-source",help="Optional protected offline CDR archive")
+    parser.add_argument("--inbox-source",help="Optional protected offline inbox database")
     parser.add_argument("--confirm-offline-copy",action="store_true")
     sub=parser.add_subparsers(dest="command",required=True)
     sub.add_parser("preview")
@@ -287,7 +350,7 @@ def main(argv=None):
     args=parser.parse_args(argv)
     try:
         if not args.confirm_offline_copy:raise Refused("Explicit offline copy confirmation required")
-        snap=snapshot(args.source)
+        snap=snapshot(args.source,args.cdr_source,args.inbox_source)
         if args.command!="preview":
             if not args.confirm_isolated_target:raise Refused("Explicit isolated target confirmation required")
             execute(snap,args.database,args.user,args.port,args.passfile,args.command=="stage")

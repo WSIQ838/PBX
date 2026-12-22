@@ -119,3 +119,60 @@ immutable/retention-locked storage, monitoring, key custody, clock monitoring
 and off-host operations acceptance are still required.
 
 The independent archive's four source tests passed, as did a local signer-to-collector CLI smoke using a disposable audit database. The [native Docker signed-checkpoint and independent archive step](https://github.com/WSIQ838/PBX/actions/runs/50708533333/job/156473519914) also passed at revision `0f888880`: the signed outputs were accepted, the receipt chain was verified and a stale anchor was denied. The broader workflow was still running at the time of this observation.
+
+## Optional private signed-checkpoint transfer
+
+The new `tools/audit_transport.py` provides a narrowly scoped transport to
+an independently controlled Linux collector. The collector runs only a
+loopback mutually authenticated TLS intake, reached through an approved
+private TCP tunnel. It has the independently pinned Ed25519 **public** key,
+never the PBX signing key or any PBX API/database credential. A separate
+dedicated client CA is required; use a server certificate with IP SAN
+`127.0.0.1`, server-auth usage and a separate trusted client-auth
+certificate for the sending process. Do not expose the intake publicly,
+allow untrusted clients via a broad CA, disable verified TLS, or mount the
+collector database or receipt storage on the PBX host.
+
+On the separately administered Linux collector, create a dedicated
+owner-only (0700) directory on protected encrypted storage. Only one
+intake process should use the directory. Review the source checkout and
+install the pinned cryptography dependency; use protected paths:
+
+```bash
+python3 tools/audit_transport.py receive --instance pbx-main   --staging /protected/audit/incoming --public /protected/audit/verify.pem   --cert /protected/tls/intake-server.pem --key /protected/tls/intake-server-key.pem   --client-ca /protected/tls/dedicated-client-ca.pem --port 9184
+```
+
+On the PBX operator host, independently create the signed checkpoint as
+described above. Forward the collector's loopback listener through the
+approved tunnel to the sender's local port (example 9184). Send the
+protected signed file, with the independently trusted server CA and
+sender's own client certificate:
+
+```powershell
+python .\tools\audit_transport.py send --instance pbx-main --checkpoint 'C:\ProtectedAudit\next.json' --public 'C:\ProtectedAudit\verify.pem' --origin 'https://127.0.0.1:9184' --cert 'C:\PBX-Secrets\audit-client.pem' --key 'C:\PBX-Secrets\audit-client-key.pem' --server-ca 'C:\PBX-Secrets\audit-intake-server-ca.pem'
+```
+
+The sender validates signature, expected deployment, freshness and bounded
+document size before transmission, connects only to the explicit forwarded
+loopback address without redirects or proxy, and verifies the returned
+canonical-document SHA-256 against its own. The collector independently
+checks these properties, stages only the exact validated signed document
+as `audit-<sha256>.json` using fsynced exclusive publication, and returns
+only its digest and staging result. Exact fresh duplicates are idempotent;
+changed, mis-scoped, unsigned, stale, untrusted or oversized inputs are
+refused. A bounded spool of 512 files refuses further publication until
+the custodian processes existing evidence; it never automatically deletes
+any document. Unexpected or partial files require investigation.
+
+A staging receipt is **not** an independent archive receipt. After staging,
+the collector custodian still invokes the existing archive init/append
+or verify procedure using the independently retained tip and pinned key,
+retains the resulting archive receipt independently, and only then handles
+the redundant staged copy according to approved retention policy.
+The transport does not advance the archive, auto-reinitialize an epoch,
+or provide write-once storage, external scheduling, remote control or
+a public webhook. The focused tests use actual mutually authenticated
+loopback TLS, wrong-CA and signer refusal, exact deduplication, freshness,
+protected directory and staging bound. Real off-host tunnel, independent
+anchor storage, continuous scheduling/monitoring and retention-locked
+storage acceptance remain operational tasks.

@@ -147,7 +147,7 @@ def decrypt_archive(blob: bytes, passphrase: str) -> Archive:
 
 def capture(store):
     with store.connect() as c:
-        c.execute("BEGIN IMMEDIATE")
+        store.begin_write(c)
         rev,config=store.current(c)
         accounts=[]
         for row in c.execute("""SELECT username,display_name,department,role,extension,enabled,salt,
@@ -180,7 +180,7 @@ def restore(store,payload: Archive,expected: int,actor: str):
             raise ValueError("greeting identifier does not match its content")
         prompts[identifier]=(p.label,wav,seconds)
     with store.connect() as c:
-        c.execute("BEGIN IMMEDIATE")
+        store.begin_write(c)
         current,previous=store.current(c)
         if current!=expected:
             raise Conflict("Configuration changed; refresh before restoring")
@@ -195,7 +195,7 @@ def restore(store,payload: Archive,expected: int,actor: str):
             try:
                 path.chmod(0o600)
                 os.replace(path,store.prompts/(identifier+".wav"))
-                c.execute("INSERT OR REPLACE INTO prompts VALUES(?,?,?)",(identifier,label,seconds))
+                c.execute("INSERT INTO prompts VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label,seconds=excluded.seconds",(identifier,label,seconds))
             finally:
                 path.unlink(missing_ok=True)
         # Named sessions and pending MFA enrollment are never restored.
@@ -203,13 +203,13 @@ def restore(store,payload: Archive,expected: int,actor: str):
         c.execute("DELETE FROM oidc_bindings")
         c.execute("DELETE FROM declared_availability")
         # Device inventory is host-specific metadata, not portable config.
-        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='device_inventory'").fetchone():
+        if store.has_table(c,"device_inventory"):
             c.execute("DELETE FROM device_inventory")
-        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='enrollments'").fetchone():
+        if store.has_table(c,"enrollments"):
             c.execute("DELETE FROM enrollments")
         c.execute("DELETE FROM login_attempts")
         for table in ("calendar_signal_grants","branch_delivery_sites","branch_fleet_sites","chat_messages","chat_members","portal_sms_attempts","portal_sms_grant","portal_sms_secondary_grants"):
-            if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(table,)).fetchone():
+            if store.has_table(c,table):
                 c.execute("DELETE FROM "+table)
         c.execute("DELETE FROM accounts")
         for a in payload.accounts:
@@ -226,7 +226,7 @@ def restore(store,payload: Archive,expected: int,actor: str):
                       [(x.identifier,x.version,x.name,x.number) for x in payload.shared_contacts])
         store.validate_account_extensions(c,config)
         store.validate_prompts(c,config)
-        c.execute("INSERT OR REPLACE INTO previous_settings VALUES(1,?,?)",(current,previous.model_dump_json()))
+        c.execute("INSERT INTO previous_settings VALUES(1,?,?) ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,data=excluded.data",(current,previous.model_dump_json()))
         c.execute("UPDATE settings SET revision=?,data=? WHERE id=1",(current+1,config.model_dump_json()))
         store.audit_event(c,"encrypted-backup-restore",current+1,actor)
         return current+1
@@ -239,6 +239,7 @@ def create_backup(store,passphrase,actor):
         payload=capture(store)
         data=encrypt_archive(payload,passphrase)
         with store.connect() as c:
+            store.begin_write(c)
             store.audit_event(c,"encrypted-backup-export",payload.source_revision,actor)
         return data
     finally:

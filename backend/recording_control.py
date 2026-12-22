@@ -51,7 +51,7 @@ def status(store,path):
 def enqueue(store,path,mirror,body,actor):
     now=int(time.time());d=store.generated/"recording-delete-requests"
     with store.connect() as c:
-        c.execute("BEGIN IMMEDIATE")
+        store.begin_write(c)
         rev,cfg=store.current(c)
         p=report(store,path,rev,cfg.recording.allow_deletion)
         if rev!=body.revision or p is None:

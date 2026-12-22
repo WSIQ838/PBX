@@ -14,6 +14,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
 from config import Configuration,Network
 from postgres_core_lab import PostgresCoreLabStore,CoreUnavailable
 from store import Store,Conflict
+from main import create_app
+from fastapi.testclient import TestClient
 from calendar_presence import CalendarPresence,CalendarSignal
 from enrollment import Enrollments,EnrollmentRequest,DeviceEntry,DeviceRemove
 from branch_fleet import BranchFleet,SiteWrite,SiteAction,BranchReport
@@ -265,6 +267,47 @@ def run(root,password):
     with reopened.connect() as c:
         assert c.execute("SELECT COUNT(*) FROM portal_sms_attempts").fetchone()[0]==0
     print("Native preview-only messaging, origin/order, assigned-line isolation, history and transactional grant revocation passed")
+    # Exercise actual admin HTTP API, NOT a replacement API or live server.
+    # This project contains only synthetic state and local fixture files.
+    token="synthetic-local-admin-token-"+"x"*32
+    header={"Authorization":"Bearer "+token}
+    app=create_app(reopened,token,network,cdr_path=root/"cdr.csv",
+                   telemetry_path=root/"telemetry",voice_path=root/"voice",
+                   messaging=messaging,inbox_path=root/"inbox.sqlite3",internal_chat_enabled=True,
+                   personal_messaging_enabled=True,calendar_presence_enabled=True,
+                   branch_fleet_enabled=True,branch_delivery_enabled=True)
+    with TestClient(app,base_url="https://testserver") as client:
+        assert client.get("/healthz").status_code==200
+        assert client.get("/api/state").status_code==401
+        state=client.get("/api/state",headers=header)
+        assert state.status_code==200 and state.json()["revision"]==7
+        assert "Different-synthetic-password" not in state.text
+        # Recovery token controls edits; ordinary named user does not.
+        login=client.post("/api/session/login",json={"username":"calendar-two","password":password})
+        assert login.status_code==200,login.status_code
+        user={"Authorization":"Bearer "+login.json()["token"]}
+        assert client.get("/api/portal",headers=user).status_code==200
+        assert client.get("/api/state",headers=user).status_code==403
+        stale=client.put("/api/state",headers=header,json={"revision":6,"config":state.json()["config"]})
+        assert stale.status_code==409
+        passphrase="synthetic encrypted configuration backup passphrase"
+        archive=client.post("/api/backup/export",headers=header,json={"passphrase":passphrase})
+        assert archive.status_code==200 and archive.content.startswith(b"PBXBACKUP")
+        assert b"calendar-two" not in archive.content
+        restored=client.post("/api/backup/restore",headers=header,json={"revision":7,"passphrase":passphrase,
+                        "archive":base64.b64encode(archive.content).decode()})
+        assert restored.status_code==200,restored.status_code
+        assert restored.json()["revision"]==8
+        assert client.get("/api/portal",headers=user).status_code==401
+        assert client.get("/api/state",headers=header).json()["generated_revision"]==7
+        assert client.post("/api/session/login",json={"username":"calendar-two","password":password}).status_code==200
+        # Explicit database failure is sanitized, no SQLite fallback.
+        with patch.object(reopened,"read",side_effect=CoreUnavailable("synthetic internal detail")):
+            failed=client.get("/api/state",headers=header)
+            assert failed.status_code==503 and failed.json()=={"detail":"PBX state unavailable"}
+    assert not (root/"state"/"pbx.sqlite3").exists()
+    print("Native admin HTTP API authorization, stale revision, encrypted config backup/restore, session revocation, frozen generated state and sanitized database refusal passed")
+
 
 
 

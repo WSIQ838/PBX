@@ -21,6 +21,10 @@ class Conflict(Exception):
     pass
 
 
+class StoreUnavailable(RuntimeError):
+    """Sanitized backend unavailability, not a fallback invitation."""
+
+
 class Store:
     def __init__(self, directory: Path, generated: Path):
         if os.path.lexists(directory / "core-postgres-lab.identity"):

@@ -69,7 +69,7 @@ def available(store,telemetry):
 def enqueue(store,telemetry,body,actor):
     now=int(time.time());directory=store.generated/"live-call-requests"
     with store.connect() as c:
-        c.execute("BEGIN IMMEDIATE")
+        store.begin_write(c)
         rev,cfg=store.current(c)
         allowed=set(cfg.active_call_members)
         p=report(store,telemetry,rev,allowed,now) if len(allowed)>=2 else None

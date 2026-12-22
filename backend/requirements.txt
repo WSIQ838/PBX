@@ -3,3 +3,5 @@ uvicorn==0.52.1
 pydantic==2.13.4
 
 cryptography==50.0.0
+
+psycopg==3.3.10

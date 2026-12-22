@@ -14,7 +14,8 @@ from pydantic import ValidationError, Field, field_validator
 from config import Configuration, Network, StrictModel, matches, extension_number, validate_carrier_security
 from store import Store, Conflict
 from history import recent_calls, filter_calls, csv_report
-from call_archive import CallArchive
+from call_archive import ArchiveUnavailable, CallArchive
+from postgres_cdr import select_archive
 from engine_status import engine_status, deployment_status
 from presence import coarse_presence
 from calendar_presence import CalendarPresence,CalendarConsent,CalendarSignal,CalendarDenied,CalendarLimited
@@ -1168,12 +1169,15 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.get("/api/call-archive",dependencies=[Depends(monitor)])
     def historical_calls(filters:dict=Depends(archive_filters),before:int|None=Query(None,ge=1,le=9223372036854775807)):
-        return call_archive.query(**filters,before=before) if call_archive else {"enabled":False}
+        if not call_archive:return {"enabled":False}
+        try:return call_archive.query(**filters,before=before)
+        except ArchiveUnavailable:raise HTTPException(503,"Historical archive unavailable") from None
 
     @app.get("/api/call-archive/export")
     def historical_export(filters:dict=Depends(archive_filters),actor:Principal=Depends(monitor)):
         if not call_archive:raise HTTPException(403,"Historical archive disabled")
-        csv,truncated=call_archive.export(**filters)
+        try:csv,truncated=call_archive.export(**filters)
+        except ArchiveUnavailable:raise HTTPException(503,"Historical archive unavailable") from None
         with store.connect() as c:
             rev,_=store.current(c)
             store.audit_event(c,"call-archive-export",rev,actor.username,"truncated" if truncated else "")
@@ -1306,9 +1310,8 @@ def from_env():
     if oidc_enabled not in ("0","1"):raise RuntimeError("PBX_OIDC must be 0 or 1")
     oidc_config=read_oidc_config(Path("/run/pbx-oidc/config.json")) if oidc_enabled=="1" else None
     oidc_secret=read_oidc_secret(Path("/run/pbx-oidc/secret")) if oidc_enabled=="1" else None
-    archive=None
-    if os.environ.get("PBX_CDR_ARCHIVE","")=="1":
-        archive=CallArchive(store.directory/"cdr-archive.sqlite3",Path("/cdr/Master.csv"),
-                            int(os.environ.get("PBX_CDR_ARCHIVE_DAYS","90")),int(os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000")))
+    archive=select_archive(store.directory,Path("/cdr/Master.csv"),
+                           os.environ.get("PBX_CDR_ARCHIVE","0"),os.environ.get("PBX_CDR_ARCHIVE_BACKEND","sqlite"),
+                           os.environ.get("PBX_CDR_ARCHIVE_DAYS","90"),os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000"))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
                       inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1",personal_messaging_enabled=personal_messaging_enabled=="1",calendar_presence_enabled=calendar_enabled=="1",branch_fleet_enabled=fleet_enabled=="1",branch_delivery_enabled=delivery_enabled=="1")

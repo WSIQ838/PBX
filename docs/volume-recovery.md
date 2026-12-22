@@ -4,6 +4,8 @@ This helper is separate from normal PBX operation. By default it archives the se
 
 The archive is a streaming AES-256-GCM encrypted tar with scrypt-derived key, random salt/nonce and authenticated header. No temporary plaintext archive is written. Passphrase is typed into the recovery container interactively (not passed via environment or arguments). Use a long unique random passphrase, store it separately, and retain secure offline copies. There is no password recovery. Size limit is 50 GiB; unsupported unsafe/special-file links and invalid archives fail rather than silently omit data.
 
+The optional [PostgreSQL CDR runtime](postgres-cdr-runtime.md) stores call history in a separate database volume; the archive helper refuses a state volume with its selection marker instead of silently omitting that history. This overlay is an isolated lab until encrypted PostgreSQL recovery is implemented.
+
 ## Backup on Windows
 
 1. Confirm Docker Linux containers are running, all seven v0.2 volumes exist, and the active Compose project name. Upgrade legacy layouts separately; this helper will refuse a missing volume.

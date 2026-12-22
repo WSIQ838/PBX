@@ -729,6 +729,14 @@ jobs:
           test -n "$archive_name"
           docker compose -p pbx-restore-check -f compose.recovery.yaml -f compose.recovery-restore.yaml run --rm -T --no-deps --build --entrypoint python recovery -c 'from pathlib import Path; from volume_backup import restore; import sqlite3,sys; root=Path("/volumes"); restore(root,Path("/archives")/sys.argv[1],"Disposable-ci-volume-archive-passphrase"); c=sqlite3.connect(root/"state"/"pbx.sqlite3"); assert c.execute("SELECT COUNT(*) FROM account_sessions").fetchone()[0]==0; assert (root/"generated"/"current"/"pjsip.conf").is_file(); assert (root/"asterisk-spool"/"voicemail"/"pbx"/"101"/"INBOX"/"msg0000.wav").is_file(); assert (root/"asterisk-spool"/"pbx-recordings"/"finished"/"103-104-1700000000.1.wav").is_file(); assert not (root/"voice-preview"/"recordings"/"manifest.json").exists()' "$archive_name"
           docker compose -p pbx-restore-check -f compose.recovery.yaml -f compose.recovery-restore.yaml down -v
+          # Initialize only the optional inbox mount on the disposable, stopped source.
+          docker compose -p pbx -f compose.recovery.yaml -f compose.recovery-inbox-restore.yaml run --rm -T --no-deps --entrypoint python recovery -c 'import sqlite3; from pathlib import Path; from inbox import InboxWriter; p=Path("/volumes/inbound-messages/messages.sqlite3"); InboxWriter(p,["+12025550101"],["+12025550102"]); c=sqlite3.connect(p); c.execute("INSERT INTO inbox VALUES(?,?,?,?,?,?,?)",("ci-fixture",1,"2026-01-01","+12025550102","+12025550101","synthetic offline history",0)); c.commit(); c.close()'
+          docker compose -p pbx -f compose.recovery.yaml -f compose.recovery-scheduled.yaml -f compose.recovery-inbox.yaml run --rm -T --no-deps recovery pbx 0 --include-inbox
+          eight_name=$(basename "$(find "$PBX_RECOVERY_DIR" -maxdepth 1 -type f -name 'scheduled8-pbx-*.pbxvolume' -print -quit)")
+          test -n "$eight_name"
+          docker compose -p pbx-restore-inbox-check -f compose.recovery.yaml -f compose.recovery-restore.yaml -f compose.recovery-inbox-restore.yaml run --rm -T --no-deps --build --entrypoint python recovery -c 'from pathlib import Path; from volume_backup import restore; import sqlite3,sys; root=Path("/volumes"); restore(root,Path("/archives")/sys.argv[1],"Disposable-ci-volume-archive-passphrase",include_inbox=True); c=sqlite3.connect(root/"inbound-messages"/"messages.sqlite3"); assert c.execute("SELECT body FROM inbox").fetchall()==[("synthetic offline history",)]; assert (root/"state"/"pbx.sqlite3").is_file()' "$eight_name"
+          docker compose -p pbx-restore-inbox-check -f compose.recovery.yaml -f compose.recovery-restore.yaml -f compose.recovery-inbox-restore.yaml down -v
+          docker volume rm pbx_inbound-messages
           rm -rf "$PBX_RECOVERY_DIR"
       - name: Logs on failure
         if: failure()

@@ -1,6 +1,6 @@
 # Offline encrypted volume recovery
 
-This helper is separate from normal PBX operation. It archives the seven actual v0.2 named volumes (state, generated, Asterisk data/spool, CDR, telemetry and voice preview) while the source is offline. It includes sensitive SIP/provider credentials, named account verifiers, original voicemail, finalized internal recordings and call records, and old generated snapshots. Host environment settings, TLS private keys, firewall/router configuration, source repository and carrier account state are **not** included; protect those separately. The configuration-only portable backup is another independent recovery choice.
+This helper is separate from normal PBX operation. By default it archives the seven core v0.2 named volumes (state, generated, Asterisk data/spool, CDR, telemetry and voice preview) while the source is offline. It includes sensitive SIP/provider credentials, named account verifiers, original voicemail, finalized internal recordings and call records, and old generated snapshots. The optional eighth inbound-message volume requires explicit inclusion as described below. Host environment settings, TLS private keys, firewall/router configuration, source repository and carrier account state are **not** included; protect those separately. The configuration-only portable backup is another independent recovery choice.
 
 The archive is a streaming AES-256-GCM encrypted tar with scrypt-derived key, random salt/nonce and authenticated header. No temporary plaintext archive is written. Passphrase is typed into the recovery container interactively (not passed via environment or arguments). Use a long unique random passphrase, store it separately, and retain secure offline copies. There is no password recovery. Size limit is 50 GiB; unsupported unsafe/special-file links and invalid archives fail rather than silently omit data.
 
@@ -24,18 +24,44 @@ Never restore into a running PBX or overwrite an existing volume. Use a new proj
 .\recovery.ps1 -Mode restore -Project pbx-recovery -Directory 'C:\PBX-Backups' -Archive 'pbx-offline.pbxvolume' -ConfirmOffline
 ```
 
-The archive authentication is checked in a full first pass before extraction. A second authenticated pass safely extracts bounded validated paths into fresh volumes and preserves required numeric ownership/permissions. Restored SQLite state is checked; web sessions, pending MFA setup and phone enrollment tokens are revoked, and derived telemetry/voice-preview manifests are cleared. The original voicemail, recording archive and CDR spool data are preserved. A failed restore may leave a partially populated **new** project; never start it, never reuse it for another restore, and explicitly review before deleting its volumes.
+The archive authentication is checked in a full first pass before extraction. A second authenticated pass checks the exact volume scope and required files before any extraction. A third pass safely extracts bounded validated paths into fresh volumes and preserves required numeric ownership/permissions. Restored SQLite state is checked; web sessions, pending MFA setup and phone enrollment tokens are revoked, and derived telemetry/voice-preview manifests are cleared. The original voicemail, recording archive and CDR spool data are preserved. A failed restore may leave a partially populated **new** project; never start it, never reuse it for another restore, and explicitly review before deleting its volumes.
 
 Prepare a private env file for the new project with a fresh independent recovery token, compatible network/security mode and separate certificates if needed. Do not automatically register restored carrier trunks; start the admin only, review/restage routes and credentials, generate a fresh snapshot, and start Asterisk only in an approved isolated lab. Recovery of production DIDs, firewall rules, provider credentials and E911 requires the carrier and deployment acceptance plan.
 
 Local tests cover archive round-trip, symlink handling, wrong passphrase, tampering and fresh-target checks. CI attempts an offline recovery drill with disposable Docker volumes; real Windows ACL and volume restoration, scheduled retention and formal disaster recovery acceptance remain open.
+
+## Optional inbound-message history recovery
+
+If the inbound receiver has been initialized, include its separate
+`inbound-messages` volume explicitly. Stop **all** containers using it,
+including the optional inbound receiver and admin, together with the seven
+core volumes. The eighth volume must contain only an intact offline
+`messages.sqlite3` with the known inbox schema; sidecars, foreign layouts
+and symlinks are refused. No attachment retrieval or carrier credentials are
+added by this option.
+
+Use matching scope for backup and restore:
+
+```powershell
+.\recovery.ps1 -Mode backup -Project pbx -Directory 'C:\PBX-Backups' -Archive 'pbx-inbox.pbxvolume' -ConfirmOffline -IncludeInbox
+.\recovery.ps1 -Mode restore -Project pbx-inbox-recovery -Directory 'C:\PBX-Backups' -Archive 'pbx-inbox.pbxvolume' -ConfirmOffline -IncludeInbox
+```
+
+Existing seven-volume archives remain compatible; an eight-volume archive
+cannot be restored with the seven-volume command or vice versa. A mismatch
+is refused before extracting into target volumes. Restored message history
+contains private content and must be protected like the core archive. Review
+assignments, recipient/sender policy and newly provisioned webhook secrets
+before separately enabling the receiver in the restored project. Normal
+receiver retention applies at its next startup; restoring historical rows
+does not resend messages.
 
 ## Optional noninteractive, schedulable offline archives
 
 The manual interactive recovery commands above remain unchanged. A separate
 `scheduled-recovery.ps1` helper supports operator-scheduled **offline** full-volume
 archives. The operator must establish a reviewed maintenance procedure
-that stops all containers using the seven source volumes and keeps them
+that stops all containers using the selected seven or eight source volumes and keeps them
 offline throughout the backup. This script never stops, starts, updates,
 restores or removes any PBX container or volume.
 
@@ -55,6 +81,8 @@ with the reviewed commit from Git):
 .\scheduled-recovery.ps1 -ExpectedCommit '<reviewed-40-character-commit>' -Project pbx -Directory 'C:\PBX-Volume-Archives' -PassphraseFile 'C:\PBX-Secrets\volume-passphrase.txt' -ConfirmOffline
 ```
 
+Add `-IncludeInbox` to the scheduled command for an eight-volume archive. These use a separate `scheduled8-` filename/retention namespace, preserving seven-volume archives independently.
+
 The default retains every archive. Add `-Retain 14` only if the protected
 dedicated directory is intended for automated pruning. Retention supports
 0 (disabled) or 2–90. The helper checks source Compose volume labels,
@@ -65,7 +93,7 @@ containers during the window. It refuses a remote Docker context. Do not
 use it as a live-volume snapshot.
 
 The encrypted archive is staged privately, fully authenticated and checked
-for the required seven volume entries and SQLite file, then published by an
+for the selected volume entries and required SQLite files, then published by an
 exclusive same-filesystem hard link. The archive filesystem must support
 hard links and file locking through Docker Desktop. If it does not, the
 helper fails without replacing an existing archive; use the original manual

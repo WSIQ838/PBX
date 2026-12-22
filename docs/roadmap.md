@@ -80,6 +80,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
 - [x] Encrypted portable configuration/account/greeting backup and revision-checked draft restoration, with session revocation.
 - [x] Offline full-volume encrypted archive and fresh-project recovery helper with session/enrollment revocation.
+- [x] Explicit optional eighth inbound-message volume in manual/scheduled offline encrypted recovery, exact-scope preflight before extraction, inbox schema/integrity check and scope-separated retention. Windows restore acceptance remains open.
 - [x] Schedulable noninteractive stopped-volume archive helper for reviewed clean Windows checkout, protected passphrase mount, full authentication/readback before exclusive publication, optional verified owned-archive retention and no automatic service stop/start.
 - [x] Optional automatic encrypted configuration/account/greeting archives with interval, retention and recovery administrator status.
 - [x] Private runtime snapshot staging, exact startup identity status and operator-run Windows apply helper with active-call refusal and explicit restart confirmation.
@@ -87,8 +88,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Independent off-host signed checkpoint archive reference tool, explicit baseline and independently retained tip receipt, fresh overlapping append transactions, full receipt-chain verification, stale anchor/rollback/truncation rejection and four source tests; [native Docker signed-output step passed](https://github.com/WSIQ838/PBX/actions/runs/50708533333/job/156473519914). Actual remote transport, continuous operation and retention-locked storage remain open.
 - [ ] Real Windows apply/rollback drills, live service checks, real scheduled full-volume disaster recovery operation and fresh-host restoration, continuously off-host anchored/append-only audit and independent centralized monitoring.
 - [x] Versioned transactional SQLite core migration and forward-version/application identity guard, legacy preservation, startup rollback and future full-volume refusal.
-- [x] Offline PostgreSQL typed staging rehearsal with sanitized control-plane state, independent count/digest/column verification, exact source schema metadata, no overwrite, and read-only re-verification; seven source tests passed, native fixture added.
-- [x] Optional CDR archive and inbound-message SQLite sources in the same PostgreSQL staging transaction, strict auxiliary contracts, CDR high-water inventory and exact digest verification; two additional source tests passed, expanded native fixture pending.
+- [x] Offline PostgreSQL typed staging rehearsal with sanitized control-plane state, independent count/digest/column verification, exact source schema metadata, no overwrite, and read-only re-verification; seven source tests passed, native PostgreSQL lab passed.
+- [x] Optional CDR archive and inbound-message SQLite sources in the same PostgreSQL staging transaction, strict auxiliary contracts, CDR high-water inventory and exact digest verification; two additional source tests passed, expanded native PostgreSQL lab passed.
 - [ ] PostgreSQL runtime SQL/trigger/constraint compatibility, production cutover and full multi-volume migration, independent native application acceptance and high availability.
 
 ## Milestone 3 — Endpoint administration

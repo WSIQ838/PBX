@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
-from volume_backup import VOLUMES, backup, restore, checked_filter
+from volume_backup import VOLUMES, INBOX_VOLUME, backup, restore, checked_filter, verify_archive
 from cryptography.exceptions import InvalidTag
 
 PASSPHRASE="offline-volume-backup-test-passphrase"
@@ -57,6 +57,49 @@ class VolumeBackupTests(unittest.TestCase):
                 self.assertEqual(c.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0],0)
                 self.assertEqual(c.execute("SELECT COUNT(*) FROM chat_members").fetchone()[0],0)
             with self.assertRaises(ValueError):restore(dst,archive,PASSPHRASE)
+
+    def test_inbox_scope_roundtrip_and_wrong_scope_before_extraction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);src=root/"source";dst=root/"destination";legacy=root/"legacy"
+            for name in VOLUMES+(INBOX_VOLUME,):
+                (src/name).mkdir(parents=True);(dst/name).mkdir(parents=True)
+                if name in VOLUMES:(legacy/name).mkdir(parents=True)
+            with sqlite3.connect(src/"state"/"pbx.sqlite3") as c:
+                c.execute("CREATE TABLE settings(value TEXT)")
+            db=src/INBOX_VOLUME/"messages.sqlite3"
+            with sqlite3.connect(db) as c:
+                c.execute("CREATE TABLE inbox(fingerprint TEXT PRIMARY KEY, inserted INTEGER NOT NULL, received TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL, media_count INTEGER NOT NULL)")
+                c.execute("INSERT INTO inbox VALUES('fixture',1,'2026-12-21','+15550100001','+15550100002','synthetic message',0)")
+            archive=root/"eight.pbxvolume";core=root/"seven.pbxvolume"
+            backup(src,archive,PASSPHRASE,include_inbox=True)
+            backup(src,core,PASSPHRASE)
+            verify_archive(archive,PASSPHRASE,include_inbox=True)
+            verify_archive(core,PASSPHRASE)
+            with self.assertRaises(ValueError):verify_archive(archive,PASSPHRASE)
+            with self.assertRaises(ValueError):verify_archive(core,PASSPHRASE,include_inbox=True)
+            with self.assertRaises(ValueError):restore(legacy,archive,PASSPHRASE)
+            with self.assertRaises(ValueError):restore(dst,core,PASSPHRASE,include_inbox=True)
+            self.assertTrue(all(not list((legacy/n).iterdir()) for n in VOLUMES))
+            self.assertTrue(all(not list((dst/n).iterdir()) for n in VOLUMES+(INBOX_VOLUME,)))
+            restore(dst,archive,PASSPHRASE,include_inbox=True)
+            self.assertEqual((dst/INBOX_VOLUME/"messages.sqlite3").read_bytes(),db.read_bytes())
+            self.assertNotIn(b"synthetic message",archive.read_bytes())
+
+    def test_inbox_unclean_or_wrong_schema_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);src=root/"source"
+            for n in VOLUMES+(INBOX_VOLUME,):(src/n).mkdir(parents=True)
+            (src/"state"/"pbx.sqlite3").touch()
+            db=src/INBOX_VOLUME/"messages.sqlite3"
+            archive=root/"refused.pbxvolume"
+            with sqlite3.connect(db) as c:c.execute("CREATE TABLE unrelated(value TEXT)")
+            with self.assertRaises(ValueError):backup(src,archive,PASSPHRASE,include_inbox=True)
+            db.unlink()
+            with sqlite3.connect(db) as c:
+                c.execute("CREATE TABLE inbox(fingerprint TEXT PRIMARY KEY, inserted INTEGER NOT NULL, received TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL, media_count INTEGER NOT NULL)")
+            (src/INBOX_VOLUME/"messages.sqlite3-wal").touch()
+            with self.assertRaises(ValueError):backup(src,archive,PASSPHRASE,include_inbox=True)
+            self.assertFalse(archive.exists())
 
     def test_archive_member_safety(self):
         with tempfile.TemporaryDirectory() as tmp:

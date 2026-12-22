@@ -110,16 +110,17 @@ class FleetLimited(Exception):pass
 class BranchFleet:
     def __init__(self,store,enabled,mfa_policy="optional",now=time.time):
         self.store,self.enabled,self.mfa_policy,self.now=store,enabled,mfa_policy,now
-        with store.connect() as c:
-            c.execute("""CREATE TABLE IF NOT EXISTS branch_fleet_sites(
+        store.initialize_feature("branch_fleet","""CREATE TABLE IF NOT EXISTS branch_fleet_sites(
                 identifier TEXT PRIMARY KEY, name TEXT NOT NULL COLLATE NOCASE UNIQUE,
                 expected_phones INTEGER NOT NULL, version INTEGER NOT NULL,
                 digest TEXT UNIQUE, expires INTEGER NOT NULL DEFAULT 0,
                 last_seen INTEGER NOT NULL DEFAULT 0, sampled_at INTEGER NOT NULL DEFAULT 0,
-                report TEXT NOT NULL DEFAULT '')""")
-            # A deliberately disabled service cannot later revive an old grant.
-            if not enabled:
-                c.execute("PRAGMA secure_delete=ON")
+                report TEXT NOT NULL DEFAULT '');""")
+        # A deliberately disabled service cannot later revive an old grant.
+        if not enabled:
+            with store.connect() as c:
+                store.enable_secure_delete(c)
+                store.begin_write(c)
                 c.execute("""UPDATE branch_fleet_sites SET digest=NULL,expires=0,last_seen=0,
                           sampled_at=0,report='',version=version+1
                           WHERE digest IS NOT NULL OR report<>''""")
@@ -163,18 +164,18 @@ class BranchFleet:
     def listing(self,actor,authorization):
         if not self.enabled:return {"enabled":False,"sites":[]}
         with self.store.connect() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             self._access(c,actor,authorization)
             now=int(self.now())
             rows=c.execute("""SELECT identifier,name,expected_phones,version,digest,expires,last_seen,sampled_at,report
-                           FROM branch_fleet_sites ORDER BY name COLLATE NOCASE""").fetchall()
+                           FROM branch_fleet_sites ORDER BY lower(name)""").fetchall()
             if len(rows)>LIMIT:raise FleetDenied("Fleet registry exceeds its limit")
             return {"enabled":True,"sites":[self._row(row,now) for row in rows],"fresh_seconds":FRESH_SECONDS}
 
     def write(self,actor,authorization,body):
         if not body.confirmed:raise FleetDenied("Explicit enrollment or rotation confirmation required")
         with self.store.connect() as c:
-            c.execute("PRAGMA secure_delete=ON");c.execute("BEGIN IMMEDIATE")
+            self.store.enable_secure_delete(c);self.store.begin_write(c)
             self._access(c,actor,authorization,True)
             now=int(self.now())
             existing=c.execute("SELECT version FROM branch_fleet_sites WHERE identifier=?",(body.identifier,)).fetchone() if body.identifier else None
@@ -182,7 +183,7 @@ class BranchFleet:
             if not body.identifier and c.execute("SELECT COUNT(*) FROM branch_fleet_sites").fetchone()[0]>=LIMIT:
                 raise ValueError("Fleet capacity reached")
             if body.version>=2**31-1:raise ValueError("Site version limit reached")
-            if c.execute("SELECT 1 FROM branch_fleet_sites WHERE name=? COLLATE NOCASE AND identifier<>?",(body.name,body.identifier)).fetchone():
+            if c.execute("SELECT 1 FROM branch_fleet_sites WHERE lower(name)=lower(?) AND identifier<>?",(body.name,body.identifier)).fetchone():
                 raise ValueError("Site name already exists")
             identifier=body.identifier or secrets.token_hex(16)
             raw="pbxbranch_"+secrets.token_urlsafe(32)
@@ -200,7 +201,7 @@ class BranchFleet:
     def action(self,actor,authorization,body,remove=False):
         if not body.confirmed:raise FleetDenied("Explicit confirmation required")
         with self.store.connect() as c:
-            c.execute("PRAGMA secure_delete=ON");c.execute("BEGIN IMMEDIATE")
+            self.store.enable_secure_delete(c);self.store.begin_write(c)
             self._access(c,actor,authorization,True)
             row=c.execute("SELECT version FROM branch_fleet_sites WHERE identifier=?",(body.identifier,)).fetchone()
             if not row or row[0]!=body.version:raise Conflict("Site changed; refresh before continuing")
@@ -214,9 +215,8 @@ class BranchFleet:
             self.store.audit_event(c,"branch-remove" if remove else "branch-revoke",revision,actor.username,body.identifier)
         return {"accepted":True}
 
-    @staticmethod
-    def _clear_delivery(c,identifier):
-        if c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='branch_delivery_sites'").fetchone():
+    def _clear_delivery(self,c,identifier):
+        if self.store.has_table(c,"branch_delivery_sites"):
             c.execute("DELETE FROM branch_delivery_sites WHERE identifier=?",(identifier,))
 
     def publish(self,authorization,body):
@@ -225,7 +225,7 @@ class BranchFleet:
         now=int(self.now())
         if not now-MAX_SAMPLE_AGE<=body.sampled_at<=now+10:raise ValueError("Report timestamp outside acceptance window")
         with self.store.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             row=c.execute("""SELECT identifier,expected_phones,last_seen,sampled_at FROM branch_fleet_sites
                            WHERE digest=? AND expires>? AND expires<=?""",
                           (session_digest(raw),now,now+LIFETIME)).fetchone()

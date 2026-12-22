@@ -77,8 +77,11 @@ class Store:
     def begin_read(self, conn):
         conn.execute("BEGIN")
 
+    def has_table(self,conn,name):
+        return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",(name,)).fetchone())
+
     def has_accounts(self, conn):
-        return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='accounts'").fetchone())
+        return self.has_table(conn,"accounts")
 
     def current(self, conn):
         rev, data = conn.execute("SELECT revision, data FROM settings WHERE id=1").fetchone()

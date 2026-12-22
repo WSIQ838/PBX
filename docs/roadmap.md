@@ -92,7 +92,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Optional CDR archive and inbound-message SQLite sources in the same PostgreSQL staging transaction, strict auxiliary contracts, CDR high-water inventory and exact digest verification; two additional source tests passed, expanded native PostgreSQL lab passed.
 - [x] Optional PostgreSQL historical CDR runtime, isolated single-source database, constrained role, shared ingestion/analytics, selection guard, API outage handling, source tests and dedicated native runtime fixture.
 - [x] Explicit offline existing SQLite CDR archive import into pristine PostgreSQL runtime, verified source/row digests and receipt, ID/sequence preservation, unchanged original, guarded backend selection, reset/deduplicated CSV replay. Dedicated native cutover lab.
-- [ ] Encrypted PostgreSQL data recovery, core PostgreSQL runtime SQL/trigger/constraint compatibility, production cutover and full multi-volume migration, independent native application acceptance and high availability.
+- [x] Explicit manual offline physical PostgreSQL 17 CDR storage recovery with native shutdown checks and exact encrypted volume scope; fresh-project native restore fixture, source tests passed.
+- [ ] Scheduled PostgreSQL recovery, online/logical/PITR recovery, core PostgreSQL runtime SQL/trigger/constraint compatibility, production cutover and full multi-volume migration, independent native application acceptance and high availability.
 
 ## Milestone 3 — Endpoint administration
 - [x] Manual generic SIP setup profiles and administrator-only credential rotation with limited disclosure.

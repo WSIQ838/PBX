@@ -125,8 +125,8 @@ Review the historical counts/date filters and verify that the backend is
 PostgreSQL before separately enabling any calling. The protected selection
 marker binds the database identity; removing the marker or the old database
 is not a rollback plan. Retain the prior independent encrypted backup.
-Do not deploy a migrated production project until PostgreSQL encrypted
-recovery, real Windows operational acceptance and carrier tests pass.
+Do not deploy a migrated production project until the encrypted physical recovery
+drill, real Windows operational acceptance and carrier tests pass.
 
 ## Runtime behavior
 
@@ -146,11 +146,14 @@ unavailable.
 This is a single-writer/source deployment. Multiple engines pointing to the
 same archive, external DB endpoints, automatic failover and unattended
 credential rotation are not supported. The required Docker DB volume and its
-data must be treated as confidential. The normal seven/eight-volume recovery
-helper **refuses** a selected PostgreSQL CDR state so that it cannot claim
-to back up an archive it does not contain. A tested encrypted logical
-PostgreSQL backup/restore, production
-network/TLS, and actual Windows operator acceptance are still required.
+data must be treated as confidential. The normal seven/eight-volume recovery helper **refuses** a selected PostgreSQL
+CDR state. Explicit manual `-IncludePostgresCdr` recovery now includes the
+physical PostgreSQL 17 volume and the state marker in one encrypted archive,
+after a native clean-shutdown check. See [offline recovery](volume-recovery.md#optional-postgresql-cdr-cluster)
+for exact scope and constraints. The separate isolated lab validates fresh
+project restore, same database identity and the historical API. Online or
+logical/PITR backups, scheduling of the PostgreSQL scope, production network/TLS
+and actual Windows operator acceptance remain open.
 Portable configuration backups do not include historical CDRs.
 
 ## Validation

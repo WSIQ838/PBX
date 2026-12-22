@@ -12,7 +12,7 @@ import secrets
 import shutil
 import sqlite3
 from schema import identity as core_schema_identity
-from postgres_cdr import MARKER as POSTGRES_CDR_MARKER
+from postgres_cdr import MARKER as POSTGRES_CDR_MARKER, MARKER_CONTENT as PG_MARKER_CONTENT, marker_bytes, postgres_selected
 import tarfile
 import tempfile
 
@@ -21,6 +21,9 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 VOLUMES=("state","generated","asterisk-data","asterisk-spool","cdr","telemetry","voice-preview")
 INBOX_VOLUME="inbound-messages"
 INBOX_DB="messages.sqlite3"
+POSTGRES_VOLUME="cdr-postgres-data"
+PG_CONTROL=("global","pg_control")
+PG_REJECT=("postmaster.pid","backup_label","tablespace_map","standby.signal","recovery.signal")
 MAGIC=b"PBXVOLUMES\x01"
 HEADER_LEN=len(MAGIC)+16+12
 MAX_ARCHIVE=50*1024**3
@@ -57,8 +60,31 @@ class DecryptReader(io.RawIOBase):
         return len(clear)
 
 
-def volume_scope(include_inbox=False):
-    return VOLUMES+(INBOX_VOLUME,) if include_inbox else VOLUMES
+def volume_scope(include_inbox=False,include_postgres=False):
+    return VOLUMES+((INBOX_VOLUME,) if include_inbox else ())+((POSTGRES_VOLUME,) if include_postgres else ())
+
+
+def postgres_control_digest(root):
+    """Check the supported physical layout; native pg_controldata separately proves clean shutdown."""
+    directory=root/POSTGRES_VOLUME
+    if directory.is_symlink() or not directory.is_dir():raise ValueError("Missing PostgreSQL volume")
+    version=directory/"PG_VERSION"
+    control=directory.joinpath(*PG_CONTROL)
+    tablespaces=directory/"pg_tblspc"
+    if (version.is_symlink() or not version.is_file() or version.stat().st_size!=3 or version.read_bytes()!=b"17\n"
+        or control.is_symlink() or not control.is_file() or control.stat().st_size!=8192
+        or control.parent.is_symlink() or tablespaces.is_symlink() or not tablespaces.is_dir() or any(tablespaces.iterdir())
+        or any(os.path.lexists(directory/name) for name in PG_REJECT)):
+        raise ValueError("Unsupported or active PostgreSQL physical cluster")
+    return hashlib.sha256(control.read_bytes()).hexdigest()
+
+
+def validate_postgres(root,expected_digest=None):
+    if postgres_selected(root/"state") is None:raise ValueError("PostgreSQL selection marker required")
+    digest=postgres_control_digest(root)
+    if expected_digest is not None and (not re.fullmatch(r"[a-f0-9]{64}",expected_digest) or digest!=expected_digest):
+        raise ValueError("PostgreSQL control file changed after native offline check")
+    return digest
 
 
 def validate_inbox(root):
@@ -79,11 +105,14 @@ def validate_inbox(root):
         if actual!=expected:raise ValueError("Unsupported inbound message columns")
 
 
-def backup(root,archive,passphrase,include_inbox=False):
-    volumes=volume_scope(include_inbox)
+def backup(root,archive,passphrase,include_inbox=False,include_postgres=False,expected_pg_control=None):
+    volumes=volume_scope(include_inbox,include_postgres)
     marker=root/"state"/POSTGRES_CDR_MARKER
-    if marker.exists() or marker.is_symlink():
-        raise ValueError("PostgreSQL CDR volume requires a separate tested recovery procedure")
+    if include_postgres:
+        if not expected_pg_control:raise ValueError("Native PostgreSQL shutdown check required")
+        validate_postgres(root,expected_pg_control)
+    elif marker.exists() or marker.is_symlink():
+        raise ValueError("PostgreSQL CDR volume requires explicit PostgreSQL recovery scope")
     if not (root/"state"/"pbx.sqlite3").is_file() or (root/"state"/"pbx.sqlite3").is_symlink():raise ValueError("No regular PBX state database found")
     if any(not (root/name).is_dir() or (root/name).is_symlink() for name in volumes):raise ValueError("A required volume is absent")
     if include_inbox:validate_inbox(root)
@@ -105,6 +134,7 @@ def backup(root,archive,passphrase,include_inbox=False):
             with tarfile.open(fileobj=writer,mode="w|",format=tarfile.PAX_FORMAT) as tar:
                 for name in volumes:
                     tar.add(root/name,arcname=name,recursive=True,filter=validate_backup)
+            if include_postgres:validate_postgres(root,expected_pg_control)
             sink.write(cipher.finalize());sink.write(cipher.tag);sink.flush();os.fsync(sink.fileno())
     except BaseException:
         if created:archive.unlink(missing_ok=True)
@@ -128,6 +158,15 @@ def checked_filter(member,destination,volumes=VOLUMES):
     if path.parts==("state","pbx.sqlite3") and not member.isfile():raise ValueError("PBX state must be a regular file")
     if path.parts[0]==INBOX_VOLUME and len(path.parts)>1 and (path.parts!=(INBOX_VOLUME,INBOX_DB) or not member.isfile()):
         raise ValueError("Unexpected inbound message archive member")
+    if path.parts==("state",POSTGRES_CDR_MARKER) and (POSTGRES_VOLUME not in volumes or not member.isfile()):
+        raise ValueError("PostgreSQL marker requires explicit matching scope")
+    if path.parts[0]==POSTGRES_VOLUME:
+        if not (member.isfile() or member.isdir()):raise ValueError("PostgreSQL links and special files are unsupported")
+        if len(path.parts)>1 and (path.parts[1] in PG_REJECT or (path.parts[1]=="pg_tblspc" and len(path.parts)>2)):
+            raise ValueError("Active or unsupported PostgreSQL cluster member")
+        if path.parts==(POSTGRES_VOLUME,"pg_tblspc") and not member.isdir():raise ValueError("Expected empty tablespace directory")
+        for metadata,size in (((POSTGRES_VOLUME,"PG_VERSION"),3),((POSTGRES_VOLUME,*PG_CONTROL),8192)):
+            if path.parts==metadata and (not member.isfile() or member.size!=size):raise ValueError("Expected regular cluster metadata")
     if member.islnk():raise ValueError("Hardlink restoration is not supported")
     if member.issym():
         link=PurePosixPath(member.linkname)
@@ -189,6 +228,8 @@ def inspect_members(source,params,volumes):
     # destination is touched. Keep legacy seven-volume archives compatible.
     required={(name,) for name in volumes}|{("state","pbx.sqlite3")}
     if INBOX_VOLUME in volumes:required.add((INBOX_VOLUME,INBOX_DB))
+    if POSTGRES_VOLUME in volumes:
+        required.update({("state",POSTGRES_CDR_MARKER),(POSTGRES_VOLUME,"PG_VERSION"),(POSTGRES_VOLUME,*PG_CONTROL),(POSTGRES_VOLUME,"pg_tblspc")})
     seen=set()
     with tempfile.TemporaryDirectory(prefix="pbx-verify-") as directory:
         with cipher_reader(source,*params) as reader:
@@ -197,23 +238,30 @@ def inspect_members(source,params,volumes):
                     if len(seen)>=200000:raise ValueError("Too many archive entries")
                     checked_filter(member,directory,volumes)
                     parts=PurePosixPath(member.name).parts
+                    if POSTGRES_VOLUME in volumes:
+                        if parts==(POSTGRES_VOLUME,"PG_VERSION") and tar.extractfile(member).read(4)!=b"17\n":
+                            raise ValueError("Unsupported PostgreSQL archive version")
+                        if parts==("state",POSTGRES_CDR_MARKER):
+                            if member.size!=len(PG_MARKER_CONTENT)+37:raise ValueError("Invalid PostgreSQL marker")
+                            raw=tar.extractfile(member).read(member.size)
+                            if raw!=marker_bytes(raw[len(PG_MARKER_CONTENT):-1].decode("ascii")):raise ValueError("Invalid PostgreSQL marker")
                     if parts in seen:raise ValueError("Duplicate archive member")
                     seen.add(parts)
             while reader.read(CHUNK):pass
     if not required<=seen:raise ValueError("Archive lacks required volume data")
 
 
-def verify_archive(archive,passphrase,include_inbox=False):
+def verify_archive(archive,passphrase,include_inbox=False,include_postgres=False):
     """Authenticate the stream and inspect exact volume scope without extraction."""
     archive=Path(archive)
     if archive.is_symlink():raise ValueError("Archive must not be a symlink")
     with archive.open("rb") as source:
         params=authenticated_stream(source,passphrase)
-        inspect_members(source,params,volume_scope(include_inbox))
+        inspect_members(source,params,volume_scope(include_inbox,include_postgres))
 
 
-def restore(root,archive,passphrase,include_inbox=False):
-    volumes=volume_scope(include_inbox)
+def restore(root,archive,passphrase,include_inbox=False,include_postgres=False):
+    volumes=volume_scope(include_inbox,include_postgres)
     if any(not (root/name).is_dir() or (root/name).is_symlink() or any((root/name).iterdir()) for name in volumes):
         raise ValueError("Restore requires all fresh, empty target volumes")
     if archive.is_symlink():raise ValueError("Archive must not be a symlink")
@@ -225,6 +273,7 @@ def restore(root,archive,passphrase,include_inbox=False):
                 tar.extractall(path=root,filter=lambda member,destination:checked_filter(member,destination,volumes),numeric_owner=True)
             while reader.read(CHUNK):pass
         if include_inbox:validate_inbox(root)
+        if include_postgres:validate_postgres(root)
         sanitize_restored_state(root)
 
 
@@ -233,6 +282,9 @@ def main():
     parser.add_argument("mode",choices=["backup","restore"])
     parser.add_argument("archive")
     parser.add_argument("--include-inbox",action="store_true")
+    parser.add_argument("--include-postgres-cdr",action="store_true")
+    parser.add_argument("--expected-pg-control-sha256")
+
     args=parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}\.pbxvolume",args.archive):
         parser.error("Use a simple .pbxvolume filename")
@@ -241,7 +293,12 @@ def main():
         parser.error("Passphrases differ")
     try:
         action=backup if args.mode=="backup" else restore
-        action(Path("/volumes"),Path("/archives")/args.archive,secret,include_inbox=args.include_inbox)
+        options={"include_inbox":args.include_inbox,"include_postgres":args.include_postgres_cdr}
+        if args.mode=="backup":options["expected_pg_control"]=args.expected_pg_control_sha256
+        path=Path("/archives")/args.archive
+        action(Path("/volumes"),path,secret,**options)
+        if args.mode=="backup" and args.include_postgres_cdr:
+            verify_archive(path,secret,include_inbox=args.include_inbox,include_postgres=True)
         print("Completed "+args.mode+". Keep the encrypted archive and passphrase separately.")
     except Exception:
         # Do not disclose paths, raw archive contents, secrets or exception internals.

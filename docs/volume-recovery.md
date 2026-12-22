@@ -4,7 +4,7 @@ This helper is separate from normal PBX operation. By default it archives the se
 
 The archive is a streaming AES-256-GCM encrypted tar with scrypt-derived key, random salt/nonce and authenticated header. No temporary plaintext archive is written. Passphrase is typed into the recovery container interactively (not passed via environment or arguments). Use a long unique random passphrase, store it separately, and retain secure offline copies. There is no password recovery. Size limit is 50 GiB; unsupported unsafe/special-file links and invalid archives fail rather than silently omit data.
 
-The optional [PostgreSQL CDR runtime](postgres-cdr-runtime.md) stores call history in a separate database volume; the archive helper refuses a state volume with its selection marker instead of silently omitting that history. This overlay is an isolated lab until encrypted PostgreSQL recovery is implemented.
+The optional [PostgreSQL CDR runtime](postgres-cdr-runtime.md) stores call history in a separate database volume. The default scope refuses a selected PostgreSQL marker rather than silently omitting history; the explicit manual PostgreSQL option includes the database in the same authenticated archive.
 
 ## Backup on Windows
 
@@ -120,3 +120,55 @@ has been performed. Windows runtime, protected-file ACLs, filesystem
 compatibility, duration and actual off-host restoration still need
 acceptance. Restore continues to use the existing interactive fresh-project
 procedure.
+
+## Optional PostgreSQL CDR cluster
+
+This is an **offline physical PostgreSQL 17** recovery option, not an online
+backup, point-in-time recovery or a general PostgreSQL migration utility.
+It adds the named `cdr-postgres-data` volume to the seven core volumes (eight
+total, or nine with the separate `-IncludeInbox` option). It preserves the
+cluster, its runtime identity, existing import receipt, sequence/cursor, role
+verifiers and historical records. Keep the original independent app and
+bootstrap password files securely outside the archive; without the matching
+credentials the restored administrator may be unable to access the database.
+
+Before backup, verify the selected historical reporting API against the expected
+database, stop the admin, engine, any inbox receiver and PostgreSQL gracefully
+in an approved idle maintenance window, and keep all source volumes offline
+through completion. Use the same recorded PostgreSQL 17 image/version and
+platform (including matching numeric postgres UID/GID) for source, checker and
+restore. Do not upgrade database major versions using this physical archive.
+
+```powershell
+.\recovery.ps1 -Mode backup -Project pbx -Directory 'C:\PBX-Backups' -Archive 'pbx-postgres-offline.pbxvolume' -ConfirmOffline -IncludePostgresCdr
+```
+
+The wrapper refuses active mounts and runs a separate network-disabled,
+read-only native `pg_controldata` check. The archive helper validates its control
+file digest before and after backup; unsupported versions, active/standby/recovery
+markers, custom tablespaces, links and unexpected archive scope are rejected.
+Archive authentication and exact scope verification run before a successful
+return. No PostgreSQL password or archive passphrase is exposed in command
+arguments. The explicit stopped-source requirement still applies: do not
+start services or mutate volumes concurrently.
+
+Restore into an unused project, with all selected fresh volumes and the same
+scope as the original backup:
+
+```powershell
+.\recovery.ps1 -Mode restore -Project pbx-pg-recovery -Directory 'C:\PBX-Backups' -Archive 'pbx-postgres-offline.pbxvolume' -ConfirmOffline -IncludePostgresCdr
+```
+
+Append `-IncludeInbox` to both commands only if the original selected that
+volume. The restore independently verifies AES-GCM authentication and archive
+scope before extraction, checks the physical layout and runs the native
+clean-shutdown checker again. If any step fails, **do not start** the partial
+target or delete the source. On a separate test host (or with fully isolated
+ports/subnets), restore the matching protected database credentials and
+environment separately; start only the PostgreSQL and admin runtime overlay
+first, verify expected database identity and historical records, then conduct
+the approved telephony recovery drill. Never start a recovered engine against
+live trunks until routing and permissions are reviewed. The ordinary seven-
+or eight-volume archive and scheduled helper continue to refuse selected
+PostgreSQL state; scheduled PG backups, logical/PITR recovery, new-major
+migration and production HA are not provided by this option.

@@ -4,7 +4,8 @@ param(
     [Parameter(Mandatory=$true)][string]$Directory,
     [Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9_.-]{1,100}\.pbxvolume$')][string]$Archive,
     [switch]$ConfirmOffline,
-    [switch]$IncludeInbox
+    [switch]$IncludeInbox,
+    [switch]$IncludePostgresCdr
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
@@ -12,6 +13,7 @@ if (-not $ConfirmOffline) { throw 'Review docs/volume-recovery.md and rerun with
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw 'Docker Desktop is required.' }
 $volumes = @('state','generated','asterisk-data','asterisk-spool','cdr','telemetry','voice-preview')
 if ($IncludeInbox) { $volumes += 'inbound-messages' }
+if ($IncludePostgresCdr) { $volumes += 'cdr-postgres-data' }
 foreach ($name in $volumes) {
     $volume = "${Project}_${name}"
     $existing = docker volume ls -q --filter "name=^${volume}$"
@@ -42,7 +44,29 @@ try {
         else { $composeArgs += @('-f','compose.recovery-inbox.yaml') }
         $scopeArgs += '--include-inbox'
     }
-    & docker @composeArgs run --rm --no-deps --build recovery $Mode $Archive @scopeArgs
+    if ($IncludePostgresCdr) {
+        $composeArgs += @('-f','compose.recovery-postgres.yaml')
+        if ($Mode -eq 'restore') { $composeArgs += @('-f','compose.recovery-postgres-restore.yaml') }
+        $scopeArgs += '--include-postgres-cdr'
+        & docker @composeArgs build recovery cdr-check
+        if ($LASTEXITCODE -ne 0) { throw 'Could not build isolated recovery/check helpers.' }
+        if ($Mode -eq 'backup') {
+            foreach ($name in $volumes) {
+                $active = docker ps -q --filter "volume=${Project}_${name}"
+                if ($LASTEXITCODE -ne 0 -or $active) { throw 'A source volume became active; refusing PostgreSQL backup.' }
+            }
+            $digest = & docker @composeArgs run --rm -T --no-deps cdr-check
+            if ($LASTEXITCODE -ne 0 -or $digest -isnot [string] -or $digest -cnotmatch '^[a-f0-9]{64}$') { throw 'PostgreSQL cluster is not cleanly shut down or check failed.' }
+            $scopeArgs += @('--expected-pg-control-sha256',$digest)
+        }
+        & docker @composeArgs run --rm --no-deps recovery $Mode $Archive @scopeArgs
+    } else {
+        & docker @composeArgs run --rm --no-deps --build recovery $Mode $Archive @scopeArgs
+    }
     if ($LASTEXITCODE -ne 0) { throw 'Recovery helper failed; do not start a partially restored project.' }
+    if ($IncludePostgresCdr -and $Mode -eq 'restore') {
+        $digest = & docker @composeArgs run --rm -T --no-deps cdr-check
+        if ($LASTEXITCODE -ne 0 -or $digest -isnot [string] -or $digest -cnotmatch '^[a-f0-9]{64}$') { throw 'Restored PostgreSQL cluster did not pass native offline check. Do not start this project.' }
+    }
     Write-Host "Completed $Mode. Original services were not started, stopped or modified by this script."
 } finally { $env:PBX_RECOVERY_DIR = $previous }

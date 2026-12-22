@@ -176,3 +176,62 @@ loopback TLS, wrong-CA and signer refusal, exact deduplication, freshness,
 protected directory and staging bound. Real off-host tunnel, independent
 anchor storage, continuous scheduling/monitoring and retention-locked
 storage acceptance remain operational tasks.
+
+## Optional independent collector archive drain
+
+The intake remains staging-only. On the independently administered Linux
+collector, `tools/audit_drain.py` can process the protected staged documents
+in increasing creation-time order, one new checkpoint per invocation. It
+uses the existing signature, overlap, freshness and archive receipt-chain
+checks. It never initializes a new archive or trusts the archive's own
+unanchored tip. The archive directory, staging directory and the separately
+retained receipt directory must be protected, owner-only and disjoint.
+For example, place the existing archive in `/protected/archive/audit.sqlite3`,
+the staged documents in `/protected/incoming`, and the receipt files in an
+independently controlled `/external-receipts/pbx-main` directory supporting
+exclusive hard links, atomic publication and directory fsync. Do not give
+the PBX host access to either archive or receipt storage.
+
+After the custodian has independently initialized the existing archive
+and retained its actual accepted receipt, seed the empty external
+receipt directory **once** from that independently retained exact current
+sequence and hash. Do not obtain the initial hash from the untrusted
+archive itself.
+
+```bash
+python3 tools/audit_drain.py seed --archive /protected/archive/audit.sqlite3   --staging /protected/incoming --receipts /external-receipts/pbx-main   --public /protected/verify.pem --instance pbx-main   --expected-sequence 1 --expected-hash "$TRUSTED_RECEIPT_HASH"   --confirm-independent-receipt-storage
+```
+
+Invoke the one-shot worker under a protected low-privilege custodian
+identity at an approved interval (for example every minute with a
+no-overlap policy and bounded execution time):
+
+```bash
+python3 tools/audit_drain.py drain --archive /protected/archive/audit.sqlite3   --staging /protected/incoming --receipts /external-receipts/pbx-main   --public /protected/verify.pem --instance pbx-main   --confirm-independent-receipt-storage
+```
+
+The spool scan validates one document at a time and retains only its bounded
+metadata, re-reading and re-verifying the selected document before append.
+It validates the entire archive against the latest independently retained
+receipt and refuses a longer/unconfirmed archive tip, unexpected receipt
+gap, stale new checkpoint, conflicting timestamp or changed overlap. If
+appending succeeds but external receipt publication fails, the next
+invocation refuses to advance; an independent custodian must verify from
+the last retained receipt and explicitly reconcile the new tip. Never seed
+again to bypass this condition. Source documents remain intact on failure.
+After verified append and exclusive durable external receipt publication,
+the optional `--remove-accepted-staging` removes only exact staged copies
+already independently archived; leave it off until the custodian approves
+staging cleanup. Nonaccepted documents are never pruned. The worker refuses
+unexpected or saturated staging/receipt storage; plan protected capacity,
+external retention and review rather than deleting receipts automatically.
+
+The independent receipt directory must truly be external and independently
+retained (prefer retention-locked media). A separate local folder alone
+cannot defeat a privileged compromised collector. This helper does not
+provide WORM guarantees, configure a scheduler, create storage, or send
+notifications. Five focused source cases cover explicit seed, ordered append,
+accepted-copy cleanup, external scope, stale/tampered staging, selected-document
+revalidation and refusal to
+advance after an unconfirmed external receipt. Real off-host scheduling,
+receipt retention, clock monitoring, and field acceptance remain required.

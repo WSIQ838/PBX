@@ -2,10 +2,10 @@ name: PBX private audit transport lab
 on:
   pull_request:
     branches: [main]
-    paths: ['tools/audit_transport.py','tools/audit_archive.py','tools/health_exporter.py','backend/audit_checkpoint.py','backend/requirements.txt','tests/test_audit_transport.py','tests/test_audit_archive.py','tests/test_audit_checkpoint.py','.github/workflows/audit-transport-lab.yml']
+    paths: ['tools/audit_transport.py','tools/audit_drain.py','tools/audit_archive.py','tools/health_exporter.py','backend/audit_checkpoint.py','backend/requirements.txt','tests/test_audit_transport.py','tests/test_audit_drain.py','tests/test_audit_archive.py','tests/test_audit_checkpoint.py','.github/workflows/audit-transport-lab.yml']
   push:
     branches: [main]
-    paths: ['tools/audit_transport.py','tools/audit_archive.py','tools/health_exporter.py','backend/audit_checkpoint.py','backend/requirements.txt','tests/test_audit_transport.py','tests/test_audit_archive.py','tests/test_audit_checkpoint.py','.github/workflows/audit-transport-lab.yml']
+    paths: ['tools/audit_transport.py','tools/audit_drain.py','tools/audit_archive.py','tools/health_exporter.py','backend/audit_checkpoint.py','backend/requirements.txt','tests/test_audit_transport.py','tests/test_audit_drain.py','tests/test_audit_archive.py','tests/test_audit_checkpoint.py','.github/workflows/audit-transport-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read

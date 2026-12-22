@@ -1,0 +1,26 @@
+# Explicit ninth/eighth physical volume. Same-major PostgreSQL 17, stopped only.
+services:
+  recovery:
+    volumes:
+      - cdr-postgres-data:/volumes/cdr-postgres-data:ro
+  cdr-check:
+    build: ./postgres-cdr
+    network_mode: none
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    environment:
+      LC_ALL: C
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        test "$$(cat /cluster/PG_VERSION)" = 17
+        test ! -e /cluster/postmaster.pid
+        info=$$(pg_controldata /cluster)
+        printf '%s\n' "$$info" | grep -Eq '^Database cluster state:[[:space:]]+shut down$$'
+        sha256sum /cluster/global/pg_control | cut -d ' ' -f 1
+    volumes:
+      - cdr-postgres-data:/cluster:ro
+volumes:
+  cdr-postgres-data:

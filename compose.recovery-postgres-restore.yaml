@@ -1,0 +1,5 @@
+# Use only after compose.recovery-postgres.yaml and the core restore overlay.
+services:
+  recovery:
+    volumes:
+      - cdr-postgres-data:/volumes/cdr-postgres-data

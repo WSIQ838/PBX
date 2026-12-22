@@ -1,0 +1,120 @@
+name: PBX offline PostgreSQL CDR recovery lab
+on:
+  pull_request:
+    branches: [main]
+    paths: ['backend/volume_backup.py','backend/postgres_cdr.py','backend/call_archive.py','backend/Dockerfile','postgres-cdr/**','compose.recovery*.yaml','compose.history-postgres.yaml','recovery.ps1','tests/test_postgres_cdr_recovery.py','.github/workflows/recovery-postgres-cdr-lab.yml']
+  push:
+    branches: [main]
+    paths: ['backend/volume_backup.py','backend/postgres_cdr.py','backend/call_archive.py','backend/Dockerfile','postgres-cdr/**','compose.recovery*.yaml','compose.history-postgres.yaml','recovery.ps1','tests/test_postgres_cdr_recovery.py','.github/workflows/recovery-postgres-cdr-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      PBX_ADMIN_PORT: '18087'
+      PBX_RECOVERY_DIR: /tmp/pbx-ci-cdr-recovery-archives
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Provision isolated synthetic source and secrets
+        run: |
+          install -d -m 700 "$PBX_RECOVERY_DIR" "$RUNNER_TEMP/pbx-cdr-recovery"
+          PBX_CDR_DIR="$RUNNER_TEMP/pbx-cdr-recovery" python3 - <<'PY'
+          import os,secrets
+          from pathlib import Path
+          folder=Path(os.environ["PBX_CDR_DIR"])
+          for name in ("app-password","bootstrap-password"):
+              p=folder/name;p.write_text(secrets.token_hex(32));p.chmod(0o444)
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
+          PY
+          echo "PBX_CDR_POSTGRES_APP_PASSWORD_FILE=$RUNNER_TEMP/pbx-cdr-recovery/app-password" >> "$GITHUB_ENV"
+          echo "PBX_CDR_POSTGRES_BOOTSTRAP_PASSWORD_FILE=$RUNNER_TEMP/pbx-cdr-recovery/bootstrap-password" >> "$GITHUB_ENV"
+      - name: Seed actual runtime and refuse an active cluster
+        run: |
+          runtime=(docker compose -p pbx-cdr-recovery-source -f compose.yaml -f compose.history-postgres.yaml)
+          recovery=(docker compose -p pbx-cdr-recovery-source -f compose.recovery.yaml -f compose.recovery-postgres.yaml)
+          "${runtime[@]}" up -d --build --wait --wait-timeout 120 admin
+          "${runtime[@]}" exec -T admin python - <<'PY'
+          import csv,io,time,tempfile
+          from datetime import datetime,timezone
+          from pathlib import Path
+          from postgres_cdr import PostgresCallArchive,postgres_selected
+          now=int(time.time());stamp=datetime.fromtimestamp(now,timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+          with tempfile.TemporaryDirectory() as tmp:
+              file=Path(tmp)/"Master.csv"
+              f=io.StringIO();csv.writer(f,lineterminator="\n").writerow(["","RECOVERY-CI","102","internal","","","","","",stamp,stamp,stamp,"10","8","ANSWERED","DOC","native-recovery-row"])
+              file.write_text(f.getvalue())
+              a=PostgresCallArchive(file,90,100000);assert a.ingest_once(now)==1
+              assert a.instance_id==postgres_selected(Path("/state"))
+          PY
+          "${recovery[@]}" build recovery cdr-check
+          if "${recovery[@]}" run --rm -T --no-deps cdr-check; then echo "Active cluster accepted"; exit 1; fi
+          "${runtime[@]}" stop admin
+          "${runtime[@]}" stop cdr-db
+          "${runtime[@]}" down
+      - name: Verify clean stopped source, encrypt and authenticate exact scope
+        run: |
+          recovery=(docker compose -p pbx-cdr-recovery-source -f compose.recovery.yaml -f compose.recovery-postgres.yaml)
+          "${recovery[@]}" config --format json | python3 -c 'import json,sys; d=json.load(sys.stdin)["services"]; assert all(d[x]["network_mode"]=="none" for x in ("recovery","cdr-check")); assert all(v["read_only"] for v in d["recovery"]["volumes"] if v["target"].startswith("/volumes/")); assert d["cdr-check"]["volumes"][0]["read_only"]'
+          digest=$("${recovery[@]}" run --rm -T --no-deps cdr-check)
+          [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
+          "${recovery[@]}" run --rm -T --no-deps --entrypoint python recovery - "$digest" <<'PY'
+          import sys
+          from pathlib import Path
+          from volume_backup import backup,verify_archive
+          root=Path("/volumes");name=Path("/archives/cdr-ci.pbxvolume");password="Disposable-pbx-cdr-recovery-test-only"
+          try: backup(root,name,password)
+          except ValueError:pass
+          else:raise AssertionError("Missing PostgreSQL scope accepted")
+          backup(root,name,password,include_postgres=True,expected_pg_control=sys.argv[1])
+          verify_archive(name,password,include_postgres=True)
+          PY
+          echo "PBX_CDR_CONTROL_HASH=$digest" >> "$GITHUB_ENV"
+      - name: Restore into fresh project and verify original cluster identity
+        run: |
+          recovery=(docker compose -p pbx-cdr-recovery-target -f compose.recovery.yaml -f compose.recovery-restore.yaml -f compose.recovery-postgres.yaml -f compose.recovery-postgres-restore.yaml)
+          "${recovery[@]}" build recovery cdr-check
+          "${recovery[@]}" run --rm -T --no-deps --entrypoint python recovery - <<'PY'
+          from pathlib import Path
+          from volume_backup import restore,VOLUMES,POSTGRES_VOLUME
+          root=Path("/volumes");name=Path("/archives/cdr-ci.pbxvolume");password="Disposable-pbx-cdr-recovery-test-only"
+          try:restore(root,name,password)
+          except ValueError:pass
+          else:raise AssertionError("Incorrect archive scope accepted")
+          assert all(not list((root/v).iterdir()) for v in VOLUMES+(POSTGRES_VOLUME,))
+          restore(root,name,password,include_postgres=True)
+          PY
+          digest=$("${recovery[@]}" run --rm -T --no-deps cdr-check)
+          test "$digest" = "$PBX_CDR_CONTROL_HASH"
+          runtime=(docker compose -p pbx-cdr-recovery-target -f compose.yaml -f compose.history-postgres.yaml)
+          "${runtime[@]}" up -d --build --wait --wait-timeout 120 admin
+          "${runtime[@]}" exec -T admin python - <<'PY'
+          from pathlib import Path
+          from postgres_cdr import PostgresCallArchive,postgres_selected
+          a=PostgresCallArchive(Path("/cdr/Master.csv"))
+          assert a.instance_id==postgres_selected(Path("/state"))
+          r=a.query(source="RECOVERY-CI")
+          assert r["summary"]["records"]==1 and r["records"][0]["unique_id"]=="native-recovery-row"
+          PY
+          python3 - <<'PY'
+          import json,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          req=urllib.request.Request("http://127.0.0.1:18087/api/call-archive?source=RECOVERY-CI",headers={"Authorization":"Bearer "+token})
+          r=json.load(urllib.request.urlopen(req,timeout=15))
+          assert r["storage"]=="postgresql" and r["summary"]["records"]==1
+          assert r["records"][0]["unique_id"]=="native-recovery-row"
+          print("Restored native PostgreSQL cluster, sticky identity and authorized historical API passed")
+          PY
+      - name: Clean only disposable projects
+        if: always()
+        run: |
+          for project in pbx-cdr-recovery-source pbx-cdr-recovery-target; do
+            docker compose -p "$project" -f compose.yaml -f compose.history-postgres.yaml down -v || true
+            docker compose -p "$project" -f compose.recovery.yaml -f compose.recovery-postgres.yaml down -v || true
+          done
+          sudo rm -rf "$PBX_RECOVERY_DIR" "$RUNNER_TEMP/pbx-cdr-recovery"

@@ -47,6 +47,15 @@ class Store:
         return sqlite3.connect(self.path, timeout=15)
 
     session_order = "rowid"
+    chat_order = "rowid"
+    chat_unbounded_limit = "LIMIT -1"
+
+    def initialize_feature(self, name, ddl):
+        with self.connect() as c:
+            c.executescript(ddl)
+
+    def enable_secure_delete(self, conn):
+        conn.execute("PRAGMA secure_delete=ON")
 
     def initialize_accounts(self, ddl):
         with self.connect() as c:

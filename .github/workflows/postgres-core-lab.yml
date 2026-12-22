@@ -2,10 +2,10 @@ name: PBX native PostgreSQL core Store lab
 on:
   pull_request:
     branches: [main]
-    paths: ['backend/store.py','backend/accounts.py','backend/postgres_core_lab.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tests/*postgres_core_lab.py','.github/workflows/postgres-core-lab.yml']
+    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/postgres_core_lab.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tests/*postgres_core_lab.py','.github/workflows/postgres-core-lab.yml']
   push:
     branches: [main]
-    paths: ['backend/store.py','backend/accounts.py','backend/postgres_core_lab.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tests/*postgres_core_lab.py','.github/workflows/postgres-core-lab.yml']
+    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/postgres_core_lab.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tests/*postgres_core_lab.py','.github/workflows/postgres-core-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read

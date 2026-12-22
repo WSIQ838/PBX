@@ -18,7 +18,7 @@ from store import Store
 DB = "pbx_core_lab"
 USER = "pbx_core_lab_app"
 PORT = 55433
-VERSION = 2
+VERSION = 3
 MARKER = "core-postgres-lab.identity"
 
 
@@ -34,6 +34,10 @@ class Connection:
     def execute(self, sql, params=()):
         # Core queries are code-controlled. Never interpolate external values.
         return self.raw.execute(sql.replace("?","%s"),params)
+
+    def executemany(self, sql, params):
+        with self.raw.cursor() as cursor:
+            cursor.executemany(sql.replace("?","%s"),params)
 
 
 class AccountRow:
@@ -63,6 +67,8 @@ def account_row(cursor):
 
 class PostgresCoreLabStore(Store):
     session_order="session_order"
+    chat_order="message_order"
+    chat_unbounded_limit="LIMIT ALL"
 
     def __init__(self, directory: Path, generated: Path, password_file: Path):
         self.instance=None
@@ -176,6 +182,23 @@ class PostgresCoreLabStore(Store):
                 "login_attempts":"username,at",
             }.items():
                 conn.execute("SELECT "+fields+" FROM "+table+" LIMIT 0")
+
+    def initialize_feature(self,name,ddl):
+        contracts={
+            "calendar_presence":{"calendar_signal_grants":"username,extension,revision,digest,expires,last_seen,status,status_expires"},
+            "internal_chat":{"chat_members":"username,extension,member_id",
+                             "chat_messages":"id,sender,recipient,at,body,seen,message_order"},
+        }
+        if name not in contracts:
+            raise CoreUnavailable("Unsupported synthetic feature schema")
+        with self.connect() as conn:
+            for table,fields in contracts[name].items():
+                conn.execute("SELECT "+fields+" FROM "+table+" LIMIT 0")
+
+    def enable_secure_delete(self,conn):
+        # Logical row revocation only, for disposable synthetic lab data.
+        # PostgreSQL cannot offer the SQLite secure_delete guarantee here.
+        pass
 
     @contextmanager
     def account_connection(self):

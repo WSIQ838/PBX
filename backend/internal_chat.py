@@ -72,8 +72,7 @@ class ChatRead(StrictModel):
 class InternalChat:
     def __init__(self, store, enabled):
         self.store, self.enabled = store, enabled
-        with store.connect() as c:
-            c.executescript("""
+        store.initialize_feature("internal_chat","""
                 CREATE TABLE IF NOT EXISTS chat_members (
                     username TEXT PRIMARY KEY, extension TEXT NOT NULL,
                     member_id TEXT NOT NULL UNIQUE
@@ -138,14 +137,14 @@ class InternalChat:
 
     def _prune(self, c, now):
         c.execute("DELETE FROM chat_messages WHERE at < ?", (now - AGE,))
-        c.execute("""DELETE FROM chat_messages WHERE id IN (
-                   SELECT id FROM chat_messages ORDER BY at DESC,rowid DESC LIMIT -1 OFFSET ?)""",
+        c.execute(f"""DELETE FROM chat_messages WHERE id IN (
+                   SELECT id FROM chat_messages ORDER BY at DESC,{self.store.chat_order} DESC {self.store.chat_unbounded_limit} OFFSET ?)""",
                   (MAX_ROWS,))
 
     def cleanup(self):
         with self.store.connect() as c:
-            c.execute("PRAGMA secure_delete=ON")
-            c.execute("BEGIN IMMEDIATE")
+            self.store.enable_secure_delete(c)
+            self.store.begin_write(c)
             if not self.enabled:
                 c.execute("DELETE FROM chat_messages")
                 c.execute("DELETE FROM chat_members")
@@ -188,8 +187,8 @@ class InternalChat:
 
     def membership(self, actor, authorization, joined):
         with self.store.connect() as c:
-            c.execute("PRAGMA secure_delete=ON")
-            c.execute("BEGIN IMMEDIATE")
+            self.store.enable_secure_delete(c)
+            self.store.begin_write(c)
             rev, member = self._actor(c, actor, authorization, int(time.time()))
             if joined and not member:
                 c.execute("INSERT INTO chat_members VALUES(?,?,?)",
@@ -204,7 +203,7 @@ class InternalChat:
     def status(self, actor, authorization):
         now = int(time.time())
         with self.store.connect() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             _, member = self._actor(c, actor, authorization, now)
             if not member:
                 return {"enabled": True, "joined": False, "peers": []}
@@ -221,12 +220,12 @@ class InternalChat:
     def thread(self, actor, authorization, peer):
         now = int(time.time())
         with self.store.connect() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             _, member = self._actor(c, actor, authorization, now)
             target = self._peer(c, member, peer)
-            rows = c.execute("""SELECT id,sender,at,body,seen FROM chat_messages
+            rows = c.execute(f"""SELECT id,sender,at,body,seen FROM chat_messages
                   WHERE at>=? AND ((sender=? AND recipient=?) OR (sender=? AND recipient=?))
-                  ORDER BY at DESC,rowid DESC LIMIT ?""",
+                  ORDER BY at DESC,{self.store.chat_order} DESC LIMIT ?""",
                 (now-AGE,member, peer, peer, member, THREAD_ROWS+1)).fetchall()
             return {"peer": target, "truncated": len(rows)>THREAD_ROWS,
                     "messages": [{"id": i, "direction":"outgoing" if s==member else "incoming",
@@ -236,14 +235,14 @@ class InternalChat:
     def send(self, actor, authorization, request):
         now = int(time.time())
         with self.store.connect() as c:
-            c.execute("PRAGMA secure_delete=ON")
-            c.execute("BEGIN IMMEDIATE")
+            self.store.enable_secure_delete(c)
+            self.store.begin_write(c)
             _, member = self._actor(c, actor, authorization, now)
             self._peer(c, member, request.peer)
             self._prune(c, now)
             if c.execute("SELECT 1 FROM chat_messages WHERE id=?", (request.request_id,)).fetchone():
                 raise ChatConflict("Message identifier already recorded; refresh conversation")
-            minute, daily = c.execute("""SELECT COALESCE(SUM(at>? ),0),COUNT(*) FROM chat_messages
+            minute, daily = c.execute("""SELECT COALESCE(SUM(CASE WHEN at>? THEN 1 ELSE 0 END),0),COUNT(*) FROM chat_messages
                       WHERE sender=? AND at>?""",(now-60,member,now-86400)).fetchone()
             if minute >= 10 or daily >= 200:
                 raise ChatLimited("Internal message sending limit reached")
@@ -255,7 +254,7 @@ class InternalChat:
     def read(self, actor, authorization, request):
         now = int(time.time())
         with self.store.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             _, member = self._actor(c, actor, authorization, now)
             self._peer(c, member, request.peer)
             # Only exact IDs from the displayed peer to this recipient. No

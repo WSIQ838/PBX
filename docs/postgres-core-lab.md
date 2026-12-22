@@ -1,7 +1,8 @@
 # Native PostgreSQL core Store contract lab
 
-This is a code-level migration milestone, **not** a new deployment mode.
-The normal admin server continues to use SQLite. The previous typed
+This is a code-level migration milestone and an explicitly isolated disposable
+Docker lab, **not** a production deployment mode. The normal admin server
+continues to use SQLite. The previous typed
 migration rehearsal is separate, and the optional PostgreSQL CDR service is
 not reused for configuration state.
 
@@ -23,6 +24,7 @@ shared `Store` state methods against constrained native PostgreSQL tables:
 - Native schema v4 adds desk inventory and one-time TLS enrollment, branch fleet telemetry/enrollment and separate signed encrypted delivery. The native database is initialized with the C locale and UTF-8 encoding, preserving existing ASCII case-insensitive name/tag rules. No actual device or branch command is sent.
 - Native schema v5 adds preview-only external messaging/history and dedicated personal-line grant storage; stable attempt ordering and transactionally coupled logical revocation of origin and per-owner visibility links. Both the application lab and native schema disallow live carrier messages.
 - The actual admin API factory runs in an in-process HTTPS test client against the synthetic PostgreSQL schema, with real route permissions, stale revision denial, encrypted portable backup/restore, restored-session revocation and sanitized state failure. No network listener or live engine/carrier is started.
+- Startup structural catalog verification requires exact owned tables and table/sequence privileges, immutable identity column privileges, no inherited roles, active scoped revocation triggers, exact provisioned trigger function-body digests and three required valid uniqueness indexes. It is not full PostgreSQL schema attestation and does not prevent a bootstrap administrator from changing a running database.
 - Local core-lab marker preventing accidental SQLite initialization in the
   same directory. An existing SQLite database or sidecar is refused.
 
@@ -51,3 +53,44 @@ Filesystem publication must also be reconciled against database commit
 failures before a production rollout. HA additionally requires fencing,
 replication, failover and independent recovery acceptance. Do not connect this
 lab class to the running PBX or treat it as a supported migration target.
+
+
+## Disposable Docker runtime lab
+
+Use a new **Linux-only disposable** Compose project, never the active PBX
+project or any existing state/generated volumes. This overlay uses a separate
+PostgreSQL 17 image/database with schema v5, fixed private network and restricted
+application role. It starts the same admin application through the explicit
+lab factory. Asterisk is profile-disabled, and production external integrations,
+scheduled backups, existing SQLite state and incompatible or already-used
+unselected PostgreSQL targets are refused. No public PostgreSQL port is mapped.
+
+Prepare two independent 64-character lowercase hexadecimal passwords in
+protected files outside Git (separate app and bootstrap passwords). Only the
+app password is mounted in the admin container. Set their absolute paths in
+`PBX_CORE_LAB_APP_PASSWORD_FILE` and `PBX_CORE_LAB_BOOTSTRAP_PASSWORD_FILE`;
+the files must be readable by their respective unprivileged container UIDs.
+Use a separate random `PBX_ADMIN_TOKEN` and an unused loopback admin port.
+For example, after preparing those values:
+
+```sh
+export PBX_ADMIN_PORT=18091
+docker compose -p pbx-core-postgres-lab -f compose.yaml -f compose.core-postgres-lab.yaml up -d --build --wait admin
+```
+
+Access `http://127.0.0.1:18091` for the disposable synthetic UI. The
+`/livez` endpoint measures process liveness, while `/readyz` and the existing `/healthz` check the
+selected database and returns 503 on failure. The persisted UUID in
+`core-postgres-lab.identity` prevents opening the state volume with SQLite
+and prevents selecting a different database. Unavailable PostgreSQL is
+reported as unavailable, never replaced with a new SQLite database.
+
+No live carrier, real desk phone, branch network, recovery or external
+identity provider is to be used in this lab. The overlay is not supported with
+other production overlays. The existing SQLite-specific deployment-check,
+independent audit checkpoint, physical and scheduled volume recovery helpers
+cannot operate against this lab database. Do not remove or overwrite an
+existing project or database to initialize it. Portable encrypted
+configuration backup and restore are tested in isolation; a complete native
+database migration, on-host credential/retention design, coordinated backup,
+PITR, HA and Windows-host deployment remain open.

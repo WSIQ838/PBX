@@ -52,6 +52,32 @@ jobs:
           echo "PBX_CORE_LAB_APP_PASSWORD_FILE=$folder/app-password" >> "$GITHUB_ENV"
       - name: Exercise real PostgreSQL core storage contract
         run: .core-venv/bin/python tests/ci_postgres_core_lab.py
+      - name: Refuse damaged trigger catalog and inherited privileged role
+        run: |
+          docker exec pbx-ci-postgres-core psql -X -q -U pbx_core_lab_bootstrap -d pbx_core_lab -c 'ALTER TABLE pbx_core.accounts DISABLE TRIGGER account_privacy_update'
+          .core-venv/bin/python - <<'PY'
+          import sys,os,tempfile
+          from pathlib import Path
+          sys.path.insert(0,"backend")
+          from postgres_core_lab import PostgresCoreLabStore,CoreUnavailable
+          with tempfile.TemporaryDirectory() as folder:
+              root=Path(folder)
+              try:PostgresCoreLabStore(root/"state",root/"generated",Path(os.environ["PBX_CORE_LAB_APP_PASSWORD_FILE"]))
+              except CoreUnavailable:pass
+              else:raise AssertionError("Disabled revocation trigger accepted")
+          PY
+          docker exec pbx-ci-postgres-core psql -X -q -U pbx_core_lab_bootstrap -d pbx_core_lab -c 'ALTER TABLE pbx_core.accounts ENABLE TRIGGER account_privacy_update; GRANT pg_read_all_data TO pbx_core_lab_app'
+          .core-venv/bin/python - <<'PY'
+          import sys,os,tempfile
+          from pathlib import Path
+          sys.path.insert(0,"backend")
+          from postgres_core_lab import PostgresCoreLabStore,CoreUnavailable
+          with tempfile.TemporaryDirectory() as folder:
+              root=Path(folder)
+              try:PostgresCoreLabStore(root/"state",root/"generated",Path(os.environ["PBX_CORE_LAB_APP_PASSWORD_FILE"]))
+              except CoreUnavailable:pass
+              else:raise AssertionError("Inherited role accepted")
+          PY
       - name: Destroy only synthetic database
         if: always()
         run: |

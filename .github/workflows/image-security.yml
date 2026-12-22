@@ -29,6 +29,9 @@ jobs:
           - component: postgres-cdr
             context: postgres-cdr
             os: alpine
+          - component: postgres-core-lab
+            context: postgres-core-lab
+            os: alpine
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:

@@ -12,8 +12,8 @@ CREATE SCHEMA pbx_core;
 REVOKE ALL ON SCHEMA pbx_core FROM PUBLIC;
 GRANT USAGE ON SCHEMA pbx_core TO pbx_core_lab_app;
 CREATE TABLE pbx_core.schema_version (id integer PRIMARY KEY CHECK(id=1),
-    version integer NOT NULL CHECK(version=4), instance_id uuid NOT NULL DEFAULT gen_random_uuid());
-INSERT INTO pbx_core.schema_version(id,version) VALUES(1,4);
+    version integer NOT NULL CHECK(version=5), instance_id uuid NOT NULL DEFAULT gen_random_uuid());
+INSERT INTO pbx_core.schema_version(id,version) VALUES(1,5);
 CREATE TABLE pbx_core.settings (id integer PRIMARY KEY CHECK(id=1),
     revision bigint NOT NULL CHECK(revision>=0), data text NOT NULL);
 INSERT INTO pbx_core.settings VALUES(1,0,'{}');
@@ -103,6 +103,8 @@ BEGIN
         DELETE FROM pbx_core.calendar_signal_grants WHERE username=OLD.username;
     END IF;
     IF revoke_chat THEN
+        DELETE FROM pbx_core.portal_sms_grant WHERE username=OLD.username;
+        DELETE FROM pbx_core.portal_sms_secondary_grants WHERE username=OLD.username;
         DELETE FROM pbx_core.chat_messages WHERE sender IN
             (SELECT member_id FROM pbx_core.chat_members WHERE username=OLD.username)
             OR recipient IN (SELECT member_id FROM pbx_core.chat_members WHERE username=OLD.username);
@@ -125,6 +127,8 @@ BEGIN
     IF TG_OP='UPDATE' THEN
         DELETE FROM pbx_core.calendar_signal_grants WHERE username=NEW.username;
     END IF;
+    DELETE FROM pbx_core.portal_sms_grant WHERE username=owner_name;
+    DELETE FROM pbx_core.portal_sms_secondary_grants WHERE username=owner_name;
     DELETE FROM pbx_core.chat_messages WHERE sender IN
         (SELECT member_id FROM pbx_core.chat_members WHERE username=owner_name)
         OR recipient IN (SELECT member_id FROM pbx_core.chat_members WHERE username=owner_name);
@@ -155,4 +159,44 @@ CREATE TABLE pbx_core.branch_delivery_sites(
     digest text UNIQUE,expires bigint NOT NULL,recipient text NOT NULL,signer text NOT NULL,
     package_id text NOT NULL DEFAULT '',package_expires bigint NOT NULL DEFAULT 0,capsule text NOT NULL DEFAULT '');
 GRANT SELECT,INSERT,UPDATE,DELETE ON pbx_core.enrollments,pbx_core.device_inventory,pbx_core.branch_fleet_sites,pbx_core.branch_delivery_sites TO pbx_core_lab_app;
+-- Synthetic preview messaging only; no carrier transport or credentials.
+CREATE TABLE pbx_core.message_attempts(
+    request_id text PRIMARY KEY,timestamp bigint NOT NULL,actor text NOT NULL,
+    recipient text NOT NULL,mode text NOT NULL CHECK(mode='preview'),kind text NOT NULL,
+    provider_id text NOT NULL DEFAULT '',status text NOT NULL,
+    attempt_order bigint GENERATED ALWAYS AS IDENTITY UNIQUE);
+CREATE TABLE pbx_core.message_origins(request_id text PRIMARY KEY,sender text NOT NULL);
+CREATE TABLE pbx_core.message_text_history(request_id text PRIMARY KEY,sender text NOT NULL,body text NOT NULL);
+CREATE TABLE pbx_core.portal_sms_grant(
+    singleton integer PRIMARY KEY CHECK(singleton=1),grant_id text NOT NULL UNIQUE,
+    username text NOT NULL,extension text NOT NULL,policy text NOT NULL,since bigint NOT NULL);
+CREATE TABLE pbx_core.portal_sms_attempts(request_id text PRIMARY KEY,grant_id text NOT NULL);
+CREATE TABLE pbx_core.portal_sms_secondary_grants(
+    sender text PRIMARY KEY,grant_id text NOT NULL UNIQUE,username text NOT NULL UNIQUE,
+    extension text NOT NULL UNIQUE,policy text NOT NULL,since bigint NOT NULL);
+GRANT SELECT,INSERT,UPDATE,DELETE ON pbx_core.message_attempts,pbx_core.message_origins,pbx_core.message_text_history,
+    pbx_core.portal_sms_grant,pbx_core.portal_sms_attempts,pbx_core.portal_sms_secondary_grants TO pbx_core_lab_app;
+GRANT USAGE ON SEQUENCE pbx_core.message_attempts_attempt_order_seq TO pbx_core_lab_app;
+CREATE FUNCTION pbx_core.message_attempt_revocation() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+    DELETE FROM pbx_core.message_origins WHERE request_id=OLD.request_id;
+    DELETE FROM pbx_core.portal_sms_attempts WHERE request_id=OLD.request_id;
+    RETURN OLD;
+END;
+$$;
+CREATE FUNCTION pbx_core.personal_grant_revocation() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+    DELETE FROM pbx_core.portal_sms_attempts WHERE grant_id=OLD.grant_id;
+    RETURN OLD;
+END;
+$$;
+CREATE TRIGGER message_attempt_deleted AFTER DELETE ON pbx_core.message_attempts
+FOR EACH ROW EXECUTE FUNCTION pbx_core.message_attempt_revocation();
+CREATE TRIGGER personal_primary_deleted AFTER DELETE ON pbx_core.portal_sms_grant
+FOR EACH ROW EXECUTE FUNCTION pbx_core.personal_grant_revocation();
+CREATE TRIGGER personal_secondary_deleted AFTER DELETE ON pbx_core.portal_sms_secondary_grants
+FOR EACH ROW EXECUTE FUNCTION pbx_core.personal_grant_revocation();
+REVOKE ALL ON FUNCTION pbx_core.message_attempt_revocation(),pbx_core.personal_grant_revocation() FROM PUBLIC;
 COMMIT;

@@ -21,6 +21,7 @@ shared `Store` state methods against constrained native PostgreSQL tables:
 - Native account/session schema v2 with original account code, binary password hashes, stable session insertion order, unique enabled extension assignment, MFA/OIDC binding, contact and availability tables. The PostgreSQL lab handles synthetic data only; no equivalent secure-delete claim.
 - Native schema v3 adds calendar consent grants and private chat, stable message insertion order, bounded pruning and transactionally coupled revision/account/OIDC revocation triggers. The existing feature methods are used directly in a synthetic lab, not production.
 - Native schema v4 adds desk inventory and one-time TLS enrollment, branch fleet telemetry/enrollment and separate signed encrypted delivery. The native database is initialized with the C locale and UTF-8 encoding, preserving existing ASCII case-insensitive name/tag rules. No actual device or branch command is sent.
+- Native schema v5 adds preview-only external messaging/history and dedicated personal-line grant storage; stable attempt ordering and transactionally coupled logical revocation of origin and per-owner visibility links. Both the application lab and native schema disallow live carrier messages.
 - Local core-lab marker preventing accidental SQLite initialization in the
   same directory. An existing SQLite database or sidecar is refused.
 
@@ -36,9 +37,9 @@ involved.
 
 The synthetic named-account/session contract now uses native PostgreSQL;
 production account/session migration, endpoint integration, full API
-permission tests and retention/security acceptance remain open. External messaging and all remaining
-control-plane feature schemas and SQL need native implementation and
-independent tests. SQLite
+permission tests and retention/security acceptance remain open. Production external messaging, the isolated inbound-message store, exact
+full application API integration and remaining direct database consumers
+need independent native implementation and tests. SQLite
 secure-delete semantics cannot be silently mapped to PostgreSQL MVCC/WAL;
 retention, encrypted storage and deletion requirements need explicit design.
 Tools that currently read the SQLite file directly (deployment checks,

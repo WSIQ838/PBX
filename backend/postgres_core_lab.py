@@ -18,7 +18,7 @@ from store import Store
 DB = "pbx_core_lab"
 USER = "pbx_core_lab_app"
 PORT = 55433
-VERSION = 4
+VERSION = 5
 MARKER = "core-postgres-lab.identity"
 
 
@@ -66,6 +66,8 @@ def account_row(cursor):
 
 
 class PostgresCoreLabStore(Store):
+    allow_live_messaging=False
+    message_order="attempt_order"
     session_order="session_order"
     chat_order="message_order"
     chat_unbounded_limit="LIMIT ALL"
@@ -187,6 +189,11 @@ class PostgresCoreLabStore(Store):
 
     def initialize_feature(self,name,ddl):
         contracts={
+            "messaging":{"message_attempts":"request_id,timestamp,actor,recipient,mode,kind,provider_id,status,attempt_order",
+                         "message_origins":"request_id,sender","message_text_history":"request_id,sender,body"},
+            "personal_messaging":{"portal_sms_grant":"singleton,grant_id,username,extension,policy,since",
+                                  "portal_sms_attempts":"request_id,grant_id",
+                                  "portal_sms_secondary_grants":"sender,grant_id,username,extension,policy,since"},
             "enrollment":{"enrollments":"digest,extension,revision,kind,mac,expires,issuer",
                           "device_inventory":"extension,version,asset_tag,model,mac,template,claimed_at,claimed_revision"},
             "branch_fleet":{"branch_fleet_sites":"identifier,name,expected_phones,version,digest,expires,last_seen,sampled_at,report"},

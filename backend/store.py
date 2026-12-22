@@ -46,6 +46,8 @@ class Store:
     def connect(self):
         return sqlite3.connect(self.path, timeout=15)
 
+    allow_live_messaging = True
+    message_order = "rowid"
     session_order = "rowid"
     chat_order = "rowid"
     chat_unbounded_limit = "LIMIT -1"

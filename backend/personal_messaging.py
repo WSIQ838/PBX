@@ -56,8 +56,7 @@ class PersonalMessaging:
             messaging.approved_media,messaging.daily_limit],separators=(",",":")).encode()).hexdigest()
             for line,peers in messaging.lines.items()} if messaging else {}
         self.policy=self.policies.get(messaging.sender,"") if messaging else ""
-        with store.connect() as c:
-            c.executescript("""
+        store.initialize_feature("personal_messaging","""
               CREATE TABLE IF NOT EXISTS portal_sms_grant(
                 singleton INTEGER PRIMARY KEY CHECK(singleton=1), grant_id TEXT NOT NULL UNIQUE,
                 username TEXT NOT NULL, extension TEXT NOT NULL, policy TEXT NOT NULL, since INTEGER NOT NULL);
@@ -109,10 +108,10 @@ class PersonalMessaging:
               CREATE TRIGGER IF NOT EXISTS portal_sms_binding_delete
               AFTER DELETE ON oidc_bindings
               BEGIN DELETE FROM portal_sms_grant WHERE username=OLD.username; END;
-            """)
-            if messaging:
-                c.execute("""CREATE TRIGGER IF NOT EXISTS portal_sms_attempt_deleted AFTER DELETE ON message_attempts
-                             BEGIN DELETE FROM portal_sms_attempts WHERE request_id=OLD.request_id; END""")
+            """+("""CREATE TRIGGER IF NOT EXISTS portal_sms_attempt_deleted AFTER DELETE ON message_attempts
+                             BEGIN DELETE FROM portal_sms_attempts WHERE request_id=OLD.request_id; END;""" if messaging else ""))
+        with store.connect() as c:
+            store.begin_write(c)
             if not enabled:
                 c.execute("DELETE FROM portal_sms_grant")
                 c.execute("DELETE FROM portal_sms_secondary_grants")
@@ -154,7 +153,7 @@ class PersonalMessaging:
         sender=sender or self.messaging.sender
         if sender not in self.policies:raise LineUnavailable("Messaging line unavailable")
         with self.store.connect() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             rows={r["sender"]:r for r in self._rows(c) if self.policies.get(r["sender"])==r["policy"]}
             revision,_=self.store.current(c)
         return {"enabled":True,"sender":sender,"mode":self.messaging.mode,"revision":revision,
@@ -166,7 +165,7 @@ class PersonalMessaging:
         sender=body.sender or self.messaging.sender
         if sender not in self.policies:raise LineUnavailable("Messaging line unavailable")
         with self.store.connect() as c:
-            c.execute("BEGIN IMMEDIATE")
+            self.store.begin_write(c)
             self._session(c,actor,authorization,"admin")
             revision,config=self.store.current(c)
             if revision!=body.revision:raise MessageConflict("Configuration changed; refresh")
@@ -191,7 +190,7 @@ class PersonalMessaging:
     def revoke(self,actor,authorization,grant_id):
         if not self.enabled:raise LineUnavailable("Personal messaging is disabled")
         with self.store.connect() as c:
-            c.execute("BEGIN IMMEDIATE");self._session(c,actor,authorization,"admin")
+            self.store.begin_write(c);self._session(c,actor,authorization,"admin")
             revision,_=self.store.current(c)
             row=next((r for r in self._rows(c) if r["grant_id"]==grant_id and self.policies.get(r["sender"])==r["policy"]),None)
             if not row:raise MessageConflict("Line assignment changed; refresh")
@@ -219,7 +218,7 @@ class PersonalMessaging:
 
     def status(self,actor,authorization):
         with self.store.connect() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             row=self._grant(c,actor,authorization,required=False)
         if not row:return {"enabled":False}
         return {"enabled":True,"grant_id":row[0],"sender":row[2],"mode":self.messaging.mode,
@@ -228,14 +227,14 @@ class PersonalMessaging:
     def thread(self,actor,authorization,grant_id,peer):
         if not self.enabled:raise LineUnavailable("Conversation unavailable")
         with self.store.connect() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             grant,since,sender=self._grant(c,actor,authorization,grant_id)
             if peer not in self.messaging.lines[sender]:raise LineUnavailable("Conversation unavailable")
-            rows=c.execute("""SELECT m.timestamp,m.mode,m.kind,m.status,h.body
+            rows=c.execute(f"""SELECT m.timestamp,m.mode,m.kind,m.status,h.body
                               FROM message_text_history h JOIN message_attempts m USING(request_id)
                               JOIN portal_sms_attempts p USING(request_id)
                               WHERE p.grant_id=? AND h.sender=? AND m.recipient=? AND m.timestamp>=?
-                              ORDER BY m.timestamp DESC,m.rowid DESC LIMIT 101""",
+                              ORDER BY m.timestamp DESC,m.{self.store.message_order} DESC LIMIT 101""",
                            (grant,sender,peer,int(time.time())-HISTORY_AGE)).fetchall()
             inbound=inbox_listing(self.inbox_path,sender,peer,since=since)
         messages=[{"at":datetime.fromtimestamp(ts,timezone.utc).isoformat(timespec="microseconds"),

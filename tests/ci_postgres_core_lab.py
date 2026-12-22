@@ -14,6 +14,8 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
 from config import Configuration,Network
 from postgres_core_lab import PostgresCoreLabStore,CoreUnavailable
 from store import Store,Conflict
+from calendar_presence import CalendarPresence,CalendarSignal
+from internal_chat import InternalChat,ChatSend,ChatRead,ChatConflict,ChatUnavailable
 from accounts import (Accounts,Account,AccountWrite,Principal,Login,AuthError,
                       ContactWrite,MFAStart,MFAConfirm,totp)
 
@@ -133,6 +135,49 @@ def run(root,password):
         accounts.logout(tokens[-1])
         rejected(lambda:accounts.resolve(tokens[-1]),AuthError)
     print("Native account assignment, hashed credentials, session revocation/order, MFA replay denial, OIDC binding and private/shared directory passed")
+    # Two independently consenting synthetic accounts, on saved opted-in phones.
+    cfg=reopened.read()[1].model_dump()
+    for n in ("103","104"):
+        cfg["extensions"].append({"number":n,"name":"Synthetic "+n,"password":"p"*24,"share_presence":True})
+    assert reopened.save(5,Configuration.model_validate(cfg))[0]==6
+    create("calendar-one","103")
+    create("calendar-two","104")
+    raw_a,a=accounts.login(Login(username="calendar-one",password=password))
+    raw_b,b=accounts.login(Login(username="calendar-two",password=password))
+    auth_a,auth_b="Bearer "+raw_a,"Bearer "+raw_b
+    calendar=CalendarPresence(reopened,True)
+    chat=InternalChat(reopened,True)
+    grant=calendar.issue(a,auth_a,True)["token"]
+    assert calendar.publish("Bearer "+grant,CalendarSignal(status="busy"))=={"accepted":True}
+    assert calendar.directory(b,auth_b,6)=={"103":"busy"}
+    assert chat.membership(a,auth_a,True)["joined"]
+    assert chat.membership(b,auth_b,True)["joined"]
+    aid=chat.status(b,auth_b)["peers"][0]["id"]
+    bid=chat.status(a,auth_a)["peers"][0]["id"]
+    request=ChatSend(peer=bid,request_id="a"*32,body="Synthetic chat only")
+    assert chat.send(a,auth_a,request)["stored"]
+    rejected(lambda:chat.send(a,auth_a,request),ChatConflict)
+    assert chat.thread(b,auth_b,aid)["messages"][0]["direction"]=="incoming"
+    chat.read(b,auth_b,ChatRead(peer=aid,messages=["a"*32]))
+    assert chat.thread(a,auth_a,bid)["messages"][0]["read"]
+    # Native trigger applies on configuration revision without erasing chat.
+    assert reopened.save(6,reopened.read()[1])[0]==7
+    rejected(lambda:calendar.publish("Bearer "+grant,CalendarSignal(status="free")),AuthError)
+    assert chat.thread(a,auth_a,bid)["messages"]
+    grant=calendar.issue(a,auth_a,True)["token"]
+    # Account credential changes revoke both grants and chat rows in the
+    # same transaction; previous identity cannot read or rejoin.
+    accounts.write(AccountWrite(account=Account(username="calendar-one",display_name="Changed",
+                extension="103",password="Different-synthetic-password-456")),admin)
+    rejected(lambda:calendar.publish("Bearer "+grant,CalendarSignal(status="free")),AuthError)
+    rejected(lambda:chat.status(a,auth_a),AuthError)
+    rejected(lambda:chat.thread(b,auth_b,aid),ChatUnavailable)
+    assert chat.status(b,auth_b)["peers"]==[]
+    with reopened.connect() as c:
+        assert c.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0]==0
+        assert c.execute("SELECT COUNT(*) FROM calendar_signal_grants").fetchone()[0]==0
+    print("Native calendar and chat: consent, message ordering/read scope, revision and account revocation triggers passed")
+
 
 
 if __name__=="__main__":

@@ -12,8 +12,8 @@ CREATE SCHEMA pbx_core;
 REVOKE ALL ON SCHEMA pbx_core FROM PUBLIC;
 GRANT USAGE ON SCHEMA pbx_core TO pbx_core_lab_app;
 CREATE TABLE pbx_core.schema_version (id integer PRIMARY KEY CHECK(id=1),
-    version integer NOT NULL CHECK(version=2), instance_id uuid NOT NULL DEFAULT gen_random_uuid());
-INSERT INTO pbx_core.schema_version(id,version) VALUES(1,2);
+    version integer NOT NULL CHECK(version=3), instance_id uuid NOT NULL DEFAULT gen_random_uuid());
+INSERT INTO pbx_core.schema_version(id,version) VALUES(1,3);
 CREATE TABLE pbx_core.settings (id integer PRIMARY KEY CHECK(id=1),
     revision bigint NOT NULL CHECK(revision>=0), data text NOT NULL);
 INSERT INTO pbx_core.settings VALUES(1,0,'{}');
@@ -60,4 +60,80 @@ GRANT SELECT,INSERT,UPDATE,DELETE ON pbx_core.accounts,pbx_core.account_sessions
     pbx_core.shared_contacts,pbx_core.oidc_bindings,pbx_core.declared_availability,pbx_core.login_attempts
     TO pbx_core_lab_app;
 GRANT USAGE ON SEQUENCE pbx_core.account_sessions_session_order_seq TO pbx_core_lab_app;
+CREATE TABLE pbx_core.calendar_signal_grants(
+    username text PRIMARY KEY,extension text NOT NULL,revision bigint NOT NULL,
+    digest text NOT NULL UNIQUE,expires bigint NOT NULL,last_seen bigint NOT NULL DEFAULT 0,
+    status text NOT NULL DEFAULT '',status_expires bigint NOT NULL DEFAULT 0);
+CREATE TABLE pbx_core.chat_members(
+    username text PRIMARY KEY,extension text NOT NULL,member_id text NOT NULL UNIQUE);
+CREATE TABLE pbx_core.chat_messages(
+    id text PRIMARY KEY,sender text NOT NULL,recipient text NOT NULL,
+    at bigint NOT NULL,body text NOT NULL,seen integer NOT NULL DEFAULT 0 CHECK(seen IN (0,1)),
+    message_order bigint GENERATED ALWAYS AS IDENTITY UNIQUE);
+CREATE INDEX chat_sender_time ON pbx_core.chat_messages(sender,at);
+CREATE INDEX chat_recipient_time ON pbx_core.chat_messages(recipient,at);
+CREATE INDEX chat_time ON pbx_core.chat_messages(at);
+GRANT SELECT,INSERT,UPDATE,DELETE ON pbx_core.calendar_signal_grants,pbx_core.chat_members,pbx_core.chat_messages TO pbx_core_lab_app;
+GRANT USAGE ON SEQUENCE pbx_core.chat_messages_message_order_seq TO pbx_core_lab_app;
+-- Native revocation triggers are transactional with the same settings/account
+-- mutation. Fully qualify relations; no security-definer privilege escalation.
+CREATE FUNCTION pbx_core.calendar_revision_revocation() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+BEGIN
+    DELETE FROM pbx_core.calendar_signal_grants;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER calendar_signal_revision AFTER UPDATE OF revision ON pbx_core.settings
+FOR EACH ROW WHEN (OLD.revision<>NEW.revision)
+EXECUTE FUNCTION pbx_core.calendar_revision_revocation();
+CREATE FUNCTION pbx_core.account_privacy_revocation() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE revoke_calendar boolean; revoke_chat boolean;
+BEGIN
+    IF TG_OP='DELETE' THEN
+        revoke_calendar:=true; revoke_chat:=true;
+    ELSE
+        revoke_calendar:=OLD.extension<>NEW.extension OR OLD.role<>NEW.role OR OLD.enabled<>NEW.enabled
+                         OR OLD.salt<>NEW.salt OR OLD.mfa_secret<>NEW.mfa_secret;
+        revoke_chat:=OLD.extension<>NEW.extension OR OLD.role<>NEW.role OR OLD.enabled<>NEW.enabled
+                     OR OLD.salt<>NEW.salt OR (OLD.mfa_secret<>'' AND NEW.mfa_secret='');
+    END IF;
+    IF revoke_calendar THEN
+        DELETE FROM pbx_core.calendar_signal_grants WHERE username=OLD.username;
+    END IF;
+    IF revoke_chat THEN
+        DELETE FROM pbx_core.chat_messages WHERE sender IN
+            (SELECT member_id FROM pbx_core.chat_members WHERE username=OLD.username)
+            OR recipient IN (SELECT member_id FROM pbx_core.chat_members WHERE username=OLD.username);
+        DELETE FROM pbx_core.chat_members WHERE username=OLD.username;
+    END IF;
+    IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER account_privacy_update AFTER UPDATE OF extension,role,enabled,salt,mfa_secret ON pbx_core.accounts
+FOR EACH ROW EXECUTE FUNCTION pbx_core.account_privacy_revocation();
+CREATE TRIGGER account_privacy_delete AFTER DELETE ON pbx_core.accounts
+FOR EACH ROW EXECUTE FUNCTION pbx_core.account_privacy_revocation();
+CREATE FUNCTION pbx_core.binding_privacy_revocation() RETURNS trigger
+LANGUAGE plpgsql SET search_path=pg_catalog AS $$
+DECLARE owner_name text;
+BEGIN
+    IF TG_OP='INSERT' THEN owner_name:=NEW.username; ELSE owner_name:=OLD.username; END IF;
+    DELETE FROM pbx_core.calendar_signal_grants WHERE username=owner_name;
+    IF TG_OP='UPDATE' THEN
+        DELETE FROM pbx_core.calendar_signal_grants WHERE username=NEW.username;
+    END IF;
+    DELETE FROM pbx_core.chat_messages WHERE sender IN
+        (SELECT member_id FROM pbx_core.chat_members WHERE username=owner_name)
+        OR recipient IN (SELECT member_id FROM pbx_core.chat_members WHERE username=owner_name);
+    DELETE FROM pbx_core.chat_members WHERE username=owner_name;
+    IF TG_OP='DELETE' THEN RETURN OLD; END IF;
+    RETURN NEW;
+END;
+$$;
+CREATE TRIGGER binding_privacy_change AFTER INSERT OR UPDATE OR DELETE ON pbx_core.oidc_bindings
+FOR EACH ROW EXECUTE FUNCTION pbx_core.binding_privacy_revocation();
+REVOKE ALL ON FUNCTION pbx_core.calendar_revision_revocation(),pbx_core.account_privacy_revocation(),pbx_core.binding_privacy_revocation() FROM PUBLIC;
 COMMIT;

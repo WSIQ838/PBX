@@ -31,8 +31,7 @@ class CalendarLimited(Exception):pass
 class CalendarPresence:
     def __init__(self,store,enabled,mfa_policy="optional",now=time.time):
         self.store,self.enabled,self.mfa_policy,self.now=store,enabled,mfa_policy,now
-        with store.connect() as c:
-            c.executescript("""
+        store.initialize_feature("calendar_presence","""
                 CREATE TABLE IF NOT EXISTS calendar_signal_grants (
                     username TEXT PRIMARY KEY, extension TEXT NOT NULL,
                     revision INTEGER NOT NULL, digest TEXT NOT NULL UNIQUE,
@@ -64,8 +63,8 @@ class CalendarPresence:
 
     def cleanup(self):
         with self.store.connect() as c:
-            c.execute("PRAGMA secure_delete=ON")
-            c.execute("BEGIN IMMEDIATE")
+            self.store.enable_secure_delete(c)
+            self.store.begin_write(c)
             if not self.enabled:c.execute("DELETE FROM calendar_signal_grants")
             else:self._prune(c,int(self.now()))
 
@@ -96,14 +95,14 @@ class CalendarPresence:
 
     def status(self,actor,authorization):
         with self.store.connect() as c:
-            c.execute("BEGIN");now=int(self.now())
+            self.store.begin_read(c);now=int(self.now())
             rev,eligible=self._actor(c,actor,authorization,now)
             return self._own_status(c,actor,rev,eligible and self.enabled,now)
 
     def issue(self,actor,authorization,confirmed):
         if not self.enabled or not confirmed:raise CalendarDenied("Explicit calendar sharing consent required")
         with self.store.connect() as c:
-            c.execute("PRAGMA secure_delete=ON");c.execute("BEGIN IMMEDIATE");now=int(self.now())
+            self.store.enable_secure_delete(c);self.store.begin_write(c);now=int(self.now())
             rev,eligible=self._actor(c,actor,authorization,now)
             if not eligible:raise CalendarDenied("Enable saved directory presence sharing first")
             self._prune(c,now)
@@ -117,7 +116,7 @@ class CalendarPresence:
 
     def revoke(self,actor,authorization):
         with self.store.connect() as c:
-            c.execute("PRAGMA secure_delete=ON");c.execute("BEGIN IMMEDIATE");now=int(self.now())
+            self.store.enable_secure_delete(c);self.store.begin_write(c);now=int(self.now())
             rev,eligible=self._actor(c,actor,authorization,now)
             c.execute("DELETE FROM calendar_signal_grants WHERE username=?",(actor.username,))
             self.store.audit_event(c,"calendar-presence-revoke",rev,actor.username)
@@ -127,7 +126,7 @@ class CalendarPresence:
         raw=authorization[7:] if authorization.startswith("Bearer ") else ""
         if not self.enabled or not TOKEN.fullmatch(raw):raise AuthError("Invalid or expired calendar credential")
         with self.store.connect() as c:
-            c.execute("PRAGMA secure_delete=ON");c.execute("BEGIN IMMEDIATE");now=int(self.now())
+            self.store.enable_secure_delete(c);self.store.begin_write(c);now=int(self.now())
             rev,cfg=self.store.current(c)
             row=c.execute("""SELECT g.username,g.extension,g.expires,g.last_seen,a.mfa_secret
                 FROM calendar_signal_grants g JOIN accounts a ON g.username=a.username AND g.extension=a.extension
@@ -148,7 +147,7 @@ class CalendarPresence:
         if not self.enabled:return {}
         now=int(self.now()) if now is None else now
         with self.store.connect() as c:
-            c.execute("BEGIN")
+            self.store.begin_read(c)
             actual,_=self._actor(c,actor,authorization,now)
             _,cfg=self.store.current(c)
             if actual!=rev:raise CalendarDenied("Configuration changed; refresh")

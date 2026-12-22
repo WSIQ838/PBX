@@ -332,6 +332,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def service_worker():
         return FileResponse(STATIC/"sw.js",media_type="application/javascript",headers={"Service-Worker-Allowed":"/"})
 
+    @app.get("/livez")
+    def live():
+        # Process-only probe; do not query a potentially unavailable database.
+        return {"status": "ok", "component": "admin"}
+
     @app.get("/healthz")
     def health():
         store.read()

@@ -24,6 +24,7 @@ shared `Store` state methods against constrained native PostgreSQL tables:
 - Native schema v4 adds desk inventory and one-time TLS enrollment, branch fleet telemetry/enrollment and separate signed encrypted delivery. The native database is initialized with the C locale and UTF-8 encoding, preserving existing ASCII case-insensitive name/tag rules. No actual device or branch command is sent.
 - Native schema v5 adds preview-only external messaging/history and dedicated personal-line grant storage; stable attempt ordering and transactionally coupled logical revocation of origin and per-owner visibility links. Both the application lab and native schema disallow live carrier messages.
 - The actual admin API factory runs in an in-process HTTPS test client against the synthetic PostgreSQL schema, with real route permissions, stale revision denial, encrypted portable backup/restore, restored-session revocation and sanitized state failure. No network listener or live engine/carrier is started.
+- Startup structural catalog verification requires exact owned tables and table/sequence privileges, immutable identity column privileges, no inherited roles, active scoped revocation triggers, exact provisioned trigger function-body digests and three required valid uniqueness indexes. It is not full PostgreSQL schema attestation and does not prevent a bootstrap administrator from changing a running database.
 - Local core-lab marker preventing accidental SQLite initialization in the
   same directory. An existing SQLite database or sidecar is refused.
 
@@ -78,7 +79,7 @@ docker compose -p pbx-core-postgres-lab -f compose.yaml -f compose.core-postgres
 ```
 
 Access `http://127.0.0.1:18091` for the disposable synthetic UI. The
-`/healthz` endpoint measures process liveness, while `/readyz` checks the
+`/livez` endpoint measures process liveness, while `/readyz` and the existing `/healthz` check the
 selected database and returns 503 on failure. The persisted UUID in
 `core-postgres-lab.identity` prevents opening the state volume with SQLite
 and prevents selecting a different database. Unavailable PostgreSQL is

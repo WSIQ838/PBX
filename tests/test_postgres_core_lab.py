@@ -5,8 +5,10 @@ import tempfile
 import unittest
 from unittest.mock import Mock,patch
 import os
+import re
+import hashlib
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
-from postgres_core_lab import AccountRow,Connection,PostgresCoreLabStore,PostgresCoreRuntimeLabStore,CoreUnavailable,MARKER
+from postgres_core_lab import FUNCTION_SHA256,AccountRow,Connection,PostgresCoreLabStore,PostgresCoreRuntimeLabStore,CoreUnavailable,MARKER
 from store import Store
 
 class CoreLabTests(unittest.TestCase):
@@ -60,6 +62,30 @@ class CoreLabTests(unittest.TestCase):
             with patch.dict(os.environ,env,clear=True):
                 with self.assertRaises(RuntimeError):
                     from_postgres_core_lab_env()
+
+    def test_schema_function_fingerprints_match_provisioning_source(self):
+        schema=(Path(__file__).resolve().parents[1]/"tools/postgres_core_lab_schema.sql").read_text()
+        bodies={name:hashlib.sha256(body.encode()).hexdigest() for name,body in
+                re.findall(r"CREATE FUNCTION pbx_core\.(\w+)\(\).*?AS \$\$(.*?)\$\$;",schema,re.S)}
+        self.assertEqual(bodies,FUNCTION_SHA256)
+        self.assertEqual(len(bodies),5)
+
+    def test_liveness_remains_independent_of_unavailable_storage(self):
+        from main import create_app
+        from config import Network
+        from fastapi.testclient import TestClient
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            store=Store(root/"state",root/"generated")
+            token="synthetic-admin-token-"+"a"*32
+            client=TestClient(create_app(store,token,Network()))
+            self.assertEqual(client.get("/livez").status_code,200)
+            with patch.object(store,"read",side_effect=CoreUnavailable("private detail")):
+                self.assertEqual(client.get("/livez").json(),{"status":"ok","component":"admin"})
+                for path in ("/healthz","/readyz","/api/state"):
+                    result=client.get(path,headers={"Authorization":"Bearer "+token})
+                    self.assertEqual(result.status_code,503)
+                    self.assertEqual(result.json(),{"detail":"PBX state unavailable"})
 
     def test_uuid_rejected(self):
         for bad in ("invalid","AB123456-7890-4321-8765-ABCDEF012345",None):

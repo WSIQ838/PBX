@@ -2,9 +2,11 @@
 
 Development updates are listed here and summarized in [README.md](README.md). See [roadmap](docs/roadmap.md) for remaining scope. An entry marked Added describes implemented code, not live hardware verification or production readiness.
 
-## 0.2.0 — Unreleased development branch (December 16–21, 2026)
+## 0.2.0 — Unreleased development branch (December 16–22, 2026)
 
 ### Added
+- Corrected Docker outage acceptance: independent process-only `/livez` while legacy `/healthz`, `/readyz` and state calls fail closed on storage failure; added source regression covering all four routes.
+- Native PostgreSQL lab startup catalog guard: exact owned tables and table/sequence privileges, immutable identity column privileges, no inherited roles, required enabled revocation triggers and provisioned function-body digests, and required valid uniqueness indexes. Nine source tests passed; native disabled-trigger and inherited-role refusal fixture added. This is a startup structural guard, not full production security review.
 - Optional private disposable Docker PostgreSQL control-plane runtime lab, dedicated database/role/secrets/network, actual admin factory, new-volume/pristine-target and sticky marker checks, separate database readiness and sanitized outage refusal, no silent SQLite fallback; native runtime and image-security fixtures. Seven adapter tests passed. No existing-PBX cutover, recovery helper compatibility or Windows acceptance.
 - Native PostgreSQL lab admin HTTP API integration and encrypted portable configuration backup/restore, shared transaction/table hooks for backup and active-call control paths, sanitized backend-unavailable 503 and unchanged generated snapshot after a restore. Existing SQLite backup/service tests passed; [native API acceptance passed](https://github.com/WSIQ838/PBX/actions/runs/51196374267). No production runtime selection or live calls.
 - Synthetic PostgreSQL core lab v5: preview-only message/origin/history storage, dedicated personal-line grants and visibility links, deterministic message attempt ordering, portable bounded pruning, native account/OIDC/attempt/grant revocation triggers and explicit app/schema refusal of live carrier messaging. All 15 focused existing SQLite message tests passed; [native preview messaging passed](https://github.com/WSIQ838/PBX/actions/runs/51195975257). No production messaging migration or live provider traffic.

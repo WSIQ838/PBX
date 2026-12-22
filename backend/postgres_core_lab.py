@@ -1,13 +1,14 @@
 """Native PostgreSQL implementation of the core Store contract in a lab ONLY.
 
-No main.py/Compose runtime selection, production account retention, online migration,
-cross-volume atomicity or HA. A fixed loopback endpoint is reserved for the
-disposable native CI database; it cannot connect to the CDR service.
+No production runtime selection, account retention, online migration, cross-volume
+atomicity or HA. Fixed endpoints are reserved for the disposable native CI and
+private core Compose databases; neither can connect to the CDR service.
 """
 from __future__ import annotations
 
 from contextlib import contextmanager
 import os
+import hashlib
 from pathlib import Path
 import re
 import uuid
@@ -20,6 +21,46 @@ USER = "pbx_core_lab_app"
 PORT = 55433
 VERSION = 5
 MARKER = "core-postgres-lab.identity"
+
+# Startup structural contract. Exact owner, role grants and revocation
+# trigger function bodies are checked; a damaged schema never becomes a lab
+# runtime. This is not a substitute for a production database audit.
+BOOTSTRAP = "pbx_core_lab_bootstrap"
+TABLES = frozenset((
+    "schema_version","settings","previous_settings","audit","prompts","calendar_identity",
+    "accounts","account_sessions","shared_contacts","oidc_bindings","declared_availability",
+    "login_attempts","calendar_signal_grants","chat_members","chat_messages","enrollments",
+    "device_inventory","branch_fleet_sites","branch_delivery_sites","message_attempts",
+    "message_origins","message_text_history","portal_sms_grant","portal_sms_attempts",
+    "portal_sms_secondary_grants",
+))
+TABLE_GRANTS = {name:frozenset(("SELECT","INSERT","UPDATE","DELETE")) for name in TABLES}
+TABLE_GRANTS.update({
+    "schema_version":frozenset(("SELECT",)),
+    "calendar_identity":frozenset(("SELECT",)),
+    "settings":frozenset(("SELECT","UPDATE")),
+    "previous_settings":frozenset(("SELECT","INSERT","UPDATE")),
+    "audit":frozenset(("SELECT","INSERT","DELETE")),
+})
+PRIVILEGES=("SELECT","INSERT","UPDATE","DELETE","TRUNCATE","REFERENCES","TRIGGER")
+SEQUENCES=frozenset(("audit_id_seq","account_sessions_session_order_seq",
+                     "chat_messages_message_order_seq","message_attempts_attempt_order_seq"))
+TRIGGERS={
+    ("settings","calendar_signal_revision"):("calendar_revision_revocation",17,True),
+    ("accounts","account_privacy_update"):("account_privacy_revocation",17,False),
+    ("accounts","account_privacy_delete"):("account_privacy_revocation",9,False),
+    ("oidc_bindings","binding_privacy_change"):("binding_privacy_revocation",29,False),
+    ("message_attempts","message_attempt_deleted"):("message_attempt_revocation",9,False),
+    ("portal_sms_grant","personal_primary_deleted"):("personal_grant_revocation",9,False),
+    ("portal_sms_secondary_grants","personal_secondary_deleted"):("personal_grant_revocation",9,False),
+}
+INDEXES={
+    "enabled_extension_account":("accounts",True),
+    "device_asset_nocase":("device_inventory",False),
+    "branch_name_nocase":("branch_fleet_sites",False),
+}
+FUNCTION_SHA256 = {'calendar_revision_revocation': '15d1d4c6ea78085517703ef819d2673dc39bad7b80110a6c77620001aa7f824e', 'account_privacy_revocation': '15891007cc058c177f8c53ae7f6a268b4fd99ce934fd5f89b1af302db78cbc19', 'binding_privacy_revocation': 'd19cac49a045645a794de2db8beaf8758f07b5e9ac3f1c655cc37cdd931fb391', 'message_attempt_revocation': 'e7dc10e46174804c15cc644ad7c7730eb957cc52bb1b5a2b2b9ef92b0348ba2d', 'personal_grant_revocation': '0659c269ac270d71982af668824470c7b65995422c6e8f9a41e6aab125fd8f5a'}
+
 
 
 class CoreUnavailable(StoreUnavailable):
@@ -90,6 +131,7 @@ class PostgresCoreLabStore(Store):
             self.instance=marker.read_text().strip()
             self.check_uuid(self.instance)
         with self.connect() as c:
+            self.verify_catalog(c)
             self.current(c)
             namespace=c.execute("SELECT namespace FROM calendar_identity WHERE id=1").fetchone()
             if not namespace or not re.fullmatch(r"[a-f0-9]{32}",namespace[0]):
@@ -144,9 +186,10 @@ class PostgresCoreLabStore(Store):
                     rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls,
                     has_schema_privilege(current_user,'pbx_core','CREATE'),
                     has_database_privilege(current_user,current_database(),'CREATE'),
-                    has_database_privilege(current_user,current_database(),'TEMP')
+                    has_database_privilege(current_user,current_database(),'TEMP'),
+                    EXISTS(SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=pg_roles.oid)
                     FROM pg_catalog.pg_roles WHERE rolname=current_user""").fetchone()
-                if role!=(DB,USER,False,False,False,False):
+                if role!=(DB,USER,False,False,False,False,False):
                     raise CoreUnavailable("Core lab role is not isolated")
                 meta=raw.execute("SELECT version,instance_id::text FROM pbx_core.schema_version WHERE id=1").fetchone()
                 if not meta or meta[0]!=VERSION:
@@ -158,6 +201,66 @@ class PostgresCoreLabStore(Store):
                 yield Connection(raw)
         except psycopg.Error:
             raise CoreUnavailable("Core lab database operation refused or unconfirmed") from None
+
+    @staticmethod
+    def verify_catalog(conn):
+        table_rows=conn.execute("""SELECT c.relname,pg_get_userbyid(c.relowner),p.privilege,
+            has_table_privilege(current_user,c.oid,p.privilege)
+            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+            CROSS JOIN unnest(ARRAY['SELECT','INSERT','UPDATE','DELETE','TRUNCATE','REFERENCES','TRIGGER']) p(privilege)
+            WHERE n.nspname='pbx_core' AND c.relkind='r'""").fetchall()
+        grants={}
+        for name,owner,privilege,allowed in table_rows:
+            if owner!=BOOTSTRAP or privilege not in PRIVILEGES:
+                raise CoreUnavailable("Unexpected core lab table ownership")
+            grants.setdefault(name,set())
+            if allowed:
+                grants[name].add(privilege)
+        if grants!=TABLE_GRANTS or len(table_rows)!=len(TABLES)*len(PRIVILEGES):
+            raise CoreUnavailable("Unexpected core lab table or grants")
+        # A column-only grant must not bypass immutable identity privileges.
+        identity_privileges=conn.execute("""SELECT c.relname,
+            has_any_column_privilege(current_user,c.oid,'INSERT'),
+            has_any_column_privilege(current_user,c.oid,'UPDATE'),
+            has_any_column_privilege(current_user,c.oid,'REFERENCES')
+            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='pbx_core' AND c.relname IN ('schema_version','calendar_identity')""").fetchall()
+        if set(identity_privileges)!={("schema_version",False,False,False),("calendar_identity",False,False,False)}:
+            raise CoreUnavailable("Unexpected identity column privilege")
+        sequence_rows=conn.execute("""SELECT c.relname,pg_get_userbyid(c.relowner),
+            has_sequence_privilege(current_user,c.oid,'USAGE'),
+            has_sequence_privilege(current_user,c.oid,'SELECT'),
+            has_sequence_privilege(current_user,c.oid,'UPDATE')
+            FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+            WHERE n.nspname='pbx_core' AND c.relkind='S'""").fetchall()
+        if set(sequence_rows)!={(name,BOOTSTRAP,True,False,False) for name in SEQUENCES}:
+            raise CoreUnavailable("Unexpected core lab sequence grants")
+        actual={}
+        for table,trigger,enabled,kind,condition,function,namespace,owner,definer,source,options in conn.execute("""
+            SELECT c.relname,t.tgname,t.tgenabled::text,t.tgtype::integer,t.tgqual IS NOT NULL,
+            p.proname,pn.nspname,pg_get_userbyid(p.proowner),p.prosecdef,p.prosrc,p.proconfig
+            FROM pg_catalog.pg_trigger t JOIN pg_catalog.pg_class c ON c.oid=t.tgrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+            JOIN pg_catalog.pg_proc p ON p.oid=t.tgfoid
+            JOIN pg_catalog.pg_namespace pn ON pn.oid=p.pronamespace
+            WHERE n.nspname='pbx_core' AND NOT t.tgisinternal"""):
+            if (enabled!="O" or namespace!="pbx_core" or owner!=BOOTSTRAP or definer
+                    or options!=["search_path=pg_catalog"]
+                    or hashlib.sha256(source.encode()).hexdigest()!=FUNCTION_SHA256.get(function)):
+                raise CoreUnavailable("Unexpected or disabled core lab revocation trigger")
+            actual[(table,trigger)]=(function,kind,condition)
+        if actual!=TRIGGERS:
+            raise CoreUnavailable("Missing or unexpected core lab revocation trigger")
+        indexes={}
+        for name,table,unique,valid,ready,partial in conn.execute("""SELECT i.relname,t.relname,x.indisunique,x.indisvalid,x.indisready,x.indpred IS NOT NULL
+            FROM pg_catalog.pg_index x JOIN pg_catalog.pg_class i ON i.oid=x.indexrelid
+            JOIN pg_catalog.pg_class t ON t.oid=x.indrelid JOIN pg_catalog.pg_namespace n ON n.oid=t.relnamespace
+            WHERE n.nspname='pbx_core' AND i.relname IN ('enabled_extension_account','device_asset_nocase','branch_name_nocase')"""):
+            if not (unique and valid and ready):
+                raise CoreUnavailable("Invalid core lab uniqueness index")
+            indexes[name]=(table,partial)
+        if indexes!=INDEXES:
+            raise CoreUnavailable("Missing core lab uniqueness index")
 
     def begin_write(self, conn):
         # Every core mutation serializes on the singleton, including prompt

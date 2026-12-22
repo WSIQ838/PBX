@@ -24,6 +24,7 @@ shared `Store` state methods against constrained native PostgreSQL tables:
 - Native schema v4 adds desk inventory and one-time TLS enrollment, branch fleet telemetry/enrollment and separate signed encrypted delivery. The native database is initialized with the C locale and UTF-8 encoding, preserving existing ASCII case-insensitive name/tag rules. No actual device or branch command is sent.
 - Native schema v5 adds preview-only external messaging/history and dedicated personal-line grant storage; stable attempt ordering and transactionally coupled logical revocation of origin and per-owner visibility links. Both the application lab and native schema disallow live carrier messages.
 - The actual admin API factory runs in an in-process HTTPS test client against the synthetic PostgreSQL schema, with real route permissions, stale revision denial, encrypted portable backup/restore, restored-session revocation and sanitized state failure. No network listener or live engine/carrier is started.
+- Native schema v6 gives committed audit events contiguous transactionally allocated IDs (rather than rollback-prone sequence IDs), and provisions a separate disabled-by-default audit-reader role with narrowly scoped read grants.
 - Startup structural catalog verification requires exact owned tables and table/sequence privileges, immutable identity column privileges, no inherited roles, active scoped revocation triggers, exact provisioned trigger function-body digests and three required valid uniqueness indexes. It is not full PostgreSQL schema attestation and does not prevent a bootstrap administrator from changing a running database.
 - Local core-lab marker preventing accidental SQLite initialization in the
   same directory. An existing SQLite database or sidecar is refused.
@@ -46,8 +47,9 @@ need independent native implementation and tests. SQLite
 secure-delete semantics cannot be silently mapped to PostgreSQL MVCC/WAL;
 retention, encrypted storage and deletion requirements need explicit design.
 Tools that currently read the SQLite file directly (deployment checks,
-signed audit checkpoint, physical recovery and scheduled backups) need
-PostgreSQL-aware implementations. An offline migration needs exact constraints,
+physical recovery and scheduled backups) need PostgreSQL-aware implementations.
+A separate native signed-audit reader is now provided for the fixed loopback
+lab only; private-network deployment and independent scheduling remain open. An offline migration needs exact constraints,
 stable identities, secret handling, and application-level verification.
 Filesystem publication must also be reconciled against database commit
 failures before a production rollout. HA additionally requires fencing,
@@ -59,7 +61,7 @@ lab class to the running PBX or treat it as a supported migration target.
 
 Use a new **Linux-only disposable** Compose project, never the active PBX
 project or any existing state/generated volumes. This overlay uses a separate
-PostgreSQL 17 image/database with schema v5, fixed private network and restricted
+PostgreSQL 17 image/database with schema v6, fixed private network and restricted
 application role. It starts the same admin application through the explicit
 lab factory. Asterisk is profile-disabled, and production external integrations,
 scheduled backups, existing SQLite state and incompatible or already-used
@@ -94,3 +96,32 @@ existing project or database to initialize it. Portable encrypted
 configuration backup and restore are tested in isolation; a complete native
 database migration, on-host credential/retention design, coordinated backup,
 PITR, HA and Windows-host deployment remain open.
+
+## Independent native signed-audit rehearsal
+
+Schema v6 provisions `pbx_core_lab_audit` with NOLOGIN by default; a
+disposable bootstrap operator may provision independent credentials for
+the native loopback CI reader. The reader is never given the admin or
+bootstrap password or access to configuration data or account tables. It
+validates its own grants, schema version and explicitly pinned database
+UUID inside one repeatable-read, read-only transaction, signs the existing
+checkpoint format and refuses gaps or oversized audit evidence. Existing
+checkpoint verification and independent overlap/archive tools can verify
+the signature without access to PostgreSQL. Audit IDs are allocated
+under the same settings lock and rolled back with the action.
+
+The loopback-only signer command is:
+
+```sh
+python backend/postgres_core_audit.py --password-file /protected/audit-password \
+  --key /protected/signing.pem --instance synthetic-core \
+  --database-uuid YOUR_VERIFIED_LAB_DATABASE_UUID
+```
+
+The native fixture provisions its separate temporary password, verifies
+signatures and overlap after a rolled-back event, rejects the wrong
+database UUID, and checks actual forbidden reader queries. Do not enable
+the reader on a real PBX or mount the signing key into the admin container.
+This does not provide immutable storage or prove the database was never
+tampered with. Existing v5 disposable databases are intentionally not
+upgraded in place.

@@ -87,6 +87,23 @@ class CoreLabTests(unittest.TestCase):
                     self.assertEqual(result.status_code,503)
                     self.assertEqual(result.json(),{"detail":"PBX state unavailable"})
 
+    def test_native_audit_allocates_id_under_transaction_lock(self):
+        store=object.__new__(PostgresCoreLabStore)
+        conn=Mock()
+        conn.execute.return_value.fetchone.return_value=(1,)
+        store.audit_event(conn,"synthetic",0)
+        queries=[call.args[0] for call in conn.execute.call_args_list]
+        self.assertIn("FOR UPDATE",queries[0])
+        self.assertIn("COALESCE(MAX(id),0)+1",queries[1])
+        self.assertIn("DELETE FROM audit",queries[2])
+        self.assertNotIn("nextval",str(queries))
+
+    def test_native_signer_refuses_malformed_identity_before_connect(self):
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from postgres_core_audit import create_postgres_checkpoint
+        with self.assertRaises(CoreUnavailable):
+            create_postgres_checkpoint(Path("/not-a-real-secret"),Ed25519PrivateKey.generate(),"lab","bad-uuid")
+
     def test_uuid_rejected(self):
         for bad in ("invalid","AB123456-7890-4321-8765-ABCDEF012345",None):
             with self.assertRaises(CoreUnavailable):

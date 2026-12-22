@@ -307,6 +307,43 @@ def run(root,password):
             assert failed.status_code==503 and failed.json()=={"detail":"PBX state unavailable"}
     assert not (root/"state"/"pbx.sqlite3").exists()
     print("Native admin HTTP API authorization, stale revision, encrypted config backup/restore, session revocation, frozen generated state and sanitized database refusal passed")
+    # Independent reader uses a completely different password and cannot
+    # retrieve configuration, account data or write audit evidence.
+    from audit_checkpoint import verify,compare
+    from postgres_core_audit import create_postgres_checkpoint
+    from postgres_core_lab import DB,PORT
+    from postgres_cdr import read_password
+    import psycopg
+    audit_secret=Path(os.environ["PBX_CORE_LAB_AUDIT_PASSWORD_FILE"])
+    key=Ed25519PrivateKey.generate()
+    def checkpoint():
+        return verify(create_postgres_checkpoint(audit_secret,key,"synthetic-core",reopened.instance),
+                      key.public_key(),"synthetic-core")
+    older=checkpoint()
+    def failed_write():
+        with reopened.connect() as c:
+            reopened.audit_event(c,"synthetic-rolled-back",8)
+            raise RuntimeError("rollback after inserting audit event")
+    rejected(failed_write,RuntimeError)
+    with reopened.connect() as c:
+        reopened.audit_event(c,"synthetic-audit-success",8)
+    newer=checkpoint()
+    assert newer["events"][-1]["id"]==older["events"][-1]["id"]+1
+    assert newer["events"][-1]["action"]=="synthetic-audit-success"
+    assert compare(older,newer)["overlap"]==len(older["events"])
+    rejected(lambda:create_postgres_checkpoint(audit_secret,key,"synthetic-core",
+             "00000000-0000-0000-0000-000000000000"),CoreUnavailable)
+    for sql in ("SELECT data FROM pbx_core.settings","SELECT * FROM pbx_core.accounts",
+                "SELECT * FROM pbx_core.calendar_identity","DELETE FROM pbx_core.audit",
+                "UPDATE pbx_core.settings SET revision=0","CREATE TEMP TABLE prohibited(id integer)"):
+        def prohibited():
+            with psycopg.connect(host="127.0.0.1",port=PORT,dbname=DB,user="pbx_core_lab_audit",
+                                 password=read_password(audit_secret),connect_timeout=5) as conn:
+                conn.execute(sql)
+        rejected(prohibited,psycopg.errors.InsufficientPrivilege)
+    assert checkpoint()["events"][-1]["action"]=="synthetic-audit-success"
+    print("Independent native audit reader, signed overlap, no rollback gap, UUID pinning and least privilege passed")
+
 
 
 

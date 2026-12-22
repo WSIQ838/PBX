@@ -2,10 +2,10 @@ name: PBX native PostgreSQL core Store lab
 on:
   pull_request:
     branches: [main]
-    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/enrollment.py','backend/branch_fleet.py','backend/branch_delivery.py','backend/messaging.py','backend/personal_messaging.py','backend/backup.py','backend/main.py','backend/postgres_core_lab.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tests/*postgres_core_lab.py','.github/workflows/postgres-core-lab.yml']
+    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/enrollment.py','backend/branch_fleet.py','backend/branch_delivery.py','backend/messaging.py','backend/personal_messaging.py','backend/backup.py','backend/main.py','backend/postgres_core_lab.py','backend/postgres_core_audit.py','backend/audit_checkpoint.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tests/*postgres_core_lab.py','.github/workflows/postgres-core-lab.yml']
   push:
     branches: [main]
-    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/enrollment.py','backend/branch_fleet.py','backend/branch_delivery.py','backend/messaging.py','backend/personal_messaging.py','backend/backup.py','backend/main.py','backend/postgres_core_lab.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tests/*postgres_core_lab.py','.github/workflows/postgres-core-lab.yml']
+    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/enrollment.py','backend/branch_fleet.py','backend/branch_delivery.py','backend/messaging.py','backend/personal_messaging.py','backend/backup.py','backend/main.py','backend/postgres_core_lab.py','backend/postgres_core_audit.py','backend/audit_checkpoint.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tests/*postgres_core_lab.py','.github/workflows/postgres-core-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -32,7 +32,8 @@ jobs:
           root=Path(os.environ["PBX_CI_FOLDER"])
           for name,data in {
               "pg.env":"POSTGRES_USER=pbx_core_lab_bootstrap\nPOSTGRES_DB=pbx_core_lab\nPOSTGRES_INITDB_ARGS=--locale=C --encoding=UTF8\nPOSTGRES_PASSWORD="+secrets.token_hex(32)+"\n",
-              "app-password":secrets.token_hex(32)
+              "app-password":secrets.token_hex(32),
+              "audit-password":secrets.token_hex(32)
           }.items():
               with os.fdopen(os.open(root/name,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:f.write(data)
           PY
@@ -49,6 +50,15 @@ jobs:
           docker exec -i -e PBX_CORE_LAB_APP_PASSWORD -e 'PGOPTIONS=-c log_statement=none -c log_min_error_statement=panic' pbx-ci-postgres-core \
             psql -X -q -U pbx_core_lab_bootstrap -d pbx_core_lab < tools/postgres_core_lab_schema.sql
           unset PBX_CORE_LAB_APP_PASSWORD
+          export PBX_CORE_LAB_AUDIT_PASSWORD="$(cat "$folder/audit-password")"
+          docker exec -i -e PBX_CORE_LAB_AUDIT_PASSWORD -e 'PGOPTIONS=-c log_statement=none -c log_min_error_statement=panic' pbx-ci-postgres-core \
+            psql -X -q -v ON_ERROR_STOP=1 -U pbx_core_lab_bootstrap -d pbx_core_lab <<'SQL'
+          \getenv password PBX_CORE_LAB_AUDIT_PASSWORD
+          ALTER ROLE pbx_core_lab_audit LOGIN PASSWORD :'password';
+          \unset password
+          SQL
+          unset PBX_CORE_LAB_AUDIT_PASSWORD
+          echo "PBX_CORE_LAB_AUDIT_PASSWORD_FILE=$folder/audit-password" >> "$GITHUB_ENV"
           echo "PBX_CORE_LAB_APP_PASSWORD_FILE=$folder/app-password" >> "$GITHUB_ENV"
       - name: Exercise real PostgreSQL core storage contract
         run: .core-venv/bin/python tests/ci_postgres_core_lab.py

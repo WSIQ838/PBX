@@ -7,6 +7,7 @@ private core Compose databases; neither can connect to the CDR service.
 from __future__ import annotations
 
 from contextlib import contextmanager
+from datetime import datetime,timezone
 import os
 import hashlib
 from pathlib import Path
@@ -19,7 +20,7 @@ from store import Store,StoreUnavailable
 DB = "pbx_core_lab"
 USER = "pbx_core_lab_app"
 PORT = 55433
-VERSION = 5
+VERSION = 6
 MARKER = "core-postgres-lab.identity"
 
 # Startup structural contract. Exact owner, role grants and revocation
@@ -43,7 +44,7 @@ TABLE_GRANTS.update({
     "audit":frozenset(("SELECT","INSERT","DELETE")),
 })
 PRIVILEGES=("SELECT","INSERT","UPDATE","DELETE","TRUNCATE","REFERENCES","TRIGGER")
-SEQUENCES=frozenset(("audit_id_seq","account_sessions_session_order_seq",
+SEQUENCES=frozenset(("account_sessions_session_order_seq",
                      "chat_messages_message_order_seq","message_attempts_attempt_order_seq"))
 TRIGGERS={
     ("settings","calendar_signal_revision"):("calendar_revision_revocation",17,True),
@@ -261,6 +262,16 @@ class PostgresCoreLabStore(Store):
             indexes[name]=(table,partial)
         if indexes!=INDEXES:
             raise CoreUnavailable("Missing core lab uniqueness index")
+
+    def audit_event(self, conn, action, revision, actor="local-recovery", subject=""):
+        # PostgreSQL sequences advance even when a write rolls back. Allocate
+        # committed audit IDs under the shared transaction lock instead, so the
+        # signed checkpoint's contiguous retained-history contract is preserved.
+        self.begin_write(conn)
+        conn.execute("""INSERT INTO audit(id,at,action,revision,actor,subject)
+            SELECT COALESCE(MAX(id),0)+1,?,?,?,?,? FROM audit""",
+            (datetime.now(timezone.utc).isoformat(),action,revision,actor,subject))
+        conn.execute("DELETE FROM audit WHERE id <= (SELECT COALESCE(MAX(id),0)-1000 FROM audit)")
 
     def begin_write(self, conn):
         # Every core mutation serializes on the singleton, including prompt

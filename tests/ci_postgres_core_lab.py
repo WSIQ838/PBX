@@ -11,6 +11,7 @@ from unittest.mock import patch
 import wave
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"tools"))
 from config import Configuration,Network
 from postgres_core_lab import PostgresCoreLabStore,CoreUnavailable
 from store import Store,Conflict
@@ -42,6 +43,44 @@ def run(root,password):
     assert store.read()[0]==0
     assert not (root/"state"/"pbx.sqlite3").exists()
     rejected(lambda:Store(root/"state",root/"generated"),RuntimeError)
+    # Typed source data is tested against the actual native runtime schema
+    # and transactionally rolled back before the ordinary native Store tests.
+    from postgres_core_rehearsal import rehearse
+    import hashlib
+    migration=Store(root/"migration-source",root/"migration-generated")
+    preview_messaging=Messaging(migration,"preview","+12025550101",["+12025550102"],history=True)
+    create_app(migration,"synthetic-migration-recovery-"+"z"*32,Network(),messaging=preview_messaging)
+    wav=io.BytesIO()
+    with wave.open(wav,"wb") as stream:
+        stream.setparams((1,2,8000,0,"NONE","not compressed"))
+        stream.writeframes(bytes(800))
+    prompt=migration.upload_prompt("Synthetic migration WAV",base64.b64encode(wav.getvalue()).decode())
+    cfg=Configuration.model_validate({"extensions":[{"number":"101","name":"Migrating","password":"z"*24}],
+            "auto_attendants":[{"number":"201","name":"Menu","prompt":prompt,
+                                "choices":[{"digit":"1","destination":"101"}],"fallback":"101"}]})
+    migration.save(0,cfg)
+    Accounts(migration).write(AccountWrite(account=Account(username="migration-user",display_name="Migration fixture",
+        extension="101",password="Synthetic-migration-password-123"),create=True),Principal("local-recovery","admin",recovery=True))
+    with migration.connect() as c:
+        for rid in ("b"*32,"a"*32):
+            c.execute("INSERT INTO message_attempts VALUES(?,?,?,?,?,?,?,?)",
+                      (rid,123,"synthetic","+12025550102","preview","sms","","preview"))
+            c.execute("INSERT INTO message_origins VALUES(?,?)",(rid,"+12025550101"))
+    original=hashlib.sha256(migration.path.read_bytes()).hexdigest()
+    preview=rehearse(migration.path,password,store.instance)
+    assert preview["status"]=="native-constraints-rehearsal-rolled-back" and preview["source_revision"]==1
+    assert rehearse(migration.path,password,store.instance)["source_digest"]==preview["source_digest"]
+    assert hashlib.sha256(migration.path.read_bytes()).hexdigest()==original
+    assert store.read()[0]==0
+    with migration.connect() as c:
+        c.execute("UPDATE accounts SET salt=?",(b"bad",))
+    rejected(lambda:rehearse(migration.path,password,store.instance),CoreUnavailable)
+    with store.connect() as c:
+        assert c.execute("SELECT COUNT(*) FROM accounts").fetchone()[0]==0
+        assert c.execute("SELECT COUNT(*) FROM message_attempts").fetchone()[0]==0
+    assert store.read()[0]==0
+    print("Actual native constraint rehearsal, exact typed readback, explicit order, rejected invalid native account and complete rollback passed")
+
     data=Configuration.model_validate({"extensions":[{"number":"101","name":"Reception","password":"x"*24},{"number":"102","name":"Desk","password":"y"*24}]})
     assert store.save(0,data)[0]==1
     assert store.read()[1].extensions[0].password=="x"*24

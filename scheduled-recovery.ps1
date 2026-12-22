@@ -7,6 +7,7 @@ param(
     [ValidateRange(0,90)][int]$Retain=0,
     [switch]$ConfirmOffline,
     [switch]$IncludeInbox,
+    [switch]$IncludePostgresCdr,
     [switch]$FunctionsOnly
 )
 $ErrorActionPreference='Stop'
@@ -68,6 +69,13 @@ try {
         $composeArgs += @('-f','compose.recovery-inbox.yaml')
         $scopeArgs += '--include-inbox'
     }
+    $buildServices=@('recovery')
+    if ($IncludePostgresCdr) {
+        $volumes += 'cdr-postgres-data'
+        $composeArgs += @('-f','compose.recovery-postgres.yaml')
+        $scopeArgs += '--include-postgres-cdr'
+        $buildServices += 'cdr-check'
+    }
     function Verify-RecoveryCheckout {
         $actual=& git rev-parse HEAD
         if ($LASTEXITCODE -ne 0 -or "$actual".Trim() -ne $ExpectedCommit) { throw 'Use the exact reviewed checkout. No source changes made.' }
@@ -86,10 +94,17 @@ try {
     }
     Verify-RecoveryCheckout
     Verify-OfflineVolumes
-    & docker @composeArgs build recovery
+    & docker @composeArgs build @buildServices
     if ($LASTEXITCODE -ne 0) { throw 'Recovery image build failed.' }
     Verify-RecoveryCheckout
     Verify-OfflineVolumes
+    if ($IncludePostgresCdr) {
+        $digest = & docker @composeArgs run --rm -T --no-deps cdr-check
+        if ($LASTEXITCODE -ne 0 -or $digest -isnot [string] -or $digest -cnotmatch '^[a-f0-9]{64}$') { throw 'PostgreSQL cluster is not cleanly shut down or check failed.' }
+        $scopeArgs += @('--expected-pg-control-sha256',$digest)
+        Verify-RecoveryCheckout
+        Verify-OfflineVolumes
+    }
     # Compose run has --build, not --no-build. The reviewed image was built above.
     & docker @composeArgs run --rm -T --no-deps recovery $Project ([string]$Retain) @scopeArgs
     if ($LASTEXITCODE -ne 0) { throw 'Scheduled volume archive failed. Source containers were not modified.' }

@@ -2,10 +2,10 @@ name: PBX offline PostgreSQL CDR recovery lab
 on:
   pull_request:
     branches: [main]
-    paths: ['backend/volume_backup.py','backend/postgres_cdr.py','backend/call_archive.py','backend/Dockerfile','postgres-cdr/**','compose.recovery*.yaml','compose.history-postgres.yaml','recovery.ps1','tests/test_postgres_cdr_recovery.py','.github/workflows/recovery-postgres-cdr-lab.yml']
+    paths: ['backend/volume_backup.py','backend/scheduled_volume_backup.py','backend/postgres_cdr.py','backend/call_archive.py','backend/Dockerfile','postgres-cdr/**','compose.recovery*.yaml','compose.history-postgres.yaml','recovery.ps1','scheduled-recovery.ps1','tests/test_scheduled_volume_backup.py','tests/test_postgres_cdr_recovery.py','.github/workflows/recovery-postgres-cdr-lab.yml']
   push:
     branches: [main]
-    paths: ['backend/volume_backup.py','backend/postgres_cdr.py','backend/call_archive.py','backend/Dockerfile','postgres-cdr/**','compose.recovery*.yaml','compose.history-postgres.yaml','recovery.ps1','tests/test_postgres_cdr_recovery.py','.github/workflows/recovery-postgres-cdr-lab.yml']
+    paths: ['backend/volume_backup.py','backend/scheduled_volume_backup.py','backend/postgres_cdr.py','backend/call_archive.py','backend/Dockerfile','postgres-cdr/**','compose.recovery*.yaml','compose.history-postgres.yaml','recovery.ps1','scheduled-recovery.ps1','tests/test_scheduled_volume_backup.py','tests/test_postgres_cdr_recovery.py','.github/workflows/recovery-postgres-cdr-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -31,6 +31,8 @@ jobs:
               p=folder/name;p.write_text(secrets.token_hex(32));p.chmod(0o444)
           Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
           PY
+          (umask 077; printf "%s\n" "Disposable-pbx-cdr-recovery-test-only" > "$RUNNER_TEMP/pbx-cdr-recovery/volume-passphrase")
+          echo "PBX_RECOVERY_SECRET_FILE=$RUNNER_TEMP/pbx-cdr-recovery/volume-passphrase" >> "$GITHUB_ENV"
           echo "PBX_CDR_POSTGRES_APP_PASSWORD_FILE=$RUNNER_TEMP/pbx-cdr-recovery/app-password" >> "$GITHUB_ENV"
           echo "PBX_CDR_POSTGRES_BOOTSTRAP_PASSWORD_FILE=$RUNNER_TEMP/pbx-cdr-recovery/bootstrap-password" >> "$GITHUB_ENV"
       - name: Seed actual runtime and refuse an active cluster
@@ -74,14 +76,24 @@ jobs:
           verify_archive(name,password,include_postgres=True)
           PY
           echo "PBX_CDR_CONTROL_HASH=$digest" >> "$GITHUB_ENV"
-      - name: Restore into fresh project and verify original cluster identity
+      - name: Publish verified noninteractive PostgreSQL archive in isolated retention namespace
+        run: |
+          scheduled=(docker compose -p pbx-cdr-recovery-source -f compose.recovery.yaml -f compose.recovery-scheduled.yaml -f compose.recovery-postgres.yaml)
+          if "${scheduled[@]}" run --rm -T --no-deps recovery pbx-cdr-recovery-source 2 --include-postgres-cdr; then exit 1; fi
+          "${scheduled[@]}" run --rm -T --no-deps recovery pbx-cdr-recovery-source 2 --include-postgres-cdr --expected-pg-control-sha256 "$PBX_CDR_CONTROL_HASH"
+          name=$(basename "$(find "$PBX_RECOVERY_DIR" -maxdepth 1 -type f -name 'scheduledpg8-pbx-cdr-recovery-source-*.pbxvolume' -print -quit)")
+          [[ "$name" =~ ^scheduledpg8-pbx-cdr-recovery-source-[0-9]{8}T[0-9]{6}Z-[a-f0-9]{16}\.pbxvolume$ ]]
+          test -f "$PBX_RECOVERY_DIR/cdr-ci.pbxvolume"
+          echo "PBX_SCHEDULED_CDR_ARCHIVE=$name" >> "$GITHUB_ENV"
+      - name: Restore scheduled archive into fresh project and verify original cluster identity
         run: |
           recovery=(docker compose -p pbx-cdr-recovery-target -f compose.recovery.yaml -f compose.recovery-restore.yaml -f compose.recovery-postgres.yaml -f compose.recovery-postgres-restore.yaml)
           "${recovery[@]}" build recovery cdr-check
-          "${recovery[@]}" run --rm -T --no-deps --entrypoint python recovery - <<'PY'
+          "${recovery[@]}" run --rm -T --no-deps --entrypoint python recovery - "$PBX_SCHEDULED_CDR_ARCHIVE" <<'PY'
+          import sys
           from pathlib import Path
           from volume_backup import restore,VOLUMES,POSTGRES_VOLUME
-          root=Path("/volumes");name=Path("/archives/cdr-ci.pbxvolume");password="Disposable-pbx-cdr-recovery-test-only"
+          root=Path("/volumes");name=Path("/archives")/sys.argv[1];password="Disposable-pbx-cdr-recovery-test-only"
           try:restore(root,name,password)
           except ValueError:pass
           else:raise AssertionError("Incorrect archive scope accepted")

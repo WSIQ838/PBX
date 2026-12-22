@@ -83,7 +83,7 @@ with the reviewed commit from Git):
 .\scheduled-recovery.ps1 -ExpectedCommit '<reviewed-40-character-commit>' -Project pbx -Directory 'C:\PBX-Volume-Archives' -PassphraseFile 'C:\PBX-Secrets\volume-passphrase.txt' -ConfirmOffline
 ```
 
-Add `-IncludeInbox` to the scheduled command for an eight-volume archive. These use a separate `scheduled8-` filename/retention namespace, preserving seven-volume archives independently.
+Add `-IncludeInbox` to the scheduled command for an eight-volume archive. These use a separate `scheduled8-` filename/retention namespace, preserving seven-volume archives independently. The optional `-IncludePostgresCdr` switch also supports selected, cleanly stopped PostgreSQL 17 clusters: `scheduledpg8-` (core and PostgreSQL), or `scheduledpg9-` (core, inbox and PostgreSQL). The checker runs before the archive and the control-file digest must remain unchanged; authenticated retention never crosses scope. The same reviewed checkout/volume validation and offline-only requirements apply.
 
 The default retains every archive. Add `-Retain 14` only if the protected
 dedicated directory is intended for automated pruning. Retention supports
@@ -169,6 +169,8 @@ environment separately; start only the PostgreSQL and admin runtime overlay
 first, verify expected database identity and historical records, then conduct
 the approved telephony recovery drill. Never start a recovered engine against
 live trunks until routing and permissions are reviewed. The ordinary seven-
-or eight-volume archive and scheduled helper continue to refuse selected
-PostgreSQL state; scheduled PG backups, logical/PITR recovery, new-major
+or eight-volume archive and default scheduled scope continue to refuse selected
+PostgreSQL state. Explicit scheduled `-IncludePostgresCdr` requires the same native
+clean-shutdown check, separate passphrase file and scope-specific verified retention;
+it does not automatically stop any service. Online/logical/PITR recovery, new-major
 migration and production HA are not provided by this option.

@@ -1,6 +1,7 @@
 """Offline encrypted volume archive. Only run inside the isolated recovery helper."""
 from __future__ import annotations
 import argparse
+from contextlib import closing
 import getpass
 import hashlib
 import io
@@ -17,6 +18,8 @@ import tempfile
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 VOLUMES=("state","generated","asterisk-data","asterisk-spool","cdr","telemetry","voice-preview")
+INBOX_VOLUME="inbound-messages"
+INBOX_DB="messages.sqlite3"
 MAGIC=b"PBXVOLUMES\x01"
 HEADER_LEN=len(MAGIC)+16+12
 MAX_ARCHIVE=50*1024**3
@@ -53,9 +56,33 @@ class DecryptReader(io.RawIOBase):
         return len(clear)
 
 
-def backup(root,archive,passphrase):
-    if not (root/"state"/"pbx.sqlite3").is_file():raise ValueError("No PBX state database found")
-    if any(not (root/name).is_dir() for name in VOLUMES):raise ValueError("A required volume is absent")
+def volume_scope(include_inbox=False):
+    return VOLUMES+(INBOX_VOLUME,) if include_inbox else VOLUMES
+
+
+def validate_inbox(root):
+    directory=root/INBOX_VOLUME
+    path=directory/INBOX_DB
+    # The inbound receiver uses a single rollback-journal SQLite file.
+    # Sidecars or unknown files indicate an unclean or unsupported layout.
+    if directory.is_symlink() or set(p.name for p in directory.iterdir())!={INBOX_DB} or path.is_symlink() or not path.is_file():
+        raise ValueError("Inbound message volume must contain one offline database")
+    with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro&immutable=1",uri=True)) as conn:
+        if conn.execute("PRAGMA quick_check").fetchall()!=[("ok",)]:
+            raise ValueError("Inbound message integrity check failed")
+        if conn.execute("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name").fetchall()!=[("inbox",)]:
+            raise ValueError("Unsupported inbound message schema")
+        expected=[("fingerprint","TEXT",0,1),("inserted","INTEGER",1,0),("received","TEXT",1,0),
+                  ("sender","TEXT",1,0),("recipient","TEXT",1,0),("body","TEXT",1,0),("media_count","INTEGER",1,0)]
+        actual=[(r[1],r[2],r[3],r[5]) for r in conn.execute("PRAGMA table_info(inbox)")]
+        if actual!=expected:raise ValueError("Unsupported inbound message columns")
+
+
+def backup(root,archive,passphrase,include_inbox=False):
+    volumes=volume_scope(include_inbox)
+    if not (root/"state"/"pbx.sqlite3").is_file() or (root/"state"/"pbx.sqlite3").is_symlink():raise ValueError("No regular PBX state database found")
+    if any(not (root/name).is_dir() or (root/name).is_symlink() for name in volumes):raise ValueError("A required volume is absent")
+    if include_inbox:validate_inbox(root)
     salt,nonce=secrets.token_bytes(16),secrets.token_bytes(12)
     header=MAGIC+salt+nonce
     key=key_for(passphrase,salt)
@@ -69,10 +96,10 @@ def backup(root,archive,passphrase):
             sink.write(header)
             writer=EncryptWriter(sink,cipher)
             def validate_backup(member):
-                checked_filter(member,root)
+                checked_filter(member,root,volumes)
                 return member
             with tarfile.open(fileobj=writer,mode="w|",format=tarfile.PAX_FORMAT) as tar:
-                for name in VOLUMES:
+                for name in volumes:
                     tar.add(root/name,arcname=name,recursive=True,filter=validate_backup)
             sink.write(cipher.finalize());sink.write(cipher.tag);sink.flush();os.fsync(sink.fileno())
     except BaseException:
@@ -87,12 +114,16 @@ def cipher_reader(stream,key,header,tag,length):
     return io.BufferedReader(DecryptReader(stream,ctx,length),buffer_size=CHUNK)
 
 
-def checked_filter(member,destination):
+def checked_filter(member,destination,volumes=VOLUMES):
     # Python's data filter enforces extraction boundaries and rejects special files.
     # Preserve only ordinary ownership and safe access bits needed by the containers.
     path=PurePosixPath(member.name)
-    if path.is_absolute() or not path.parts or path.parts[0] not in VOLUMES or ".." in path.parts:
+    if path.is_absolute() or not path.parts or path.parts[0] not in volumes or ".." in path.parts:
         raise ValueError("Invalid volume member")
+    if len(path.parts)==1 and not member.isdir():raise ValueError("Volume root must be a directory")
+    if path.parts==("state","pbx.sqlite3") and not member.isfile():raise ValueError("PBX state must be a regular file")
+    if path.parts[0]==INBOX_VOLUME and len(path.parts)>1 and (path.parts!=(INBOX_VOLUME,INBOX_DB) or not member.isfile()):
+        raise ValueError("Unexpected inbound message archive member")
     if member.islnk():raise ValueError("Hardlink restoration is not supported")
     if member.issym():
         link=PurePosixPath(member.linkname)
@@ -137,64 +168,59 @@ def sanitize_restored_state(root):
             (folder/"manifest.json").unlink(missing_ok=True)
 
 
-def verify_archive(archive,passphrase):
-    """Authenticate the entire encrypted stream and inspect required tar members without extraction."""
+def authenticated_stream(source,passphrase):
+    size=source.seek(0,2)
+    if not HEADER_LEN+16<size<=MAX_ARCHIVE:raise ValueError("Invalid archive size")
+    source.seek(0);header=source.read(HEADER_LEN)
+    if not header.startswith(MAGIC):raise ValueError("Unsupported archive format")
+    source.seek(-16,2);tag=source.read(16)
+    key=key_for(passphrase,header[len(MAGIC):len(MAGIC)+16]);length=size-HEADER_LEN-16
+    with cipher_reader(source,key,header,tag,length) as reader:
+        while reader.read(CHUNK):pass
+    return key,header,tag,length
+
+
+def inspect_members(source,params,volumes):
+    # Authenticated scope and required regular files are checked before the
+    # destination is touched. Keep legacy seven-volume archives compatible.
+    required={(name,) for name in volumes}|{("state","pbx.sqlite3")}
+    if INBOX_VOLUME in volumes:required.add((INBOX_VOLUME,INBOX_DB))
+    seen=set()
+    with tempfile.TemporaryDirectory(prefix="pbx-verify-") as directory:
+        with cipher_reader(source,*params) as reader:
+            with tarfile.open(fileobj=reader,mode="r|") as tar:
+                for member in tar:
+                    if len(seen)>=200000:raise ValueError("Too many archive entries")
+                    checked_filter(member,directory,volumes)
+                    parts=PurePosixPath(member.name).parts
+                    if parts in seen:raise ValueError("Duplicate archive member")
+                    seen.add(parts)
+            while reader.read(CHUNK):pass
+    if not required<=seen:raise ValueError("Archive lacks required volume data")
+
+
+def verify_archive(archive,passphrase,include_inbox=False):
+    """Authenticate the stream and inspect exact volume scope without extraction."""
     archive=Path(archive)
     if archive.is_symlink():raise ValueError("Archive must not be a symlink")
     with archive.open("rb") as source:
-        size=source.seek(0,2)
-        if not HEADER_LEN+16<size<=MAX_ARCHIVE:raise ValueError("Invalid archive size")
-        source.seek(0);header=source.read(HEADER_LEN)
-        if not header.startswith(MAGIC):raise ValueError("Unsupported archive format")
-        source.seek(-16,2);tag=source.read(16)
-        key=key_for(passphrase,header[len(MAGIC):len(MAGIC)+16]);length=size-HEADER_LEN-16
-        # Authenticate before interpreting any decrypted tar metadata.
-        with cipher_reader(source,key,header,tag,length) as reader:
-            while reader.read(CHUNK):pass
-        seen=set();found_state=False;count=0
-        with tempfile.TemporaryDirectory(prefix="pbx-verify-") as directory:
-            with cipher_reader(source,key,header,tag,length) as reader:
-                with tarfile.open(fileobj=reader,mode="r|") as tar:
-                    for member in tar:
-                        count+=1
-                        if count>200000:raise ValueError("Too many archive entries")
-                        checked_filter(member,directory)
-                        parts=PurePosixPath(member.name).parts
-                        if len(parts)==1 and parts[0] in VOLUMES and member.isdir():seen.add(parts[0])
-                        if parts==("state","pbx.sqlite3") and member.isfile():found_state=True
-                while reader.read(CHUNK):pass
-        if seen!=set(VOLUMES) or not found_state:raise ValueError("Archive lacks required volume data")
+        params=authenticated_stream(source,passphrase)
+        inspect_members(source,params,volume_scope(include_inbox))
 
 
-def restore(root,archive,passphrase):
-    if any(not (root/name).is_dir() or any((root/name).iterdir()) for name in VOLUMES):
+def restore(root,archive,passphrase,include_inbox=False):
+    volumes=volume_scope(include_inbox)
+    if any(not (root/name).is_dir() or (root/name).is_symlink() or any((root/name).iterdir()) for name in volumes):
         raise ValueError("Restore requires all fresh, empty target volumes")
+    if archive.is_symlink():raise ValueError("Archive must not be a symlink")
     with archive.open("rb") as source:
-        size=source.seek(0,2)
-        if not HEADER_LEN+16<size<=MAX_ARCHIVE:raise ValueError("Invalid archive size")
-        source.seek(0);header=source.read(HEADER_LEN)
-        if not header.startswith(MAGIC):raise ValueError("Unsupported archive format")
-        salt=header[len(MAGIC):len(MAGIC)+16]
-        source.seek(-16,2);tag=source.read(16)
-        length=size-HEADER_LEN-16;key=key_for(passphrase,salt)
-        # Authenticate the entire archive before writing any extracted data. No plaintext temp file.
-        with cipher_reader(source,key,header,tag,length) as reader:
-            while reader.read(CHUNK):pass
-        seen=set();count=0
-        with cipher_reader(source,key,header,tag,length) as reader:
+        params=authenticated_stream(source,passphrase)
+        inspect_members(source,params,volumes)
+        with cipher_reader(source,*params) as reader:
             with tarfile.open(fileobj=reader,mode="r|") as tar:
-                def entries():
-                    nonlocal count
-                    for member in tar:
-                        count+=1
-                        if count>200000:raise ValueError("Too many archive entries")
-                        parts=PurePosixPath(member.name).parts
-                        if len(parts)==1 and parts[0] in VOLUMES and member.isdir():seen.add(parts[0])
-                        yield member
-                tar.extractall(path=root,members=entries(),filter=checked_filter,numeric_owner=True)
+                tar.extractall(path=root,filter=lambda member,destination:checked_filter(member,destination,volumes),numeric_owner=True)
             while reader.read(CHUNK):pass
-        if seen!=set(VOLUMES) or not (root/"state"/"pbx.sqlite3").is_file():
-            raise ValueError("Archive lacks required volume data")
+        if include_inbox:validate_inbox(root)
         sanitize_restored_state(root)
 
 
@@ -202,6 +228,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode",choices=["backup","restore"])
     parser.add_argument("archive")
+    parser.add_argument("--include-inbox",action="store_true")
     args=parser.parse_args()
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}\.pbxvolume",args.archive):
         parser.error("Use a simple .pbxvolume filename")
@@ -210,7 +237,7 @@ def main():
         parser.error("Passphrases differ")
     try:
         action=backup if args.mode=="backup" else restore
-        action(Path("/volumes"),Path("/archives")/args.archive,secret)
+        action(Path("/volumes"),Path("/archives")/args.archive,secret,include_inbox=args.include_inbox)
         print("Completed "+args.mode+". Keep the encrypted archive and passphrase separately.")
     except Exception:
         # Do not disclose paths, raw archive contents, secrets or exception internals.

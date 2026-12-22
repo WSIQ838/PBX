@@ -1,4 +1,4 @@
-"""Noninteractive offline seven-volume archive: use only during an approved stopped-PBX window."""
+"""Noninteractive offline volume archive: use only during an approved stopped-PBX window."""
 import argparse
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -39,22 +39,23 @@ def lock_directory(directory,project):
         os.close(fd)
 
 
-def archive_once(root,directory,passphrase_file,project,retain=0,now=None):
+def archive_once(root,directory,passphrase_file,project,retain=0,now=None,include_inbox=False):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}",project) or retain not in (0,*range(2,91)):
         raise ValueError("Invalid project or retention")
     root,directory,passphrase_file=map(Path,(root,directory,passphrase_file))
     if not directory.is_dir() or directory.is_symlink():
         raise ValueError("Expected a dedicated archive directory")
-    pattern=re.compile(rf"scheduled-{re.escape(project)}-\d{{8}}T\d{{6}}Z-[a-f0-9]{{16}}\.pbxvolume")
+    prefix="scheduled8" if include_inbox else "scheduled"
+    pattern=re.compile(rf"{prefix}-{re.escape(project)}-\d{{8}}T\d{{6}}Z-[a-f0-9]{{16}}\.pbxvolume")
     with lock_directory(directory,project):
         secret=read_passphrase(passphrase_file)
         stamp=datetime.fromtimestamp(now,timezone.utc) if now is not None else datetime.now(timezone.utc)
         suffix=secrets.token_hex(8)
-        target=directory/f"scheduled-{project}-{stamp:%Y%m%dT%H%M%SZ}-{suffix}.pbxvolume"
+        target=directory/f"{prefix}-{project}-{stamp:%Y%m%dT%H%M%SZ}-{suffix}.pbxvolume"
         with tempfile.TemporaryDirectory(prefix=f".pending-{project}-",dir=directory) as stage:
             pending=Path(stage)/"archive"
-            backup(root,pending,secret)
-            verify_archive(pending,secret)
+            backup(root,pending,secret,include_inbox=include_inbox)
+            verify_archive(pending,secret,include_inbox=include_inbox)
             # Exclusive, atomic publication. A filesystem without hard-link
             # support fails rather than replacing an existing archive.
             os.link(pending,target,follow_symlinks=False)
@@ -70,7 +71,7 @@ def archive_once(root,directory,passphrase_file,project,retain=0,now=None):
             # Preserve the just-verified archive and the newest prior ones.
             for _,p,info in candidates[retain-1:]:
                 try:
-                    verify_archive(p,secret)
+                    verify_archive(p,secret,include_inbox=include_inbox)
                     current=p.lstat()
                     if (current.st_dev,current.st_ino,current.st_size,current.st_mtime_ns)!=(info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns):
                         raise ValueError("Archive changed during verification")
@@ -86,10 +87,11 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project")
     parser.add_argument("retain",type=int)
+    parser.add_argument("--include-inbox",action="store_true")
     args=parser.parse_args()
     try:
         result=archive_once(Path("/volumes"),Path("/archives"),Path("/run/pbx-recovery/passphrase"),
-                            args.project,args.retain)
+                            args.project,args.retain,include_inbox=args.include_inbox)
     except Exception:
         raise SystemExit("Offline scheduled recovery archive failed; inspect protected directory, passphrase file, filesystem and stopped-volume state.") from None
     print("Verified encrypted archive:",result["archive"],"pruned:",result["pruned"],"retention skipped:",result["retention_skipped"])

@@ -1,0 +1,7 @@
+# Append after compose.recovery-restore.yaml for an entirely fresh eight-volume target.
+services:
+  recovery:
+    volumes:
+      - inbound-messages:/volumes/inbound-messages
+volumes:
+  inbound-messages:

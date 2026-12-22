@@ -1,0 +1,7 @@
+# Optional eighth offline volume. Append only when backing up an inbound-enabled PBX.
+services:
+  recovery:
+    volumes:
+      - inbound-messages:/volumes/inbound-messages:ro
+volumes:
+  inbound-messages:

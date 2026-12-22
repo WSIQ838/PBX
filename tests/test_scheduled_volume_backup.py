@@ -48,6 +48,23 @@ class ScheduledVolumeTests(unittest.TestCase):
             self.assertEqual((fresh/"generated"/"fixture").read_text(),"synthetic snapshot")
             self.assertEqual(list(directory.glob(".pending-*")),[])
 
+    def test_inbox_scope_retention_is_separate(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source,directory,secret=self.fixture(root)
+            (source/"inbound-messages").mkdir()
+            with sqlite3.connect(source/"inbound-messages"/"messages.sqlite3") as c:
+                c.execute("CREATE TABLE inbox(fingerprint TEXT PRIMARY KEY, inserted INTEGER NOT NULL, received TEXT NOT NULL, sender TEXT NOT NULL, recipient TEXT NOT NULL, body TEXT NOT NULL, media_count INTEGER NOT NULL)")
+            core=archive_once(source,directory,secret,"pbx-test",0,1700000000)
+            first=archive_once(source,directory,secret,"pbx-test",2,1700000001,include_inbox=True)
+            second=archive_once(source,directory,secret,"pbx-test",2,1700000002,include_inbox=True)
+            third=archive_once(source,directory,secret,"pbx-test",2,1700000003,include_inbox=True)
+            self.assertEqual(third["pruned"],1)
+            self.assertFalse((directory/first["archive"]).exists())
+            self.assertTrue((directory/second["archive"]).exists())
+            self.assertTrue((directory/core["archive"]).exists())
+            self.assertTrue(third["archive"].startswith("scheduled8-"))
+            verify_archive(directory/third["archive"],SECRET,include_inbox=True)
+
     def test_lock_and_publication_failure_preserves_old_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);source,directory,secret=self.fixture(root)

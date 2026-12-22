@@ -45,6 +45,8 @@ const chrome=spawn(binary,[
   "--ignore-certificate-errors-spki-list="+pins.join(","),
   "--remote-debugging-address=127.0.0.1","--remote-debugging-port=0",
   "--user-data-dir="+profile,"about:blank"],{stdio:["ignore","ignore","ignore"],detached:true});
+let browserSpawnFailed=false;
+chrome.once("error",()=>{browserSpawnFailed=true;});
 let ws,seq=0;
 const pending=new Map(),sipTrace=[],signalingTrace=[];
 let optionsAnswered=0;
@@ -81,7 +83,8 @@ function nativeChannels(){
 async function until(fn,description,ms=20000){
   const deadline=Date.now()+ms;
   while(Date.now()<deadline){
-    if(chrome.exitCode!==null)throw Error("Disposable browser exited");
+    if(browserSpawnFailed)throw Error("Disposable browser spawn failed");
+    if(chrome.exitCode!==null||chrome.signalCode!==null)throw Error("Disposable browser exited");
     try{const result=await fn();if(result)return result;}catch(err){
       // A navigation can briefly destroy the execution context. Retry only
       // CDP transient failures within this bounded wait, never the assertions.
@@ -106,13 +109,20 @@ async function evaluate(expression){
   return response.result?.value;
 }
 try{
-  const port=await until(async()=>{
-    try{return Number((await readFile(join(profile,"DevToolsActivePort"),"utf8")).split("\n")[0])||null;}
-    catch{return null;}
-  },"local browser DevTools port");
-  const targets=await (await fetch("http://127.0.0.1:"+port+"/json/list")).json();
-  const target=targets.find(t=>t.type==="page"&&t.url==="about:blank");
-  assert.ok(target);
+  // DevToolsActivePort can be delayed on a loaded disposable runner.
+  // Wait for a real loopback page target, not merely a profile marker.
+  // The longer startup budget does not relax SIP or media deadlines.
+  const {port,target}=await until(async()=>{
+    try{
+      const port=Number((await readFile(join(profile,"DevToolsActivePort"),"utf8")).split("\n")[0]);
+      if(!Number.isInteger(port)||port<1024||port>65535)return null;
+      const response=await fetch("http://127.0.0.1:"+port+"/json/list",{signal:AbortSignal.timeout(2000)});
+      if(!response.ok)return null;
+      const targets=await response.json();
+      const target=targets.find(t=>t.type==="page"&&t.url==="about:blank");
+      return target?{port,target}:null;
+    }catch{return null;}
+  },"local browser DevTools port and page readiness",60000);
   const url=new URL(target.webSocketDebuggerUrl);
   assert.equal(url.protocol,"ws:");assert.equal(url.hostname,"127.0.0.1");assert.equal(Number(url.port),port);
   ws=new WebSocket(url);

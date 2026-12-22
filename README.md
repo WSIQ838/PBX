@@ -369,7 +369,9 @@ node --check backend/static/app.js
 node tests/test_greeting_audio.js
 ```
 
-**PostgreSQL staging migration:** optional typed, transactional import of a protected sanitized offline control-plane SQLite copy into a dedicated local PostgreSQL staging schema. Independent row counts, exact typed SHA-256 digests and schema/column verification, no overwrite or live runtime switch. Nine focused source tests pass; control-plane native PostgreSQL integration passed, with optional CDR archive and inbound-message staging now added to the native fixture. [Migration rehearsal guide](docs/postgres-staging.md). Runtime SQL compatibility, production cross-engine cutover, original CDR/media-volume migration and HA remain open.
+**Optional inbound-message disaster recovery:** manual and scheduled encrypted archives can explicitly include the eighth `inbound-messages` volume. Offline database/schema checks, exact-scope refusal before extraction, restored integrity checks and separate retention preserve legacy seven-volume compatibility. [Recovery instructions](docs/volume-recovery.md#optional-inbound-message-history-recovery). No live carrier or Windows restore acceptance yet.
+
+**PostgreSQL staging migration:** optional typed, transactional import of a protected sanitized offline control-plane SQLite copy into a dedicated local PostgreSQL staging schema. Independent row counts, exact typed SHA-256 digests and schema/column verification, no overwrite or live runtime switch. Nine focused source tests pass, and both the control-plane and expanded optional CDR/inbound-message native PostgreSQL integration passed. [Migration rehearsal guide](docs/postgres-staging.md). Runtime SQL compatibility, production cross-engine cutover, original CDR CSV/media-volume migration and HA remain open.
 
 ## Development decisions
 

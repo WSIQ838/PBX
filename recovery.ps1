@@ -3,13 +3,15 @@ param(
     [Parameter(Mandatory=$true)][ValidatePattern('^[a-z0-9][a-z0-9_-]*$')][string]$Project,
     [Parameter(Mandatory=$true)][string]$Directory,
     [Parameter(Mandatory=$true)][ValidatePattern('^[A-Za-z0-9_.-]{1,100}\.pbxvolume$')][string]$Archive,
-    [switch]$ConfirmOffline
+    [switch]$ConfirmOffline,
+    [switch]$IncludeInbox
 )
 $ErrorActionPreference = 'Stop'
 Set-Location $PSScriptRoot
 if (-not $ConfirmOffline) { throw 'Review docs/volume-recovery.md and rerun with -ConfirmOffline only after verifying the source is stopped or target is fresh.' }
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) { throw 'Docker Desktop is required.' }
 $volumes = @('state','generated','asterisk-data','asterisk-spool','cdr','telemetry','voice-preview')
+if ($IncludeInbox) { $volumes += 'inbound-messages' }
 foreach ($name in $volumes) {
     $volume = "${Project}_${name}"
     $existing = docker volume ls -q --filter "name=^${volume}$"
@@ -34,7 +36,13 @@ try {
     $env:PBX_RECOVERY_DIR = $path
     $composeArgs = @('compose','-p',$Project,'-f','compose.recovery.yaml')
     if ($Mode -eq 'restore') { $composeArgs += @('-f','compose.recovery-restore.yaml') }
-    & docker @composeArgs run --rm --no-deps --build recovery $Mode $Archive
+    $scopeArgs = @()
+    if ($IncludeInbox) {
+        if ($Mode -eq 'restore') { $composeArgs += @('-f','compose.recovery-inbox-restore.yaml') }
+        else { $composeArgs += @('-f','compose.recovery-inbox.yaml') }
+        $scopeArgs += '--include-inbox'
+    }
+    & docker @composeArgs run --rm --no-deps --build recovery $Mode $Archive @scopeArgs
     if ($LASTEXITCODE -ne 0) { throw 'Recovery helper failed; do not start a partially restored project.' }
     Write-Host "Completed $Mode. Original services were not started, stopped or modified by this script."
 } finally { $env:PBX_RECOVERY_DIR = $previous }

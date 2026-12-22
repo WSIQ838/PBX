@@ -6,6 +6,7 @@ param(
     [Parameter(Mandatory=$true)][string]$PassphraseFile,
     [ValidateRange(0,90)][int]$Retain=0,
     [switch]$ConfirmOffline,
+    [switch]$IncludeInbox,
     [switch]$FunctionsOnly
 )
 $ErrorActionPreference='Stop'
@@ -61,6 +62,12 @@ try {
     $env:PBX_RECOVERY_SECRET_FILE=$secretItem.FullName
     $composeArgs=@('compose','-p',$Project,'-f','compose.recovery.yaml','-f','compose.recovery-scheduled.yaml')
     $volumes=@('state','generated','asterisk-data','asterisk-spool','cdr','telemetry','voice-preview')
+    $scopeArgs=@()
+    if ($IncludeInbox) {
+        $volumes += 'inbound-messages'
+        $composeArgs += @('-f','compose.recovery-inbox.yaml')
+        $scopeArgs += '--include-inbox'
+    }
     function Verify-RecoveryCheckout {
         $actual=& git rev-parse HEAD
         if ($LASTEXITCODE -ne 0 -or "$actual".Trim() -ne $ExpectedCommit) { throw 'Use the exact reviewed checkout. No source changes made.' }
@@ -83,7 +90,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Recovery image build failed.' }
     Verify-RecoveryCheckout
     Verify-OfflineVolumes
-    & docker @composeArgs run --rm -T --no-deps --no-build recovery $Project ([string]$Retain)
+    & docker @composeArgs run --rm -T --no-deps --no-build recovery $Project ([string]$Retain) @scopeArgs
     if ($LASTEXITCODE -ne 0) { throw 'Scheduled volume archive failed. Source containers were not modified.' }
     Write-Host 'Encrypted offline archive created and authenticated. No services started or stopped. A separate restore drill remains required.'
 } finally {

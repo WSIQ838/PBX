@@ -6,7 +6,8 @@ import tempfile
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
-from volume_backup import VOLUMES, verify_archive, restore
+from volume_backup import VOLUMES, POSTGRES_VOLUME, verify_archive, restore, postgres_control_digest
+from postgres_cdr import mark_postgres
 from scheduled_volume_backup import archive_once, lock_directory, read_passphrase
 from cryptography.exceptions import InvalidTag
 from unittest.mock import patch
@@ -64,6 +65,30 @@ class ScheduledVolumeTests(unittest.TestCase):
             self.assertTrue((directory/core["archive"]).exists())
             self.assertTrue(third["archive"].startswith("scheduled8-"))
             verify_archive(directory/third["archive"],SECRET,include_inbox=True)
+
+    def test_postgres_scope_and_retention_do_not_prune_pre_activation_archives(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);source,directory,secret=self.fixture(root)
+            core=archive_once(source,directory,secret,"pbx-test",0,1700000000)
+            pg=source/POSTGRES_VOLUME
+            (pg/"global").mkdir(parents=True);(pg/"pg_tblspc").mkdir()
+            (pg/"PG_VERSION").write_bytes(b"17\n")
+            (pg/"global"/"pg_control").write_bytes(b"x"*8192)
+            mark_postgres(source/"state","488f63a6-37b4-4f21-aaa9-807e88dc42ae")
+            digest=postgres_control_digest(source)
+            for kwargs in ({},{"include_postgres":True},{"include_postgres":True,"expected_pg_control":"0"*64}):
+                with self.assertRaises(ValueError):archive_once(source,directory,secret,"pbx-test",2,1700000000,**kwargs)
+            self.assertTrue((directory/core["archive"]).exists())
+            options={"include_postgres":True,"expected_pg_control":digest}
+            first=archive_once(source,directory,secret,"pbx-test",2,1700000001,**options)
+            second=archive_once(source,directory,secret,"pbx-test",2,1700000002,**options)
+            third=archive_once(source,directory,secret,"pbx-test",2,1700000003,**options)
+            self.assertTrue(third["archive"].startswith("scheduledpg8-"))
+            self.assertEqual(third["pruned"],1)
+            self.assertFalse((directory/first["archive"]).exists())
+            self.assertTrue((directory/second["archive"]).exists() and (directory/core["archive"]).exists())
+            verify_archive(directory/third["archive"],SECRET,include_postgres=True)
+            self.assertEqual(list(directory.glob(".pending-*")),[])
 
     def test_lock_and_publication_failure_preserves_old_archive(self):
         with tempfile.TemporaryDirectory() as tmp:

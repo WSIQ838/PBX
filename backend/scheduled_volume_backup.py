@@ -39,13 +39,17 @@ def lock_directory(directory,project):
         os.close(fd)
 
 
-def archive_once(root,directory,passphrase_file,project,retain=0,now=None,include_inbox=False):
+def archive_once(root,directory,passphrase_file,project,retain=0,now=None,include_inbox=False,include_postgres=False,expected_pg_control=None):
     if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,62}",project) or retain not in (0,*range(2,91)):
         raise ValueError("Invalid project or retention")
     root,directory,passphrase_file=map(Path,(root,directory,passphrase_file))
     if not directory.is_dir() or directory.is_symlink():
         raise ValueError("Expected a dedicated archive directory")
-    prefix="scheduled8" if include_inbox else "scheduled"
+    if include_postgres and not (expected_pg_control and re.fullmatch(r"[a-f0-9]{64}",expected_pg_control)):
+        raise ValueError("Native PostgreSQL clean-shutdown check required")
+    if not include_postgres and expected_pg_control is not None:raise ValueError("Unexpected PostgreSQL control digest")
+    prefix=("scheduledpg9" if include_inbox else "scheduledpg8") if include_postgres else ("scheduled8" if include_inbox else "scheduled")
+    scope={"include_inbox":include_inbox,"include_postgres":include_postgres}
     pattern=re.compile(rf"{prefix}-{re.escape(project)}-\d{{8}}T\d{{6}}Z-[a-f0-9]{{16}}\.pbxvolume")
     with lock_directory(directory,project):
         secret=read_passphrase(passphrase_file)
@@ -54,8 +58,8 @@ def archive_once(root,directory,passphrase_file,project,retain=0,now=None,includ
         target=directory/f"{prefix}-{project}-{stamp:%Y%m%dT%H%M%SZ}-{suffix}.pbxvolume"
         with tempfile.TemporaryDirectory(prefix=f".pending-{project}-",dir=directory) as stage:
             pending=Path(stage)/"archive"
-            backup(root,pending,secret,include_inbox=include_inbox)
-            verify_archive(pending,secret,include_inbox=include_inbox)
+            backup(root,pending,secret,expected_pg_control=expected_pg_control,**scope)
+            verify_archive(pending,secret,**scope)
             # Exclusive, atomic publication. A filesystem without hard-link
             # support fails rather than replacing an existing archive.
             os.link(pending,target,follow_symlinks=False)
@@ -71,7 +75,7 @@ def archive_once(root,directory,passphrase_file,project,retain=0,now=None,includ
             # Preserve the just-verified archive and the newest prior ones.
             for _,p,info in candidates[retain-1:]:
                 try:
-                    verify_archive(p,secret,include_inbox=include_inbox)
+                    verify_archive(p,secret,**scope)
                     current=p.lstat()
                     if (current.st_dev,current.st_ino,current.st_size,current.st_mtime_ns)!=(info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns):
                         raise ValueError("Archive changed during verification")
@@ -88,10 +92,12 @@ def main():
     parser.add_argument("project")
     parser.add_argument("retain",type=int)
     parser.add_argument("--include-inbox",action="store_true")
+    parser.add_argument("--include-postgres-cdr",action="store_true")
+    parser.add_argument("--expected-pg-control-sha256")
     args=parser.parse_args()
     try:
         result=archive_once(Path("/volumes"),Path("/archives"),Path("/run/pbx-recovery/passphrase"),
-                            args.project,args.retain,include_inbox=args.include_inbox)
+                            args.project,args.retain,include_inbox=args.include_inbox,include_postgres=args.include_postgres_cdr,expected_pg_control=args.expected_pg_control_sha256)
     except Exception:
         raise SystemExit("Offline scheduled recovery archive failed; inspect protected directory, passphrase file, filesystem and stopped-volume state.") from None
     print("Verified encrypted archive:",result["archive"],"pruned:",result["pruned"],"retention skipped:",result["retention_skipped"])

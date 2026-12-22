@@ -151,9 +151,9 @@ CDR state. Explicit manual `-IncludePostgresCdr` recovery now includes the
 physical PostgreSQL 17 volume and the state marker in one encrypted archive,
 after a native clean-shutdown check. See [offline recovery](volume-recovery.md#optional-postgresql-cdr-cluster)
 for exact scope and constraints. The separate isolated lab validates fresh
-project restore, same database identity and the historical API. Online or
-logical/PITR backups, scheduling of the PostgreSQL scope, production network/TLS
-and actual Windows operator acceptance remain open.
+project restore, same database identity and the historical API. The opt-in scheduled offline wrapper uses the same native check and authenticated
+archive scope, with separate retention. Online/logical/PITR backups, production
+network/TLS and actual Windows operator acceptance remain open.
 Portable configuration backups do not include historical CDRs.
 
 ## Validation

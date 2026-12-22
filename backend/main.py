@@ -1001,6 +1001,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             raise HTTPException(422,"Invalid forwarding, ring time or extension assignment")
         return portal_state(actor,request.url.scheme=="https",request.headers.get("authorization",""))
 
+    @app.get("/readyz")
+    def ready():
+        store.read()
+        return {"ready":True}
+
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()
 
@@ -1280,6 +1285,27 @@ def from_env():
     os.umask(0o077)
     store = Store(Path(os.environ.get("PBX_STATE_DIR", "/state")),
                   Path(os.environ.get("PBX_GENERATED_DIR", "/generated")))
+    return app_from_store_env(store)
+
+
+def from_postgres_core_lab_env():
+    """Only the explicitly selected disposable PostgreSQL Compose lab."""
+    from postgres_core_lab import PostgresCoreRuntimeLabStore
+    os.umask(0o077)
+    if os.environ.get("PBX_POSTGRES_CORE_LAB")!="1":
+        raise RuntimeError("Explicit disposable PostgreSQL core lab selection required")
+    # No live external infrastructure in this lab; do not silently downgrade.
+    if any(os.environ.get(key,"0")!="0" for key in
+           ("PBX_OIDC","PBX_SECURE_CARRIERS","PBX_SCHEDULED_BACKUP","PBX_CDR_ARCHIVE","PBX_INBOX")):
+        raise RuntimeError("External or recovery service not supported by the PostgreSQL core lab")
+    if os.environ.get("PBX_MESSAGING_MODE","disabled") not in ("disabled","preview") or os.environ.get("PBX_TURN_URL"):
+        raise RuntimeError("Live provider or public media services not supported by the PostgreSQL core lab")
+    if os.environ.get("PBX_STATE_DIR","/state")!="/state" or os.environ.get("PBX_GENERATED_DIR","/generated")!="/generated":
+        raise RuntimeError("Use only the dedicated lab volumes")
+    return app_from_store_env(PostgresCoreRuntimeLabStore(Path("/state"),Path("/generated")))
+
+
+def app_from_store_env(store):
     relay_only=os.environ.get("PBX_TURN_RELAY_ONLY","0")
     if relay_only not in ("0","1"):raise RuntimeError("PBX_TURN_RELAY_ONLY must be 0 or 1")
     net = Network(external_host=os.environ.get("PBX_EXTERNAL_HOST", ""),

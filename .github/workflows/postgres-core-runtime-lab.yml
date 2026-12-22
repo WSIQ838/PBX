@@ -1,0 +1,106 @@
+name: PBX private PostgreSQL core runtime lab
+on:
+  pull_request:
+    branches: [main]
+    paths: ['backend/**','postgres-core-lab/**','tools/postgres_core_lab_schema.sql','compose.core-postgres-lab.yaml','compose.yaml','.github/workflows/postgres-core-runtime-lab.yml']
+  push:
+    branches: [main]
+    paths: ['backend/**','postgres-core-lab/**','tools/postgres_core_lab_schema.sql','compose.core-postgres-lab.yaml','compose.yaml','.github/workflows/postgres-core-runtime-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      COMPOSE_PROJECT_NAME: pbx-core-postgres-runtime-ci
+      COMPOSE_FILE: compose.yaml:compose.core-postgres-lab.yaml
+      PBX_ADMIN_PORT: '18091'
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Prepare independent disposable passwords
+        run: |
+          folder="$RUNNER_TEMP/pbx-core-runtime"
+          mkdir -m 700 "$folder"
+          PBX_CI_FOLDER="$folder" python3 - <<'PY'
+          import os,secrets
+          from pathlib import Path
+          folder=Path(os.environ["PBX_CI_FOLDER"])
+          for name in ("app-password","bootstrap-password"):
+              path=folder/name
+              path.write_text(secrets.token_hex(32))
+              path.chmod(0o444)
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
+          PY
+          echo "PBX_CORE_LAB_APP_PASSWORD_FILE=$folder/app-password" >> "$GITHUB_ENV"
+          echo "PBX_CORE_LAB_BOOTSTRAP_PASSWORD_FILE=$folder/bootstrap-password" >> "$GITHUB_ENV"
+      - name: Verify isolated topology and start actual admin runtime
+        run: |
+          docker compose config --format json | python3 -c 'import json,sys; d=json.load(sys.stdin); db=d["services"]["core-db"]; s=d["services"]["admin"]; assert not db.get("ports") and set(db["networks"])=={"core-private"} and d["networks"]["core-private"]["internal"]; assert set(s["networks"])=={"default","core-private"} and not any(v["target"].endswith("bootstrap-password") for v in s["volumes"]); assert "from_postgres_core_lab_env" in " ".join(s["command"]); assert "asterisk" not in d["services"] or d["services"]["asterisk"]["profiles"]==["core-lab-engine-disabled"]'
+          docker compose up -d --build --wait --wait-timeout 150 admin
+          docker compose exec -T admin python -c 'from pathlib import Path; from postgres_core_lab import MARKER; assert (Path("/state")/MARKER).is_file() and not Path("/state/pbx.sqlite3").exists()'
+      - name: Save draft and verify real HTTP API
+        run: |
+          python3 - <<'PY'
+          import json,urllib.request,urllib.error
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          base="http://127.0.0.1:18091"
+          def get(path):
+              return json.load(urllib.request.urlopen(urllib.request.Request(base+path,headers={"Authorization":"Bearer "+token}),timeout=12))
+          assert get("/readyz")=={"ready":True}
+          assert get("/api/state")["revision"]==0
+          try:urllib.request.urlopen(base+"/api/state",timeout=10)
+          except urllib.error.HTTPError as e:assert e.code==401
+          else:raise AssertionError("Unauthorized state access")
+          data={"revision":0,"config":{"extensions":[{"number":"101","name":"Synthetic desk","password":"synthetic-phone-password"}]}}
+          request=urllib.request.Request(base+"/api/state",data=json.dumps(data).encode(),method="PUT",headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})
+          response=json.load(urllib.request.urlopen(request,timeout=12))
+          assert response["revision"]==1 and "synthetic-phone-password" not in json.dumps(response)
+          PY
+          docker compose restart admin
+          docker compose up -d --wait --wait-timeout 120 admin
+          docker compose exec -T admin python -c 'from pathlib import Path; from store import Store; from postgres_core_lab import MARKER; state=Path("/state"); assert (state/MARKER).exists(); assert not (state/"pbx.sqlite3").exists()'
+      - name: Verify persistence, outage and recovery without fallback
+        run: |
+          python3 - <<'PY'
+          import json,urllib.request
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          req=urllib.request.Request("http://127.0.0.1:18091/api/state",headers={"Authorization":"Bearer "+token})
+          result=json.load(urllib.request.urlopen(req,timeout=12))
+          assert result["revision"]==1 and result["config"]["extensions"][0]["number"]=="101"
+          PY
+          docker compose stop core-db
+          python3 - <<'PY'
+          import json,urllib.request,urllib.error
+          from pathlib import Path
+          token=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          for path in ("/readyz","/api/state"):
+              try:urllib.request.urlopen(urllib.request.Request("http://127.0.0.1:18091"+path,headers={"Authorization":"Bearer "+token}),timeout=15)
+              except urllib.error.HTTPError as e:assert e.code==503 and json.load(e)=={"detail":"PBX state unavailable"}
+              else:raise AssertionError("Database outage not reported")
+          assert urllib.request.urlopen("http://127.0.0.1:18091/healthz",timeout=10).status==200
+          PY
+          docker compose up -d --wait --wait-timeout 120 core-db
+          docker compose up -d --wait --wait-timeout 120 admin
+          docker compose exec -T admin python - <<'PY'
+          from pathlib import Path
+          from store import Store
+          from postgres_core_lab import PostgresCoreRuntimeLabStore,CoreUnavailable
+          state=Path("/state")
+          try:Store(state,Path("/generated"))
+          except RuntimeError:pass
+          else:raise AssertionError("SQLite fallback unexpectedly enabled")
+          pg=PostgresCoreRuntimeLabStore(state,Path("/generated"))
+          assert pg.read()[0]==1 and not (state/"pbx.sqlite3").exists()
+          print("Actual private runtime, persistence, database readiness, outage refusal and no SQLite fallback passed")
+          PY
+      - name: Clean disposable stack
+        if: always()
+        run: |
+          docker compose down -v || true
+          rm -rf "$RUNNER_TEMP/pbx-core-runtime"

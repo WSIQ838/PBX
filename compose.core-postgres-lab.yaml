@@ -1,0 +1,67 @@
+# Disposable single-host PostgreSQL control-plane lab. Never add to an existing
+# PBX project. No live carrier, engine, independent audit or volume recovery.
+services:
+  admin:
+    command: ["uvicorn","main:from_postgres_core_lab_env","--factory","--host","0.0.0.0","--port","8080","--no-access-log"]
+    environment:
+      PBX_POSTGRES_CORE_LAB: "1"
+      PBX_MESSAGING_MODE: "disabled"
+    volumes:
+      - type: bind
+        source: ${PBX_CORE_LAB_APP_PASSWORD_FILE:?Set a dedicated 64-hex lab app password file}
+        target: /run/pbx-core/app-password
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [default, core-private]
+    depends_on:
+      core-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/readyz', timeout=8)"]
+      timeout: 10s
+  asterisk:
+    profiles: [core-lab-engine-disabled]
+  core-db:
+    build: ./postgres-core-lab
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: pbx_core_lab
+      POSTGRES_USER: pbx_core_lab_bootstrap
+      POSTGRES_PASSWORD_FILE: /run/pbx-core/bootstrap-password
+      POSTGRES_HOST_AUTH_METHOD: scram-sha-256
+      POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8 --auth-host=scram-sha-256
+    networks: [core-private]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    volumes:
+      - core-postgres-lab-data:/var/lib/postgresql/data
+      - type: bind
+        source: ${PBX_CORE_LAB_APP_PASSWORD_FILE:?Set a dedicated 64-hex lab app password file}
+        target: /run/pbx-core/app-password
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${PBX_CORE_LAB_BOOTSTRAP_PASSWORD_FILE:?Set a separate 64-hex lab bootstrap password file}
+        target: /run/pbx-core/bootstrap-password
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./tools/postgres_core_lab_schema.sql
+        target: /run/pbx-core/schema.sql
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD","pg_isready","-h","127.0.0.1","-U","pbx_core_lab_app","-d","pbx_core_lab"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 10s
+networks:
+  core-private:
+    internal: true
+volumes:
+  core-postgres-lab-data:

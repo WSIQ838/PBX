@@ -3,9 +3,10 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
+import os
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
-from postgres_core_lab import AccountRow,Connection,PostgresCoreLabStore,CoreUnavailable,MARKER
+from postgres_core_lab import AccountRow,Connection,PostgresCoreLabStore,PostgresCoreRuntimeLabStore,CoreUnavailable,MARKER
 from store import Store
 
 class CoreLabTests(unittest.TestCase):
@@ -36,6 +37,29 @@ class CoreLabTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 Store(root,root/"generated")
             self.assertFalse((root/"pbx.sqlite3").exists())
+
+    def test_runtime_first_selection_refuses_existing_files(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            (root/"state").mkdir()
+            (root/"state"/"foreign-file").touch()
+            with self.assertRaises(CoreUnavailable):
+                PostgresCoreRuntimeLabStore(root/"state",root/"generated",root/"secret")
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder)
+            (root/"generated").mkdir()
+            (root/"generated"/"current").touch()
+            with self.assertRaises(CoreUnavailable):
+                PostgresCoreRuntimeLabStore(root/"state",root/"generated",root/"secret")
+
+    def test_runtime_factory_requires_explicit_safe_scope(self):
+        from main import from_postgres_core_lab_env
+        for env in ({},{"PBX_POSTGRES_CORE_LAB":"1","PBX_OIDC":"1"},
+                    {"PBX_POSTGRES_CORE_LAB":"1","PBX_MESSAGING_MODE":"live"},
+                    {"PBX_POSTGRES_CORE_LAB":"1","PBX_STATE_DIR":"/unexpected"}):
+            with patch.dict(os.environ,env,clear=True):
+                with self.assertRaises(RuntimeError):
+                    from_postgres_core_lab_env()
 
     def test_uuid_rejected(self):
         for bad in ("invalid","AB123456-7890-4321-8765-ABCDEF012345",None):

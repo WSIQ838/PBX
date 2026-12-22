@@ -66,6 +66,8 @@ def account_row(cursor):
 
 
 class PostgresCoreLabStore(Store):
+    host="127.0.0.1"
+    port=PORT
     allow_live_messaging=False
     message_order="attempt_order"
     session_order="session_order"
@@ -96,6 +98,8 @@ class PostgresCoreLabStore(Store):
             c.execute("SELECT id,revision,data FROM previous_settings LIMIT 0")
             c.execute("SELECT id,at,action,revision,actor,subject FROM audit LIMIT 0")
             c.execute("SELECT id,label,seconds FROM prompts LIMIT 0")
+            if not marker.exists():
+                self.validate_first_selection(c)
         if not marker.exists():
             try:
                 fd=os.open(marker,os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_WRONLY,0o600)
@@ -110,6 +114,10 @@ class PostgresCoreLabStore(Store):
                     os.close(fd)
             except OSError:
                 raise CoreUnavailable("Unable to persist core lab identity") from None
+
+    def validate_first_selection(self,conn):
+        # The in-process lab is also an explicit isolated test harness.
+        pass
 
     @staticmethod
     def check_uuid(value):
@@ -129,7 +137,7 @@ class PostgresCoreLabStore(Store):
         except (ArchiveUnavailable,ImportError):
             raise CoreUnavailable("Core lab credential or driver unavailable") from None
         try:
-            with psycopg.connect(host="127.0.0.1",port=PORT,dbname=DB,user=USER,
+            with psycopg.connect(host=self.host,port=self.port,dbname=DB,user=USER,
                     password=password,connect_timeout=5,sslmode="disable",gssencmode="disable",
                     options="-c search_path=pg_catalog,pbx_core -c statement_timeout=10000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=15000") as raw:
                 role=raw.execute("""SELECT current_database(),current_user,
@@ -220,3 +228,39 @@ class PostgresCoreLabStore(Store):
         with self.connect() as conn:
             conn.raw.row_factory=account_row
             yield conn
+
+
+class PostgresCoreRuntimeLabStore(PostgresCoreLabStore):
+    """Fixed private Compose endpoint, explicitly separate from production."""
+    host="core-db"
+    port=5432
+
+    def __init__(self,directory,generated,password_file=Path("/run/pbx-core/app-password")):
+        state=Path(directory)
+        generated=Path(generated)
+        if not os.path.lexists(state/MARKER):
+            # A first lab activation requires new, empty named volumes.
+            # Permit only an empty prompt directory left by a failed attempt.
+            if state.exists():
+                for child in state.iterdir():
+                    if child.name!="prompts" or child.is_symlink() or not child.is_dir() or any(child.iterdir()):
+                        raise CoreUnavailable("PostgreSQL core lab requires a new state volume")
+            if generated.exists() and any(generated.iterdir()):
+                raise CoreUnavailable("PostgreSQL core lab requires a new generated volume")
+        super().__init__(state,generated,password_file)
+
+
+    def validate_first_selection(self,conn):
+        # Lost state markers must not silently attach to a used database.
+        from config import Configuration
+        revision,config=self.current(conn)
+        if revision!=0 or config!=Configuration():
+            raise CoreUnavailable("PostgreSQL core lab target is not pristine")
+        for table in ("previous_settings","audit","prompts","accounts","account_sessions",
+                      "shared_contacts","oidc_bindings","declared_availability","login_attempts",
+                      "calendar_signal_grants","chat_members","chat_messages","enrollments",
+                      "device_inventory","branch_fleet_sites","branch_delivery_sites","message_attempts",
+                      "message_origins","message_text_history","portal_sms_grant","portal_sms_attempts",
+                      "portal_sms_secondary_grants"):
+            if conn.execute("SELECT 1 FROM "+table+" LIMIT 1").fetchone() is not None:
+                raise CoreUnavailable("PostgreSQL core lab target is not pristine")

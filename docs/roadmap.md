@@ -220,6 +220,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] CI workflow for Python and npm dependency advisories, fail on audit errors or qualifying findings; JSON reports and release-security review checklist.
 - [x] Image/OS and library advisory CI with checksum-pinned scanner, exact image IDs, build-specific CycloneDX SBOM and strict high/critical and evidence gate.
 - [x] Reviewed initial image findings and remediated them without scan exclusions; both final runtime image scans passed with zero reported rows ([CI](https://github.com/WSIQ838/PBX/actions/runs/50198169186); [repeat scan](https://github.com/WSIQ838/PBX/actions/runs/50199121089)).
+- [x] Full-system signed offline v1.0 evidence verifier and pending template, exact artifact/acceptance and workflow-completeness checks; independent real validation and release approval still required.
 - [ ] Exact release image rescan, custom source security review, packaged runtime/installer toolchain review and additional isolated integration tests beyond the verified internal echo, direct call, ring group, recording and admission fixtures.
 - [x] Windows base-stack host port preflight with listener/PID, reserved port and local IPv4 diagnostics, including recognition of already-published project mappings.
 - [x] Windows preflight source/policy CI and earlier desktop package build.

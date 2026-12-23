@@ -58,3 +58,64 @@ made. The local lockfile inventories currently contain 29 webphone rows
 (including the project record) with declared metadata and 14 desktop rows
 (including the project) with one missing declaration. These counts do not
 establish compatibility or the exact packaged contents.
+
+## Offline v1.0 release evidence gate
+
+The full-system v1.0 release is deliberately blocked until the evidence for
+**all** requested feature areas and real target acceptance is complete. Use
+the Linux-only `tools/release_gate.py` utility with a local owner-only
+directory. It does not query GitHub, perform provider tests, sign artifacts,
+install a PBX, publish binaries, create a version tag or deploy anything.
+
+Create a deliberately incomplete manifest template for the independently
+selected 40-character release commit:
+
+```sh
+umask 077
+python tools/release_gate.py --commit REVIEWED_RELEASE_COMMIT --print-template > release.json
+```
+
+Keep the template outside the source checkout. It begins with every gate
+pending and every file digest missing. Populate the exact byte count and
+SHA-256 for the eight named artifacts (both OCI image archives and SBOMs,
+Windows desktop, signed Android and iOS distributions, complete docs).
+Provide separate redacted `<gate>.evidence.json` files recording actual
+acceptance results for each of the sixteen required areas. The machine
+gate requires an explicit passed status and exact file digest for each.
+The release reviewer must inspect actual evidence, validate the claimed
+results, artifact signatures, exact image-specific advisory results and
+license obligations; arbitrary JSON is not proof of a test.
+
+The `workflows.json` must list the release commit and each required workflow
+exactly once. Each check record has `name`, `head_sha`, numeric `run_id`,
+`status` and `conclusion`; all must be bound to the release commit and be
+completed successfully, including workflows not normally triggered by
+path filters. The fixed inventory describes the current repository; expand
+it whenever a new release-relevant workflow is added. The reviewer must
+fetch and check actual GitHub run metadata/logs and artifact identity
+independently. A signed stale or fabricated inventory does not establish
+live CI validity.
+
+The independently approved release reviewer signs the **exact release.json
+bytes** using a protected Ed25519 signing key under the organization's
+signing process. The verification directory contains the resulting raw
+64-byte detached signature as `release.sig` and the raw 32-byte public key
+as `reviewer.pub` (no private key). Independently pin the SHA-256 of that
+public key, not a digest supplied by the manifest itself. Use regular,
+owner-only files without links; the verifier never follows evidence
+symlinks or writes to the directory.
+
+```sh
+python tools/release_gate.py --directory /protected/release-evidence \
+  --commit REVIEWED_RELEASE_COMMIT --reviewer-key-sha256 INDEPENDENT_KEY_DIGEST
+```
+
+A successful result means the configured evidence inventory, byte digests,
+scope, key pin, signature and stated exact-head checks agree. It does not
+prove the assertions true or authorize publishing. Missing, pending, failed
+or wrong-head evidence, changed files, untrusted keys or incomplete
+artifacts refuse the release gate. No release evidence is fabricated in CI;
+tests use separate synthetic files and throwaway signing keys. Actual
+Windows Docker, physical phone/media, Voxtelesys, E911 and integrations,
+HA/DR, mobile background ringing, production security and licensing
+acceptance remain separate mandatory gates.

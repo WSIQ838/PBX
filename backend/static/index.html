@@ -37,6 +37,7 @@
       <button data-page="conference_live">Conference moderation</button>
       <button data-page="inbound">Inbound routes</button>
       <button data-page="outbound">Outbound routes</button>
+      <button data-page="emergency">Emergency readiness</button>
       <button data-page="engine">Engine status</button>
       <button data-page="live_calls">Live internal calls</button>
       <button data-page="branch_fleet">Branch gateways</button>
@@ -233,6 +234,17 @@
           <label class="full">Choose 2 or more approved extensions<select name="members" multiple size="6"></select></label>
           <div class="form-actions full"><button type="submit">Save live-call policy</button></div>
         </form>
+      </div>
+    </section>
+    <section id="emergency" class="page" hidden>
+      <div class="panel warning"><h2>Emergency calling is not enabled</h2><p>This fixed-location Voxtelesys inventory review does not provision E911, verify carrier records, place calls, or certify readiness. Maintain an independent working emergency service.</p></div>
+      <div class="panel"><h2>Review fixed-location phone inventory</h2>
+        <p>Use opaque location and carrier case references, not street addresses or credentials. Review the actual dispatchable addresses, callback numbers, notification setup, and approved test plan directly with the provider. Mobile and nomadic endpoints require a separate design.</p>
+        <div class="form-actions"><button id="emergency-template" type="button" class="secondary">Create draft inventory template</button></div>
+        <label>Review inventory JSON<textarea id="emergency-plan" rows="14" maxlength="80000" autocomplete="off" spellcheck="false"></textarea></label>
+        <div class="form-actions"><button id="emergency-review" type="button">Review inventory</button><button id="emergency-clear" type="button" class="secondary">Clear</button></div>
+        <p id="emergency-status" role="status"></p><div id="emergency-results"></div>
+        <p class="small">This preview checks only the current saved draft and your assertions. It does not save the inventory or change routing. A complete inventory still requires implementation, qualified review and provider-coordinated acceptance.</p>
       </div>
     </section>
     <section id="engine" class="page" hidden>

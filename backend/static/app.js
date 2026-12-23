@@ -2,7 +2,7 @@
 const $ = id => document.getElementById(id);
 let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", conference_live:"Conference moderation", calls:"Call history", call_archive:"Historical reporting", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", live_calls:"Live internal calls", branch_fleet:"Branch gateways", accounts:"User accounts", shared_contacts:"Shared directory", portal:"My extension", chat:"Internal messages", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
+const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", emergency:"Emergency readiness", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", conference_live:"Conference moderation", calls:"Call history", call_archive:"Historical reporting", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", live_calls:"Live internal calls", branch_fleet:"Branch gateways", accounts:"User accounts", shared_contacts:"Shared directory", portal:"My extension", chat:"Internal messages", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
@@ -25,6 +25,7 @@ function showPage(page,directoryNumber="") {
   if(page!=="personal_sms")closePersonalSms();
   if(page!=="messaging")clearLineOwner();
   if(page!=="queue_report"){clearQueueHistory();clearQueueWallboard();}
+  if(page!=="emergency")clearEmergencyReview();
   if(page!=="shared_contacts")clearSharedContacts();
   if(page!=="branch_fleet")clearFleet();
   if(page!=="webphone")window.PBXWebphone?.close();
@@ -269,7 +270,7 @@ $("oidc-completion").addEventListener("submit",async e=>{
   finally{setBusy(false);}
 });
 void inspectOIDC();
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearBulkRotation();clearInbox();clearContacts();clearSharedContacts();clearFleet();closeChat();clearDeviceImport();clearQueueHistory();clearQueueWallboard();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearBulkRotation();clearInbox();clearContacts();clearSharedContacts();clearFleet();closeChat();clearDeviceImport();clearQueueHistory();clearEmergencyReview();clearQueueWallboard();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -2433,6 +2434,43 @@ document.addEventListener("visibilitychange",()=>{
   }
 });
 window.addEventListener("pagehide",clearQueueWallboard);
+
+let emergencySequence=0;
+function clearEmergencyReview(){
+  emergencySequence++;
+  $("emergency-plan").value="";
+  $("emergency-results").replaceChildren();
+  $("emergency-status").textContent="";
+}
+$("emergency-clear").addEventListener("click",clearEmergencyReview);
+$("emergency-template").addEventListener("click",()=>{
+  if(!state||identity?.role!=="admin")return;
+  clearEmergencyReview();
+  $("emergency-plan").value=JSON.stringify({revision:state.revision,direct_dial_design_reviewed:false,
+    locations:state.config.extensions.map(e=>({extension:e.number,endpoint:"unknown",trunk:"",callback_did:"",
+      callback_extension:"",location_ref:"",carrier_case_ref:"",reviewed_on:null,address_reviewed:false,
+      callback_reviewed:false,notification_reviewed:false,alternate_service_reviewed:false,provider_test_plan_reviewed:false}))},null,2);
+});
+$("emergency-plan").addEventListener("input",()=>{
+  emergencySequence++;
+  $("emergency-results").replaceChildren();
+  $("emergency-status").textContent="Inventory changed; review again.";
+});
+$("emergency-review").addEventListener("click",async()=>{
+  const sequence=++emergencySequence,session=token;
+  $("emergency-results").replaceChildren();
+  $("emergency-status").textContent="Reviewing draft…";
+  try{
+    const plan=JSON.parse($("emergency-plan").value);
+    const result=await request("/api/emergency-readiness","POST",plan);
+    if(sequence!==emergencySequence||session!==token||$("emergency").hidden)return;
+    $("emergency-status").textContent="Revision "+result.revision+" · "+(result.status==="inventory-complete-unverified"?
+      "Inventory complete — NOT verified or ready for emergency calling":"Inventory incomplete")+
+      (result.global_issues.length?" · "+result.global_issues.join(", "):"");
+    table("emergency-results",["Extension","Inventory issues"],result.extensions.map(row=>[row.extension,row.issues.length?row.issues.join(", "):"Operator inventory complete (unverified)"]));
+  }catch(err){if(sequence===emergencySequence&&session===token&&!$("emergency").hidden)$("emergency-status").textContent=err.message;}
+});
+window.addEventListener("pagehide",clearEmergencyReview);
 
 let queueHistorySequence=0,queueHourlySequence=0;
 function clearQueueHistory(){

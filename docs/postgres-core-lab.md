@@ -250,3 +250,53 @@ reviewed audit signer/anchor; this is not an unbroken signature chain for
 the original source. Production encrypted off-host retention, physical
 point-in-time recovery, RPO/RTO measurement, replication, fencing,
 automated failover and multi-volume consistency remain separate.
+
+## Disposable streaming replica rehearsal
+
+For the native **synthetic CI-only** PostgreSQL 17 pair, the control-plane
+Store now refuses both a recovery server and a read-only primary on every
+new connection. A writable server is not proof of sole leadership: two
+writable primaries would still risk split-brain.
+
+The standalone read-only probe is restricted to loopback ports 55433
+(primary) and 55434 (physical standby) with the existing restricted lab
+role and an independently reviewed common database UUID. With all data
+writers stopped and the dedicated disposable pair already configured:
+
+```sh
+python tools/postgres_core_replica_probe.py --password-file /protected/app-password \
+  --database-uuid LAB_UUID --confirm-synthetic-quiesced-lab
+```
+
+The result requires two equal source observations around a standby sample:
+the same immutable identity, revision, configuration digest, audit
+high-water, and a standby replay LSN at or beyond the source flush LSN.
+The digest and raw configuration are not emitted. Connection and position
+failures refuse the observation. The tool never changes the databases;
+it reports that fencing and promotion are not verified or authorized.
+This sample does not establish complete cross-volume consistency, a
+replication SLA, future replay, or exclusive primary status.
+
+The new **PBX native PostgreSQL fenced failover lab** workflow uses a private
+disposable Docker network, localhost-only ports, a separate authenticated
+replication role, and a physical streaming standby seeded by
+`pg_basebackup -R`. It writes synthetic state after standby creation,
+requires matching replay evidence, verifies Store startup refuses the
+standby, stops and removes only the specifically labeled no-restart CI
+source, checks the old endpoint is unavailable, then explicitly promotes the
+standby using `pg_ctl`. The fixture opens the same protected state directory
+and identity through a test-only fixed endpoint, checks committed draft and
+audit history and actual account login, and verifies the next revision
+commits while a stale write is refused. Physical replication retains
+sessions, unlike logical disaster recovery; this is not approval of
+production credential retention or any actual media/call continuity.
+
+Never run the CI promotion fixture against an actual PBX. Production
+automatic failover still requires external quorum/fencing, independently
+verified replication and RPO/RTO policy, encrypted database links,
+operator-approved endpoint selection, failback/reseed, Asterisk and shared
+media consistency, and independent target acceptance. No automatic
+promotion or endpoint failover is enabled.
+
+References: [PostgreSQL 17 basebackup](https://www.postgresql.org/docs/17/app-pgbasebackup.html),
+[recovery and WAL inspection](https://www.postgresql.org/docs/17/functions-admin.html#FUNCTIONS-RECOVERY-CONTROL).

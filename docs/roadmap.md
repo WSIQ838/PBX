@@ -112,6 +112,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Native PostgreSQL startup catalog/ownership/privilege/revocation-function fingerprint guard, missing or disabled trigger/inherited-role native refusal fixture and source fingerprint tests.
 - [x] Native PostgreSQL transactionally allocated audit IDs, independent disabled-by-default read-only signer role and exact UUID/grants, signed overlap-compatible loopback checkpoint fixture. [Native signed audit acceptance passed](https://github.com/WSIQ838/PBX/actions/runs/51199152038).
 - [x] Private Docker runtime persistence, actual HTTP API, outage/recovery, no SQLite fallback, native denied-trigger and inherited-role guard; [runtime](https://github.com/WSIQ838/PBX/actions/runs/51198479374) and [catalog native checks](https://github.com/WSIQ838/PBX/actions/runs/51198479777) passed, PR #26 merged.
+- [x] Native PostgreSQL writable-primary refusal, fixed local replica replay observation and explicit source-removal/promotion fixture for a disposable pair; production HA/fencing remains open.
 - [ ] Remaining production account/session/grant and remaining control-plane SQL/storage semantics, complete runtime selection/migration, real-host logical recovery acceptance, coordinated cross-volume online backup, PITR, production cutover and full multi-volume migration, independent native application acceptance and high availability.
 
 ## Milestone 3 — Endpoint administration

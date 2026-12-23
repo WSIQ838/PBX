@@ -25,7 +25,7 @@ class VolumeBackupTests(unittest.TestCase):
             (src/"generated"/"revision-1").mkdir()
             (src/"generated"/"revision-1"/"data").write_text("snapshot")
             (src/"generated"/"current").symlink_to("revision-1",target_is_directory=True)
-            for filename in ("live-calls.json","recording-control.json"):
+            for filename in ("live-calls.json","recording-control.json","queue-hourly.json"):
                 (src/"telemetry"/filename).write_text("stale report")
             for dirname in ("live-call-requests","recording-delete-requests"):
                 d=src/"generated"/dirname;d.mkdir();(d/"pending.json").write_text("stale request")
@@ -46,7 +46,7 @@ class VolumeBackupTests(unittest.TestCase):
                 self.assertEqual((dst/name/"fixture").read_bytes(),name.encode())
             self.assertEqual((dst/"generated"/"current"/"data").read_text(),"snapshot")
             self.assertTrue((dst/"generated"/"current").is_symlink())
-            for filename in ("live-calls.json","recording-control.json"):
+            for filename in ("live-calls.json","recording-control.json","queue-hourly.json"):
                 self.assertFalse((dst/"telemetry"/filename).exists())
             for dirname in ("live-call-requests","recording-delete-requests"):
                 self.assertFalse((dst/"generated"/dirname).exists())

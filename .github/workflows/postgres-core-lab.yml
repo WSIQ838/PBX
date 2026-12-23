@@ -2,10 +2,10 @@ name: PBX native PostgreSQL core Store lab
 on:
   pull_request:
     branches: [main]
-    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/enrollment.py','backend/branch_fleet.py','backend/branch_delivery.py','backend/messaging.py','backend/personal_messaging.py','backend/backup.py','backend/main.py','backend/postgres_core_lab.py','backend/postgres_core_audit.py','backend/audit_checkpoint.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tests/*postgres_core_lab.py','.github/workflows/postgres-core-lab.yml']
+    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/enrollment.py','backend/branch_fleet.py','backend/branch_delivery.py','backend/messaging.py','backend/personal_messaging.py','backend/backup.py','backend/main.py','backend/postgres_core_lab.py','backend/postgres_core_audit.py','backend/audit_checkpoint.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tools/postgres_core_rehearsal.py','tools/postgres_stage.py','tests/*postgres_core_lab.py','tests/test_postgres_core_rehearsal.py','.github/workflows/postgres-core-lab.yml']
   push:
     branches: [main]
-    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/enrollment.py','backend/branch_fleet.py','backend/branch_delivery.py','backend/messaging.py','backend/personal_messaging.py','backend/backup.py','backend/main.py','backend/postgres_core_lab.py','backend/postgres_core_audit.py','backend/audit_checkpoint.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tests/*postgres_core_lab.py','.github/workflows/postgres-core-lab.yml']
+    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/enrollment.py','backend/branch_fleet.py','backend/branch_delivery.py','backend/messaging.py','backend/personal_messaging.py','backend/backup.py','backend/main.py','backend/postgres_core_lab.py','backend/postgres_core_audit.py','backend/audit_checkpoint.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tools/postgres_core_rehearsal.py','tools/postgres_stage.py','tests/*postgres_core_lab.py','tests/test_postgres_core_rehearsal.py','.github/workflows/postgres-core-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -22,6 +22,7 @@ jobs:
           python3 -m venv .core-venv
           .core-venv/bin/pip install -r backend/requirements.txt httpx==0.28.1
           .core-venv/bin/python -m unittest discover -s tests -p test_postgres_core_lab.py -v
+          .core-venv/bin/python -m unittest discover -s tests -p test_postgres_core_rehearsal.py -v
       - name: Provision disposable PostgreSQL database and separated role
         run: |
           folder="$RUNNER_TEMP/pbx-core-lab"

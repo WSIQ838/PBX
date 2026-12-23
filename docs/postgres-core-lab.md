@@ -125,3 +125,32 @@ the reader on a real PBX or mount the signing key into the admin container.
 This does not provide immutable storage or prove the database was never
 tampered with. Existing v5 disposable databases are intentionally not
 upgraded in place.
+
+## Rollback-only native constraint migration rehearsal
+
+The independent staging importer verifies generic typed PostgreSQL tables.
+The new rehearsal additionally exercises the actual constrained core schema
+using the fixed loopback lab app role, an explicitly pinned target UUID and
+the already-protected, sanitized **synthetic offline** SQLite copy:
+
+```sh
+python tools/postgres_core_rehearsal.py --source /protected/pbx.sqlite3 \
+  --password-file /protected/app-password --database-uuid YOUR_VERIFIED_LAB_DATABASE_UUID \
+  --confirm-synthetic-offline-copy
+```
+
+The target must be a pristine disposable schema v6 database with no running
+application writers. All mapped native rows are checked against exact
+column/type contracts, native constraints, source-revision and audit
+continuity, linked preview-message history and account/extension assignment.
+Numeric generated attempt order is explicitly assigned using SQLite rowid
+order, avoiding sequence consumption during rollback. The target calendar
+installation UUID/namespace stays independently generated. Source greeting
+metadata is checked but no WAV bytes are copied; this is not a full media
+validation. The tool returns only counts, revision and digest, and proves the
+target is still pristine in a new transaction after rolling back all writes.
+
+Even a rolled-back PostgreSQL transaction can leave data in WAL or
+database files. Use synthetic test data only, not real PBX secrets or
+customer data. Never run this against the live PBX. Durable import, complete
+file reconciliation, operational acceptance and recovery remain separate work.

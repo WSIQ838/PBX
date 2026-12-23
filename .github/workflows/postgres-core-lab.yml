@@ -2,10 +2,10 @@ name: PBX native PostgreSQL core Store lab
 on:
   pull_request:
     branches: [main]
-    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/enrollment.py','backend/branch_fleet.py','backend/branch_delivery.py','backend/messaging.py','backend/personal_messaging.py','backend/backup.py','backend/main.py','backend/postgres_core_lab.py','backend/postgres_core_audit.py','backend/audit_checkpoint.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tools/postgres_core_rehearsal.py','tools/postgres_core_import.py','tests/test_postgres_core_import.py','tests/ci_postgres_core_import.py','tools/postgres_stage.py','tests/*postgres_core_lab.py','tests/test_postgres_core_rehearsal.py','.github/workflows/postgres-core-lab.yml']
+    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/enrollment.py','backend/branch_fleet.py','backend/branch_delivery.py','backend/messaging.py','backend/personal_messaging.py','backend/backup.py','backend/main.py','backend/postgres_core_lab.py','backend/postgres_core_audit.py','backend/audit_checkpoint.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tools/postgres_core_rehearsal.py','tools/postgres_core_import.py','tools/postgres_core_recovery.py','tests/test_postgres_core_recovery.py','tests/ci_postgres_core_restore.py','tests/test_postgres_core_import.py','tests/ci_postgres_core_import.py','tools/postgres_stage.py','tests/*postgres_core_lab.py','tests/test_postgres_core_rehearsal.py','.github/workflows/postgres-core-lab.yml']
   push:
     branches: [main]
-    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/enrollment.py','backend/branch_fleet.py','backend/branch_delivery.py','backend/messaging.py','backend/personal_messaging.py','backend/backup.py','backend/main.py','backend/postgres_core_lab.py','backend/postgres_core_audit.py','backend/audit_checkpoint.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tools/postgres_core_rehearsal.py','tools/postgres_core_import.py','tests/test_postgres_core_import.py','tests/ci_postgres_core_import.py','tools/postgres_stage.py','tests/*postgres_core_lab.py','tests/test_postgres_core_rehearsal.py','.github/workflows/postgres-core-lab.yml']
+    paths: ['backend/store.py','backend/accounts.py','backend/calendar_presence.py','backend/internal_chat.py','backend/enrollment.py','backend/branch_fleet.py','backend/branch_delivery.py','backend/messaging.py','backend/personal_messaging.py','backend/backup.py','backend/main.py','backend/postgres_core_lab.py','backend/postgres_core_audit.py','backend/audit_checkpoint.py','backend/config.py','backend/prompts.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tools/postgres_core_rehearsal.py','tools/postgres_core_import.py','tools/postgres_core_recovery.py','tests/test_postgres_core_recovery.py','tests/ci_postgres_core_restore.py','tests/test_postgres_core_import.py','tests/ci_postgres_core_import.py','tools/postgres_stage.py','tests/*postgres_core_lab.py','tests/test_postgres_core_rehearsal.py','.github/workflows/postgres-core-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -24,6 +24,7 @@ jobs:
           .core-venv/bin/python -m unittest discover -s tests -p test_postgres_core_lab.py -v
           .core-venv/bin/python -m unittest discover -s tests -p test_postgres_core_rehearsal.py -v
           .core-venv/bin/python -m unittest discover -s tests -p test_postgres_core_import.py -v
+          .core-venv/bin/python -m unittest discover -s tests -p test_postgres_core_recovery.py -v
       - name: Provision disposable PostgreSQL database and separated role
         run: |
           folder="$RUNNER_TEMP/pbx-core-lab"
@@ -107,7 +108,29 @@ jobs:
             psql -X -q -U pbx_core_lab_bootstrap -d pbx_core_lab < tools/postgres_core_lab_schema.sql
           unset PBX_CORE_LAB_APP_PASSWORD
       - name: Verify durable native import and first subsequent writes
-        run: .core-venv/bin/python tests/ci_postgres_core_import.py
+        run: |
+          export PBX_CORE_RECOVERY_ARCHIVE="$RUNNER_TEMP/pbx-core-lab/recovery.pbxcore"
+          .core-venv/bin/python tests/ci_postgres_core_import.py
+      - name: Independently provision fresh disaster recovery target
+        run: |
+          docker rm -fv pbx-ci-postgres-core
+          folder="$RUNNER_TEMP/pbx-core-lab"
+          docker run -d --name pbx-ci-postgres-core --env-file "$folder/pg.env" \
+            -p 127.0.0.1:55433:5432 postgres:17-alpine
+          ready=0
+          for i in $(seq 1 45); do
+            if docker exec pbx-ci-postgres-core pg_isready -U pbx_core_lab_bootstrap -d pbx_core_lab -h 127.0.0.1; then ready=1; break; fi
+            sleep 2
+          done
+          [ "$ready" = 1 ]
+          export PBX_CORE_LAB_APP_PASSWORD="$(cat "$folder/app-password")"
+          docker exec -i -e PBX_CORE_LAB_APP_PASSWORD -e 'PGOPTIONS=-c log_statement=none -c log_min_error_statement=panic' pbx-ci-postgres-core \
+            psql -X -q -U pbx_core_lab_bootstrap -d pbx_core_lab < tools/postgres_core_lab_schema.sql
+          unset PBX_CORE_LAB_APP_PASSWORD
+      - name: Restore authenticated logical archive and verify revocation
+        run: |
+          export PBX_CORE_RECOVERY_ARCHIVE="$RUNNER_TEMP/pbx-core-lab/recovery.pbxcore"
+          .core-venv/bin/python tests/ci_postgres_core_restore.py
       - name: Destroy only synthetic database
         if: always()
         run: |

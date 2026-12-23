@@ -7,6 +7,7 @@ private and bound to current PBX directory state by the server's digest.
 from __future__ import annotations
 import argparse
 import hashlib
+import http.client
 import csv
 import io
 import json
@@ -133,7 +134,7 @@ def main(argv=None):
             counts=apply(args.pbx_origin,token,raw,reviewed,args.confirm_digest,context)
             summary={"result":"applied","counts":counts}
         else:raise ValueError("Exact plan and explicit confirmation required")
-    except (OSError,ValueError,TypeError,KeyError,UnicodeError,RecursionError,csv.Error):
+    except (OSError,ValueError,TypeError,KeyError,UnicodeError,RecursionError,csv.Error,http.client.HTTPException):
         print(json.dumps({"result":"apply-not-confirmed-review-current-directory" if applying else "preview-refused","exit_code":1}))
         return 1
     print(json.dumps({**summary,"exit_code":0}));return 0

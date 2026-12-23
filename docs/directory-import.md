@@ -1,6 +1,6 @@
 # Importing an approved company-directory snapshot
 
-The company phone directory supports manual CSV exchange with CRM, contact management and other address book software. Manual CSV import needs no network access or provider credentials. An optional [HubSpot batch-read snapshot connector](hubspot-directory.md) prepares an approved CSV outside the PBX; it does not automate publishing or synchronize the directory.
+The company phone directory supports manual CSV exchange with CRM, contact management and other address book software. Manual CSV import needs no network access or provider credentials. Optional [HubSpot batch-read](hubspot-directory.md) and [Microsoft 365 contact](microsoft-directory.md) connectors prepare approved CSV snapshots outside PBX. The reviewed synchronization utility can preview and explicitly apply a matching snapshot via loopback HTTPS; it never deletes or applies unattended.
 
 ## Prepare and preview
 

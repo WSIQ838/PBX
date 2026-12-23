@@ -6,6 +6,8 @@ An independently developed, self-hosted phone system using Asterisk/PJSIP, with 
 
 ## Latest development update — December 22, 2026
 
+**Microsoft 365 contacts and reviewed directory sync:** new fixed-endpoint delegated Graph contact snapshot for one pinned signed-in account and up to 25 selected immutable IDs, private name/number CSV only; separate loopback HTTPS synchronization utility works with Graph, HubSpot and manual snapshots and requires exact reviewed digest and current directory state before applying. Eight focused synthetic tests passed. [Setup and limitations](docs/microsoft-directory.md). No real provider access, production sync or unattended writes.
+
 **Matched queue service-level reporting:** a bounded rolling 24-hour sample pairs observed queue entry with a final answer or exit, excludes unmatched/ambiguous/pending sessions, reports 30/60-second answer percentages against all matched outcomes and offers an audited CSV. The worker retains no caller IDs outside process memory. Four focused tests plus the native synthetic queue-abandonment fixture cover the new report. [Reporting guide](docs/queue-history.md#matched-queue-service-level-sample). Not a complete production SLA.
 
 **Delivery receipt merge:** [PR #40](https://github.com/WSIQ838/PBX/pull/40) merged at `298711ff9ef3e570eef6b3a93a21ad7e3a95eb30` after all 17 exact-head workflows passed, including native isolated messaging, both PostgreSQL core labs and image/dependency checks. All 432 local Python tests passed before the matched-queue reporting revision.

@@ -13,7 +13,9 @@ BATCH = 512 * 1024
 MAX_LINE = 8192
 DAYS = 30
 MAX_ROWS = 9000  # 30 days * (50 queues + 250 queue/agent pairs)
-MAX_STATE = 8 * 1024 * 1024
+MAX_STATE = 16 * 1024 * 1024
+HOUR_DAYS = 7
+MAX_HOURS = HOUR_DAYS * 24 * 50
 QUEUE_FIELDS = (*COUNTS, "connected_wait_seconds", "connected_wait_samples",
                 "completed_talk_seconds", "completed_talk_samples", *THRESHOLD_FIELDS, *ABANDON_FIELDS)
 
@@ -50,6 +52,16 @@ def load_state(path):
         return {"version":1,"policy":{},"cursor":None,"gaps":1,"rows":{}}
 
 
+def record_event(row,event,params,duration):
+    row[EVENTS[event]]+=1
+    if event=="ABANDON":record_abandon(row,params)
+    if duration is not None:
+        metric="connected_wait" if event=="CONNECT" else "completed_talk"
+        row[metric+"_seconds"]+=duration
+        row[metric+"_samples"]+=1
+        if event=="CONNECT":record_threshold(row,duration)
+
+
 def update(source, state_path, output, policy, now=None):
     source,state_path,output=map(Path,(source,state_path,output))
     now=int(time.time()) if now is None else now
@@ -72,6 +84,22 @@ def update(source, state_path, output, policy, now=None):
         day,queue,agent=parts
         if not cutoff<=day<=today.isoformat() or queue not in policy or (agent and agent not in policy[queue]):
             del rows[key]
+    # Hourly events share the SAME checkpoint as daily events. Older installs
+    # retain their daily history without inventing historical hourly coverage.
+    hourly=state.setdefault("hourly",{})
+    hourly_since=state.setdefault("hourly_since",now)
+    if (not isinstance(hourly,dict) or len(hourly)>MAX_HOURS
+            or type(hourly_since)!=int or not 0<=hourly_since<=now):
+        hourly=state["hourly"]={}
+        hourly_since=state["hourly_since"]=now
+        state["gaps"]+=1
+    hour_cutoff=(today-timedelta(days=HOUR_DAYS-1)).isoformat()
+    for key in list(hourly):
+        parts=key.split("|")
+        if len(parts)!=2 or not hour_cutoff<=parts[0][:10]<=today.isoformat() or parts[1] not in policy:
+            del hourly[key]
+    if not policy:
+        state["hourly_since"]=hourly_since=now
     status="disabled" if not policy else "waiting"
     if policy:
         try:f=source.open("rb")
@@ -132,17 +160,19 @@ def update(source, state_path, output, policy, now=None):
                                 seconds=int(params[0 if event=="CONNECT" else 1])
                                 if 0<=seconds<=86400:duration=seconds
                             except (IndexError,ValueError):pass
+                        # The event timestamp is the hour of the event itself,
+                        # not of a reconstructed unique caller/session.
+                        if day>=hour_cutoff and stamp>=hourly_since:
+                            hour=datetime.fromtimestamp(stamp,timezone.utc).strftime("%Y-%m-%dT%H:00Z")
+                            hour_key=hour+"|"+queue
+                            if hour_key in hourly or len(hourly)<MAX_HOURS:
+                                row=hourly.setdefault(hour_key,dict.fromkeys(QUEUE_FIELDS,0))
+                                record_event(row,event,params,duration)
                         for q,a,fields in targets:
                             key="|".join((day,q,a))
                             if key not in rows and len(rows)>=MAX_ROWS:continue
                             row=rows.setdefault(key,dict.fromkeys(fields,0))
-                            row[EVENTS[event]]+=1
-                            if event=="ABANDON":record_abandon(row,params)
-                            if duration is not None:
-                                metric="connected_wait" if event=="CONNECT" else "completed_talk"
-                                row[metric+"_seconds"]+=duration
-                                row[metric+"_samples"]+=1
-                                if event=="CONNECT":record_threshold(row,duration)
+                            record_event(row,event,params,duration)
                 elif len(data)>MAX_LINE:
                     consumed+=len(data);skip=True
                 position=pos+consumed
@@ -157,6 +187,13 @@ def update(source, state_path, output, policy, now=None):
         day,queue,agent=key.split("|")
         published.append({"day":day,"queue":queue,"agent":agent,**row})
     atomic_json(output,{"timestamp":now,"status":status,"retention_days":DAYS,"gaps":state["gaps"],"rows":published},0o644)
+    published_hours=[]
+    for key,row in sorted(hourly.items()):
+        hour,queue=key.split("|")
+        published_hours.append({"hour":hour,"queue":queue,**row})
+    atomic_json(output.with_name("queue-hourly.json"),{"timestamp":now,"status":status,
+                "retention_days":HOUR_DAYS,"gaps":state["gaps"],"observed_since":hourly_since,
+                "rows":published_hours},0o644)
 
 
 if __name__=="__main__":

@@ -316,7 +316,8 @@ def queue_hold_music(host,passwords):
         for _ in range(24):
             r=management("/api/queue-history?queue=211")
             wall=management("/api/queue-wallboard")
-            if r["status"]=="ready" and not r["rows"] and wall["status"]=="ready":
+            hourly=management("/api/queue-hourly?queue=211")
+            if r["status"]=="ready" and not r["rows"] and wall["status"]=="ready" and hourly["status"]=="ready" and not hourly["rows"]:
                 assert len(wall["queues"])==1 and wall["queues"][0]["queue"]=="211"
                 assert wall["queues"][0]["waiting"]==wall["queues"][0]["longest_wait_seconds"]==0
                 break
@@ -357,7 +358,10 @@ def queue_hold_music(host,passwords):
             daily=management("/api/queue-history?queue=211")
             q=next((q for q in rolling["queues"] if q["queue"]=="211"),{})
             period=next((q for q in daily["period_rows"] if not q["agent"]),{})
-            if q.get("abandoned_wait_samples")==1 and period.get("abandoned_wait_samples")==1:break
+            hourly=management("/api/queue-hourly?queue=211")
+            hours=hourly["rows"]
+            if (q.get("abandoned_wait_samples")==1 and period.get("abandoned_wait_samples")==1
+                    and hourly["status"]=="ready" and sum(h["abandoned_wait_samples"] for h in hours)==1):break
             time.sleep(2)
         else:raise RuntimeError("Native ABANDON wait not published to both reports")
         for r in (q,period):
@@ -365,7 +369,11 @@ def queue_hold_music(host,passwords):
             assert 1<=r["abandoned_wait_seconds"]<25
             assert r["abandoned_over_30"]==r["abandoned_over_60"]==0
         assert q["abandoned_wait_seconds"]==period["abandoned_wait_seconds"]
-        print("Native abandoned queue call: rolling and period wait sample matched, no agent answered")
+        assert sum(h["entered"] for h in hours)==1 and sum(h["connected"] for h in hours)==0
+        assert sum(h["abandoned"] for h in hours)==1
+        assert sum(h["abandoned_wait_seconds"] for h in hours)==period["abandoned_wait_seconds"]
+        assert all("agent" not in h for h in hours)
+        print("Native abandoned queue call: rolling, daily/period and hourly wait sample matched, no agent answered")
     finally:
         caller.close();agent.close()
 

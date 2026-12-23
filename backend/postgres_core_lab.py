@@ -22,6 +22,7 @@ USER = "pbx_core_lab_app"
 PORT = 55433
 VERSION = 6
 MARKER = "core-postgres-lab.identity"
+IMPORT_PENDING = "core-postgres-import.pending"
 
 # Startup structural contract. Exact owner, role grants and revocation
 # trigger function bodies are checked; a damaged schema never becomes a lab
@@ -121,6 +122,8 @@ class PostgresCoreLabStore(Store):
         self.password_file=Path(password_file)
         self.directory=Path(directory)
         self.generated=Path(generated)
+        if os.path.lexists(self.directory/IMPORT_PENDING):
+            raise CoreUnavailable("Incomplete core import; isolate target for manual recovery")
         for suffix in ("","-wal","-shm","-journal"):
             if os.path.lexists(self.directory/("pbx.sqlite3"+suffix)):
                 raise CoreUnavailable("SQLite state cannot be attached to the PostgreSQL core lab")

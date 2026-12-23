@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–22, 2026)
 
 ### Added
+- Durable native synthetic core import: exact typed-source and canonical greeting preview digest, exclusive protected target, persistent interruption marker, native commit and independent exact readback, generated message identities, and verified receipt before making the state usable. No production data, cutover or engine apply.
 - PR #26 merged after all 13 exact-head workflows passed; independent native signer and two-way portable backup transfer fixtures also passed. Following deterministic branch-fleet fixture fix, 384 local Python tests passed.
 - Rollback-only actual PostgreSQL core migration rehearsal from an explicitly synthetic protected offline SQLite copy: strict typed native column/row readback, source audit/preview history validation, explicit attempt rowid ordering without advancing the native sequence, target identity preserved, independent pristine-target verification and native constraint refusal. Four focused source tests passed; native fixture added. No media files, durable cutover, or production data.
 - Stabilized branch fleet freshness/rate regression by injecting a fixed fixture clock instead of relying on HTTP dispatch remaining within one wall-clock second; production thresholds unchanged. Six focused branch fleet tests passed.

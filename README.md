@@ -389,6 +389,8 @@ node tests/test_greeting_audio.js
 
 **Native core migration rehearsal:** a protected, explicitly synthetic offline SQLite copy can now be exercised against the actual native PostgreSQL core schema in one mandatory rollback transaction. Exact typed row digests, optional preview-message order, native account/extension constraints, unchanged source and pristine target are checked; target installation identity is not overwritten. Greeting metadata only (no media publication). [Native rehearsal guide](docs/postgres-core-lab.md). This is not a durable migration or Windows production cutover.
 
+**Durable native core import (disposable Linux lab):** protected synthetic offline SQLite source and canonical greeting files, independently pinned target UUID, exact reviewed preview digest, transactional native import, committed typed/media readback, generated attempt ordering and crash-pending guard in both Store implementations. No generated snapshot or engine apply. [Import guide](docs/postgres-core-lab.md#durable-synthetic-offline-import). Production migration, HA and Windows acceptance remain open.
+
 **PostgreSQL staging migration:** optional typed, transactional import of a protected sanitized offline control-plane SQLite copy into a dedicated local PostgreSQL staging schema. Independent row counts, exact typed SHA-256 digests and schema/column verification, no overwrite or live runtime switch. Nine focused source tests pass, and both the control-plane and expanded optional CDR/inbound-message native PostgreSQL integration passed. [Migration rehearsal guide](docs/postgres-staging.md). Runtime SQL compatibility, production cross-engine cutover, original CDR CSV/media-volume migration and HA remain open.
 
 ## Development decisions

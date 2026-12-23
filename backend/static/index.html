@@ -152,6 +152,14 @@
           <label class="full" id="enrollment-url-label" hidden>One-time configuration URL<input id="enrollment-url" readonly type="password" autocomplete="off"></label>
           <div class="form-actions full"><button type="button" id="show-enrollment" class="secondary" hidden>Show URL</button></div>
         </form><p id="enrollment-status" class="small"></p>
+        <h3>Batch device enrollment</h3>
+        <p>Prepare 1–20 assigned inventory devices with supported vendor templates. Review prior pending links first. Issuing replaces selected links atomically, but does not rotate SIP passwords or provision the devices remotely.</p>
+        <form id="enrollment-batch-form" class="fieldgrid">
+          <label class="full">Extension numbers (comma separated)<input id="enrollment-batch-numbers" maxlength="150" required autocomplete="off" placeholder="101,102,103"></label>
+          <div class="form-actions full"><button type="submit">Preview batch</button><button type="button" id="enrollment-batch-issue" disabled>Issue approved links</button><button type="button" id="enrollment-batch-clear" class="secondary">Clear</button></div>
+        </form>
+        <p id="enrollment-batch-status" role="status"></p><div id="enrollment-batch-preview"></div>
+        <div id="enrollment-batch-secrets" hidden><p class="small">Credential links are shown once, hidden by default, and cleared from this page in five minutes or when you leave. Each expires server-side in ten minutes and permits one download. Treat each URL as a SIP credential.</p><div id="enrollment-batch-links"></div></div>
       </div>
     </section>
     <section id="trunk" class="page" hidden>

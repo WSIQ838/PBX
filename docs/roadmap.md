@@ -126,6 +126,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [ ] Physical desk-phone BLF lamp behavior, subscription revocation and interoperability on target firmware.
 - [x] [Native bulk SIP rotation acceptance before/after planned apply passed](https://github.com/WSIQ838/PBX/actions/runs/50753749921).
 - [x] Administrator bulk SIP credential rotation of 2–100 exact existing extensions, revision/selection digest, explicit confirmation, transactional replacement, one-time bounded display, one previous draft and no automatic apply; focused API regression passed.
+- [x] Bulk administrator one-time enrollment of 1–20 inventoried vendor phones, revision/device/link-bound approval, atomic issuance and masked ephemeral results; native PostgreSQL acceptance fixture included.
 - [ ] Device firmware compatibility, additional vendor/model templates, discovery and scheduled reprovisioning.
 - [x] Separate internal-only TLS SIP and mandatory SDES-SRTP mode; certificate-based TLS handshake CI.
 - [ ] Validate encrypted SIP/media with real phones and secure carrier TLS/SRTP interoperability.

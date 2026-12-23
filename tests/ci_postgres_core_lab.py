@@ -18,7 +18,7 @@ from store import Store,Conflict
 from main import create_app
 from fastapi.testclient import TestClient
 from calendar_presence import CalendarPresence,CalendarSignal
-from enrollment import Enrollments,EnrollmentRequest,DeviceEntry,DeviceRemove
+from enrollment import Enrollments,EnrollmentRequest,DeviceEntry,DeviceRemove,EnrollmentBatch,EnrollmentBatchIssue
 from branch_fleet import BranchFleet,SiteWrite,SiteAction,BranchReport
 from branch_delivery import BranchDelivery,DeliveryIssue,DeliveryStage,DeliveryAction
 from branch_capsule import seal,b64
@@ -240,6 +240,20 @@ def run(root,password):
     assert mime=="text/plain" and "account.1.auth_name = 103" in body
     rejected(lambda:inventory.claim(token,file,network),FileNotFoundError)
     assert inventory.inventory(network)["devices"][0]["current_claim"]
+    inventory.save_device(DeviceEntry(extension="104",asset_tag="Asset-B",model="Synthetic Grandstream",
+                          mac="021122334456",template="grandstream-gxp21xx"),"lab")
+    batch=EnrollmentBatch(revision=7,extensions=["103","104"])
+    reviewed=inventory.preview_batch(batch,network)
+    issued=inventory.issue_batch(EnrollmentBatchIssue(**batch.model_dump(),digest=reviewed["digest"]),network,"lab")
+    assert len(issued["issued"])==2
+    rejected(lambda:inventory.issue_batch(EnrollmentBatchIssue(**batch.model_dump(),digest=reviewed["digest"]),network,"lab"),Conflict)
+    for link in issued["issued"]:
+        token,file=link["path"].split("/")[-2:]
+        body,mime=inventory.claim(token,file,network)
+        assert body and mime in ("text/plain","application/xml")
+        rejected(lambda:inventory.claim(token,file,network),FileNotFoundError)
+    inventory.remove_device(DeviceRemove(extension="104",version=1),"lab")
+    print("Native batch enrollment atomic lease and two exact one-use profile claims passed")
     inventory.remove_device(DeviceRemove(extension="103",version=1),"lab")
     assert inventory.inventory(network)["devices"]==[]
     # Fleet credentials and separately scoped encrypted delivery.

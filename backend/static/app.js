@@ -32,7 +32,7 @@ function showPage(page,directoryNumber="") {
   if(page!=="recordings")clearRecordingPlayback();
   if(page!=="messaging")clearInbox();
   if(page!=="extensions"){clearImportSecrets();clearImportPreview();}
-  if(page!=="provisioning"){clearSipSecret();clearEnrollment();clearDeviceImport();clearBulkRotation();}
+  if(page!=="provisioning"){clearSipSecret();clearEnrollment();clearBatchEnrollment();clearDeviceImport();clearBulkRotation();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
   document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
   $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="branch_fleet")openFleet(); if(page==="portal")loadPortal(); if(page==="chat")openChat(); if(page==="personal_sms")openPersonalSms(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"),directoryNumber);else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
@@ -270,7 +270,7 @@ $("oidc-completion").addEventListener("submit",async e=>{
   finally{setBusy(false);}
 });
 void inspectOIDC();
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearBulkRotation();clearInbox();clearContacts();clearSharedContacts();clearFleet();closeChat();clearDeviceImport();clearQueueHistory();clearEmergencyReview();clearQueueWallboard();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearBulkRotation();clearBatchEnrollment();clearInbox();clearContacts();clearSharedContacts();clearFleet();closeChat();clearDeviceImport();clearQueueHistory();clearEmergencyReview();clearQueueWallboard();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -456,6 +456,67 @@ $("revoke-enrollment").addEventListener("click",async()=>{
   catch(e){notice(e.message,true);}
 });
 
+let enrollmentBatchPlan=null,enrollmentBatchSequence=0,enrollmentBatchTimer=null,enrollmentBatchBusy=false;
+function hideBatchLinks(){
+  clearTimeout(enrollmentBatchTimer);enrollmentBatchTimer=null;
+  $("enrollment-batch-links").replaceChildren();$("enrollment-batch-secrets").hidden=true;
+}
+function invalidateEnrollmentBatch(){
+  enrollmentBatchSequence++;enrollmentBatchPlan=null;
+  $("enrollment-batch-issue").disabled=true;$("enrollment-batch-preview").replaceChildren();
+}
+function clearBatchEnrollment(){
+  invalidateEnrollmentBatch();hideBatchLinks();
+  $("enrollment-batch-numbers").value="";$("enrollment-batch-status").textContent="";
+}
+$("enrollment-batch-clear").addEventListener("click",clearBatchEnrollment);
+$("enrollment-batch-numbers").addEventListener("input",()=>{
+  invalidateEnrollmentBatch();hideBatchLinks();$("enrollment-batch-status").textContent="Selection changed; review again.";
+});
+$("enrollment-batch-form").addEventListener("submit",async event=>{
+  event.preventDefault();
+  if(enrollmentBatchBusy||setupRevision===null||location.protocol!=="https:")return;
+  invalidateEnrollmentBatch();hideBatchLinks();
+  const seq=enrollmentBatchSequence,session=token;
+  const extensions=$("enrollment-batch-numbers").value.split(",").map(x=>x.trim());
+  $("enrollment-batch-status").textContent="Reviewing selected devices…";
+  try{
+    const result=await request("/api/enrollments/batch/preview","POST",{revision:setupRevision,extensions});
+    if(seq!==enrollmentBatchSequence||session!==token||$("provisioning").hidden)return;
+    enrollmentBatchPlan={revision:result.revision,extensions,digest:result.digest};
+    table("enrollment-batch-preview",["Extension","Device","Template","Pending link","Prior claim"],result.rows.map(r=>[r.extension,r.asset_tag+" · "+r.model,r.template,r.replaces_pending?"Will replace":"None",r.prior_claim?"Previously claimed":"None"]));
+    $("enrollment-batch-status").textContent=result.count+" inventoried devices reviewed. Links expire in ten minutes.";
+    $("enrollment-batch-issue").disabled=false;
+  }catch(err){if(seq===enrollmentBatchSequence&&session===token&&!$("provisioning").hidden)$("enrollment-batch-status").textContent=err.message;}
+});
+$("enrollment-batch-issue").addEventListener("click",async()=>{
+  if(!enrollmentBatchPlan||enrollmentBatchBusy)return;
+  if(!confirm("Issue all reviewed one-time credential links and replace any pending links for these devices?"))return;
+  const plan=enrollmentBatchPlan,seq=enrollmentBatchSequence,session=token;
+  enrollmentBatchBusy=true;$("enrollment-batch-issue").disabled=true;
+  try{
+    const result=await request("/api/enrollments/batch/issue","POST",plan);
+    if(seq!==enrollmentBatchSequence||session!==token||$("provisioning").hidden)return;
+    invalidateEnrollmentBatch();
+    $("enrollment-batch-status").textContent=result.issued.length+" one-time links issued.";
+    const list=$("enrollment-batch-links");
+    for(const link of result.issued){
+      const label=document.createElement("label");label.textContent="Extension "+link.extension;
+      const input=document.createElement("input");input.type="password";input.readOnly=true;input.autocomplete="off";input.value=location.origin+link.path;
+      label.append(input);const toggle=button("Show link",()=>{input.type=input.type==="password"?"text":"password";toggle.textContent=input.type==="password"?"Show link":"Hide link";});
+      list.append(label,toggle);
+    }
+    $("enrollment-batch-secrets").hidden=false;enrollmentBatchTimer=setTimeout(hideBatchLinks,300000);
+    void loadDevices();
+  }catch(err){
+    if(seq===enrollmentBatchSequence&&session===token&&!$("provisioning").hidden){
+      invalidateEnrollmentBatch();$("enrollment-batch-status").textContent=err.message;
+    }
+  }finally{enrollmentBatchBusy=false;}
+});
+window.addEventListener("pagehide",clearBatchEnrollment);
+document.addEventListener("visibilitychange",()=>{if(document.hidden)clearBatchEnrollment();});
+
 function clearSipSecret(){
   clearTimeout(setupTimer);setupTimer=null;
   $("setup-secret").value="";$("setup-secret").type="password";
@@ -463,6 +524,7 @@ function clearSipSecret(){
 }
 let deviceRows=[],deviceSeq=0,deviceBusy=false;
 function renderDeviceInventory(){
+  if(enrollmentBatchPlan){invalidateEnrollmentBatch();$("enrollment-batch-status").textContent="Inventory refreshed; review again.";}
   if(deviceImportPlan){invalidateDeviceImport();$("device-import-status").textContent="Inventory refreshed; preview again before applying.";}
   const selected=$("setup-extension").value;
   const row=deviceRows.find(x=>x.extension===selected);

@@ -149,3 +149,51 @@ mock responses. The native HTTPS browser CI uses synthetic credentials against
 the disposable local PBX only. Real Google authorization, provider behavior
 (including the returned scope and expiry contract), scheduler and production
 deployment require later approval and validation.
+
+## Microsoft 365 / Exchange Online reference connector
+
+The separate Microsoft connector uses only Microsoft's documented Graph v1.0
+[`/me/calendar/getSchedule`](https://learn.microsoft.com/en-us/graph/api/calendar-getschedule?view=graph-rest-1.0)
+endpoint, with a single operator-approved mailbox and delegated work/school
+`Calendars.ReadBasic` access. Obtain and refresh that access token through
+your organization's approved OAuth process outside PBX. No personal Microsoft
+accounts, application-wide access, consent automation, or automatic token
+acquisition are provided. The operator must independently confirm consent
+scope and mailbox ownership; the tool does not inspect or certify token claims.
+
+Store the mailbox address (one SMTP address), Graph token and independently
+issued PBX calendar capability in separate protected files outside the
+checkout. Use owner-only POSIX permissions and explicitly verify Windows
+ACLs. Use the trusted PBX HTTPS certificate/CA, not a certificate bypass.
+
+```powershell
+python .\tools\microsoft_calendar_connector.py `
+    --graph-access-token-file C:\ProtectedSecrets\graph-token.txt `
+    --mailbox-file C:\ProtectedSecrets\mailbox.txt `
+    --pbx-token-file C:\ProtectedSecrets\pbx-calendar-token.txt `
+    --pbx-ca-file C:\PBX\tls\admin.crt `
+    --pbx-origin https://127.0.0.1:8445 `
+    --poll-count 59
+```
+
+The connector asks for exactly one five-minute availability slot starting at
+the observation time. Microsoft's
+[scheduleInformation contract](https://learn.microsoft.com/en-us/graph/api/resources/scheduleinformation?view=graph-rest-1.0)
+defines zero as free/working elsewhere; tentative, busy and out-of-office
+are conservatively published as busy. This is a bounded look-ahead signal,
+not exact current meeting status, presence, call-routing availability or
+calendar synchronization of event contents. Responses may contain schedule
+item details; these are ignored in memory and never forwarded or logged.
+Any missing, mismatched, paginated, errored, unknown or stale response
+causes an attempt to clear PBX presence. The independently authorized PBX
+signal expires after at most 120 seconds or sooner if its grant expires.
+
+The optional run is bounded to 1–120 polls at 60-second intervals, reading
+the externally refreshed protected token file on every poll, stopping on
+provider/PBX failure or credential loss. The connector uses certificate
+verification, fixed Graph and loopback PBX endpoints, bounded responses,
+no redirects or environment proxy. Mock checks cover scope, coarse
+classification, metadata isolation, token rotation, stale response and
+clear-on-error. Actual Microsoft 365 consent, token issuer/scope,
+scheduler operation and provider interoperability still require approved
+live-account acceptance.

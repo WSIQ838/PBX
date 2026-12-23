@@ -2097,14 +2097,21 @@ $("backup-export").addEventListener("submit",async ev=>{
 });
 $("backup-restore").addEventListener("submit",async ev=>{
   ev.preventDefault();if(busy)return;
-  if(!confirm("Restore the saved PBX configuration, named accounts and shared directory from this backup? Older archives restore an empty shared directory. This does not apply the engine configuration."))return;
   const f=$("backup-restore").elements, file=f.archive.files[0];
   if(!file||file.size>82*1024*1024){notice("Backup is too large or missing.",true);return;}
   setBusy(true);
   try{
     const bytes=new Uint8Array(await file.arrayBuffer());
     let binary="";for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
-    await request("/api/backup/restore","POST",{revision:state.revision,passphrase:f.passphrase.value,archive:btoa(binary)});
+    const body={revision:state.revision,passphrase:f.passphrase.value,archive:btoa(binary)};
+    const preview=await request("/api/backup/preview","POST",body);
+    if(!confirm(
+      `Verified archive revision ${preview.source_revision} → current draft revision ${preview.target_revision}.\n\n`+
+      `Extensions: ${preview.extensions} · Accounts: ${preview.accounts} · Shared contacts: ${preview.shared_contacts} · Greetings: ${preview.greetings}\n\n`+
+      "Replace draft, accounts and shared directory, revoke sessions and reset host-specific grants/inventory? "+
+      "Call records and recordings are not restored. This does not apply the engine configuration."
+    ))return;
+    await request("/api/backup/restore","POST",{...body,preview_digest:preview.preview_digest});
     state=await request("/api/state");render();$("backup-restore").reset();notice("Saved draft, named accounts and shared directory recovered. Review credentials, generate and apply only when ready.");
   }catch(e){notice(e.message,true);}finally{setBusy(false);}
 });

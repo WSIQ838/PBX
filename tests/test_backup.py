@@ -106,6 +106,39 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(self.other.post("/api/generate",headers=HEADERS,json={"revision":rev}).status_code,200)
         self.assertIn("encrypted-backup-restore", [row["action"] for row in self.target.audit_log()])
 
+    def test_read_only_preview_exact_archive_and_revision_binding(self):
+        self.create_account(self.client,"preview-user")
+        blob=self.export()
+        body={"revision":1,"passphrase":PASSPHRASE,"archive":base64.b64encode(blob).decode()}
+        admin=self.create_account(self.other,"named-admin","admin")
+        after_account=self.target.audit_log()
+        self.assertEqual(self.other.post("/api/backup/preview",headers=admin,json=body).status_code,403)
+        self.assertEqual(self.other.post("/api/backup/preview",headers=HEADERS,
+            json={**body,"revision":0}).status_code,409)
+        self.assertEqual(self.other.post("/api/backup/preview",headers=HEADERS,
+            json={**body,"passphrase":"Incorrect-backup-passphrase"}).status_code,422)
+        response=self.other.post("/api/backup/preview",headers=HEADERS,json=body)
+        self.assertEqual(response.status_code,200,response.text)
+        result=response.json()
+        self.assertEqual(result["extensions"],1)
+        self.assertEqual(result["accounts"],1)
+        self.assertNotIn("preview-user",response.text)
+        self.assertNotIn(SIP,response.text)
+        self.assertEqual(self.target.read()[0],1)
+        self.assertEqual(self.target.audit_log(),after_account)
+        self.assertEqual(self.other.post("/api/backup/restore",headers=HEADERS,
+            json={**body,"preview_digest":"0"*64}).status_code,409)
+        # Even a separately encrypted export of the same source is a different archive.
+        another=self.export()
+        self.assertEqual(self.other.post("/api/backup/restore",headers=HEADERS,
+            json={**body,"archive":base64.b64encode(another).decode(),"preview_digest":result["preview_digest"]}).status_code,409)
+        restored=self.other.post("/api/backup/restore",headers=HEADERS,
+            json={**body,"preview_digest":result["preview_digest"]})
+        self.assertEqual(restored.status_code,200,restored.text)
+        self.assertEqual(self.target.read()[0],2)
+        self.assertEqual(self.other.post("/api/backup/restore",headers=HEADERS,
+            json={**body,"preview_digest":result["preview_digest"]}).status_code,409)
+
     def test_invalid_tampered_stale_and_unauthorized_archives(self):
         admin=self.create_account(self.client,"named-admin","admin")
         r=self.client.post("/api/backup/export",headers=admin,json={"passphrase":PASSPHRASE})

@@ -18,6 +18,10 @@ This is **configuration recovery**, not full disaster recovery. Preserve all nam
 
 ## API
 
+The restore page authenticates and validates the archive before showing a count-only preview of source/target revisions, extensions, named accounts, shared contacts, greetings and combined greeting capacity. It does not write configuration, revoke sessions, expose secrets or apply the engine during preview. Confirm the verified scope; if the archive bytes or target draft revision changes the confirmation is rejected. This is portable configuration transfer only, not a complete control-plane database migration.
+
+POST `/api/backup/preview` accepts the same JSON as restore and returns the count-only preview and SHA-256 `preview_digest`. The UI sends that digest on restore; existing script clients without a digest remain supported and still require the local recovery token, authenticated archive, and exact revision.
+
 POST `/api/backup/export` takes JSON with `passphrase`; returns binary encrypted archive. POST `/api/backup/restore` takes JSON with `passphrase`, current `revision` and base64 `archive` and returns the new draft revision. Both use the local recovery bearer token, are no-store, and are recorded in the capped activity log without credentials. The restore request requires a bounded Content-Length. Do not expose these endpoints publicly.
 
 ## Scheduled configuration archives (optional)

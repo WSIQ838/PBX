@@ -5,6 +5,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
 from backup import capture, restore
@@ -27,7 +28,13 @@ class FleetTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup)
         self.root=Path(self.tmp.name)
         self.store=Store(self.root/"state",self.root/"generated")
-        self.client=TestClient(create_app(self.store,TOKEN,NET,branch_fleet_enabled=True),base_url="https://testserver")
+        self.clock=int(time.time())
+        # Exercise the real clock boundaries deterministically; a wall clock
+        # tick between sample construction and HTTP dispatch must not turn a
+        # +11-second adversarial fixture into a permitted +10-second sample.
+        with patch("main.BranchFleet",side_effect=lambda store,enabled,mfa_policy:
+                BranchFleet(store,enabled,mfa_policy,now=lambda:self.clock)):
+            self.client=TestClient(create_app(self.store,TOKEN,NET,branch_fleet_enabled=True),base_url="https://testserver")
         self.addCleanup(self.client.close)
         self.assertEqual(self.client.put("/api/state",headers=AUTH,json={"revision":0,"config":{"extensions":[
             {"number":"101","name":"Synthetic","password":"synthetic-extension-password"}]}}).status_code,200)
@@ -52,7 +59,7 @@ class FleetTests(unittest.TestCase):
         return result.json()["sites"]
 
     def report(self,**kw):
-        return {"sampled_at":int(time.time()),"expected_phones":2,"upstream_registered":2,
+        return {"sampled_at":self.clock,"expected_phones":2,"upstream_registered":2,
                 "desk_contacts":2,"active_channels":0,"active_calls":0,**kw}
 
     def push(self,credential,**kw):
@@ -95,7 +102,7 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(self.store.read()[1].outbound,[])
 
     def test_deployment_receipt_strict_and_fresh(self):
-        raw=self.issue()["credential"];stamp=int(time.time())
+        raw=self.issue()["credential"];stamp=self.clock
         receipt={"snapshot":"a"*32,"generation":2}
         for bad in ({**receipt,"snapshot":"secret"}, {**receipt,"generation":True},
                     {**receipt,"generation":0}, {**receipt,"container":"hidden"}):
@@ -111,7 +118,7 @@ class FleetTests(unittest.TestCase):
         self.assertEqual(self.listing()[0]["status"],"unavailable")
 
     def test_freshness_rate_and_scope(self):
-        raw=self.issue()["credential"];stamp=int(time.time())
+        raw=self.issue()["credential"];stamp=self.clock
         self.assertEqual(self.push(raw,sampled_at=stamp-121).status_code,422)
         self.assertEqual(self.push(raw,sampled_at=stamp+11).status_code,422)
         self.assertEqual(self.push(raw,sampled_at=stamp,desk_contacts=1).status_code,200)

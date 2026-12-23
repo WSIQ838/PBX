@@ -15,6 +15,7 @@ from accounts import AuthError, SESSION_IDLE, SESSION_MAX, session_digest, norma
 from config import StrictModel, extension_number
 from messaging import SendMessage, MessageConflict, MessageLimited, HISTORY_AGE, E164
 from inbox import inbox_listing
+from delivery_receipts import observations as delivery_observations
 
 ID=re.compile(r"[a-f0-9]{32}")
 
@@ -48,8 +49,9 @@ class LineSend(SendMessage):
     _grant=field_validator("grant_id")(valid_grant)
 
 class PersonalMessaging:
-    def __init__(self,store,messaging,inbox_path,enabled):
+    def __init__(self,store,messaging,inbox_path,enabled,delivery_receipts_path=None):
         self.store,self.messaging,self.inbox_path,self.enabled=store,messaging,inbox_path,enabled
+        self.delivery_receipts_path=delivery_receipts_path
         if enabled and (not messaging or not messaging.history or not inbox_path):
             raise RuntimeError("Personal messaging requires messaging history and isolated inbound receiver")
         self.policies={line:hashlib.sha256(json.dumps([messaging.mode,line,peers,
@@ -230,21 +232,27 @@ class PersonalMessaging:
             self.store.begin_read(c)
             grant,since,sender=self._grant(c,actor,authorization,grant_id)
             if peer not in self.messaging.lines[sender]:raise LineUnavailable("Conversation unavailable")
-            rows=c.execute(f"""SELECT m.timestamp,m.mode,m.kind,m.status,h.body
+            rows=c.execute(f"""SELECT m.timestamp,m.mode,m.kind,m.status,h.body,m.request_id,m.provider_id,COALESCE(o.sender,'')
                               FROM message_text_history h JOIN message_attempts m USING(request_id)
                               JOIN portal_sms_attempts p USING(request_id)
+                              LEFT JOIN message_origins o USING(request_id)
                               WHERE p.grant_id=? AND h.sender=? AND m.recipient=? AND m.timestamp>=?
                               ORDER BY m.timestamp DESC,m.{self.store.message_order} DESC LIMIT 101""",
                            (grant,sender,peer,int(time.time())-HISTORY_AGE)).fetchall()
             inbound=inbox_listing(self.inbox_path,sender,peer,since=since)
+            source,receipts=delivery_observations(self.delivery_receipts_path,[
+                {"timestamp":ts,"mode":mode,"request_id":rid,"provider_id":pid,"sender":origin,"recipient":peer}
+                for ts,mode,_,_,_,rid,pid,origin in rows[:100] if origin==sender],{sender:self.messaging.lines[sender]})
         messages=[{"at":datetime.fromtimestamp(ts,timezone.utc).isoformat(timespec="microseconds"),
-                   "direction":"outbound","mode":mode,"status":status,"body":body,"media_count":int(kind=="MMS")}
-                  for ts,mode,kind,status,body in rows[:100]]
+                   "direction":"outbound","mode":mode,"status":status,"body":body,"media_count":int(kind=="MMS"),
+                   **({"delivery_observation":receipts[rid]} if rid in receipts else {})}
+                  for ts,mode,kind,status,body,rid,_,_ in rows[:100]]
         messages.extend({"at":m["received"],"direction":"inbound","mode":"inbound","status":"received",
                          "body":m["body"],"media_count":m["media_count"]} for m in inbound["messages"])
         messages.sort(key=lambda r:(r["at"],r["direction"]))
         return {"messages":messages,"inbound_ready":inbound["ready"],
-                "truncated":len(rows)>100 or inbound["next_before"] is not None}
+                "truncated":len(rows)>100 or inbound["next_before"] is not None,
+                **({"delivery_observations":source} if self.delivery_receipts_path else {})}
 
     def send(self,actor,authorization,body):
         if not self.enabled:raise LineUnavailable("Messaging line unavailable")

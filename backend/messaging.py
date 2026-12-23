@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from pydantic import Field, field_validator
 from config import StrictModel
+from delivery_receipts import callback_url as validate_delivery_callback
 
 HOST="smsapi.voxtelesys.net"
 E164=re.compile(r"\+1[2-9][0-9]{2}[2-9][0-9]{6}")
@@ -101,7 +102,7 @@ def provider_request(key,method,path,payload=None):
     finally:conn.close()
 
 class Messaging:
-    def __init__(self,store,mode,sender,recipients,approved_media=(),key_file=None,daily_limit=5,transport=provider_request,history=False,additional_lines="{}"):
+    def __init__(self,store,mode,sender,recipients,approved_media=(),key_file=None,daily_limit=5,transport=provider_request,history=False,additional_lines="{}",delivery_callback=""):
         if mode not in ("preview","live") or not E164.fullmatch(sender) or not 1<=len(recipients)<=10 or any(not E164.fullmatch(n) or n==sender for n in recipients):
             raise ValueError("Configure a sender and 1–10 distinct authorized test recipients")
         if not 1<=daily_limit<=10:raise ValueError("Messaging daily limit must be 1–10")
@@ -115,6 +116,8 @@ class Messaging:
         self.approved_media=[media_url(u) for u in approved_media if u]
         self.key_file,self.daily_limit,self.transport=key_file,daily_limit,transport
         self.history=history
+        if delivery_callback and mode!="live":raise ValueError("Delivery callbacks require explicitly enabled live messaging")
+        self.delivery_callback=validate_delivery_callback(delivery_callback) if delivery_callback else ""
         if mode=="live":
             if not store.allow_live_messaging:raise ValueError("Live messaging is unavailable in the synthetic lab")
             self.key()
@@ -235,6 +238,8 @@ class Messaging:
         if self.mode=="live":
             payload={"to":request.to,"from":sender,"body":request.body,"tag":request.request_id}
             if request.media:payload["media"]=[request.media]
+            if self.delivery_callback:
+                payload["status_callback"]={"url":self.delivery_callback,"method":"POST"}
             try:
                 result=self.transport(self.key(),"POST","/api/v2/sms",payload)
                 identifier=result.get("id","")

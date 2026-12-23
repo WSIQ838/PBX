@@ -9,7 +9,7 @@ FROM python:3.12-alpine3.24
 WORKDIR /app
 RUN apk upgrade --no-cache && apk add --no-cache tzdata ca-certificates espeak-ng \
     && addgroup -g 10001 pbx && adduser -D -u 10001 -G pbx pbx \
-    && mkdir -p /state /generated /inbox && chown pbx:pbx /state /generated /inbox
+    && mkdir -p /state /generated /inbox /delivery-receipts && chown pbx:pbx /state /generated /inbox /delivery-receipts
 RUN mkdir -p /cdr /telemetry /voice && chmod 1777 /cdr /telemetry /voice
 COPY pip-bootstrap.txt requirements.txt ./
 RUN python -m pip install --no-cache-dir --only-binary=:all: --no-deps --require-hashes -r pip-bootstrap.txt \

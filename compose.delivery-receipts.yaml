@@ -1,0 +1,38 @@
+# Optional delivery observations; no provider credential or PBX state in gateway.
+services:
+  admin:
+    environment:
+      PBX_DLR: '1'
+      PBX_DLR_CALLBACK_URL: ${PBX_DLR_CALLBACK_URL:-}
+    volumes:
+      - delivery-observations:/delivery-receipts:ro
+  delivery-receipts:
+    build: ./backend
+    command: ["uvicorn","delivery_receipts:from_env","--factory","--host","0.0.0.0","--port","8092","--no-access-log","--no-proxy-headers","--limit-concurrency","20","--timeout-keep-alive","5"]
+    restart: unless-stopped
+    environment:
+      PBX_DLR_RECIPIENTS: ${PBX_DLR_RECIPIENTS:?Set explicit approved outbound test recipient numbers}
+    ports:
+      - "127.0.0.1:${PBX_DLR_PORT:-8092}:8092"
+    volumes:
+      - delivery-observations:/delivery-receipts
+      - type: bind
+        source: ${PBX_DLR_TOKEN_FILE:?Set a separate protected delivery webhook token file}
+        target: /run/pbx-dlr/token
+        read_only: true
+        bind:
+          create_host_path: false
+    networks: [delivery-only]
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs: [/tmp]
+    healthcheck:
+      test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8092/healthz',timeout=3)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+volumes:
+  delivery-observations:
+networks:
+  delivery-only:

@@ -42,6 +42,7 @@ from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, imp
 from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
 from inbox import inbox_listing
+from delivery_receipts import observations as delivery_observations
 from personal_messaging import PersonalMessaging, LineAssign, LineRevoke, LineSend, LineUnavailable
 from internal_chat import InternalChat, ChatMembership, ChatSend, ChatRead, ChatUnavailable, ChatConflict, ChatLimited
 from oidc import OIDC, OIDCConfig, Binding, Complete, read_config as read_oidc_config, read_secret as read_oidc_secret, provider_json as oidc_transport_default, COOKIE_FLOW, COOKIE_PROOF, FLOW_TTL, PROOF_TTL
@@ -117,7 +118,7 @@ class Rollback(StrictModel):
 def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path("/cdr/Master.csv"),
                telemetry_path: Path = Path("/telemetry/status.txt"), voice_path: Path = Path("/voice"),
                mfa_policy: str = "optional", scheduled_backup: ScheduledBackup | None = None, messaging: Messaging | None = None, call_archive: CallArchive | None = None, inbox_path: Path | None = None, turn_secret:bytes|None=None,
-               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default, internal_chat_enabled:bool=False,personal_messaging_enabled:bool=False,calendar_presence_enabled:bool=False,branch_fleet_enabled:bool=False,branch_delivery_enabled:bool=False):
+               oidc_config:OIDCConfig|None=None,oidc_secret:str|None=None,oidc_transport=oidc_transport_default, internal_chat_enabled:bool=False,personal_messaging_enabled:bool=False,calendar_presence_enabled:bool=False,branch_fleet_enabled:bool=False,branch_delivery_enabled:bool=False,delivery_receipts_path:Path|None=None):
     if len(token) < 32 or token.lower().startswith("replace"):
         raise RuntimeError("PBX_ADMIN_TOKEN must be a random secret of at least 32 characters")
 
@@ -143,7 +144,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     branch_delivery=BranchDelivery(store,branch_fleet,branch_delivery_enabled)
     calendar_presence=CalendarPresence(store,calendar_presence_enabled,mfa_policy)
     chat = InternalChat(store,internal_chat_enabled)
-    personal_line = PersonalMessaging(store,messaging,inbox_path,personal_messaging_enabled)
+    personal_line = PersonalMessaging(store,messaging,inbox_path,personal_messaging_enabled,delivery_receipts_path)
     enrollments = Enrollments(store)
     if (oidc_config is None)!=(oidc_secret is None):
         raise RuntimeError("OIDC configuration and client secret must be supplied together")
@@ -425,7 +426,14 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
 
     @app.get("/api/messaging")
     def list_messages(actor: Principal = Depends(authorize)):
-        return messaging.settings() if messaging else {"enabled":False,"messages":[]}
+        if not messaging:return {"enabled":False,"messages":[]}
+        result=messaging.settings()
+        if delivery_receipts_path:
+            source,receipts=delivery_observations(delivery_receipts_path,result["messages"],messaging.lines)
+            result["delivery_observations"]=source
+            for attempt in result["messages"]:
+                if attempt["request_id"] in receipts:attempt["delivery_observation"]=receipts[attempt["request_id"]]
+        return result
 
     @app.get("/api/messaging/inbox")
     def inbound_messages(recipient: str = Query("",max_length=12), sender: str = Query("",max_length=12),
@@ -1390,11 +1398,15 @@ def app_from_store_env(store):
     history=os.environ.get("PBX_MESSAGING_HISTORY","0")
     if history not in ("0","1") or (history=="1" and mode=="disabled"):
         raise RuntimeError("Messaging history requires enabled messaging and a 0 or 1 flag")
+    delivery_receipts=os.environ.get("PBX_DLR","0")
+    delivery_callback=os.environ.get("PBX_DLR_CALLBACK_URL","")
+    if delivery_receipts not in ("0","1") or (delivery_receipts=="1" and mode=="disabled") or (delivery_callback and delivery_receipts!="1"):
+        raise RuntimeError("Delivery receipt configuration requires enabled messaging and explicit overlay")
     if mode!="disabled":
         messages=Messaging(store,mode,os.environ.get("PBX_MESSAGING_SENDER",""),
                            os.environ.get("PBX_MESSAGING_RECIPIENTS","").split(","),
                            tuple(filter(None,os.environ.get("PBX_MESSAGING_MEDIA","").split("|"))),
-                           Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")),history=history=="1",additional_lines=os.environ.get("PBX_MESSAGING_ADDITIONAL_LINES") or "{}")
+                           Path("/run/pbx-messaging/token"),int(os.environ.get("PBX_MESSAGING_DAILY_LIMIT","5")),history=history=="1",additional_lines=os.environ.get("PBX_MESSAGING_ADDITIONAL_LINES") or "{}",delivery_callback=delivery_callback)
     personal_messaging_enabled=os.environ.get("PBX_PERSONAL_MESSAGING","0")
     if personal_messaging_enabled not in ("0","1"):raise RuntimeError("PBX_PERSONAL_MESSAGING must be 0 or 1")
     chat_enabled=os.environ.get("PBX_INTERNAL_CHAT","0")
@@ -1413,4 +1425,4 @@ def app_from_store_env(store):
                            os.environ.get("PBX_CDR_ARCHIVE","0"),os.environ.get("PBX_CDR_ARCHIVE_BACKEND","sqlite"),
                            os.environ.get("PBX_CDR_ARCHIVE_DAYS","90"),os.environ.get("PBX_CDR_ARCHIVE_MAX_ROWS","100000"))
     return create_app(store, os.environ["PBX_ADMIN_TOKEN"], net, mfa_policy=os.environ.get("PBX_MFA_POLICY","optional"),scheduled_backup=schedule,messaging=messages,call_archive=archive,
-                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1",personal_messaging_enabled=personal_messaging_enabled=="1",calendar_presence_enabled=calendar_enabled=="1",branch_fleet_enabled=fleet_enabled=="1",branch_delivery_enabled=delivery_enabled=="1")
+                      inbox_path=Path("/inbox/messages.sqlite3") if os.environ.get("PBX_INBOX")=="1" else None,turn_secret=turn_secret,oidc_config=oidc_config,oidc_secret=oidc_secret,internal_chat_enabled=chat_enabled=="1",personal_messaging_enabled=personal_messaging_enabled=="1",calendar_presence_enabled=calendar_enabled=="1",branch_fleet_enabled=fleet_enabled=="1",branch_delivery_enabled=delivery_enabled=="1",delivery_receipts_path=Path("/delivery-receipts/observations.sqlite3") if delivery_receipts=="1" else None)

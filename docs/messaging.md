@@ -170,3 +170,11 @@ exact account authorization, old-history exclusion, a new synthetic callback,
 explicit preview-only sending, and revocation; a native Chrome UI fixture
 tests actual portal rendering and page cleanup without any provider calls.
 [Certificate-verified HTTPS and native Chrome UI scenario passed](https://github.com/WSIQ838/PBX/actions/runs/50684901254/job/156398634878), including page cleanup; 222 local Python tests passed. This is not live carrier acceptance.
+
+## Optional final-delivery receipt observations
+
+A separately authenticated optional receiver can correlate terminal per-recipient
+callbacks with already recorded live attempts. Both the administrator and the
+current authorized personal line owner can see advisory status (or conflict).
+Preview attempts never match; the original provider status and ledger are not
+changed. See [delivery receipt configuration and acceptance limits](delivery-receipts.md).

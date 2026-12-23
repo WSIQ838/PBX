@@ -2,10 +2,10 @@ name: PBX inbound messaging lab
 on:
   push:
     branches: [main]
-    paths: ['backend/**','compose.inbox.yaml','compose.messaging.yaml','tests/test_inbox.py','tests/test_messaging.py','tests/test_personal_messaging.py','tests/ci_personal_sms_ui.mjs','compose.secure.yaml','.github/workflows/inbox-lab.yml']
+    paths: ['backend/**','compose.inbox.yaml','compose.messaging.yaml','compose.delivery-receipts.yaml','tests/test_delivery_receipts.py','tests/test_inbox.py','tests/test_messaging.py','tests/test_personal_messaging.py','tests/ci_personal_sms_ui.mjs','compose.secure.yaml','.github/workflows/inbox-lab.yml']
   pull_request:
     branches: [main]
-    paths: ['backend/**','compose.inbox.yaml','compose.messaging.yaml','tests/test_inbox.py','tests/test_messaging.py','tests/test_personal_messaging.py','tests/ci_personal_sms_ui.mjs','compose.secure.yaml','.github/workflows/inbox-lab.yml']
+    paths: ['backend/**','compose.inbox.yaml','compose.messaging.yaml','compose.delivery-receipts.yaml','tests/test_delivery_receipts.py','tests/test_inbox.py','tests/test_messaging.py','tests/test_personal_messaging.py','tests/ci_personal_sms_ui.mjs','compose.secure.yaml','.github/workflows/inbox-lab.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -21,6 +21,8 @@ jobs:
       PBX_INBOX_PAIRS: '{"+12025550102":["+12025550101"],"+12025550104":["+12025550103"]}'
       PBX_MESSAGING_ADDITIONAL_LINES: '{"+12025550104":["+12025550103"]}'
       PBX_INBOX_TOKEN_FILE: /tmp/pbx-inbox-ci-token
+      PBX_DLR_TOKEN_FILE: /tmp/pbx-dlr-ci-token
+      PBX_DLR_RECIPIENTS: '+12025550101,+12025550103'
       PBX_MESSAGING_SENDER: '+12025550102'
       PBX_MESSAGING_RECIPIENTS: '+12025550101'
       PBX_MESSAGING_MODE: preview
@@ -34,8 +36,9 @@ jobs:
           import os,secrets
           Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
           Path(os.environ["PBX_INBOX_TOKEN_FILE"]).write_text(secrets.token_hex(32))
+          Path(os.environ["PBX_DLR_TOKEN_FILE"]).write_text(secrets.token_hex(32))
           PY
-          chmod 644 "$PBX_INBOX_TOKEN_FILE"
+          chmod 644 "$PBX_INBOX_TOKEN_FILE" "$PBX_DLR_TOKEN_FILE"
           docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml config --quiet
           docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml up -d --build --wait --wait-timeout 180 admin inbox
       - name: Exercise synthetic MO notifications without provider requests
@@ -110,6 +113,71 @@ jobs:
           print("Admin inbox read-only mount and kernel write rejection verified")
           PYISOLATION
           docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml exec -T inbox python -c 'import os; assert not os.path.lexists("/state/pbx.sqlite3")'
+      - name: Verify isolated final delivery observations in preview runtime
+        run: |
+          docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml -f compose.delivery-receipts.yaml config --quiet
+          docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml -f compose.delivery-receipts.yaml up -d --wait --wait-timeout 120 admin delivery-receipts
+          docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml -f compose.delivery-receipts.yaml exec -T admin python - <<'PYDLRSTATE'
+          import errno,os,secrets,time
+          from pathlib import Path
+          from store import Store
+          store=Store(Path("/state"),Path("/generated"))
+          now=int(time.time())
+          # Synthetic historical rows only. Runtime stays preview and has no carrier key.
+          with store.connect() as c:
+              c.execute("INSERT INTO message_attempts VALUES(?,?,?,?,?,?,?,?)",("c"*32,now,"fixture","+12025550101","live","SMS","synthetic-provider-123","queued"))
+              c.execute("INSERT INTO message_origins VALUES(?,?)",("c"*32,"+12025550102"))
+          mounts=[row.split() for row in Path("/proc/self/mountinfo").read_text().splitlines() if row.split()[4]=="/delivery-receipts"]
+          assert len(mounts)==1 and "ro" in mounts[0][5].split(",")
+          probe=Path("/delivery-receipts")/(".ci-probe-"+secrets.token_hex(8))
+          try:
+              fd=os.open(probe,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
+          except OSError as exc:
+              assert exc.errno==errno.EROFS,exc.errno
+          else:
+              os.close(fd);probe.unlink(missing_ok=True);raise RuntimeError("Admin can write to callback store")
+          assert not os.path.lexists("/run/pbx-dlr/token")
+          PYDLRSTATE
+          docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml -f compose.delivery-receipts.yaml exec -T delivery-receipts python -c 'import os; assert not any(os.path.lexists(p) for p in ("/state/pbx.sqlite3","/run/pbx-messaging/token","/run/pbx-inbox/token","/generated/pjsip.conf"))'
+          python3 - <<'PYDLR'
+          import json,os,urllib.request,urllib.error
+          from datetime import datetime,timezone
+          from pathlib import Path
+          admin=next(s.split("=",1)[1] for s in Path(".env").read_text().splitlines() if s.startswith("PBX_ADMIN_TOKEN="))
+          token=Path(os.environ["PBX_DLR_TOKEN_FILE"]).read_text()
+          def call(port,path,key,data=None,status=200):
+              req=urllib.request.Request(f"http://127.0.0.1:{port}"+path,headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"},data=None if data is None else json.dumps(data).encode())
+              try:
+                  with urllib.request.urlopen(req,timeout=10) as r:
+                      assert r.status==status,r.status
+                      raw=r.read()
+                      return json.loads(raw) if raw else None
+              except urllib.error.HTTPError as e:
+                  assert e.code==status,e.code
+          route="/webhooks/voxtelesys/dlr"
+          event={"type":"per_recipient","batch_id":"synthetic-batch","message_id":"synthetic-provider-123","tag":"c"*32,
+                 "to":["12025550101"],"status":"delivered","time":datetime.now(timezone.utc).isoformat(),
+                 "error":{"code":"","description":"never-store-freeform"}}
+          call(8092,route,admin,event,401)
+          call(8092,"/api/state",token,status=404)
+          call(8085,"/api/messaging",token,status=401)
+          def ledger(expected=None):
+              r=call(8085,"/api/messaging",admin)
+              assert r["mode"]=="preview" and r["delivery_observations"]=={"enabled":True,"ready":True}
+              item=next(m for m in r["messages"] if m["request_id"]=="c"*32)
+              assert item["status"]=="queued"
+              assert (item.get("delivery_observation") or {}).get("status")==expected,item
+              assert not any("delivery_observation" in m for m in r["messages"] if m["mode"]=="preview")
+              assert "never-store-freeform" not in str(r)
+          call(8092,route,token,{**event,"tag":"e"*32},204)
+          ledger()
+          call(8092,route,token,event,204)
+          call(8092,route,token,event,204)
+          ledger("delivered")
+          call(8092,route,token,{**event,"status":"failed"},204)
+          ledger("conflict")
+          print("Isolated callback auth, exact match, advisory conflict, read-only state and preview safety passed")
+          PYDLR
       - name: Exercise dedicated user line over certificate-verified HTTPS without provider requests
         run: |
           mkdir -p tls
@@ -201,9 +269,9 @@ jobs:
           PYOWNER
       - name: Logs on failure
         if: failure()
-        run: docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml logs --tail 50
+        run: docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml -f compose.delivery-receipts.yaml logs --tail 50
       - name: Remove disposable lab
         if: always()
         run: |
-          docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml down -v
-          rm -f "$PBX_INBOX_TOKEN_FILE"
+          docker compose -f compose.yaml -f compose.inbox.yaml -f compose.messaging.yaml -f compose.delivery-receipts.yaml down -v
+          rm -f "$PBX_INBOX_TOKEN_FILE" "$PBX_DLR_TOKEN_FILE"

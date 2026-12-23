@@ -524,7 +524,7 @@
         <p class="small">Opt-in test history: inbound messages and new outbound attempts, not a delivery guarantee. Up to 100 per direction from retained records; attachment counts only.</p>
         <form id="conversation-filter" class="fieldgrid"><label>Sending number<select name="sender" required></select></label><label>Approved peer<select name="peer" required></select></label><button type="submit">View / refresh</button></form>
         <p id="conversation-status" role="status"></p><div id="conversation-table"></div></div>
-      <div class="panel"><h2>Recent attempts</h2><p class="small">Message text is not shown here. Unknown or submitting status does not authorize a retry; verify delivery with the provider.</p><div id="messaging-table"></div></div>
+      <div class="panel"><h2>Recent attempts</h2><p class="small">Message text is not shown here. Unknown or submitting status does not authorize a retry; verify delivery with the provider.</p><p id="delivery-observation-status" class="small" role="status" hidden></p><div id="messaging-table"></div></div>
     </section>
     <section id="personal_sms" class="page" hidden>
       <div class="panel">

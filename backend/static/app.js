@@ -2271,8 +2271,12 @@ async function loadMessaging(){
       media.replaceChildren(new Option("No attachment",""),...m.media.map((url,i)=>new Option("Approved attachment "+(i+1),url)));if(m.media.includes(oldMedia))media.value=oldMedia;
       $("messaging-submit").textContent=m.mode==="preview"?"Preview message":"Send authorized test";
     }
-    table("messaging-table",["Time","Sender","Recipient","Type","Mode","Status","Actions"],(m.messages||[]).map(x=>[
+    const receiptEnabled=m.delivery_observations?.enabled===true;
+    $("delivery-observation-status").hidden=!receiptEnabled;
+    $("delivery-observation-status").textContent=receiptEnabled?(m.delivery_observations.ready?"Matched final carrier callbacks are advisory; check provider status to verify. Conflicting observations are not treated as delivery.":"Delivery receipt store unavailable; no callback status is shown."):"";
+    table("messaging-table",["Time","Sender","Recipient","Type","Mode","Status",...(receiptEnabled?["Callback observation"]:[]),"Actions"],(m.messages||[]).map(x=>[
       new Date(x.timestamp*1000).toLocaleString(),x.sender||"Unknown (legacy)",x.recipient,x.kind,x.mode,x.status,
+      ...(receiptEnabled?[x.delivery_observation?x.delivery_observation.status+" · "+new Date(x.delivery_observation.observed_at*1000).toLocaleString():"—"]:[]),
       m.mode==="live"&&x.provider_id&&messagingLines.some(line=>line.sender===x.sender&&line.recipients.includes(x.recipient))?[button("Check status",async()=>{try{await request("/api/messaging/"+x.request_id+"/refresh","POST",{});await loadMessaging();}catch(err){notice(err.message,true);}})]:[]]));
   }catch(err){$("messaging-status").textContent=err.message;}
 }
@@ -2388,8 +2392,9 @@ async function loadPersonalSmsThread(){
   try{
     const r=await request("/api/portal/sms/thread?"+new URLSearchParams({grant_id:grant,peer}));
     if(seq!==personalSmsThreadSequence||session!==token||$("personal_sms").hidden||grant!==personalSms?.grant_id||peer!==$("personal-sms-peer").value)return;
-    $("personal-sms-thread-status").textContent=(r.inbound_ready?"":"Inbound receiver not ready. ")+(r.truncated?"Older retained records omitted.":"");
-    table("personal-sms-thread",["Time","Direction","Status","Message","Attachments"],r.messages.map(m=>[new Date(m.at).toLocaleString(),m.direction,m.mode+" · "+m.status,m.body,String(m.media_count)]));
+    $("personal-sms-thread-status").textContent=(r.inbound_ready?"":"Inbound receiver not ready. ")+(r.truncated?"Older retained records omitted. ":"")+(r.delivery_observations?.enabled?(r.delivery_observations.ready?"Delivery callbacks are advisory.":"Delivery receipt store unavailable."):"");
+    const receiptEnabled=r.delivery_observations?.enabled===true;
+    table("personal-sms-thread",["Time","Direction","Status",...(receiptEnabled?["Callback observation"]:[]),"Message","Attachments"],r.messages.map(m=>[new Date(m.at).toLocaleString(),m.direction,m.mode+" · "+m.status,...(receiptEnabled?[m.delivery_observation?.status||"—"]:[]),m.body,String(m.media_count)]));
   }catch(err){if(seq===personalSmsThreadSequence&&session===token&&!$("personal_sms").hidden){$("personal-sms-thread").replaceChildren();$("personal-sms-thread-status").textContent=err.message;}}
 }
 $("personal-sms-refresh").addEventListener("click",()=>{if(!personalSmsBusy)void loadPersonalSms();});

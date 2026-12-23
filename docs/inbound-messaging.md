@@ -47,3 +47,7 @@ administrator inbox entries are silently deleted by a policy change. The
 administrator conversation API independently requires the current outgoing
 line/peer pair. Attachment URLs are never retained or fetched; the gateway
 remains isolated and loopback-bound.
+
+Final outbound delivery receipts are a different event type and endpoint. See
+[the separate delivery-receipt gateway](delivery-receipts.md); do not route DLR
+payloads to the MO receiver or reuse its token.

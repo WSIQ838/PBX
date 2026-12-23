@@ -1,5 +1,10 @@
 """Reviewed directory connector against actual synthetic PBX API, no networks."""
+from contextlib import redirect_stdout
+from http.client import IncompleteRead
 from pathlib import Path
+from unittest import mock
+import io
+import json
 import ssl
 import sys
 import tempfile
@@ -7,7 +12,7 @@ import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path[:0]=[str(ROOT/"tools"),str(ROOT/"backend")]
-from directory_sync import preview,apply,origin,ENDPOINT,verify_plan
+from directory_sync import preview,apply,origin,ENDPOINT,verify_plan,main
 from config import Network,Configuration
 from main import create_app
 from store import Store
@@ -77,5 +82,17 @@ class DirectorySyncTests(unittest.TestCase):
         self.assertEqual(apply(BASE,TOKEN,CSV,update,update["plan"]["digest"],CTX,self.transport)["update"],1)
         self.assertEqual(self.directory()[0]["name"],"Sales")
         self.assertEqual(self.directory()[0]["version"],2)
+
+    def test_cut_off_apply_response_is_reported_unconfirmed(self):
+        output=io.StringIO()
+        with mock.patch("directory_sync.private_bytes",side_effect=[TOKEN.encode(),CSV,b"{}"]), \
+             mock.patch("directory_sync.ssl.create_default_context",return_value=CTX), \
+             mock.patch("directory_sync.apply",side_effect=IncompleteRead(b"")), \
+             redirect_stdout(output):
+            code=main(["--pbx-ca-file","ca","--pbx-token-file","token","--csv","csv",
+                       "--apply-plan","plan","--confirm-digest","b"*64])
+        self.assertEqual(code,1)
+        self.assertEqual(json.loads(output.getvalue()),
+            {"result":"apply-not-confirmed-review-current-directory","exit_code":1})
 
 if __name__=="__main__":unittest.main()

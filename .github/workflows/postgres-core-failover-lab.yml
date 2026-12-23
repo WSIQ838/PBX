@@ -1,0 +1,93 @@
+name: PBX native PostgreSQL fenced failover lab
+on:
+  pull_request:
+    branches: [main]
+    paths: ['backend/postgres_core_lab.py','backend/store.py','backend/accounts.py','backend/config.py','backend/postgres_cdr.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tools/postgres_core_replica_probe.py','tests/test_postgres_core_replica_probe.py','tests/ci_postgres_core_failover.py','.github/workflows/postgres-core-failover-lab.yml']
+  push:
+    branches: [main]
+    paths: ['backend/postgres_core_lab.py','backend/store.py','backend/accounts.py','backend/config.py','backend/postgres_cdr.py','backend/requirements.txt','tools/postgres_core_lab_schema.sql','tools/postgres_core_replica_probe.py','tests/test_postgres_core_replica_probe.py','tests/ci_postgres_core_failover.py','.github/workflows/postgres-core-failover-lab.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fenced-pair:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install and check observation policy
+        run: |
+          python3 -m venv .ha-venv
+          .ha-venv/bin/pip install -r backend/requirements.txt
+          .ha-venv/bin/python -m unittest discover -s tests -p test_postgres_core_replica_probe.py -v
+      - name: Create isolated primary and owner-only fixture credentials
+        run: |
+          folder="$RUNNER_TEMP/pbx-synthetic-ha"
+          mkdir -m 700 "$folder"
+          PBX_HA_FOLDER="$folder" python3 - <<'PY'
+          import os,secrets
+          from pathlib import Path
+          root=Path(os.environ["PBX_HA_FOLDER"])
+          for name,data in {
+              "pg.env":"POSTGRES_USER=pbx_core_lab_bootstrap\nPOSTGRES_DB=pbx_core_lab\nPOSTGRES_INITDB_ARGS=--locale=C --encoding=UTF8\nPOSTGRES_PASSWORD="+secrets.token_hex(32)+"\n",
+              "app-password":secrets.token_hex(32),
+              "replica-password":secrets.token_hex(32)
+          }.items():
+              with os.fdopen(os.open(root/name,os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:f.write(data)
+          PY
+          docker network create pbx-ci-core-ha-network
+          docker run -d --name pbx-ci-core-ha-primary --restart=no --label com.pbx.ci.synthetic-ha=1 \
+            --network pbx-ci-core-ha-network --env-file "$folder/pg.env" \
+            -p 127.0.0.1:55433:5432 postgres:17-alpine
+          ready=0
+          for i in $(seq 1 45); do
+            if docker exec pbx-ci-core-ha-primary pg_isready -U pbx_core_lab_bootstrap -d pbx_core_lab -h 127.0.0.1; then ready=1; break; fi
+            sleep 2
+          done
+          [ "$ready" = 1 ]
+          export PBX_CORE_LAB_APP_PASSWORD="$(cat "$folder/app-password")"
+          docker exec -i -e PBX_CORE_LAB_APP_PASSWORD -e 'PGOPTIONS=-c log_statement=none -c log_min_error_statement=panic' pbx-ci-core-ha-primary \
+            psql -X -q -v ON_ERROR_STOP=1 -U pbx_core_lab_bootstrap -d pbx_core_lab < tools/postgres_core_lab_schema.sql
+          unset PBX_CORE_LAB_APP_PASSWORD
+          export PBX_HA_REPLICA_PASSWORD="$(cat "$folder/replica-password")"
+          docker exec -i -e PBX_HA_REPLICA_PASSWORD -e 'PGOPTIONS=-c log_statement=none -c log_min_error_statement=panic' pbx-ci-core-ha-primary \
+            psql -X -q -v ON_ERROR_STOP=1 -U pbx_core_lab_bootstrap -d pbx_core_lab <<'SQL'
+          \getenv password PBX_HA_REPLICA_PASSWORD
+          CREATE ROLE pbx_ha_replica WITH LOGIN REPLICATION PASSWORD :'password';
+          \unset password
+          SQL
+          unset PBX_HA_REPLICA_PASSWORD
+          docker exec --user postgres pbx-ci-core-ha-primary sh -ec 'printf "\nhost replication pbx_ha_replica all scram-sha-256\n" >> "$PGDATA/pg_hba.conf"; pg_ctl reload'
+          echo "PBX_CORE_HA_PASSWORD_FILE=$folder/app-password" >> "$GITHUB_ENV"
+      - name: Create authenticated streaming standby from basebackup
+        run: |
+          export PBX_HA_REPLICA_PASSWORD="$(cat "$RUNNER_TEMP/pbx-synthetic-ha/replica-password")"
+          docker run -d --name pbx-ci-core-ha-standby --restart=no --label com.pbx.ci.synthetic-ha=1 \
+            --network pbx-ci-core-ha-network --user postgres -e PBX_HA_REPLICA_PASSWORD \
+            -p 127.0.0.1:55434:5432 --entrypoint sh postgres:17-alpine -ec '
+              umask 077
+              mkdir "$PGDATA/standby"
+              printf "pbx-ci-core-ha-primary:5432:*:pbx_ha_replica:%s\n" "$PBX_HA_REPLICA_PASSWORD" > "$PGDATA/replica.pgpass"
+              unset PBX_HA_REPLICA_PASSWORD
+              pg_basebackup -D "$PGDATA/standby" -X stream -R -w -d "host=pbx-ci-core-ha-primary port=5432 user=pbx_ha_replica passfile=$PGDATA/replica.pgpass application_name=pbx_synthetic_standby"
+              exec postgres -D "$PGDATA/standby"
+            '
+          unset PBX_HA_REPLICA_PASSWORD
+          ready=0
+          for i in $(seq 1 45); do
+            if docker exec pbx-ci-core-ha-standby pg_isready -U pbx_core_lab_bootstrap -d pbx_core_lab -h 127.0.0.1; then ready=1; break; fi
+            sleep 2
+          done
+          [ "$ready" = 1 ]
+      - name: Verify replicated commits, refuse standby, fence and promote disposable replica
+        env:
+          PBX_SYNTHETIC_CORE_HA: '1'
+        run: .ha-venv/bin/python tests/ci_postgres_core_failover.py
+      - name: Destroy only isolated fixture pair
+        if: always()
+        run: |
+          docker rm -fv pbx-ci-core-ha-primary pbx-ci-core-ha-standby || true
+          docker network rm pbx-ci-core-ha-network || true
+          rm -rf "$RUNNER_TEMP/pbx-synthetic-ha"

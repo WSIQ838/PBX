@@ -186,6 +186,7 @@ class PostgresCoreLabStore(Store):
             with psycopg.connect(host=self.host,port=self.port,dbname=DB,user=USER,
                     password=password,connect_timeout=5,sslmode="disable",gssencmode="disable",
                     options="-c search_path=pg_catalog,pbx_core -c statement_timeout=10000 -c lock_timeout=5000 -c idle_in_transaction_session_timeout=15000") as raw:
+                self.require_writable_primary(raw)
                 role=raw.execute("""SELECT current_database(),current_user,
                     rolsuper OR rolcreatedb OR rolcreaterole OR rolreplication OR rolbypassrls,
                     has_schema_privilege(current_user,'pbx_core','CREATE'),
@@ -205,6 +206,14 @@ class PostgresCoreLabStore(Store):
                 yield Connection(raw)
         except psycopg.Error:
             raise CoreUnavailable("Core lab database operation refused or unconfirmed") from None
+
+    @staticmethod
+    def require_writable_primary(raw):
+        # Reject hot standbys and read-only primaries before issuing any Store
+        # operations, even reads. A writable server alone does NOT prove
+        # exclusive leadership or fencing of another primary.
+        if raw.execute("SELECT pg_is_in_recovery(),current_setting('transaction_read_only')").fetchone()!=(False,"off"):
+            raise CoreUnavailable("Core lab requires a writable primary")
 
     @staticmethod
     def verify_catalog(conn):

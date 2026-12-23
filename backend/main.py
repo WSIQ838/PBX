@@ -24,6 +24,7 @@ from branch_delivery import BranchDelivery,DeliveryIssue,DeliveryStage,DeliveryA
 from queue_report import queue_report
 from queue_wallboard import report as queue_wallboard_report
 from queue_history_report import report as queue_history_report, csv_export as queue_history_csv, period_csv_export as queue_period_csv
+from queue_hourly_report import report as queue_hourly_report, csv_export as queue_hourly_csv
 from live_calls import Disconnect, available as live_calls_available, enqueue as live_calls_enqueue, receipt as live_calls_receipt
 from conference_control import ConferenceAction, available as conference_available, enqueue as conference_enqueue, receipt as conference_receipt
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
@@ -1155,6 +1156,30 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             store.audit_event(c,"queue-period-export",rev,actor.username)
         return Response(content,media_type="text/csv",headers={
             "Content-Disposition":'attachment; filename="pbx-queue-period.csv"',
+            "Cache-Control":"no-store"})
+
+    def queue_hourly_query(queue: str=Query(...,min_length=3,max_length=4), date_from:date|None=None,date_to:date|None=None):
+        try:extension_number(queue)
+        except ValueError:raise HTTPException(422,"Invalid queue number")
+        if date_from and date_to and date_from>date_to:raise HTTPException(422,"Start date must not follow end date")
+        _,configuration=store.read()
+        policy={q.number for q in configuration.queues if q.historical_statistics}
+        return queue_hourly_report(telemetry_path.with_name("queue-hourly.json"),policy,queue,date_from,date_to)
+
+    @app.get("/api/queue-hourly",dependencies=[Depends(monitor)])
+    def queue_hourly(result:dict=Depends(queue_hourly_query)):
+        return JSONResponse(result,headers={"Cache-Control":"no-store"})
+
+    @app.get("/api/queue-hourly/export")
+    def queue_hourly_export(actor:Principal=Depends(monitor),result:dict=Depends(queue_hourly_query)):
+        try:content=queue_hourly_csv(result)
+        except ValueError as exc:raise HTTPException(409,str(exc))
+        with store.connect() as c:
+            store.begin_write(c)
+            rev,_=store.current(c)
+            store.audit_event(c,"queue-hourly-export",rev,actor.username,result["queue"])
+        return Response(content,media_type="text/csv",headers={
+            "Content-Disposition":'attachment; filename="pbx-queue-hourly.csv"',
             "Cache-Control":"no-store"})
 
     @app.get("/api/engine", dependencies=[Depends(monitor)])

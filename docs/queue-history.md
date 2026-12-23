@@ -66,3 +66,25 @@ The disposable native queue waiting-audio scenario now requires a genuine
 caller BYE while the agent is ringing, then checks matching abandonment
 wait samples in rolling and archived period reports. The synthetic full-stack
 fixture also checks period CSV and denominators. The [native waiting-audio and abandonment scenario](https://github.com/WSIQ838/PBX/actions/runs/50683946566/job/156395627997) passed with 150 matching synthetic RTP frames and matching actual abandonment wait in both reports. The [full core/secure/browser lab](https://github.com/WSIQ838/PBX/actions/runs/50683946547) also passed.
+
+
+## Hourly traffic for staffing review
+
+The Queue analytics page now provides a per-queue UTC hourly event view
+and audited CSV export for the most recent seven UTC calendar days.
+Choose a queue with historical statistics enabled. The same persistent
+queue-log cursor feeds daily and hourly aggregation so restarts do not
+independently replay the log. Existing daily checkpoints are preserved;
+no earlier hourly records are constructed during upgrade. Removed queue
+policy drops its retained hourly rows. The data contains queue numbers
+and aggregate counts/durations only, no individual callers or agents.
+
+A queue entry at 12:59 and its connection at 13:00 belong to different
+event hours. Do not infer arrival-cohort resolution rates, occupancy,
+unique calls, or staffing requirements directly from these counts.
+Missing hours are unobserved, not zero traffic. Inspect the snapshot
+freshness, capture start and detected stream/policy gaps; even reported
+hours may be partial. The API exposes exactly one queue and up to 168
+hourly buckets. Operators and administrators may view and audit-export
+only the current opt-in queue scope; ordinary extensions cannot access
+the reports. All exports preserve sample counts and unknown values.

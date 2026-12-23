@@ -280,6 +280,16 @@
         <div id="queue-period-table"></div><p class="small">Totals use every matching retained daily bucket; averages and percentages are weighted by measured samples. Queue rows already include agents; do not sum them together. Observed days are days with retained events, not complete coverage. Abandonment wait considers measured abandoned events only, not caller-level SLA.</p>
         <h3>Daily breakdown</h3><div id="queue-history-table"></div><p class="small">Opt-in daily event aggregates from the time the engine applies the policy. Queue totals include all its agents; separate agent rows require agent reporting. No individual callers. Retains 30 UTC calendar days. Missing series or discontinuities are not zero events or billing data. Historical wait thresholds count new measured samples only; old daily buckets may be partial.</p>
       </div>
+      <div class="panel"><h2>Hourly queue traffic</h2><p id="queue-hourly-status" role="status"></p>
+        <form id="queue-hourly-filter" class="fieldgrid">
+          <label>Queue number<input name="queue" required maxlength="4" pattern="[1-9][0-9]{2,3}"></label>
+          <label>From date (UTC)<input name="date_from" type="date"></label>
+          <label>To date (UTC)<input name="date_to" type="date"></label>
+          <div class="form-actions"><button type="submit">Show hourly traffic</button><button type="button" id="export-queue-hourly" class="secondary">Export hourly CSV</button></div>
+        </form>
+        <div id="queue-hourly-table"></div>
+        <p class="small">Last seven UTC calendar days, queue totals only. Events are counted in their own hour, not the call's arrival hour. Missing hours are unknown, not zero traffic. Capture starts at the installed feature and applied policy; gaps may be present. Not a unique-call SLA.</p>
+      </div>
     </section>
     <section id="call_archive" class="page" hidden>
       <div class="panel"><h2>Historical call records</h2><p id="archive-status" role="status">Checking archive…</p>

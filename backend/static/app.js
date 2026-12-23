@@ -2434,9 +2434,12 @@ document.addEventListener("visibilitychange",()=>{
 });
 window.addEventListener("pagehide",clearQueueWallboard);
 
-let queueHistorySequence=0;
+let queueHistorySequence=0,queueHourlySequence=0;
 function clearQueueHistory(){
   queueHistorySequence++;
+  queueHourlySequence++;
+  $("queue-hourly-table").replaceChildren();
+  $("queue-hourly-status").textContent="";
   $("queue-history-table").replaceChildren();
   $("queue-period-table").replaceChildren();
   $("queue-history-status").textContent="";
@@ -2473,6 +2476,37 @@ async function exportQueueHistory(period){
 }
 $("export-queue-history").addEventListener("click",()=>exportQueueHistory(false));
 $("export-queue-period").addEventListener("click",()=>exportQueueHistory(true));
+
+$("queue-hourly-filter").addEventListener("submit",async event=>{
+  event.preventDefault();
+  const sequence=++queueHourlySequence,session=token;
+  const params=new URLSearchParams();
+  for(const [name,value] of new FormData($("queue-hourly-filter")))if(value)params.set(name,value);
+  $("queue-hourly-table").replaceChildren();
+  $("queue-hourly-status").textContent="Loading…";
+  try{
+    const r=await request("/api/queue-hourly?"+params);
+    if(sequence!==queueHourlySequence||session!==token||$("queue_report").hidden)return;
+    $("queue-hourly-status").textContent=r.status+(r.timestamp?" · Snapshot "+new Date(r.timestamp*1000).toISOString():"")+
+      (r.observed_since?" · Capture began "+new Date(r.observed_since*1000).toISOString():"")+
+      (r.gaps?" · "+r.gaps+" detected discontinuities":"");
+    table("queue-hourly-table",["UTC hour","Entered","Connected","Completed","Abandoned","Timed out","Unanswered rings","Mean wait (s)","Mean talk (s)","Mean abandoned wait (s)","Connected ≤30s (measured)"],
+      r.rows.map(x=>[x.hour,x.entered,x.connected,x.completed,x.abandoned,x.timed_out,x.ring_no_answer,x.connected_wait_average??"—",x.completed_talk_average??"—",x.abandoned_wait_average??"—",x.connected_within_30_percent==null?"—":x.connected_within_30_percent+"% ("+x.connected_threshold_samples+")"]));
+  }catch(err){if(sequence===queueHourlySequence&&session===token&&!$("queue_report").hidden)$("queue-hourly-status").textContent=err.message;}
+});
+$("export-queue-hourly").addEventListener("click",async()=>{
+  if(!$("queue-hourly-filter").reportValidity())return;
+  const button=$("export-queue-hourly"),session=token;button.disabled=true;
+  const params=new URLSearchParams();
+  for(const [name,value] of new FormData($("queue-hourly-filter")))if(value)params.set(name,value);
+  try{
+    const r=await fetch("/api/queue-hourly/export?"+params,{headers:{Authorization:"Bearer "+token}});
+    if(!r.ok){const error=await r.json().catch(()=>({}));throw Error(typeof error.detail==="string"?error.detail:"Hourly queue export unavailable");}
+    const blob=await r.blob();if(session!==token||$("queue_report").hidden)return;
+    const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="pbx-queue-hourly.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    notice("Hourly queue report downloaded. Review the coverage and store securely.");
+  }catch(err){notice(err.message,true);}finally{button.disabled=false;}
+});
 
 let liveCallBusy=false,liveCallSequence=0;
 function renderLiveCallPolicy(config){

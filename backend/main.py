@@ -25,6 +25,7 @@ from queue_report import queue_report
 from queue_wallboard import report as queue_wallboard_report
 from queue_history_report import report as queue_history_report, csv_export as queue_history_csv, period_csv_export as queue_period_csv
 from queue_hourly_report import report as queue_hourly_report, csv_export as queue_hourly_csv
+from emergency_readiness import EmergencyReview,review as emergency_review
 from live_calls import Disconnect, available as live_calls_available, enqueue as live_calls_enqueue, receipt as live_calls_receipt
 from conference_control import ConferenceAction, available as conference_available, enqueue as conference_enqueue, receipt as conference_receipt
 from supervisor import QueueAction, available as supervisor_available, enqueue as supervisor_enqueue, receipt as supervisor_receipt
@@ -1018,6 +1019,13 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def ready():
         store.read()
         return {"ready":True}
+
+    @app.post("/api/emergency-readiness",dependencies=[Depends(authorize)])
+    def emergency_readiness(body:EmergencyReview):
+        revision,cfg=store.read()
+        try:result=emergency_review(cfg,revision,body)
+        except ValueError as exc:raise HTTPException(409,str(exc))
+        return JSONResponse(result,headers={"Cache-Control":"no-store"})
 
     @app.get("/api/state", dependencies=[Depends(authorize)])
     def get_state(): return state()

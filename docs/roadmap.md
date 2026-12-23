@@ -36,7 +36,8 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Separately opted-in exact non-NANP international-format test routes, scheduled-only with identical dial/provider number, 300-second maximum duration, required daily reservation and primary/failover channel caps; no live international calling.
 - [x] Optional persisted single-engine global UTC-day maximum-duration reservation circuit breaker (not a provider spend cap).
 - [ ] Broader production number normalization, international provider interoperability, broader permission policies, provider-side emergency routing, carrier spend controls and multi-engine toll-fraud monitoring.
-- [ ] Emergency calling requirements and verified dispatchable location/provider integration.
+- [x] Fixed-location Voxtelesys emergency inventory review and documented provider/FCC acceptance scope; revision-bound no-write preview, callback route and location conflict checks, explicit non-verified status.
+- [ ] Actual emergency dialing and notification design, independent dispatchable-location/provider verification, nomadic location support and qualified acceptance.
 - [x] Extension DND, configurable ring duration, cycle-checked internal forwarding and exclusion of DND group/queue members.
 - [x] Opt-in DTMF internal-only transfers for direct calls and echo test feature code.
 - [x] Optional isolated per-queue uploaded waiting audio, reference protection, existing ringback default and source tests; [native synthetic RTP passed](https://github.com/WSIQ838/PBX/actions/runs/50437677193); real-phone playback acceptance pending.

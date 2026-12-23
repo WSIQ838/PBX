@@ -30,3 +30,39 @@ The secure CI job builds an isolated stack with ephemeral self-signed test certi
 References: [Asterisk PJSIP transport and media encryption](https://docs.asterisk.org/Asterisk_20_Documentation/API_Documentation/Module_Configuration/res_pjsip/), [Alpine SRTP module](https://pkgs.alpinelinux.org/package/v3.24/main/x86_64/asterisk-srtp), [Compose merge and override](https://docs.docker.com/reference/compose-file/merge/).
 
 For a separate internal desk-phone lab across an operator-provisioned private VPN, see [private VPN remote phone deployment](remote-phones.md). It keeps administration local and does not install an SBC or authorize production remote media.
+
+## Local certificate renewal readiness
+
+The optional standalone `tools/tls_endpoint_health.py` utility (Python with
+the backend's pinned dependencies) checks the actual certificate presented
+on each **local** HTTPS and SIP TLS listener. It connects only to IPv4
+127.0.0.1, with independently specified distinct local ports and expected
+server DNS names or canonical IPv4 identities. It intentionally never
+resolves a server name or connects to a public endpoint. Supply the approved
+issuing CA bundle for each service, rather than trusting an arbitrary
+certificate returned by the listener.
+
+For an already authorized, private TLS lab whose listeners are reachable on
+loopback, example values (replace identities and CA paths with the reviewed
+local setup):
+
+```sh
+python tools/tls_endpoint_health.py --admin-port 8445 --admin-host admin.example.invalid \
+  --admin-ca /protected/admin-ca.pem --sip-port 5061 --sip-host sip.example.invalid \
+  --sip-ca /protected/sip-ca.pem --warning-days 30
+```
+
+The probe verifies hostname/SAN and trust, requires TLS 1.2 or later and
+returns each served leaf SHA-256, UTC expiry and remaining seconds. It
+doesn't send HTTP, SIP or RTP application data. Exit 0 means both verified
+leaves exceed the warning interval, 1 means verified but at least one is
+near expiry, and 2 means invalid configuration, unavailable or unverified
+service. Never treat a missing probe as healthy. Protect the trust bundles
+and rotate deliberately; no renewal or service restart is performed.
+Chain validity is checked as part of the TLS handshake, but warning time
+applies only to the leaf and is not a full intermediate/root renewal or
+revocation assessment. Run remote physical phone/client, network ingress,
+monitoring delivery and actual renewal acceptance separately. Local
+synthetic certificate fixtures cover trusted TLS, renewal warning,
+unknown CA, wrong hostname, expired and CN-only certificate refusal
+without sending application messages.

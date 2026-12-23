@@ -27,7 +27,7 @@ class StoreUnavailable(RuntimeError):
 
 class Store:
     def __init__(self, directory: Path, generated: Path):
-        if os.path.lexists(directory / "core-postgres-lab.identity"):
+        if any(os.path.lexists(directory / name) for name in ("core-postgres-lab.identity","core-postgres-import.pending")):
             raise RuntimeError("PostgreSQL core lab directory cannot be opened by SQLite")
         self.prepare_directories(directory, generated)
         self.path = directory / "pbx.sqlite3"

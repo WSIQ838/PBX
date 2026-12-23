@@ -154,3 +154,42 @@ Even a rolled-back PostgreSQL transaction can leave data in WAL or
 database files. Use synthetic test data only, not real PBX secrets or
 customer data. Never run this against the live PBX. Durable import, complete
 file reconciliation, operational acceptance and recovery remain separate work.
+
+## Durable synthetic offline import
+
+For **disposable Linux lab data only**, the fixed-loopback native schema can
+now receive a durable import of a protected, offline sanitized SQLite copy
+and its canonical greeting files. This is a distinct command from the
+rollback-only rehearsal. The source must have a nonempty revision, contain
+no live state beyond the existing synthetic snapshot contract, and have an
+owner-only `prompts/` directory containing exactly the registered WAV files.
+All application writers must remain stopped throughout the import. Choose
+an independently verified UUID and a never-used target directory under a
+protected owner-only parent, distinct from the source.
+
+```sh
+python tools/postgres_core_import.py preview --source /protected/source/pbx.sqlite3 \
+  --database-uuid YOUR_VERIFIED_LAB_DATABASE_UUID --confirm-synthetic-offline-copy
+python tools/postgres_core_import.py import --source /protected/source/pbx.sqlite3 \
+  --database-uuid YOUR_VERIFIED_LAB_DATABASE_UUID --confirm-synthetic-offline-copy \
+  --password-file /protected/app-password --target-state /protected/fresh-state \
+  --plan-digest YOUR_REVIEWED_PREVIEW_DIGEST
+```
+
+Preview performs no writes. Import binds the reviewed typed-source and WAV
+digest, stages a durable pending marker before writing the database, commits
+native rows once and independently reads every mapped table and greeting
+back. Message identity sequences advance normally; target calendar identity
+is preserved rather than copied. Only after the verified commit and durable
+receipt, the normal core identity marker is published and the pending marker
+is removed. No generated configuration or Asterisk apply is performed.
+
+If interrupted or refused after staging, preserve the source and isolate
+the target directory and database. Both Store implementations refuse the
+pending directory. Never delete the marker to force startup, replay the
+import, or assume a database transaction did not commit. Discard the
+disposable target as a unit and independently provision a new one. The
+pending file and receipt are local operational evidence, not a signed
+archive or substitute for independent recovery. The lab still uses a fixed
+local role and endpoint; this is not a production migration, HA, PITR, or
+Windows deployment.

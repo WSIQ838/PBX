@@ -95,7 +95,22 @@ def qualified(name):
     return "pbx_core."+qi(name)
 
 
-def exercise(conn,store,tables,order,cfg):
+def verify_import_rows(conn,store,tables,order,cfg):
+    for name,table in tables.items():
+        if name=="calendar_identity":continue
+        post=conn.execute("SELECT "+",".join(qi(c.name) for c in table.columns)+" FROM "+qualified(name)).fetchall()
+        if len(post)!=len(table.rows) or digest_rows(post,table.columns)!=table.digest:
+            raise Refused("Typed native readback differs")
+    for name in TABLES-set(tables)-{"schema_version"}:
+        if conn.execute("SELECT 1 FROM "+qualified(name)+" LIMIT 1").fetchone() is not None:
+            raise Refused("Unexpected native data outside source contract")
+    if order:
+        actual=[r[0] for r in conn.execute("SELECT request_id FROM pbx_core.message_attempts ORDER BY attempt_order")]
+        if actual!=order:raise Refused("Native attempt order differs")
+    store.validate_account_extensions(conn,cfg)
+
+
+def exercise(conn,store,tables,order,cfg,*,durable=False):
     store.verify_catalog(conn)
     store.begin_write(conn)
     PostgresCoreRuntimeLabStore.validate_first_selection(store,conn)
@@ -123,19 +138,19 @@ def exercise(conn,store,tables,order,cfg):
             override=""
             if name=="message_attempts":
                 by_id={row[names.index("request_id")]:row for row in rows}
-                rows=[(*by_id[rid],i) for i,rid in enumerate(order,1)]
-                names=names+[IDENTITIES[name]]
-                override=" OVERRIDING SYSTEM VALUE"
+                if durable:
+                    # Normal generated identities advance the sequence, avoiding
+                    # collisions on the first later message. Rollback rehearsal
+                    # still never consumes sequence values.
+                    rows=[by_id[rid] for rid in order]
+                else:
+                    rows=[(*by_id[rid],i) for i,rid in enumerate(order,1)]
+                    names=names+[IDENTITIES[name]]
+                    override=" OVERRIDING SYSTEM VALUE"
             bind=",".join("?" for _ in names)
             conn.executemany(f"INSERT INTO {qualified(name)}("+",".join(qi(n) for n in names)+
                              f"){override} VALUES ({bind})",rows)
-        post=conn.execute("SELECT "+",".join(qi(c.name) for c in table.columns)+" FROM "+qualified(name)).fetchall()
-        if len(post)!=len(table.rows) or digest_rows(post,table.columns)!=table.digest:
-            raise Refused("Typed native readback differs")
-    if order:
-        actual=[r[0] for r in conn.execute("SELECT request_id FROM pbx_core.message_attempts ORDER BY attempt_order")]
-        if actual!=order:raise Refused("Native attempt order differs")
-    store.validate_account_extensions(conn,cfg)
+    verify_import_rows(conn,store,tables,order,cfg)
 
 
 def rehearse(source,password_file,expected_uuid):

@@ -193,3 +193,60 @@ pending file and receipt are local operational evidence, not a signed
 archive or substitute for independent recovery. The lab still uses a fixed
 local role and endpoint; this is not a production migration, HA, PITR, or
 Windows deployment.
+
+## Encrypted logical disaster recovery — disposable native lab only
+
+The core lab now has a separate, bounded AES-256-GCM authenticated logical
+archive for a native PostgreSQL schema v6 database plus canonical prompts.
+Stop every application writer and maintain the source isolation for the
+whole capture. Use only sanitized synthetic records and a fixed-loopback
+lab role. This does not back up the Asterisk engine, voicemail, original
+CDRs, recordings, generated state, physical cluster/WAL, secrets outside
+the database, or live provider state.
+
+The capture verifies the independently pinned native UUID, schema and
+catalog, then uses the shared singleton lock and exact typed rows, ordered
+preview messaging history, valid configuration, prompt registry and canonical
+WAV verification. Existing sessions, transient MFA enrollment, OIDC
+bindings, site and delivery grants, chat and personal messaging grants
+are omitted without changing the running source; claimed-device fields
+are reset in the archive. Password hashes, SIP credentials, enrolled MFA
+seeds, historical audit, private and shared contacts and synthetic preview
+message history are sensitive: keep the encrypted archive and a separate
+owner-only passphrase outside the checkout.
+
+A fresh target must have an independently provisioned **different**
+database UUID and no prior revision, data or state directory. Preview
+authenticates and validates the entire archive without writes, binds its
+exact ciphertext digest and target UUID into a review digest, then restore
+uses one native transaction, a persistent interruption marker and independent
+committed readback. The target's calendar namespace stays newly generated.
+Restore never generates or applies Asterisk. The same pending-marker refusal
+as the durable SQLite import prevents either Store from opening interrupted
+state. Never reuse the pending directory or delete its marker to force startup.
+
+```sh
+python tools/postgres_core_recovery.py backup --state /protected/source \
+  --archive /protected/recovery.pbxcore --passphrase-file /protected/archive-passphrase \
+  --password-file /protected/source-app-password --database-uuid SOURCE_LAB_UUID \
+  --confirm-synthetic-offline-lab
+python tools/postgres_core_recovery.py preview --archive /protected/recovery.pbxcore \
+  --passphrase-file /protected/archive-passphrase --database-uuid FRESH_TARGET_LAB_UUID \
+  --confirm-synthetic-offline-lab
+python tools/postgres_core_recovery.py restore --state /protected/fresh-target \
+  --archive /protected/recovery.pbxcore --passphrase-file /protected/archive-passphrase \
+  --database-uuid FRESH_TARGET_LAB_UUID --password-file /protected/target-app-password \
+  --plan-digest REVIEWED_PREVIEW_DIGEST --confirm-synthetic-offline-lab
+```
+
+Disaster recovery acceptance in native CI uses a distinct disposable cluster,
+verifies the original source session remains unchanged, restores into a
+new database UUID, checks all revoked tables are empty, tests actual account
+login and greeting bytes, confirms later generated message identities,
+and rejects restoring a second time into the used target. These are precise
+synthetic conditions rather than production acceptance. Existing audit rows
+are preserved, but the new installation must establish a new independently
+reviewed audit signer/anchor; this is not an unbroken signature chain for
+the original source. Production encrypted off-host retention, physical
+point-in-time recovery, RPO/RTO measurement, replication, fencing,
+automated failover and multi-volume consistency remain separate.

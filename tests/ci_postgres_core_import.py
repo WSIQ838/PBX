@@ -62,6 +62,18 @@ def run(root,password):
     assert (root/"second"/IMPORT_PENDING).exists()
     assert not (root/"second"/MARKER).exists()
     assert runtime.read()[0]==1
+    if os.environ.get("PBX_CORE_RECOVERY_ARCHIVE"):
+        from postgres_core_recovery import backup
+        path=Path(os.environ["PBX_CORE_RECOVERY_ARCHIVE"])
+        phrase="Synthetic-native-core-recovery-archive-only"
+        with runtime.connect() as c:
+            original_sessions=c.execute("SELECT COUNT(*) FROM account_sessions").fetchone()[0]
+            assert original_sessions>=1
+        archive=backup(state,password,probe.instance,path,phrase)
+        assert archive["status"]=="encrypted-native-core-recovery-created"
+        with runtime.connect() as c:
+            assert c.execute("SELECT COUNT(*) FROM account_sessions").fetchone()[0]==original_sessions
+        print("Actual native recovery archive created, source sessions unchanged")
     print("Durable native typed import, media, identity, later sequence, login and used-target refusal passed")
 
 if __name__=="__main__":

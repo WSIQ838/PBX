@@ -37,7 +37,7 @@ from holiday_import import HolidayPreview, preview_calendar
 from conference_calendar import upcoming as conference_bookings,calendar as bookings_calendar, RepeatBookings, repeat_preview, CalendarBookingImport, calendar_import_preview
 from turn_access import ice_profile,read_secret as read_turn_secret,validate_secret as validate_turn_secret
 from recording_control import DeleteRecording, status as recording_control_status, enqueue as recording_delete, receipt as recording_delete_receipt
-from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments, DeviceEntry, DeviceRemove, DeviceImport, DeviceImportApply
+from enrollment import EnrollmentRequest, EnrollmentRevoke, Enrollments, DeviceEntry, DeviceRemove, DeviceImport, DeviceImportApply, EnrollmentBatch, EnrollmentBatchIssue
 from backup import BackupRequest, RestoreRequest, BackupBusy, create_backup, import_backup, preview_backup, MAX_ENCODED
 from scheduled_backup import ScheduledBackup
 from messaging import Messaging, SendMessage, MessageLimited, MessageConflict
@@ -252,7 +252,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
-        if request.url.path.startswith(("/api/portal/chat","/api/portal/sms","/api/messaging/owner","/api/conference-bookings/preview-calendar","/api/portal/calendar-presence","/api/calendar-presence","/api/branch-fleet")) and request.method in ("POST","PUT"):
+        if request.url.path.startswith(("/api/portal/chat","/api/portal/sms","/api/messaging/owner","/api/conference-bookings/preview-calendar","/api/portal/calendar-presence","/api/calendar-presence","/api/branch-fleet","/api/enrollments/batch/")) and request.method in ("POST","PUT"):
             try:size=int(request.headers.get("content-length","-1"))
             except ValueError:size=-1
             if not 0 < size <= 8192:
@@ -268,6 +268,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             except ValueError:size=-1
             if not 0 < size <= 512_000:
                 return JSONResponse({"detail":"Invalid or oversized import request"},413)
+        if request.url.path=="/api/emergency-readiness" and request.method=="POST":
+            try:size=int(request.headers.get("content-length","-1"))
+            except ValueError:size=-1
+            if not 0<size<=128_000:return JSONResponse({"detail":"Invalid or oversized emergency review request"},413)
         if request.url.path == "/api/holidays/preview":
             try:
                 size=int(request.headers.get("content-length","-1"))
@@ -696,6 +700,18 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     def remove_device_inventory(body:DeviceRemove,actor:Principal=Depends(authorize)):
         enrollments.remove_device(body,actor.username)
         return enrollments.inventory(network)
+
+    @app.post("/api/enrollments/batch/preview")
+    def preview_enrollment_batch(body:EnrollmentBatch,request:Request,actor:Principal=Depends(authorize)):
+        if request.url.scheme!="https":raise HTTPException(403,"Enrollment is available only through HTTPS")
+        try:return enrollments.preview_batch(body,network)
+        except ValueError:raise HTTPException(422,"Select 1–20 valid inventoried vendor phones on the current TLS snapshot")
+
+    @app.post("/api/enrollments/batch/issue")
+    def issue_enrollment_batch(body:EnrollmentBatchIssue,request:Request,actor:Principal=Depends(authorize)):
+        if request.url.scheme!="https":raise HTTPException(403,"Enrollment is available only through HTTPS")
+        try:return enrollments.issue_batch(body,network,actor.username)
+        except ValueError:raise HTTPException(422,"Select 1–20 valid inventoried vendor phones on the current TLS snapshot")
 
     @app.post("/api/enrollments")
     def issue_enrollment(body: EnrollmentRequest, request: Request, actor: Principal=Depends(authorize)):

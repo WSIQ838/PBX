@@ -59,6 +59,29 @@ For Yealink phones that request a MAC-oriented CFG file, the initial V73 templat
 The Yealink template is based on vendor documentation; actual firmware versions, certificate trust, fetch sequence, registration and encrypted media require later testing. References: [Yealink V73 auto-provisioning guide](https://support-cdn.yealink.com/attachment/upload/attachment/2015-3-11/3/84f5d504-7f97-4b90-bbb2-8f0ab01dda61/Yealink_SIP-T2_Series_T4_Series_IP_Phones_Auto_Provisioning_Guide_V73_40.pdf), [SRTP settings](https://support-cdn.yealink.com/attachment/upload/attachment/2015-3-12/3/0b6dfc57-4dbb-457f-bc6a-a9504f3bde40/Yealink_SIP-T2_Series_T19P_T4_Series_IP_Phones_Auto_Provisioning_Guide_V72_25.pdf).
 
 
+## Batch enrollment
+
+After saving the device inventory, generate the current TLS/SRTP draft.
+In **Phone setup → Batch HTTPS enrollment**, enter a comma-separated list
+of 1–20 existing extension numbers assigned to supported vendor templates.
+Manual-only inventory is not eligible. Review the device names, templates,
+prior claim indication and any live pending links that will be replaced.
+Explicitly confirm issuance. The reviewed revision, generated network and
+selected device and token state must remain unchanged; a stale review must
+be repeated. All selected links are created in a single transaction or none
+are issued. The operation does not change the SIP credentials, device
+settings, or running Asterisk snapshot.
+
+Each result is masked until individually revealed, and automatically cleared
+after five minutes or leaving/hiding the page. The server expires each URL
+after ten minutes and accepts only its precise filename once. Keep URLs
+private and use the documented vendor-specific procedure; never test a URL
+in a browser before the device claims it. If the result is lost while
+issuance completes, preview again and replace the expired/lost grants.
+Issuing or revoking links cannot revoke a password already downloaded.
+No automatic delivery, scheduled reprovisioning, device discovery,
+firmware validation or public provisioning service is enabled.
+
 ### Grandstream GXP21xx (lab template)
 
 The account-1 XML profile uses the documented GXP21xx configuration structure and P-values for activation, identity, authentication, SIP server and port, registration, TLS and compulsory SRTP. It is issued as `cfg<12 lowercase MAC hex digits>.xml`. A request for the prior binary filename or a model-wide fallback gets no file and does not consume the token. Use only for a dedicated lab account on firmware supporting this template. Verify that the device already trusts the HTTPS and SIP server certificates **and validates their server identities**, and that there is no stale outbound proxy or unrelated account configuration. Do not disable certificate checks. No certificate, provisioning-server, phone-admin, firmware or unrelated account settings are changed. As with Yealink, clear the temporary provisioning URL after a successful claim, or rotate credentials if exposed. The generated file contains a SIP password; keep it private and dispose of it securely.

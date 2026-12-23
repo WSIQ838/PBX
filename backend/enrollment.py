@@ -105,6 +105,22 @@ class DeviceImport(StrictModel):
         return rows
 
 
+class EnrollmentBatch(StrictModel):
+    revision:int=Field(ge=0)
+    extensions:list[str]=Field(min_length=1,max_length=20)
+
+    @field_validator("extensions")
+    @classmethod
+    def selected(cls,values):
+        checked=[extension_number(n) for n in values]
+        if len(set(checked))!=len(checked):raise ValueError("Duplicate enrollment extension")
+        return sorted(checked)
+
+
+class EnrollmentBatchIssue(EnrollmentBatch):
+    digest:str=Field(pattern=r"^[a-f0-9]{64}$")
+
+
 class DeviceImportApply(DeviceImport):
     digest:str=Field(pattern=r"^[a-f0-9]{64}$")
 
@@ -303,6 +319,75 @@ class Enrollments:
                 raise Conflict("Device inventory changed; refresh")
             c.execute("DELETE FROM enrollments WHERE extension=?",(body.extension,))
             self.store.audit_event(c,"device-inventory-remove",rev,actor,body.extension)
+
+    def batch_plan(self,c,body,network,now):
+        if network.sip_security!="tls-srtp" or not network.external_host:
+            raise ValueError("HTTPS and TLS/SRTP deployment required")
+        rev,cfg=self.store.current(c)
+        if rev!=body.revision or not self.snapshot_matches(rev,network):
+            raise Conflict("Generate the current TLS-only draft before reviewing enrollment")
+        valid={e.number for e in cfg.extensions}
+        selected=set(body.extensions)
+        if not selected<=valid:raise ValueError("Unknown extension")
+        plans=[];visible=[];devices=[];links=[]
+        all_links=c.execute("SELECT extension,digest,revision,kind,mac,expires FROM enrollments ORDER BY extension").fetchall()
+        if len(all_links)>MAX_PENDING:raise ValueError("Unexpected pending enrollment capacity")
+        for row in all_links:
+            if row[0] in selected:links.append(tuple(row))
+        by_extension={row[0]:row for row in links}
+        active_unselected=sum(row[0] not in selected and row[2]==rev and row[5]>now for row in all_links)
+        if active_unselected+len(selected)>MAX_PENDING:raise ValueError("Too many pending enrollments")
+        for extension in body.extensions:
+            row=c.execute("""SELECT extension,version,asset_tag,model,mac,template,claimed_at,claimed_revision
+                             FROM device_inventory WHERE extension=?""",(extension,)).fetchone()
+            if not row:raise ValueError("Every selected extension needs a device inventory record")
+            entry=DeviceEntry.model_validate(dict(zip(DeviceEntry.model_fields,row[:6],strict=True)))
+            if not entry.version or entry.template=="manual":raise ValueError("Every selected device needs a supported vendor template")
+            if entry.template=="poly-vvx-ucs64" and network.sip_port!=5061:
+                raise ValueError("Poly VVX template requires TLS port 5061")
+            request=EnrollmentRequest(revision=rev,extension=extension,format=entry.template,mac=entry.mac)
+            # Prove the exact rendered credential profile is supported, but
+            # discard its bytes; preview never emits or stores secrets.
+            phone=next(e for e in cfg.extensions if e.number==extension)
+            render_profile(phone,network,request.format)
+            pending=by_extension.get(extension)
+            visible.append({"extension":extension,"asset_tag":entry.asset_tag,"model":entry.model,
+                            "template":entry.template,"replaces_pending":bool(pending and pending[2]==rev and pending[5]>now),
+                            "prior_claim":row[6] is not None})
+            devices.append(tuple(row));plans.append(request)
+        # Full selected metadata, previous link digest and claim state form
+        # the lease. Never return those digests or the materialized config.
+        manifest={"revision":rev,"network":network.model_dump(),
+                  "snapshot":(self.store.generated/"current").resolve().name,
+                  "devices":devices,"links":links,"active_unselected":active_unselected,
+                  "visible":visible}
+        plan_digest=hashlib.sha256(json.dumps(manifest,sort_keys=True,separators=(",",":")).encode("ascii")).hexdigest()
+        return {"revision":rev,"digest":plan_digest,"rows":visible,"count":len(plans),"ttl_seconds":TTL},plans
+
+    def preview_batch(self,body,network):
+        with self.store.connect() as c:
+            self.store.begin_read(c)
+            result,_=self.batch_plan(c,body,network,int(time.time()))
+            return result
+
+    def issue_batch(self,body,network,actor):
+        now=int(time.time())
+        issued=[]
+        with self.store.connect() as c:
+            self.store.begin_write(c)
+            result,plans=self.batch_plan(c,body,network,now)
+            if body.digest!=result["digest"]:raise Conflict("Enrollment selection or pending link state changed; preview again")
+            rev=result["revision"]
+            c.execute("DELETE FROM enrollments WHERE expires<=? OR revision!=?",(now,rev))
+            for req in plans:
+                c.execute("DELETE FROM enrollments WHERE extension=?",(req.extension,))
+                raw=secrets.token_urlsafe(32)
+                c.execute("INSERT INTO enrollments VALUES(?,?,?,?,?,?,?)",(digest(raw),req.extension,rev,req.format,req.mac,now+TTL,actor))
+                self.store.audit_event(c,"phone-enrollment-issued",rev,actor,req.extension)
+                issued.append({"extension":req.extension,"path":f"/enroll/{raw}/{filename(req.format,req.mac)}",
+                               "base_path":f"/enroll/{raw}/","expires":now+TTL})
+            if not self.snapshot_matches(rev,network):raise Conflict("Generated snapshot changed; preview again")
+        return {"revision":rev,"issued":issued,"expires":now+TTL}
 
     def issue(self,req,network,actor):
         if network.sip_security!="tls-srtp" or not network.external_host:

@@ -7,6 +7,7 @@ import re
 import tempfile
 import time
 from datetime import datetime, timezone, timedelta
+from queue_cohort import cohort
 from queue_summary import EVENTS, AGENT_EVENTS, COUNTS, AGENT_FIELDS, THRESHOLD_FIELDS, ABANDON_FIELDS, read_policy, record_threshold, record_abandon
 
 BATCH = 512 * 1024
@@ -71,6 +72,7 @@ def update(source, state_path, output, policy, now=None):
     if len(policy)>50 or sum(map(len,policy.values()))>250:
         raise ValueError("historical statistics policy exceeds capacity")
     state=load_state(state_path)
+    before_gaps=state["gaps"]
     changed=state["policy"]!=policy
     if changed:
         state["gaps"]+=int(bool(state["policy"]))
@@ -181,7 +183,15 @@ def update(source, state_path, output, policy, now=None):
                 status="catching_up" if size-position>MAX_LINE else "ready"
     else:
         state["cursor"]=None
+    # No identifier history on disk: only a coverage boundary. Any known stream
+    # or policy discontinuity starts a fresh cohort observation window.
+    cohort_since=state.get("cohort_since")
+    if changed or state["gaps"]!=before_gaps or not policy or type(cohort_since)!=int or not 0<=cohort_since<=now:
+        cohort_since=now
+    state["cohort_since"]=cohort_since
     atomic_json(state_path,state,0o600)
+    atomic_json(output.with_name("queue-cohort.json"),
+                cohort(source,policy,now,cohort_since,state["gaps"]),0o644)
     published=[]
     for key,row in sorted(rows.items(),reverse=True):
         day,queue,agent=key.split("|")

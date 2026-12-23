@@ -317,12 +317,14 @@ def queue_hold_music(host,passwords):
             r=management("/api/queue-history?queue=211")
             wall=management("/api/queue-wallboard")
             hourly=management("/api/queue-hourly?queue=211")
-            if r["status"]=="ready" and not r["rows"] and wall["status"]=="ready" and hourly["status"]=="ready" and not hourly["rows"]:
+            cohort=management("/api/queue-cohort?queue=211")
+            if r["status"]=="ready" and not r["rows"] and wall["status"]=="ready" and hourly["status"]=="ready" and not hourly["rows"] and cohort["status"]=="ready" and not cohort["rows"]:
                 assert len(wall["queues"])==1 and wall["queues"][0]["queue"]=="211"
                 assert wall["queues"][0]["waiting"]==wall["queues"][0]["longest_wait_seconds"]==0
                 break
             time.sleep(2)
         else:raise RuntimeError("Native queue archive not ready before call")
+        time.sleep(1.1)  # The cohort excludes the entire policy-activation second.
         caller.register();agent.register()
         with ThreadPoolExecutor(max_workers=1) as pool:
             ringing=Event()
@@ -360,8 +362,11 @@ def queue_hold_music(host,passwords):
             period=next((q for q in daily["period_rows"] if not q["agent"]),{})
             hourly=management("/api/queue-hourly?queue=211")
             hours=hourly["rows"]
+            sample=management("/api/queue-cohort?queue=211")
+            cohort_row=sample["rows"][0] if sample["status"]=="ready" and len(sample["rows"])==1 else {}
             if (q.get("abandoned_wait_samples")==1 and period.get("abandoned_wait_samples")==1
-                    and hourly["status"]=="ready" and sum(h["abandoned_wait_samples"] for h in hours)==1):break
+                    and hourly["status"]=="ready" and sum(h["abandoned_wait_samples"] for h in hours)==1
+                    and cohort_row.get("matched")==1):break
             time.sleep(2)
         else:raise RuntimeError("Native ABANDON wait not published to both reports")
         for r in (q,period):
@@ -373,6 +378,11 @@ def queue_hold_music(host,passwords):
         assert sum(h["abandoned"] for h in hours)==1
         assert sum(h["abandoned_wait_seconds"] for h in hours)==period["abandoned_wait_seconds"]
         assert all("agent" not in h for h in hours)
+        assert cohort_row["abandoned"]==cohort_row["matched"]==1 and cohort_row["answered"]==0
+        assert cohort_row["service_30_percent"]==cohort_row["service_60_percent"]==0
+        assert cohort_row["ambiguous"]==cohort_row["orphan"]==cohort_row["unresolved"]==0
+        assert "PJSIP/" not in json.dumps(sample)
+        print("Native matched entry-to-abandon cohort reports one final miss, no caller ID")
         print("Native abandoned queue call: rolling, daily/period and hourly wait sample matched, no agent answered")
     finally:
         caller.close();agent.close()

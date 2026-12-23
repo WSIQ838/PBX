@@ -6,6 +6,8 @@ An independently developed, self-hosted phone system using Asterisk/PJSIP, with 
 
 ## Latest development update — December 22, 2026
 
+**Agent staffing sample:** optional per-queue, per-approved-agent pause/resume and membership transition counts, exact matched pause durations, separately reported ambiguity/unmatched/open periods and audited CSV. Uses both existing history and agent-report opt-ins; no caller IDs, pause-reason text or inferred occupancy. Four focused synthetic tests and a native no-call pause/resume fixture. [Reporting guide](docs/queue-history.md#agent-staffing-sample).
+
 **Microsoft 365 contacts and reviewed directory sync:** new fixed-endpoint delegated Graph contact snapshot for one pinned signed-in account and up to 25 selected immutable IDs, private name/number CSV only; separate loopback HTTPS synchronization utility works with Graph, HubSpot and manual snapshots and requires exact reviewed digest and current directory state before applying. Eight focused synthetic tests passed. [Setup and limitations](docs/microsoft-directory.md). No real provider access, production sync or unattended writes.
 
 **Matched queue service-level reporting:** a bounded rolling 24-hour sample pairs observed queue entry with a final answer or exit, excludes unmatched/ambiguous/pending sessions, reports 30/60-second answer percentages against all matched outcomes and offers an audited CSV. The worker retains no caller IDs outside process memory. Four focused tests plus the native synthetic queue-abandonment fixture cover the new report. [Reporting guide](docs/queue-history.md#matched-queue-service-level-sample). Not a complete production SLA.

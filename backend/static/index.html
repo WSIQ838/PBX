@@ -294,6 +294,11 @@
         <div id="queue-cohort-table"></div>
         <p class="small">Matched arrival-to-answer or exit sessions in the current log (last 24 hours, up to 512 KiB). Service level divides answers within 30/60 seconds by matched final outcomes, including abandonments and other exits. Pending, unmatched and ambiguous events are excluded, not counted as misses. No caller identifiers are retained. Partial samples are not complete SLA or billing evidence.</p>
       </div>
+      <div class="panel"><h2>Agent staffing sample</h2><p id="queue-staffing-status" role="status"></p>
+        <div class="form-actions"><button id="refresh-queue-staffing" type="button" class="secondary">Refresh staffing</button><button id="export-queue-staffing" type="button" class="secondary">Export staffing CSV</button></div>
+        <div id="queue-staffing-table"></div>
+        <p class="small">Rolling 24-hour queue-specific pause, resume and membership-change events, only for agents with both reports enabled. Duration includes ordered, completed pause-to-resume intervals only; open pauses and incomplete or ambiguous transitions are separate. This is not total available time, occupancy, payroll or agent monitoring outside queues.</p>
+      </div>
       <div class="panel"><h2>Daily queue and agent history</h2><p id="queue-history-status" role="status">Checking archive…</p>
         <form id="queue-history-filter" class="fieldgrid">
           <label>Queue number (optional)<input name="queue" maxlength="4" pattern="[1-9][0-9]{2,3}"></label>

@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–22, 2026)
 
 ### Added
+- Microsoft 365 delegated Graph getSchedule calendar availability reference connector: exactly one explicitly approved mailbox, one five-minute UTC slot, coarse status only, strict response and endpoint checks, protected externally refreshed file polling, bounded credentials, clear/stop on error. Five mock tests pass; no live account or consent automation.
 - Administrator-only Voxtelesys fixed-location emergency inventory preview: revision-bound explicit assignments, normalized callback/trunk and routing checks, shared-number location conflicts, stale/missing operator evidence, nomadic gaps, non-persistence and permanent unverified/no-emergency-route status. Provider and FCC reference runbook. No emergency activation or live testing.
 - Hourly contact-center traffic: shared persistent daily/hourly queue-log cursor, seven UTC days of queue-only event aggregates, current-policy-scoped admin/operator UI/API and audited one-queue CSV, explicit snapshot/capture/gap metadata, legacy non-backfill and native abandonment fixture. No unique-call SLA.
 - Durable native synthetic core import: exact typed-source and canonical greeting preview digest, exclusive protected target, persistent interruption marker, native commit and independent exact readback, generated message identities, and verified receipt before making the state usable. No production data, cutover or engine apply.

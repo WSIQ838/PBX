@@ -26,6 +26,7 @@ from queue_wallboard import report as queue_wallboard_report
 from queue_history_report import report as queue_history_report, csv_export as queue_history_csv, period_csv_export as queue_period_csv
 from queue_hourly_report import report as queue_hourly_report, csv_export as queue_hourly_csv
 from queue_cohort_report import report as queue_cohort_report, csv_export as queue_cohort_csv
+from queue_staffing_report import report as queue_staffing_report, csv_export as queue_staffing_csv
 from emergency_readiness import EmergencyReview,review as emergency_review
 from live_calls import Disconnect, available as live_calls_available, enqueue as live_calls_enqueue, receipt as live_calls_receipt
 from conference_control import ConferenceAction, available as conference_available, enqueue as conference_enqueue, receipt as conference_receipt
@@ -1237,6 +1238,30 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             store.audit_event(c,"queue-cohort-export",rev,actor.username,result["queue"] or "all")
         return Response(content,media_type="text/csv",headers={
             "Content-Disposition":'attachment; filename="pbx-queue-cohort.csv"',
+            "Cache-Control":"no-store"})
+
+    def queue_staffing_query(queue: str=Query("",max_length=4)):
+        if queue:
+            try:extension_number(queue)
+            except ValueError:raise HTTPException(422,"Invalid queue number")
+        _,configuration=store.read()
+        policy={q.number:q.members for q in configuration.queues if q.historical_statistics and q.agent_statistics}
+        return queue_staffing_report(telemetry_path.with_name("queue-staffing.json"),policy,queue)
+
+    @app.get("/api/queue-staffing",dependencies=[Depends(monitor)])
+    def queue_staffing(result:dict=Depends(queue_staffing_query)):
+        return JSONResponse(result,headers={"Cache-Control":"no-store"})
+
+    @app.get("/api/queue-staffing/export")
+    def queue_staffing_export(actor:Principal=Depends(monitor),result:dict=Depends(queue_staffing_query)):
+        try:content=queue_staffing_csv(result)
+        except ValueError as exc:raise HTTPException(409,str(exc))
+        with store.connect() as c:
+            store.begin_write(c)
+            rev,_=store.current(c)
+            store.audit_event(c,"queue-staffing-export",rev,actor.username,result["queue"] or "all")
+        return Response(content,media_type="text/csv",headers={
+            "Content-Disposition":'attachment; filename="pbx-queue-staffing.csv"',
             "Cache-Control":"no-store"})
 
     @app.get("/api/engine", dependencies=[Depends(monitor)])

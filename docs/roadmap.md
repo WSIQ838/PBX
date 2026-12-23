@@ -79,6 +79,7 @@ v0.2.0 implementation (all seven current workflows passed at revision `ed794a6a2
 - [x] Native synthetic consented queue listen, whisper and barge isolation, declined-call refusal and recording verification ([CI](https://github.com/WSIQ838/PBX/actions/runs/50394304129)).
 - [x] Opt-in aggregate read-only live queue wallboard, waiting count and longest wait, aggregate device/membership counts, exact snapshot freshness, privacy scope and foreground refresh; source/API tests and [native waiting/teardown passed](https://github.com/WSIQ838/PBX/actions/runs/50706713871/job/156467769766).
 - [x] Matched queue-entry rolling service-level sample, anonymous aggregate dashboard, audited CSV, explicit incomplete/ambiguous/orphan exclusions and coverage boundary; four synthetic source cases and native queue abandonment fixture.
+- [x] Queue/agent staffing sample with matched pause/resume periods, membership transition counts, independent ambiguous/open/orphan coverage and audited CSV; native supervisor no-call fixture added.
 - [ ] Physical supervisor media and actual disclosure/policy acceptance, complete long-term reconciled contact-center reporting, broader AMI/ARI live event and active-call controls.
 - [x] Optimistic one-step previous draft restoration; save/generate/restore activity history.
 - [x] Encrypted portable configuration/account/greeting backup and revision-checked draft restoration, with session revocation.

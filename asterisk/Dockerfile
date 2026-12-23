@@ -15,6 +15,7 @@ COPY queue_wallboard_worker.py /usr/local/bin/queue_wallboard_worker.py
 COPY queue_summary.py /usr/local/bin/queue_summary.py
 COPY queue_history.py /usr/local/bin/queue_history.py
 COPY queue_cohort.py /usr/local/bin/queue_cohort.py
+COPY queue_staffing.py /usr/local/bin/queue_staffing.py
 COPY supervisor_worker.py /usr/local/bin/supervisor_worker.py
 COPY conference_worker.py /usr/local/bin/conference_worker.py
 COPY live_call_worker.py /usr/local/bin/live_call_worker.py

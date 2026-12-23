@@ -125,3 +125,31 @@ timestamp, detected gaps and truncation. The reader refuses malformed
 snapshots and labels stale ones. The native synthetic queue lab includes one
 observed caller hangup as a matched abandoned outcome; production calls,
 long-term caller reconciliation and real staffing/SLA acceptance remain open.
+
+## Agent staffing sample
+
+Queues must explicitly enable both historical statistics and agent statistics.
+Only currently assigned internal members of those queues are shown. The
+worker scans the same bounded current-log sample (last 24 hours, at most
+512 KiB) and conservative post-policy/discontinuity boundary as the matched
+entry sample. It recognizes explicit per-queue PAUSE, UNPAUSE, ADDMEMBER and
+REMOVEMEMBER events for approved PJSIP members; global or unrecognized events
+are not guessed. No raw event parameters, free-text pause reasons, channel
+or caller identifiers are included in the snapshot.
+
+Only an unambiguous PAUSE followed by UNPAUSE in ordered event time contributes
+to completed pause count and seconds. Duplicate pauses, time reversals,
+unmatched resumes and membership interruptions are reported separately;
+an observed still-open pause is not included in measured duration. No initial
+state is inferred at the sample boundary. Login/logout counts refer to
+membership changes, not working hours. Do not interpret this sample as total
+unavailable time, agent presence, payroll, occupancy, full historical staffing
+or use it for disciplinary decisions without independent review.
+
+Administrators and operations monitors can read and export the aggregate
+sample. Current policy filters the row set, freshness and truncation are
+shown, and an audited CSV preserves scope and timing metadata. Four source
+cases exercise pairing, privacy, rotation, scope and export. A synthetic
+native supervisor fixture checks that one verified pause followed by resume
+produces one matched interval without placing a call. Physical endpoints,
+real operations and full long-term staffing reconciliation remain unverified.

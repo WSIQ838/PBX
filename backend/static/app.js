@@ -2438,6 +2438,7 @@ async function loadQueueReport(){
   void loadSupervisor();
   void loadQueueHistory();
   void loadQueueCohort();
+  void loadQueueStaffing();
   try{const r=await request("/api/queue-report");
     $("queue-report-status").textContent=r.status+(r.timestamp?" · "+new Date(r.timestamp*1000).toLocaleString():"")+(r.truncated?" · partial sample (size limit)":"");
     table("queue-report-table",["Queue","Entered","Connected","Completed","Abandoned","Avg abandoned wait","Abandoned >30s","Abandoned >60s","Timed out","Empty / key exit","Unanswered rings","Avg connected wait (s)","Connected within 30s","Connected within 60s","Avg completed talk (s)"],r.queues.map(q=>[
@@ -2540,11 +2541,14 @@ $("emergency-review").addEventListener("click",async()=>{
 });
 window.addEventListener("pagehide",clearEmergencyReview);
 
-let queueHistorySequence=0,queueHourlySequence=0,queueCohortSequence=0;
+let queueHistorySequence=0,queueHourlySequence=0,queueCohortSequence=0,queueStaffingSequence=0;
 function clearQueueHistory(){
   queueHistorySequence++;
   queueHourlySequence++;
   queueCohortSequence++;
+  queueStaffingSequence++;
+  $("queue-staffing-table").replaceChildren();
+  $("queue-staffing-status").textContent="";
   $("queue-cohort-table").replaceChildren();
   $("queue-cohort-status").textContent="";
   $("queue-hourly-table").replaceChildren();
@@ -2639,6 +2643,29 @@ $("export-queue-cohort").addEventListener("click",async()=>{
     const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="pbx-queue-cohort.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
     notice("Queue sample downloaded. Review coverage and exclusions.");
   }catch(err){if(session===token&&!$("queue_report").hidden)notice(err.message,true);}finally{button.disabled=false;}
+});
+
+async function loadQueueStaffing(){
+  const seq=++queueStaffingSequence,session=token;
+  try{
+    const r=await request("/api/queue-staffing");
+    if(seq!==queueStaffingSequence||session!==token||$("queue_report").hidden)return;
+    $("queue-staffing-status").textContent=r.status+(r.window_start?" · UTC sample from "+new Date(r.window_start*1000).toISOString():"")+
+      (r.truncated?" · Partial log sample":"")+(r.gaps?" · "+r.gaps+" detected discontinuities":"");
+    table("queue-staffing-table",["Queue","Agent","Pauses","Resumes","Logins","Logouts","Matched pauses","Matched pause (s)","Mean pause (s)","Open observed pause","Unmatched resumes","Ambiguous","Membership interruption","Invalid events"],r.rows.map(x=>[
+      x.queue,x.agent,x.pause_events,x.resume_events,x.login_events,x.logout_events,x.matched_pauses,x.matched_pause_seconds,x.mean_matched_pause_seconds??"—",x.open_observed_pause?"Yes":"No",x.unmatched_resumes,x.ambiguous,x.closed_by_membership,x.invalid_events]));
+  }catch(err){if(seq===queueStaffingSequence&&session===token&&!$("queue_report").hidden){$("queue-staffing-status").textContent=err.message;$("queue-staffing-table").replaceChildren();}}
+}
+$("refresh-queue-staffing").addEventListener("click",()=>void loadQueueStaffing());
+$("export-queue-staffing").addEventListener("click",async()=>{
+  const button=$("export-queue-staffing"),session=token;button.disabled=true;
+  try{
+    const r=await fetch("/api/queue-staffing/export",{headers:{Authorization:"Bearer "+token}});
+    if(!r.ok)throw Error("Staffing sample unavailable for export");
+    const blob=await r.blob();if(session!==token||$("queue_report").hidden)return;
+    const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="pbx-queue-staffing.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    notice("Staffing sample downloaded. Review coverage and exclusions.");
+  }catch(err){notice(err.message,true);}finally{button.disabled=false;}
 });
 
 let liveCallBusy=false,liveCallSequence=0;

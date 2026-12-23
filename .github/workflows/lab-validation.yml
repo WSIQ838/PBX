@@ -358,9 +358,12 @@ jobs:
               return json.load(urllib.request.urlopen(req,timeout=10))
           for _ in range(20):
               state=call("/api/supervisor")
-              if state["status"]=="ready":break
+              staffing=call("/api/queue-staffing?queue=201")
+              if state["status"]=="ready" and staffing["status"]=="ready":break
               time.sleep(3)
-          else:raise RuntimeError("Supervisor status unavailable")
+          else:raise RuntimeError("Supervisor or staffing status unavailable")
+          before=next((r for r in staffing["rows"] if r["agent"]=="101"),{})
+          time.sleep(1.1)  # Exclude the policy-activation second.
           for queue,action,expected in [("201","pause","paused"),("201","resume","logged-in"),("205","login","logged-in"),("205","logout","logged-out")]:
               result=call("/api/supervisor/actions",{"revision":state["revision"],"queue":queue,"extension":"101","action":action})
               for _ in range(12):
@@ -372,6 +375,18 @@ jobs:
               state=call("/api/supervisor")
               row=next(a for a in state["agents"] if a["queue"]==queue and a["extension"]=="101")
               assert row["membership"]==expected,row
+          for _ in range(24):
+              staffing=call("/api/queue-staffing?queue=201")
+              observed=next((r for r in staffing["rows"] if r["agent"]=="101"),{})
+              if staffing["status"]=="ready" and observed.get("matched_pauses",0)==before.get("matched_pauses",0)+1:break
+              time.sleep(2)
+          else:raise RuntimeError("Native queue pause/resume sample not observed")
+          assert observed["pause_events"]==before.get("pause_events",0)+1
+          assert observed["resume_events"]==before.get("resume_events",0)+1
+          assert observed["matched_pause_seconds"]>=before.get("matched_pause_seconds",0)
+          assert observed["open_observed_pause"]==0
+          assert call("/api/queue-staffing?queue=205")["status"]=="disabled"
+          print("Native verified pause/resume generated one matched staffing interval; disabled queue excluded")
           PYSUP
       - name: Verify native conference moderation in disposable internal room
         run: |

@@ -8,6 +8,7 @@ import tempfile
 import time
 from datetime import datetime, timezone, timedelta
 from queue_cohort import cohort
+from queue_staffing import staffing
 from queue_summary import EVENTS, AGENT_EVENTS, COUNTS, AGENT_FIELDS, THRESHOLD_FIELDS, ABANDON_FIELDS, read_policy, record_threshold, record_abandon
 
 BATCH = 512 * 1024
@@ -192,6 +193,8 @@ def update(source, state_path, output, policy, now=None):
     atomic_json(state_path,state,0o600)
     atomic_json(output.with_name("queue-cohort.json"),
                 cohort(source,policy,now,cohort_since,state["gaps"]),0o644)
+    atomic_json(output.with_name("queue-staffing.json"),
+                staffing(source,policy,now,cohort_since,state["gaps"]),0o644)
     published=[]
     for key,row in sorted(rows.items(),reverse=True):
         day,queue,agent=key.split("|")

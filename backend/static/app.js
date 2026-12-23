@@ -2437,6 +2437,7 @@ async function loadQueueReport(){
   openQueueWallboard();
   void loadSupervisor();
   void loadQueueHistory();
+  void loadQueueCohort();
   try{const r=await request("/api/queue-report");
     $("queue-report-status").textContent=r.status+(r.timestamp?" · "+new Date(r.timestamp*1000).toLocaleString():"")+(r.truncated?" · partial sample (size limit)":"");
     table("queue-report-table",["Queue","Entered","Connected","Completed","Abandoned","Avg abandoned wait","Abandoned >30s","Abandoned >60s","Timed out","Empty / key exit","Unanswered rings","Avg connected wait (s)","Connected within 30s","Connected within 60s","Avg completed talk (s)"],r.queues.map(q=>[
@@ -2539,10 +2540,13 @@ $("emergency-review").addEventListener("click",async()=>{
 });
 window.addEventListener("pagehide",clearEmergencyReview);
 
-let queueHistorySequence=0,queueHourlySequence=0;
+let queueHistorySequence=0,queueHourlySequence=0,queueCohortSequence=0;
 function clearQueueHistory(){
   queueHistorySequence++;
   queueHourlySequence++;
+  queueCohortSequence++;
+  $("queue-cohort-table").replaceChildren();
+  $("queue-cohort-status").textContent="";
   $("queue-hourly-table").replaceChildren();
   $("queue-hourly-status").textContent="";
   $("queue-history-table").replaceChildren();
@@ -2611,6 +2615,30 @@ $("export-queue-hourly").addEventListener("click",async()=>{
     const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="pbx-queue-hourly.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
     notice("Hourly queue report downloaded. Review the coverage and store securely.");
   }catch(err){notice(err.message,true);}finally{button.disabled=false;}
+});
+
+async function loadQueueCohort(){
+  const seq=++queueCohortSequence,session=token;
+  try{
+    const r=await request("/api/queue-cohort");
+    if(seq!==queueCohortSequence||session!==token||$("queue_report").hidden)return;
+    $("queue-cohort-status").textContent=r.status+(r.window_start? " · UTC sample from "+new Date(r.window_start*1000).toISOString():"")+
+      (r.truncated?" · Partial log sample":"")+(r.gaps?" · "+r.gaps+" detected discontinuities":"");
+    const percent=(value,n)=>value==null?"—":value.toFixed(1)+"% ("+n+" matched)";
+    table("queue-cohort-table",["Queue","Matched","Answered","Abandoned","Other exits","Within 30s","Within 60s","Pending","Ambiguous","Unmatched","Invalid events"],r.rows.map(x=>[
+      x.queue,x.matched,x.answered,x.abandoned,x.timed_out+x.empty_exit+x.key_exit,percent(x.service_30_percent,x.matched),percent(x.service_60_percent,x.matched),x.unresolved,x.ambiguous,x.orphan,x.invalid_events]));
+  }catch(err){if(seq===queueCohortSequence&&session===token&&!$("queue_report").hidden){$("queue-cohort-status").textContent=err.message;$("queue-cohort-table").replaceChildren();}}
+}
+$("refresh-queue-cohort").addEventListener("click",()=>void loadQueueCohort());
+$("export-queue-cohort").addEventListener("click",async()=>{
+  const button=$("export-queue-cohort"),session=token;button.disabled=true;
+  try{
+    const r=await fetch("/api/queue-cohort/export",{headers:{Authorization:"Bearer "+token}});
+    if(!r.ok)throw Error("Queue sample unavailable for export");
+    const blob=await r.blob();if(session!==token||$("queue_report").hidden)return;
+    const url=URL.createObjectURL(blob),a=document.createElement("a");a.href=url;a.download="pbx-queue-cohort.csv";a.click();setTimeout(()=>URL.revokeObjectURL(url),30000);
+    notice("Queue sample downloaded. Review coverage and exclusions.");
+  }catch(err){if(session===token&&!$("queue_report").hidden)notice(err.message,true);}finally{button.disabled=false;}
 });
 
 let liveCallBusy=false,liveCallSequence=0;

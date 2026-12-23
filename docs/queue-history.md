@@ -88,3 +88,40 @@ hours may be partial. The API exposes exactly one queue and up to 168
 hourly buckets. Operators and administrators may view and audit-export
 only the current opt-in queue scope; ordinary extensions cannot access
 the reports. All exports preserve sample counts and unknown values.
+
+## Matched queue service-level sample
+
+The queue report also contains a separate, rolling service-level sample for queues
+with historical statistics enabled in both the applied engine policy and the
+current draft. It scans the latest 512 KiB of the current queue log within 24
+hours and excludes events at or before its activation or last detected stream
+or policy discontinuity. Earlier history is not backfilled. It recomputes the
+sample from scratch; raw call identifiers are used only in memory to pair
+events for a single queue and never published or retained in snapshot state.
+
+A counted outcome has one observed entry and exactly one subsequent answer
+or exit for that queue and identifier (CONNECT, ABANDON, EXITWITHTIMEOUT,
+EXITEMPTY or EXITWITHKEY). Multiple entries or conflicting outcomes are treated
+as ambiguous; entry without a final outcome remains unresolved; outcome
+without observed entry is unmatched. A completion without observed CONNECT
+is not inferred as an answer. Malformed identifiers and oversized relevant
+records are counted separately when recognizable. Re-entry and cross-queue
+movement cannot reliably be reconstructed as a single customer call.
+
+The sample's denominator consists of all matched final outcomes, including
+abandonments and other exits. Its 30/60-second numerator counts matched
+answers within the respective entry-to-CONNECT event time difference. Pending,
+ambiguous and unmatched sessions are **excluded**, not assumed successes or
+failures. No matched outcomes means the percentages are unavailable. These are
+coarse engine event timestamps, not handset signaling clocks or a contractual
+service-level measure. A truncated sample, retention window, outage or undetected
+log loss can bias the result; do not treat the sample as complete SLA or billing
+evidence. There is no short-abandon exclusion or individual caller export.
+
+Administrators and authorized operations monitors can refresh this panel and
+download an audited aggregate CSV. The API accepts an optional exact queue
+filter; disabled queues are unavailable. Snapshots include capture/window start,
+timestamp, detected gaps and truncation. The reader refuses malformed
+snapshots and labels stale ones. The native synthetic queue lab includes one
+observed caller hangup as a matched abandoned outcome; production calls,
+long-term caller reconciliation and real staffing/SLA acceptance remain open.

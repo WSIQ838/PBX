@@ -6,6 +6,10 @@ An independently developed, self-hosted phone system using Asterisk/PJSIP, with 
 
 ## Latest development update — December 22, 2026
 
+**Matched queue service-level reporting:** a bounded rolling 24-hour sample pairs observed queue entry with a final answer or exit, excludes unmatched/ambiguous/pending sessions, reports 30/60-second answer percentages against all matched outcomes and offers an audited CSV. The worker retains no caller IDs outside process memory. Four focused tests plus the native synthetic queue-abandonment fixture cover the new report. [Reporting guide](docs/queue-history.md#matched-queue-service-level-sample). Not a complete production SLA.
+
+**Delivery receipt merge:** [PR #40](https://github.com/WSIQ838/PBX/pull/40) merged at `298711ff9ef3e570eef6b3a93a21ad7e3a95eb30` after all 17 exact-head workflows passed, including native isolated messaging, both PostgreSQL core labs and image/dependency checks. All 432 local Python tests passed before the matched-queue reporting revision.
+
 **New delivery-receipt integration:** optional isolated Voxtelesys final-receipt gateway, exact tag/provider/recipient/time correlation, separate advisory/conflict status in administrator and current-grant personal SMS threads, bounded retention and read-only PBX access. Five focused synthetic source cases passed; native Compose acceptance added. No live provider requests or verified public callback configuration. [Configuration and limits](docs/delivery-receipts.md).
 
 **Verified merges:** [Windows installer/upgrade safeguards (#37)](https://github.com/WSIQ838/PBX/pull/37), [signed v1.0 evidence gate (#38)](https://github.com/WSIQ838/PBX/pull/38) and [TLS certificate readiness (#39)](https://github.com/WSIQ838/PBX/pull/39) are merged. This does not publish v1.0 or validate the owner’s Windows deployment.

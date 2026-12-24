@@ -15,3 +15,25 @@ aside { overflow-y: auto; }
 .phone-keypad{display:grid;grid-template-columns:repeat(3,minmax(44px,85px));gap:8px;margin:12px 0}.phone-keypad button{min-height:44px}#webphone-audio{width:100%;max-width:320px;margin:10px 0}
 
 .chat-peer-label{flex:1}.chat-messages{display:flex;flex-direction:column;gap:10px;max-height:410px;overflow:auto;margin:14px 0}.chat-message{border:1px solid var(--line);border-radius:10px;width:fit-content;max-width:85%;padding:10px 14px;align-self:flex-start;background:#f4f7fa;overflow-wrap:anywhere}.chat-message.outgoing{background:#e7f0fb;align-self:flex-end}.chat-message p{color:var(--ink);white-space:pre-wrap;margin:8px 0 0}.chat-message small{font-size:12px}#chat-form{display:grid;gap:10px;margin-top:16px}#chat-send{justify-self:end}@media(max-width:500px){.chat-message{max-width:95%}#chat-active>.panel-head{align-items:stretch;flex-direction:column}}
+
+/* Visual refresh: overrides only, no layout or markup changes */
+:root{background:#f6f7fb;--ink:#111827;--muted:#5b6475;--line:#e5e7ef;--blue:#4f46e5}
+h1{letter-spacing:-.02em}
+button{border-radius:10px;transition:background-color .15s,box-shadow .15s,filter .15s}
+input,select,textarea{border-radius:10px;border-color:#d5d9e4}
+input:focus,select:focus,textarea:focus{border-color:var(--blue);box-shadow:0 0 0 3px #4f46e522}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline-color:#818cf8}
+.brandmark{background:linear-gradient(135deg,#6366f1,#4338ca)}
+aside{background:#111827}
+nav button.active{background:#4f46e5;box-shadow:0 4px 12px #4f46e555}
+nav button:hover{background:#1f2937}
+nav button.active:hover{background:#4338ca}
+.aside-footer button{background:#1f2937;border-color:#374151}
+.metrics article,.panel{border-radius:16px;box-shadow:0 1px 2px #1118270a,0 8px 24px #1118270a}
+.login{border-radius:20px;box-shadow:0 20px 60px #11182718}
+th{background:#f8f9fc;text-transform:uppercase;letter-spacing:.04em}
+tbody tr:hover{background:#f8f9ff}
+.pill{background:#eef2ff;color:#3730a3;font-weight:600}
+.notice{border-radius:12px}
+.chat-message.outgoing{background:#eef2ff}
+@media(prefers-reduced-motion:reduce){button{transition:none}}

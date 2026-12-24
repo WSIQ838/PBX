@@ -23,39 +23,57 @@
   <aside>
     <div class="brand"><span class="brandmark">P</span><span>PBX Console</span></div>
     <nav aria-label="Administration">
-      <button data-page="overview" class="active">Overview</button>
-      <button data-page="extensions">Extensions</button>
-      <button data-page="provisioning">Phone setup</button>
-      <button data-page="trunk">SIP trunks</button>
-      <button data-page="ring_groups">Ring groups</button>
-      <button data-page="queues">Call queues</button>
-      <button data-page="parking">Call parking</button>
-      <button data-page="auto_attendants">Auto attendants</button>
-      <button data-page="business_hours">Business hours</button>
-      <button data-page="mailboxes">Voicemail</button>
-      <button data-page="conferences">Conferences</button>
-      <button data-page="conference_live">Conference moderation</button>
-      <button data-page="inbound">Inbound routes</button>
-      <button data-page="outbound">Outbound routes</button>
-      <button data-page="emergency">Emergency readiness</button>
-      <button data-page="engine">Engine status</button>
-      <button data-page="live_calls">Live internal calls</button>
-      <button data-page="branch_fleet">Branch gateways</button>
-      <button data-page="calls">Call history</button>
-      <button data-page="call_archive">Historical reporting</button>
-      <button data-page="queue_report">Queue analytics</button>
-      <button data-page="messaging" hidden>Messaging</button>
-      <button data-page="recordings">Call recordings</button>
-      <button data-page="audit">Configuration audit</button>
-      <button data-page="deploy">Deployment</button>
-      <button data-page="accounts">User accounts</button>
-      <button data-page="shared_contacts">Shared directory</button>
-      <button data-page="backup" hidden>Encrypted backup</button>
-      <button data-page="portal" hidden>My extension</button>
-      <button data-page="webphone" hidden>Web phone</button>
-      <button data-page="chat" hidden>Internal messages</button>
-      <button data-page="personal_sms" hidden>SMS / MMS</button>
-      <button data-page="security" hidden>My security</button>
+      <div class="nav-group" role="group" aria-label="Workspace">
+        <span class="nav-label" aria-hidden="true">Workspace</span>
+        <button data-page="overview" class="active">Overview</button>
+        <button data-page="engine">Engine status</button>
+        <button data-page="live_calls">Live internal calls</button>
+      </div>
+      <div class="nav-group" role="group" aria-label="Phone system">
+        <span class="nav-label" aria-hidden="true">Phone system</span>
+        <button data-page="extensions">Extensions</button>
+        <button data-page="provisioning">Phone setup</button>
+        <button data-page="trunk">SIP trunks</button>
+        <button data-page="inbound">Inbound routes</button>
+        <button data-page="outbound">Outbound routes</button>
+        <button data-page="emergency">Emergency readiness</button>
+      </div>
+      <div class="nav-group" role="group" aria-label="Call services">
+        <span class="nav-label" aria-hidden="true">Call services</span>
+        <button data-page="ring_groups">Ring groups</button>
+        <button data-page="queues">Call queues</button>
+        <button data-page="parking">Call parking</button>
+        <button data-page="auto_attendants">Auto attendants</button>
+        <button data-page="business_hours">Business hours</button>
+        <button data-page="mailboxes">Voicemail</button>
+        <button data-page="conferences">Conferences</button>
+        <button data-page="conference_live">Conference moderation</button>
+      </div>
+      <div class="nav-group" role="group" aria-label="Activity & reporting">
+        <span class="nav-label" aria-hidden="true">Activity & reporting</span>
+        <button data-page="calls">Call history</button>
+        <button data-page="call_archive">Historical reporting</button>
+        <button data-page="queue_report">Queue analytics</button>
+        <button data-page="recordings">Call recordings</button>
+        <button data-page="messaging" hidden>Messaging</button>
+      </div>
+      <div class="nav-group" role="group" aria-label="Administration">
+        <span class="nav-label" aria-hidden="true">Administration</span>
+        <button data-page="accounts">User accounts</button>
+        <button data-page="shared_contacts">Shared directory</button>
+        <button data-page="branch_fleet">Branch gateways</button>
+        <button data-page="audit">Configuration audit</button>
+        <button data-page="deploy">Deployment</button>
+        <button data-page="backup" hidden>Encrypted backup</button>
+      </div>
+      <div class="nav-group" role="group" aria-label="My workspace">
+        <span class="nav-label" aria-hidden="true">My workspace</span>
+        <button data-page="portal" hidden>My extension</button>
+        <button data-page="webphone" hidden>Web phone</button>
+        <button data-page="chat" hidden>Internal messages</button>
+        <button data-page="personal_sms" hidden>SMS / MMS</button>
+        <button data-page="security" hidden>My security</button>
+      </div>
     </nav>
     <div class="aside-footer"><span id="identity-label">Version 0.2.0</span> <button id="logout" class="secondary">Sign out</button></div>
   </aside>
@@ -63,14 +81,21 @@
     <header><div><p class="eyebrow">Administration</p><h1 id="heading">Overview</h1></div><button id="refresh" class="secondary">Refresh</button></header>
     <p id="notice" class="notice" role="status" hidden></p>
     <section id="overview" class="page">
-      <p class="intro">Manage your local phone system configuration.</p>
+      <p class="intro">Manage extensions, call routing and the telephone engine.</p>
       <div class="metrics">
         <article><span>Extensions</span><strong id="ext-count">0</strong></article>
         <article><span>SIP trunks</span><strong id="trunk-count">0</strong></article>
         <article><span>Inbound routes</span><strong id="in-count">0</strong></article>
         <article><span>Outbound permissions</span><strong id="out-count">0</strong></article>
       </div>
-      <div class="panel"><h2>Configuration status</h2><p id="config-status"></p><p id="network-status"></p><button data-go="deploy">Review deployment</button></div>
+      <div class="overview-workspace">
+        <div class="panel config-panel"><h2>Configuration status</h2><p id="config-status"></p><p id="network-status"></p><button data-go="deploy">Review deployment</button></div>
+        <div class="panel"><h2>Quick access</h2><div class="quick-actions">
+          <button data-go="extensions" class="secondary"><strong>Extensions</strong><span>Create and manage SIP phones</span></button>
+          <button data-go="trunk" class="secondary"><strong>SIP trunks</strong><span>Manage telephone providers</span></button>
+          <button data-go="engine" class="secondary"><strong>Engine status</strong><span>Review contacts and registrations</span></button>
+        </div></div>
+      </div>
       <div class="panel warning"><h2>Lab build</h2><p>No emergency dialing, automatic route patterns or public remote administration in this release. Do not replace an operational phone system with this build.</p></div>
     </section>
     <section id="extensions" class="page" hidden>

@@ -15,3 +15,102 @@ aside { overflow-y: auto; }
 .phone-keypad{display:grid;grid-template-columns:repeat(3,minmax(44px,85px));gap:8px;margin:12px 0}.phone-keypad button{min-height:44px}#webphone-audio{width:100%;max-width:320px;margin:10px 0}
 
 .chat-peer-label{flex:1}.chat-messages{display:flex;flex-direction:column;gap:10px;max-height:410px;overflow:auto;margin:14px 0}.chat-message{border:1px solid var(--line);border-radius:10px;width:fit-content;max-width:85%;padding:10px 14px;align-self:flex-start;background:#f4f7fa;overflow-wrap:anywhere}.chat-message.outgoing{background:#e7f0fb;align-self:flex-end}.chat-message p{color:var(--ink);white-space:pre-wrap;margin:8px 0 0}.chat-message small{font-size:12px}#chat-form{display:grid;gap:10px;margin-top:16px}#chat-send{justify-self:end}@media(max-width:500px){.chat-message{max-width:95%}#chat-active>.panel-head{align-items:stretch;flex-direction:column}}
+
+
+/* Administration workspace — compact, accessible business telephony console. */
+:root {
+  font-family: "Segoe UI", Inter, system-ui, sans-serif;
+  color: #203043;
+  background: #f2f5f7;
+  font-size: 14px;
+  --ink: #172a3e;
+  --muted: #5a6c80;
+  --line: #d9e2e9;
+  --blue: #087e8b;
+}
+body { min-width: 0; }
+button { border-radius: 5px; padding: 9px 13px; }
+button:hover { filter: brightness(.95); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 3px solid #4cb9c4; outline-offset: 2px; }
+.secondary { border-color: #c9d6e0; }
+.secondary:hover { background: #edf5f6; border-color: #87adb4; }
+.danger:hover { background: #fff2f2; }
+label { gap: 5px; font-weight: 600; }
+input, select, textarea { border-radius: 5px; padding: 9px 10px; }
+input:focus, select:focus, textarea:focus { border-color: #168995; }
+h1 { font-size: 27px; letter-spacing: -.025em; }
+h2 { font-size: 16px; letter-spacing: -.01em; }
+#shell { grid-template-columns: 242px minmax(0, 1fr); }
+aside { background: #182c3e; padding: 20px 12px 12px; gap: 22px; scrollbar-width: thin; scrollbar-color: #4c6578 transparent; }
+aside .brand { padding: 0 8px; min-height: 39px; white-space: nowrap; }
+.brandmark { background: #0b8592; border-radius: 7px; }
+aside nav { gap: 16px; min-width: 0; }
+.nav-group { display: flex; flex-direction: column; gap: 2px; }
+.nav-group:not(:has(> button:not([hidden]))) { display: none; }
+.nav-label { padding: 0 10px 4px; font-size: 10px; font-weight: 700; letter-spacing: .085em; text-transform: uppercase; color: #9db2c6; }
+nav button { position: relative; min-height: 34px; padding: 7px 10px; border: 1px solid transparent; font-size: 13px; line-height: 1.25; border-radius: 5px; color: #e0e8ee; }
+nav button:hover { background: #304659; }
+nav button.active, nav button.active:hover { background: #254c5d; border-color: #356878; color: #fff; box-shadow: inset 3px 0 #4fd1da; }
+.aside-footer { padding: 12px 8px 4px; border-top: 1px solid #3b5061; gap: 10px; overflow-wrap: anywhere; }
+.aside-footer button { background: #2b4356; border-color: #426073; }
+.main { max-width: 1600px; padding: 26px 30px 35px; }
+.main header { margin-bottom: 18px; border-bottom: 1px solid var(--line); padding-bottom: 15px; }
+.eyebrow { color: #61798b; font-size: 11px; margin-bottom: 5px; letter-spacing: .06em; }
+.page { gap: 16px; }
+.intro { color: var(--muted); }
+.metrics { gap: 12px; }
+.metrics article { position: relative; display: grid; gap: 8px; padding: 16px 18px; border-top: 3px solid #168b97; min-height: 106px; }
+.metrics article:nth-child(2) { border-top-color: #5876ba; }
+.metrics article:nth-child(3) { border-top-color: #2b9874; }
+.metrics article:nth-child(4) { border-top-color: #ad7d31; }
+.metrics article span { margin-bottom: 0; font-size: 13px; }
+.metrics article strong { font-size: 32px; letter-spacing: -.04em; }
+.metrics article, .panel { border-radius: 6px; box-shadow: 0 1px 2px #172a3e09; }
+.panel { padding: 18px; }
+.overview-workspace { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 16px; align-items: stretch; }
+.config-panel p { overflow-wrap: anywhere; }
+.quick-actions { display: grid; gap: 7px; }
+.quick-actions button { display: grid; gap: 3px; text-align: left; padding: 10px 12px; background: #f8fbfc; }
+.quick-actions button strong { color: var(--ink); font-size: 13px; }
+.quick-actions button span { color: var(--muted); font-size: 12px; font-weight: 400; }
+.warning { border-left: 4px solid #b47e25; background: #fffefa; }
+.notice { border: 1px solid #afd6bf; border-radius: 5px; padding: 11px 14px; margin-bottom: 14px; }
+.notice.error { border-color: #e8b1b1; }
+.fieldgrid { gap: 14px; }
+.toggle-field { font-weight: 500; }
+.panel-head { flex-wrap: wrap; }
+.table-scroll { max-width: 100%; }
+th, td { padding: 9px 10px; }
+th { background: #edf2f6; color: #536a7c; font-weight: 700; }
+tbody tr:nth-child(even) { background: #f9fbfc; }
+tbody tr:hover { background: #edf7f9; }
+td button { margin-bottom: 2px; border-radius: 4px; }
+.pill { background: #e3f1f3; color: #245d66; }
+pre { border: 1px solid var(--line); border-radius: 5px; }
+.login { border-radius: 9px; border-top: 4px solid #087e8b; box-shadow: 0 10px 35px #182c3e14; }
+.chat-message.outgoing { background: #e1f2f4; }
+@media (max-width: 1100px) { .main { padding: 22px; } .overview-workspace { grid-template-columns: 1fr; } }
+@media (max-width: 850px) {
+  #shell { grid-template-columns: 1fr; }
+  aside { height: auto; min-height: 0; padding: 12px 14px; gap: 12px; overflow-y: visible; }
+  aside nav { flex-direction: row; overflow-x: auto; gap: 16px; padding-bottom: 5px; }
+  .nav-group { display: grid; grid-auto-flow: column; grid-template-rows: 15px 33px; grid-auto-columns: max-content; gap: 4px; }
+  .nav-label { grid-column: 1 / -1; padding: 0 6px; white-space: nowrap; }
+  nav button { grid-row: 2; white-space: nowrap; }
+  .aside-footer { gap: 8px; padding: 8px 2px 0; }
+  .main { padding: 18px 14px; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .metrics article { padding: 12px; min-height: 88px; }
+  .metrics article strong { font-size: 28px; }
+  .fieldgrid { grid-template-columns: 1fr; }
+  .panel { padding: 14px; }
+}
+@media (max-width: 420px) { .main header { align-items: flex-start; } .metrics article span { font-size: 12px; } .form-actions button { flex: 1 1 auto; } }
+
+/* Prevent wide navigation groups from determining the mobile grid width. */
+@media (max-width: 850px) {
+  #shell { grid-template-columns: minmax(0, 1fr); }
+  aside, .main { min-width: 0; width: 100%; }
+  aside nav { max-width: 100%; min-width: 0; }
+  .nav-group { flex: 0 0 auto; }
+}

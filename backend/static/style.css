@@ -15,3 +15,28 @@ aside { overflow-y: auto; }
 .phone-keypad{display:grid;grid-template-columns:repeat(3,minmax(44px,85px));gap:8px;margin:12px 0}.phone-keypad button{min-height:44px}#webphone-audio{width:100%;max-width:320px;margin:10px 0}
 
 .chat-peer-label{flex:1}.chat-messages{display:flex;flex-direction:column;gap:10px;max-height:410px;overflow:auto;margin:14px 0}.chat-message{border:1px solid var(--line);border-radius:10px;width:fit-content;max-width:85%;padding:10px 14px;align-self:flex-start;background:#f4f7fa;overflow-wrap:anywhere}.chat-message.outgoing{background:#e7f0fb;align-self:flex-end}.chat-message p{color:var(--ink);white-space:pre-wrap;margin:8px 0 0}.chat-message small{font-size:12px}#chat-form{display:grid;gap:10px;margin-top:16px}#chat-send{justify-self:end}@media(max-width:500px){.chat-message{max-width:95%}#chat-active>.panel-head{align-items:stretch;flex-direction:column}}
+
+/* Light business-phone theme: overrides only, no markup changes */
+:root{background:#f4f6f8;font-size:14px;--ink:#1f2933;--muted:#616e7c;--line:#e1e6eb;--blue:#0078d4}
+h1{font-size:22px;font-weight:600}h2{font-size:16px;font-weight:600}
+button{border-radius:4px;padding:8px 14px}
+input,select,textarea{border-radius:4px;padding:9px 11px}
+.brandmark{background:#0078d4;border-radius:6px}
+aside{background:#fff;color:var(--ink);border-right:1px solid var(--line);padding:16px 8px;gap:20px}
+aside nav{gap:2px}
+nav button{color:#3e4c59;border-radius:4px;border-left:3px solid transparent}
+nav button:hover{background:#f0f4f8}
+nav button.active{background:#e5f1fb;color:#005a9e;border-left-color:#0078d4;font-weight:600}
+nav button.active:hover{background:#d6eafa}
+.aside-footer{color:var(--muted)}
+.aside-footer button{background:#fff;color:var(--ink);border-color:var(--line)}
+.main{max-width:1500px;padding:20px 24px}
+header{margin-bottom:16px;padding-bottom:12px;border-bottom:1px solid var(--line)}
+.page{gap:14px}
+.metrics article,.panel{border-radius:6px;padding:18px;box-shadow:0 1px 2px #1f29330d}
+.metrics article strong{font-size:28px;color:#005a9e}
+th{background:#f8fafb;text-transform:none;font-weight:600}
+td,th{padding:9px 12px}
+tbody tr:hover{background:#f3f9fe}
+.pill{background:#e5f1fb;color:#005a9e}
+.login{border-radius:8px;border-top:4px solid #0078d4}

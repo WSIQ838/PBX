@@ -123,11 +123,22 @@ function openConsole(){
   else if(identity.role==="admin"){render();showPage("overview");}
   else showPage(identity.role==="operator"?"engine":"portal");
 }
-async function signIn(raw){
+const refreshSessionKey = "pbx.account-session.refresh.v1";
+
+function clearRefreshSession(){
+  try { sessionStorage.removeItem(refreshSessionKey); } catch (_) {}
+}
+
+async function signIn(raw, rememberRefresh=false){
+  clearRefreshSession();
   token=raw;
   identity=await request("/api/session");
   if(identity.role==="admin"&&!identity.mfa_required)state=await request("/api/state");
   $("token").value="";$("account-login").reset();openConsole();
+  if(rememberRefresh && !identity.recovery && !identity.mfa_required &&
+     /^pbxs_[A-Za-z0-9_-]{43}$/.test(token)){
+    try { sessionStorage.setItem(refreshSessionKey,token); } catch (_) {}
+  }
 }
 $("login-form").addEventListener("submit",async event=>{
   event.preventDefault();
@@ -136,7 +147,7 @@ $("login-form").addEventListener("submit",async event=>{
 });
 $("account-login").addEventListener("submit",async event=>{
   event.preventDefault();if(busy)return;setBusy(true);
-  try{token="";const result=await request("/api/session/login","POST",data("account-login"));await signIn(result.token);}
+  try{token="";const result=await request("/api/session/login","POST",data("account-login"));await signIn(result.token,true);}
   catch(err){token="";identity=null;$("login-error").textContent=err.message;}
   finally{setBusy(false);}
 });
@@ -270,7 +281,7 @@ $("oidc-completion").addEventListener("submit",async e=>{
   finally{setBusy(false);}
 });
 void inspectOIDC();
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearBulkRotation();clearBatchEnrollment();clearInbox();clearContacts();clearSharedContacts();clearFleet();closeChat();clearDeviceImport();clearQueueHistory();clearEmergencyReview();clearQueueWallboard();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{clearRefreshSession();window.PBXWebphone?.close();clearBulkRotation();clearBatchEnrollment();clearInbox();clearContacts();clearSharedContacts();clearFleet();closeChat();clearDeviceImport();clearQueueHistory();clearEmergencyReview();clearQueueWallboard();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
@@ -1477,7 +1488,7 @@ $("account-form").addEventListener("submit",async ev=>{
     if(!a.password&&!editingAccount)throw Error("A new account requires a password.");
     if(editingAccount&&!confirm("Save changes and revoke this account’s existing sessions?"))return;
     await request("/api/accounts","POST",{account:a,create:!editingAccount});
-    if(a.username===identity.username){alert("Account updated. Sign in again.");location.reload();return;}
+    if(a.username===identity.username){alert("Account updated. Sign in again.");clearRefreshSession();location.reload();return;}
     await loadAccounts();notice("Account saved.");
   }catch(e){notice(e.message,true);}finally{setBusy(false);}
 });
@@ -2136,7 +2147,7 @@ function renderSecurity(){
 }
 async function securityAction(path,body,message){
   if(busy)return;setBusy(true);
-  try{await request(path,"POST",body);alert(message);token="";location.reload();}
+  try{await request(path,"POST",body);alert(message);clearRefreshSession();token="";location.reload();}
   catch(e){notice(e.message,true);}finally{setBusy(false);}
 }
 $("password-form").addEventListener("submit",e=>{e.preventDefault();securityAction("/api/session/password",data("password-form"),"Password changed. Sign in again.");});
@@ -2837,3 +2848,34 @@ $("archive-export").addEventListener("click",async()=>{
     notice(r.headers.get("X-PBX-Truncated")==="1"?"Export limited to 5,000 records. Narrow your date filter for the remaining entries.":"Historical report downloaded. Store securely.");
   }catch(err){notice(err.message,true);}finally{b.disabled=false;}
 });
+
+
+async function restoreRefreshSession(){
+  let saved;
+  try {
+    saved=sessionStorage.getItem(refreshSessionKey);
+  } catch (_) { return; }
+
+  if(!saved)return;
+
+  if(!/^pbxs_[A-Za-z0-9_-]{43}$/.test(saved)){
+    clearRefreshSession();
+    return;
+  }
+
+  setBusy(true);
+
+  try {
+    await signIn(saved,true);
+  } catch (_) {
+    clearRefreshSession();
+    token="";
+    identity=null;
+    state=null;
+    $("login-error").textContent="Please sign in again.";
+  } finally {
+    setBusy(false);
+  }
+}
+
+void restoreRefreshSession();

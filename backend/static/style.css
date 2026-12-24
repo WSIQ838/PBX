@@ -114,3 +114,22 @@ pre { border: 1px solid var(--line); border-radius: 5px; }
   aside nav { max-width: 100%; min-width: 0; }
   .nav-group { flex: 0 0 auto; }
 }
+
+/* Light business-phone colors: overrides only, layout unchanged. */
+:root { background: #f4f6f8; --ink: #1f2933; --muted: #616e7c; --line: #e1e6eb; --blue: #0078d4; }
+.brandmark { background: #0078d4; }
+aside { background: #fff; color: var(--ink); border-right: 1px solid var(--line); scrollbar-color: #c3ccd5 transparent; }
+.nav-label { color: #7b8794; }
+nav button { color: #3e4c59; }
+nav button:hover { background: #f0f4f8; }
+nav button.active, nav button.active:hover { background: #e5f1fb; border-color: #cce4f7; color: #005a9e; box-shadow: inset 3px 0 #0078d4; }
+.aside-footer { color: var(--muted); border-top-color: var(--line); }
+.aside-footer button { background: #fff; color: var(--ink); border-color: var(--line); }
+button:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline-color: #4aa3e8; }
+input:focus, select:focus, textarea:focus { border-color: #0078d4; }
+.metrics article, .metrics article:nth-child(n) { border-top-color: #0078d4; }
+th { background: #f8fafb; }
+tbody tr:hover { background: #f3f9fe; }
+.pill { background: #e5f1fb; color: #005a9e; }
+.login { border-top-color: #0078d4; }
+.chat-message.outgoing { background: #e5f1fb; }

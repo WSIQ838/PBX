@@ -1,0 +1,13 @@
+extension,asset_tag,model,mac,template
+101,DESK-101,Yealink T46S,REPLACE_MAC,yealink-v73
+102,DESK-102,Yealink T42S,REPLACE_MAC,yealink-v73
+103,DESK-103,Grandstream GXP2170,REPLACE_MAC,grandstream-gxp21xx
+104,DESK-104,Grandstream GXP2135,REPLACE_MAC,grandstream-gxp21xx
+105,DESK-105,Cisco 7841 MPP,REPLACE_MAC,cisco-mpp
+106,DESK-106,Cisco 8845 MPP,REPLACE_MAC,cisco-mpp
+107,DESK-107,Poly VVX 250,REPLACE_MAC,poly-vvx-ucs64
+108,DESK-108,Poly VVX 450,REPLACE_MAC,poly-vvx-ucs64
+109,DESK-109,Fanvil,REPLACE_MAC,manual
+110,DESK-110,Snom,REPLACE_MAC,manual
+111,DESK-111,Grandstream GRP2614,REPLACE_MAC,manual
+112,DESK-112,Yealink T54W,REPLACE_MAC,manual

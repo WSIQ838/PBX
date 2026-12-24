@@ -3,6 +3,11 @@ services:
   admin:
     build: ./backend
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     environment:
       PBX_ADMIN_TOKEN: ${PBX_ADMIN_TOKEN:?Run install.ps1 to initialize the admin token}
       PBX_MFA_POLICY: ${PBX_MFA_POLICY:-optional}
@@ -35,6 +40,11 @@ services:
     hostname: asterisk
     build: ./asterisk
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     depends_on:
       admin:
         condition: service_healthy

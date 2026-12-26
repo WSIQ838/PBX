@@ -121,3 +121,21 @@ test("unsolicited outbound session and inbound REFER are rejected, not treated a
   h.manager.d.onCallCreated(dialog(false));await new Promise(r=>setImmediate(r));
   assert.equal(p.state.registration,"disconnected");
 });
+
+test("remote termination retires both media tracks before slot reuse without touching the other dialog",async()=>{
+  const h=harness(),p=h.phone;await p.connect(profile,"test-password");
+  const a=h.manager.incoming("102");await p.action("answer");h.manager.d.onCallAnswered(a);
+  const b=h.manager.incoming("103");
+  await p.action("hold");h.manager.d.onCallHold(a,true);assert.equal(p.select(2),true);
+  await p.action("answer");h.manager.d.onCallAnswered(b);
+  h.manager.d.onCallHangup(a); // SDK may not have stopped its tracks yet.
+  assert.equal(a.sender.readyState,"ended");assert.equal(a.receiver.readyState,"ended");
+  assert.equal(b.sender.readyState,"live");assert.equal(b.sender.enabled,true);
+  h.manager.d.onCallHangup(b);
+  assert.equal(b.sender.readyState,"ended");assert.equal(b.receiver.readyState,"ended");
+  assert.equal(p.state.call,"idle");
+  await p.action("call","104");const c=h.log.find(x=>x[0]==="call")[2];
+  h.manager.d.onCallAnswered(c);h.manager.d.onCallHold(a,false);h.manager.d.onCallHangup(b);
+  assert.equal(p.media().stream,c.remote);assert.equal(c.sender.enabled,true);
+  await p.close();
+});

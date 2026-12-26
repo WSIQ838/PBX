@@ -51,7 +51,10 @@ export class TwoLineUser {
       },
       onCallHangup:s=>{
         const row=this.find(s);if(!row)return;
+        // SIP.js may report Terminating before the handler has closed.
+        // Revoke and stop this peer before releasing its slot.
         if(this.permitted===s)this.permitted=null;
+        this.stopDialog(s);
         this.slots.delete(row.slot);
         if(!this.closed)d.onEnded?.(row.slot,row.key);
       },
@@ -158,16 +161,23 @@ export class TwoLineUser {
       return this.permitted===session?{peer:session.sessionDescriptionHandler?.peerConnection,stream:this.manager.getRemoteMediaStream(session)}:{};
     }catch{return {};}
   }
+  stopDialog(session){
+    const tracks=new Set();
+    try{
+      const pc=session.sessionDescriptionHandler?.peerConnection;
+      if(pc)for(const endpoint of [...pc.getSenders(),...pc.getReceivers()])if(endpoint.track)tracks.add(endpoint.track);
+    }catch{}
+    for(const get of ["getLocalMediaStream","getRemoteMediaStream"]){
+      try{for(const track of this.manager[get](session)?.getTracks()||[])tracks.add(track);}catch{}
+    }
+    for(const track of tracks){
+      try{track.enabled=false;}catch{}
+      try{track.stop();}catch{}
+    }
+  }
   stopMedia(){
     // Include all slots, not just the foreground dialog.
-    for(const {session} of this.slots.values()){
-      const pc=session.sessionDescriptionHandler?.peerConnection;
-      if(pc)for(const endpoint of [...pc.getSenders(),...pc.getReceivers()])
-        if(endpoint.track){try{endpoint.track.enabled=false;endpoint.track.stop();}catch{}}
-      for(const get of ["getLocalMediaStream","getRemoteMediaStream"]){
-        try{for(const track of this.manager[get](session)?.getTracks()||[]){track.enabled=false;track.stop();}}catch{}
-      }
-    }
+    for(const {session} of this.slots.values())this.stopDialog(session);
   }
   quiesce(){
     this.closed=true;this.permitted=null;

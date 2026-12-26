@@ -73,9 +73,10 @@ function syncSelectedMedia(s){
 function renderLines(s){
   const panel=$("webphone-lines");panel.hidden=s.lineLimit!==2;
   $("webphone-two-lines").disabled=connecting||s.registration!=="disconnected";
+  $("phone-dock-lines").hidden=panel.hidden||s.registration!=="registered";
   if(panel.hidden)return;
-  for(const line of s.lines){
-    const b=$("webphone-line-"+line.slot);
+  for(const line of s.lines)for(const prefix of ["webphone-line-","phone-dock-line-"]){
+    const b=$(prefix+line.slot);
     const label=line.call==="idle"?"Available":line.held?"On hold":{incoming:"Ringing",outgoing:"Dialing",active:"Connected"}[line.call];
     b.querySelector("span").textContent=label+(line.peer?" · "+line.peer:"");
     b.dataset.state=line.held?"held":line.call;
@@ -83,7 +84,7 @@ function renderLines(s){
     b.disabled=s.selectedLine===line.slot||!line.canSelect;
   }
 }
-for(const slot of [1,2])$("webphone-line-"+slot).addEventListener("click",()=>{
+for(const prefix of ["webphone-line-","phone-dock-line-"])for(const slot of [1,2])$(prefix+slot).addEventListener("click",()=>{
   if(phone===twoLinePhone&&phone.select(slot)){
     $("webphone-number").value="";preparedBoardRevision=null;$("webphone-intent-status").textContent="";
   }
@@ -245,7 +246,7 @@ function renderDock(s){
   const dock=$("phone-dock");
   const visible=workspace&&workspace!=="webphone"&&(s.registration!=="disconnected"||connecting||leaseNotice);
   dock.hidden=!visible;
-  $("phone-dock-status").textContent=s.lineLimit===2?"Line "+s.selectedLine+" · "+s.status+(s.lines.some(l=>l.slot!==s.selectedLine&&l.call!=="idle")?" · Other line "+(s.lines.find(l=>l.slot!==s.selectedLine).held?"held":s.lines.find(l=>l.slot!==s.selectedLine).call):""):s.status;
+  $("phone-dock-status").textContent=s.lineLimit===2?"Line "+s.selectedLine+" · "+s.status:s.status;
   $("phone-dock-peer").hidden=s.call==="idle";$("phone-dock-peer").textContent=s.call==="idle"?"":s.peer;
   const allowed=s.registration==="registered"&&!s.busy;
   for(const [kind,show] of [["answer",s.call==="incoming"],["decline",s.call==="incoming"],

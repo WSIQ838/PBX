@@ -54,7 +54,7 @@ class WorkspaceContracts(unittest.TestCase):
         names = ["people","contacts","voicemail","meetings","queues","settings"]
         self.assertEqual(self.markup.panes, [(name, name!="people") for name in names])
         self.assertEqual(self.markup.views, [(name, str(name=="people").lower()) for name in names])
-        for name in ("phone-dock","phone-dock-status","phone-dock-answer","phone-dock-decline","phone-dock-hangup","phone-dock-hold","phone-dock-mute","dashboard-calls","dashboard-channels","dashboard-processed"):
+        for name in ("phone-dock","phone-dock-status","phone-dock-answer","phone-dock-decline","phone-dock-hangup","phone-dock-hold","phone-dock-mute","phone-dock-lines","phone-dock-line-1","phone-dock-line-2","dashboard-calls","dashboard-channels","dashboard-processed"):
             self.assertIn(name, self.markup.ids)
 
     def test_new_workspace_controls_exist(self):

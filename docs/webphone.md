@@ -236,7 +236,9 @@ A second incoming call appears on the other line. Confirm Hold on the active
 line, select the waiting line, then Answer; to return, hold the current line,
 select the first line, then Resume. You can also select an empty line after
 holding the current call and explicitly dial an allowed internal destination.
-Ending a call never automatically resumes another. The selected established
+The persistent call dock also displays both lines while you navigate the workspace;
+its line selectors use the same hold-before-switch rules. Ending a call never
+automatically resumes another. The selected established
 dialog alone gets the microphone and playback; unconfirmed signaling or unsafe
 media state disconnects instead of permitting overlapping audio. A third
 incoming dialog is rejected; a late callback cannot select a reused slot.

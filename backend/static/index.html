@@ -84,6 +84,10 @@
     <p id="notice" class="notice" role="status" hidden></p>
     <section id="phone-dock" class="phone-dock" aria-label="Connected phone" hidden>
       <div class="dock-details"><strong id="phone-dock-status" role="status">Not connected</strong><span id="phone-dock-peer" hidden></span></div>
+      <div id="phone-dock-lines" class="line-choices dock-lines" role="group" aria-label="Connected phone lines" hidden>
+        <button type="button" id="phone-dock-line-1" class="secondary" aria-pressed="true" disabled>Line 1<span>Available</span></button>
+        <button type="button" id="phone-dock-line-2" class="secondary" aria-pressed="false" disabled>Line 2<span>Available</span></button>
+      </div>
       <div class="form-actions">
         <button type="button" id="phone-dock-answer" hidden>Answer</button><button type="button" id="phone-dock-decline" class="danger" hidden>Decline</button>
         <button type="button" id="phone-dock-hangup" class="danger" hidden>Hang up</button><button type="button" id="phone-dock-hold" class="secondary" hidden>Hold</button>

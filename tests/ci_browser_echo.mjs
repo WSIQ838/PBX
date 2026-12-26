@@ -583,10 +583,18 @@ try{
     await verifyAudio(second,"second dialog");
     assert.equal(await peerQuiet(first),true,"First dialog remains locally silent while second is live");
     assert.equal(nativeChannels(),"2","Two independent native Echo channels");
-    await click("webphone-hold");await until(()=>lineState(2,"held"),"confirmed second hold");
-    await click("webphone-line-1");await click("webphone-hold");
-    await until(()=>lineState(1,"active"),"confirmed first resume");
+    await evaluate(`document.querySelector('[data-page="portal"]').click();true`);
+    await until(()=>evaluate(`!document.getElementById("phone-dock").hidden&&!document.getElementById("phone-dock-lines").hidden&&
+      document.getElementById("phone-dock-line-2").dataset.state==="active"&&document.getElementById("phone-dock-line-1").dataset.state==="held"`),"both lines remain visible in the persistent dock");
+    assert.equal(await evaluate(`document.getElementById("phone-dock-line-1").disabled`),true,"Dock also requires holding the foreground");
+    await click("phone-dock-hold");await until(()=>lineState(2,"held"),"confirmed second hold from the dock");
+    await click("phone-dock-line-1");await click("phone-dock-hold");
+    await until(()=>lineState(1,"active"),"confirmed first resume from the dock");
     await verifyAudio(first,"resumed first dialog");
+    assert.equal(nativeContacts(),1,"Dock line switching preserves the single registration");
+    await evaluate(`document.querySelector('[data-page="webphone"]').click();true`);
+    await until(()=>evaluate(`document.getElementById("phone-dock").hidden&&!document.getElementById("webphone").hidden&&
+      document.getElementById("webphone-line-1").getAttribute("aria-pressed")==="true"`),"phone selection follows persistent dock");
     assert.equal(await peerQuiet(second),true,"Second remains locally silent");
     await click("webphone-hangup");await until(()=>lineState(1,"idle"),"first dialog ended");
     await until(()=>nativeChannels()==="1","other native channel remains");

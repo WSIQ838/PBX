@@ -79,7 +79,7 @@ def typed_columns(conn):
 
 def sanitize(name,cols,row):
     values=list(row)
-    overrides={"accounts":{"mfa_pending":"","mfa_pending_until":0},
+    overrides={"accounts":{"mfa_pending":"","mfa_pending_until":0,"private_call_journal":"{}"},
                "device_inventory":{"claimed_at":None,"claimed_revision":None}}.get(name,{})
     for i,c in enumerate(cols):
         if c.name in overrides:values[i]=overrides[c.name]
@@ -133,6 +133,8 @@ def validate_rows(tables,order):
         raise Refused("Unexpected preview-message history")
     if any(row["mfa_pending"] or row["mfa_pending_until"] for row in mappings(tables,"accounts")):
         raise Refused("Pending MFA may not be restored")
+    if any(row.get("private_call_journal","{}")!="{}" for row in mappings(tables,"accounts")):
+        raise Refused("Saved browser journal consent may not be restored")
     if any(row["claimed_at"] is not None or row["claimed_revision"] is not None for row in mappings(tables,"device_inventory")):
         raise Refused("Claimed devices may not be restored")
     prompts=mappings(tables,"prompts");ids={row["id"] for row in prompts}

@@ -266,6 +266,7 @@ try{
     console.log("Native HTTPS browser internal chat: consent, scoped send/reply, literal text rendering, read receipt, opt-out and page cleanup passed");
     // Private contact import is intentionally separate from company directory
     // and never authorizes a call. Exercise the real user preview and apply.
+    await evaluate(`document.querySelector('[data-portal-view="contacts"]').click();true`);
     const privateName="Synthetic <b>private contact</b>";
     const privateCSV="name,number\n"+privateName+",+12025550199";
     await until(()=>evaluate(`document.getElementById("contacts-status").textContent==="0 / 100 private contacts"`),"empty private phone book");
@@ -278,6 +279,7 @@ try{
     assert.equal(await evaluate(`document.getElementById("contacts-table").textContent.includes(${JSON.stringify(privateName)})&&document.querySelector("#contacts-table b")===null`),true);
     assert.equal(nativeContacts(),0,"Private contact import must not register or dial");
     console.log("Native HTTPS private contact preview, confirmation, apply, literal text and cleanup passed");
+    await evaluate(`document.querySelector('[data-portal-view="people"]').click();true`);
 
   }
   await until(()=>evaluate(`!!document.querySelector('[data-pbx-dial="102"]')`),"approved internal directory dial action");
@@ -293,11 +295,45 @@ try{
     document.getElementById("webphone-signin").requestSubmit();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"digest-authenticated WSS registration");
   await until(()=>nativeContacts()===1,"native endpoint contact");
+  await until(()=>evaluate(`!document.getElementById("webphone-history-enable").disabled`),"saved history available");
+  assert.equal(await evaluate(`document.getElementById("webphone-saved-rows").rows.length===0&&document.getElementById("webphone-history-status").textContent==="Saved history is off."`),true,"History is opt-in");
+  await evaluate(`(()=>{const old=window.confirm;window.confirm=()=>true;document.getElementById("webphone-history-enable").click();window.confirm=old;return true})()`);
+  await until(()=>evaluate(`!document.getElementById("webphone-history-disable").disabled`),"explicit history consent");
+
   assert.equal(await evaluate(`document.getElementById("webphone-input").disabled&&document.getElementById("webphone-input-refresh").disabled`),true,"Device settings must stay fixed while registered");
+  assert.equal(await evaluate(`(()=>{
+    const select=document.getElementById("webphone-parking-slot"),prepare=document.getElementById("webphone-prepare-park");
+    const values=[...select.options].map(o=>o.value);
+    if(document.getElementById("webphone-parking").hidden||values.join(",")!==",721,722,723,724,725,726,727,728,729,730")return false;
+    select.value="721";select.dispatchEvent(new Event("change"));if(prepare.disabled)return false;
+    prepare.click();if(document.getElementById("webphone-number").value!=="721")return false;
+    document.getElementById("webphone-prepare-pickup").click();
+    return document.getElementById("webphone-number").value==="*8"&&document.getElementById("webphone-transfer").disabled&&document.getElementById("webphone-park").disabled;
+  })()`),true,"Only assigned lot spaces and group pickup prepare explicit dialing; no native REFER permission");
+  assert.equal(nativeChannels(),"0","Preparing parking retrieval and pickup must not originate a call");
+
+  assert.equal(await evaluate(`(()=>{const field=document.getElementById("webphone-number");
+    document.getElementById("webphone-dial-clear").click();
+    for(const digit of ["1","0","2"])document.querySelector('[data-dial-digit="'+digit+'"]').click();
+    if(field.value!=="102"||document.getElementById("webphone-call").disabled)return false;
+    document.getElementById("webphone-dial-backspace").click();
+    if(field.value!=="10")return false;
+    document.getElementById("webphone-dial-clear").click();
+    return field.value===""&&document.getElementById("webphone-incall").hidden;
+  })()`),true,"Dialpad edits the pending number without originating a call");
   await evaluate(`document.getElementById("webphone-number").value="*43";document.getElementById("webphone-dial").requestSubmit();true`);
   await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native internal echo dialog");
+  assert.equal(await evaluate(`document.getElementById("webphone-park").disabled&&document.getElementById("webphone-prepare-park").disabled&&document.getElementById("webphone-prepare-pickup").disabled&&document.getElementById("webphone-transfer").disabled`),true,"Echo feature dialog cannot park, transfer or prepare another call");
+
+  assert.equal(await evaluate(`document.getElementById("webphone-dial-pad").hidden&&!document.getElementById("webphone-incall").hidden&&[...document.querySelectorAll("[data-dial-digit]")].every(b=>b.disabled)`),true,"In-call DTMF is separated from preparing a dial number");
   assert.equal(await evaluate(`document.getElementById("webphone-call-party").textContent==="Dialed: *43"`),true);
   await until(()=>evaluate(`!document.getElementById("webphone-duration").hidden&&document.getElementById("webphone-duration").textContent.startsWith("Connected ")`),"connected duration visible");
+  await evaluate(`document.querySelector('[data-page="portal"]').click();true`);
+  await until(()=>evaluate(`!document.getElementById("phone-dock").hidden&&document.getElementById("webphone").hidden&&!document.getElementById("phone-dock-mute").disabled&&!document.getElementById("phone-dock-hangup").disabled`),"active phone dock away from phone page");
+  assert.equal(nativeContacts(),1,"Workspace navigation must preserve the SIP contact");
+  await evaluate(`document.querySelector('[data-page="webphone"]').click();true`);
+  await until(()=>evaluate(`document.getElementById("phone-dock").hidden&&document.getElementById("webphone-status").textContent==="Call connected"`),"same call on return to phone");
+  assert.equal(nativeContacts(),1,"Returning to phone must not register a second contact");
   const stats=async()=>evaluate(`(async()=>{
     const pc=window.__pbxTestPeers.at(-1);
     if(!pc)return null;let dtls=false,rx=0,tx=0,energy=0,selected=null;
@@ -385,6 +421,8 @@ try{
   await until(()=>nativeChannels()==="0","native echo channel teardown",45000);
   assert.equal(await evaluate(`document.getElementById("webphone-media").hidden`),true);
   assert.equal(await evaluate(`(()=>{const body=document.getElementById("webphone-recent-calls"),r=body.rows[0];return body.rows.length===1&&r.cells[1].textContent==="Outgoing"&&r.cells[2].textContent==="*43"&&r.cells[3].textContent==="Connected"&&/^\\d+:\\d+(?::\\d+)?$/.test(r.cells[4].textContent)&&!r.querySelector("button")})()`),true,"Connected echo history without feature replay");
+  await until(()=>evaluate(`document.getElementById("webphone-saved-rows").rows.length===1&&!document.getElementById("webphone-history-refresh").disabled`),"saved browser observation");
+  assert.equal(await evaluate(`(()=>{const row=document.getElementById("webphone-saved-rows").rows[0];return row.cells[1].textContent==="Outgoing"&&row.cells[2].textContent==="Internal feature"&&row.cells[3].textContent==="Connected"&&!row.querySelector("button")})()`),true,"Saved echo history redacts feature code and cannot redial");
   if(!expectRelay){
     // Exercise native browser RFC4733 digits through a fixed menu and PIN,
     // never an external number or arbitrary dialplan input.
@@ -452,7 +490,15 @@ try{
   await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser deregistration",45000);
   await until(()=>nativeContacts()===0,"native contact removal");
   assert.equal(await evaluate(`document.getElementById("webphone-recent-calls").rows.length===0&&document.getElementById("webphone-clear-calls").disabled`),true,"Disconnect must clear phone session history");
-  console.log("Native browser hangup and deregistration verified");
+  const savedCount=expectRelay?1:4;
+  await until(()=>evaluate(`document.getElementById("webphone-saved-rows").rows.length===${savedCount}&&!document.getElementById("webphone-history-refresh").disabled`),"saved history survives manual disconnect");
+  await evaluate(`document.getElementById("webphone-history-refresh").click();true`);
+  await until(()=>evaluate(`document.getElementById("webphone-saved-rows").rows.length===${savedCount}&&!document.getElementById("webphone-history-clear").disabled`),"saved history reloaded from PBX");
+  await evaluate(`(()=>{const old=window.confirm;window.confirm=()=>true;document.getElementById("webphone-history-clear").click();window.confirm=old;return true})()`);
+  await until(()=>evaluate(`document.getElementById("webphone-saved-rows").rows.length===0&&!document.getElementById("webphone-history-disable").disabled`),"saved observations cleared");
+  await evaluate(`(()=>{const old=window.confirm;window.confirm=()=>true;document.getElementById("webphone-history-disable").click();window.confirm=old;return true})()`);
+  await until(()=>evaluate(`!document.getElementById("webphone-history-enable").disabled&&document.getElementById("webphone-saved-rows").rows.length===0`),"saved history disabled");
+  console.log("Native browser hangup, deregistration, opt-in history, redaction, refresh, clear and disable verified");
 }catch(err){
   console.log("Sanitized browser SIP transaction trace",JSON.stringify(sipTrace));
   console.log("Sanitized browser signaling diagnostic codes",JSON.stringify(signalingTrace),{optionsAnswered});

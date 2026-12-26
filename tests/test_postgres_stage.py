@@ -75,7 +75,10 @@ class MigrationTests(unittest.TestCase):
             c.execute("UPDATE accounts SET mfa_pending='pending'")
         with self.assertRaises(pg.Refused):pg.snapshot(self.path)
         with self.store.connect() as c:
-            c.execute("UPDATE accounts SET mfa_pending=''")
+            c.execute("UPDATE accounts SET mfa_pending='',private_call_journal='enabled'")
+        with self.assertRaisesRegex(pg.Refused,"Saved browser history"):pg.snapshot(self.path)
+        with self.store.connect() as c:
+            c.execute("UPDATE accounts SET private_call_journal='{}'")
             c.execute("CREATE TABLE unrelated(private TEXT)")
         with self.assertRaises(pg.Refused):pg.snapshot(self.path)
     def test_refuses_bad_type_and_nul(self):

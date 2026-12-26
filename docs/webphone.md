@@ -29,7 +29,7 @@ Open the HTTPS admin address matching the trusted certificate. Create two extens
 docker compose --env-file .env.webphone -p pbx-webphone -f compose.yaml -f compose.webrtc.yaml up -d --build --wait
 ```
 
-Sign in as an assigned extension user, open **Web phone**, enter the SIP password and select Connect. Passwords are not returned by the profile endpoint or stored by the browser app. A registered status requires a registration callback; generating a snapshot isn't proof that the engine loaded it. Browser media is not captured until a call requires it. Leave this page open while connected. Subsequent draft edits require regeneration and engine restart. Register-only accounts, portal and SIP passwords are separate credentials; revoking portal access alone does not revoke SIP credentials. Rotate the extension SIP password and apply the configuration when retiring a phone.
+Sign in as an assigned extension user, open **Web phone**, enter the SIP password and select Connect. Passwords are not returned by the profile endpoint or stored by the browser app. A registered status requires a registration callback; generating a snapshot isn't proof that the engine loaded it. Browser media is not captured until a call requires it. Keep the signed-in browser workspace open while connected. You can navigate between workspace pages without disconnecting the single foreground phone. A compact call dock provides the available call controls outside the phone view. Subsequent draft edits require regeneration and engine restart. Register-only accounts, portal and SIP passwords are separate credentials; revoking portal access alone does not revoke SIP credentials. Rotate the extension SIP password and apply the configuration when retiring a phone.
 
 ## Deferred acceptance
 
@@ -71,12 +71,12 @@ The assigned user's internal directory can open a different extension in the web
 
 ## Microphone selection
 
-Before connecting, use **List microphones** to explicitly request microphone permission, enumerate available audio inputs and select a named headset or the system default. The temporary permission-test stream is stopped after discovery, including if the permission dialog resolves after leaving the page. Selection is locked while registered. If the selected headset disappears, disconnect and list microphones again or select the system default. The browser uses an exact selected-device constraint; it does not silently switch a failed selection to another microphone. Identifiers and labels stay in page memory only, and reset when leaving the phone. No camera is requested. Actual device compatibility remains a physical/client acceptance item.
+Before connecting, use **List microphones** to explicitly request microphone permission, enumerate available audio inputs and select a named headset or the system default. The temporary permission-test stream is stopped after discovery, including if the permission dialog resolves after leaving the page. Selection is locked while registered. If the selected headset disappears, disconnect and list microphones again or select the system default. The browser uses an exact selected-device constraint; it does not silently switch a failed selection to another microphone. Identifiers and labels stay in page memory only. The selected device remains fixed while registered and resets when reopening a disconnected phone or closing the signed-in workspace. No camera is requested. Actual device compatibility remains a physical/client acceptance item.
 
 
 ## Incoming calls in the foreground
 
-The **Ring on incoming calls** option uses a locally synthesized tone, with the audio context initialized by clicking Connect or enabling the ringtone. It stops on answer, decline, disconnect or when leaving the page. Browser autoplay policy, the operating system audio route and volume can prevent audible ringing; the incoming call buttons and status remain visible. No notification, background ringing, microphone or audio upload is triggered by the tone. Keep the foreground phone open to receive calls.
+The **Ring on incoming calls** option uses a locally synthesized tone, with the audio context initialized by clicking Connect or enabling the ringtone. It stops on answer, decline, disconnect or closing the browser workspace. Browser autoplay policy, the operating system audio route and volume can prevent audible ringing; the incoming call buttons and status remain visible. No notification, background ringing, microphone or audio upload is triggered by the tone. Keep the signed-in foreground workspace open to receive calls.
 
 [Native foreground incoming and exact microphone tests passed](https://github.com/WSIQ838/PBX/actions/runs/50538658608): decline, answer, local tone lifecycle, actual encrypted synthetic RTP and cleanup. Physical microphone, speaker, actual device ringtone audibility and background behavior remain unverified.
 
@@ -120,10 +120,98 @@ This is not the server CDR, a verified missed-call list for other phones, or a
 billing record. No entries, passwords, SIP headers, keypad digits or audio are
 sent to the server or saved in browser storage. Select **Clear history** to
 remove all entries; the list is also cleared on disconnect, loss of
-registration, opening/leaving the phone page and browser page exit.
+registration, reopening a disconnected phone and browser page exit. In-app navigation while registered retains the existing in-memory history.
 
 Only a previously dialed allowed numeric internal destination can be prepared
 from history. Feature codes and incoming caller IDs are never replayed. The
 button only fills the number field: the user must explicitly select Call to
 initiate a new SIP dialog. The normal current profile and server dialplan still
 apply. No public/external or emergency calling is added.
+
+### Permission and lifetime
+
+The foreground phone periodically requests a read-only assigned-user lease, also checked on workspace navigation, foreground return, and before placing or answering a call. This check does not return SIP or TURN credentials and does not renew the portal session. Failure, timeout, a changed assignment/network, or a changed generated revision closes the local phone. This is best-effort browser lifecycle enforcement: timer throttling can delay checks, and it cannot revoke separate SIP credentials. Sign out or explicitly disconnect when finished; rotate SIP extension credentials and apply configuration to retire an independent endpoint. No background mobile/push capability or carrier/emergency dialing is enabled by the workspace change.
+
+### Transfer, parking and group pickup controls
+
+The browser phone exposes **Call features** only when the assigned extension's
+current generated policy contains applicable capabilities. Asterisk's running
+endpoint and the actual bridge remain authoritative; the profile and non-renewing
+phone lease contain the same saved capability list. Nothing here changes route
+admission or applies a snapshot.
+
+- **Blind transfer (native SIP REFER):** available only in the existing isolated
+  direct-call-only lab and only for an explicitly enabled extension. Choose an
+  exact different configured phone number during an active unheld call. The UI
+  distinguishes submission, acceptance, progress, reported destination answer,
+  refusal and unknown outcome. It never treats a 2xx REFER receipt as an answered
+  call, and allows at most one attempt in a dialog. Do not disconnect the original
+  call to force transfer completion. There is no native attended REFER or multiple
+  simultaneous browser dialogs.
+- **Start blind / attended transfer:** for an extension configured for DTMF
+  transfer, the quick actions queue only fixed RTP DTMF feature codes `#1` or
+  `*2` for an eligible direct outgoing phone target. Listen for the engine prompt
+  and enter the destination manually on the in-call keypad. The browser does
+  not interpret a DTMF send, consultation or bridge as a successful transfer.
+  Handset-style manual feature-code operation is still subject to the actual
+  bridge's permissions. Service and forwarded calls cannot use quick actions.
+- **Request park:** for an eligible direct outgoing call within the assigned
+  parking lot, queue only `#72`. Listen for the announced space; no occupancy or
+  success is inferred from SIP status or local tone queueing. Manual `#72` remains
+  subject to the actual bridge. **Prepare retrieval** fills one of the ten
+  assigned numeric slots, but does not dial or access another lot. Select Call
+  explicitly; the engine checks membership and whether a call is present.
+- **Prepare group pickup:** fills `*8` only for an assigned pickup group. Explicit
+  Call is required, and only the native engine may authorize pickup.
+
+Quick feature codes exclude targets configured for forwarding, DND or voicemail
+and are not offered during incoming/service, held or busy dialogs. Even direct
+outgoing bridges may behave differently at runtime, so the user must explicitly
+confirm tone sending and listen for the result. A feature workflow does not
+automatically originate a second call, disclose a raw SIP URI or use a carrier
+route. Source tests exercise authorization, per-dialog duplicate suppression,
+stale and uncertain callbacks, fixed tone sequencing, and prepare-only
+behavior. The disposable browser echo fixture exercises assigned parking/pickup
+preparation and disabled feature actions on an echo dialog; actual browser
+REFER, attended feature transfer and parking media acceptance remain separate
+native scenarios to validate.
+
+## Optional saved browser call history
+
+The Phone view has two independent histories. The current browser session list
+is volatile and cleared on disconnect; saved call history is **off by default**.
+An assigned extension account may explicitly enable saving future observations,
+refresh its own entries, clear them while retaining consent, or disable and
+clear. After manual phone disconnect, saved entries remain available to the
+signed-in account. Signing out clears the browser view, not the stored entries.
+An administrator changing the account's role/extension, disabling it, resetting
+credentials, changing MFA enrollment or changing its OIDC binding also removes
+saved entries and revokes consent. The separate account endpoint never
+aggregates physical phones, carrier CDRs, billing or recordings.
+
+Only completed observations under consent captured at the beginning of the
+dialog are eligible. A disconnected or lost browser dialog is not fabricated
+into a finished call. A server receipt time, direction, bounded numeric
+reported peer, observed result and browser-measured connected seconds are stored
+(up to 100 entries, 30 days). Caller names, raw signaling, recordings, passwords,
+PIN/keypad digits and star feature codes are not saved. Numeric internal
+destinations can be prepared, never automatically called; incoming identities
+are not verified caller IDs and cannot be redialed from this list. An
+observation is client-reported, not authoritative evidence of a call, answer,
+duration, route or charge. No emergency or external outbound dialing is added.
+
+The HTTPS history endpoint uses the assigned session without extending idle
+expiry. Writes require current generated WSS configuration; save consent and
+session identity are checked again within the store transaction. Clear/disable
+rotate or remove consent, so delayed writes cannot restore deleted entries.
+Expired entries are filtered on read and pruned hourly while the service is
+running. Timeout or failed save displays an uncertainty status; no offline
+queue or local browser storage is used. Database and full-volume encrypted
+backup archives may still contain private metadata; erasure from historical
+backups, PostgreSQL WAL, disk snapshots or underlying storage is not promised.
+Full-volume restore and logical recovery remove prior journal consent and
+observations; portable configuration backups omit them. Reviewed SQLite-to-PG
+staging refuses active journal consent. SQLite adds the field automatically.
+Fresh owner-provisioned PostgreSQL lab schema v6 includes it; existing v6
+installations without the optional column continue with the feature unavailable.
+No production database migration or carrier validation is implied.

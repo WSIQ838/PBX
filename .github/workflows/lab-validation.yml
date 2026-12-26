@@ -972,7 +972,8 @@ jobs:
               req=urllib.request.Request("https://127.0.0.1:8445"+path,method=method,headers={"Authorization":"Bearer "+auth,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
               with urllib.request.urlopen(req,context=ctx,timeout=10) as res: return json.load(res)
           sip_password=secrets.token_hex(24)
-          cfg={"extensions":[{"number":"101","name":"Web One","password":sip_password},{"number":"102","name":"Web Two","password":secrets.token_hex(24)}],
+          cfg={"extensions":[{"number":"101","name":"Web One","password":sip_password,"pickup_group":1},{"number":"102","name":"Web Two","password":secrets.token_hex(24),"pickup_group":1}],
+               "additional_parking":[{"base":720,"members":["101","102"],"timeout":60,"fallback":"101"}],
                "conferences":[{"number":"201","name":"Synthetic Web conference","pin":"135790"}],
                "auto_attendants":[{"number":"210","name":"Synthetic Web menu","prompt":"beep","timeout":12,
                                    "choices":[{"digit":"1","destination":"201"}],"fallback":"102"}]}

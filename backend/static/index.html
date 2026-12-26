@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PBX — Administration</title><meta name="theme-color" content="#101b2c"><link rel="manifest" href="/static/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icon-192.png"><script defer src="/static/install-app.js"></script><link rel="stylesheet" href="/static/style.css"><script defer src="/static/greeting-audio.js"></script><script defer src="/static/webphone.js"></script><script defer src="/static/calendar-busy.js"></script><script defer src="/static/app.js"></script></head>
+<title>PBX — Administration</title><meta name="theme-color" content="#172637"><link rel="manifest" href="/static/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icon-192.png"><script defer src="/static/install-app.js"></script><link rel="stylesheet" href="/static/style.css"><script defer src="/static/greeting-audio.js"></script><script defer src="/static/webphone.js"></script><script defer src="/static/calendar-busy.js"></script><script defer src="/static/app.js"></script></head>
 <body>
 <main id="login" class="login">
   <div class="brand"><span class="brandmark">P</span><span>PBX Console</span></div>
@@ -21,8 +21,8 @@
 </main>
 <div id="shell" hidden>
   <aside>
-    <div class="brand"><span class="brandmark">P</span><span>PBX Console</span></div>
-    <nav aria-label="Administration">
+    <div class="brand"><span class="brandmark" aria-hidden="true">P</span><span id="workspace-name">PBX Console</span></div>
+    <nav aria-label="PBX workspace">
       <div class="nav-group" role="group" aria-label="Workspace">
         <span class="nav-label" aria-hidden="true">Workspace</span>
         <button data-page="overview" class="active">Overview</button>
@@ -60,26 +60,34 @@
       <div class="nav-group" role="group" aria-label="Administration">
         <span class="nav-label" aria-hidden="true">Administration</span>
         <button data-page="accounts">User accounts</button>
-        <button data-page="shared_contacts">Shared directory</button>
         <button data-page="branch_fleet">Branch gateways</button>
         <button data-page="audit">Configuration audit</button>
         <button data-page="deploy">Deployment</button>
         <button data-page="backup" hidden>Encrypted backup</button>
       </div>
-      <div class="nav-group" role="group" aria-label="My workspace">
-        <span class="nav-label" aria-hidden="true">My workspace</span>
-        <button data-page="portal" hidden>My extension</button>
-        <button data-page="webphone" hidden>Web phone</button>
-        <button data-page="chat" hidden>Internal messages</button>
+      <div class="nav-group" role="group" aria-label="Communications and directory">
+        <span class="nav-label" aria-hidden="true">Communications</span>
+        <button data-page="portal" hidden>People &amp; my extension</button>
+        <button data-page="webphone" hidden>Phone</button>
+        <button data-page="chat" hidden>Chat</button>
         <button data-page="personal_sms" hidden>SMS / MMS</button>
+        <button data-page="shared_contacts">Company directory</button>
         <button data-page="security" hidden>My security</button>
       </div>
     </nav>
     <div class="aside-footer"><span id="identity-label">Version 0.2.0</span> <button id="logout" class="secondary">Sign out</button></div>
   </aside>
   <main class="main">
-    <header><div><p class="eyebrow">Administration</p><h1 id="heading">Overview</h1></div><button id="refresh" class="secondary">Refresh</button></header>
+    <header><div><p id="workspace-label" class="eyebrow">Administration</p><h1 id="heading">Overview</h1></div><button id="refresh" class="secondary">Refresh</button></header>
     <p id="notice" class="notice" role="status" hidden></p>
+    <section id="phone-dock" class="phone-dock" aria-label="Connected phone" hidden>
+      <div class="dock-details"><strong id="phone-dock-status" role="status">Not connected</strong><span id="phone-dock-peer" hidden></span></div>
+      <div class="form-actions">
+        <button type="button" id="phone-dock-answer" hidden>Answer</button><button type="button" id="phone-dock-decline" class="danger" hidden>Decline</button>
+        <button type="button" id="phone-dock-hangup" class="danger" hidden>Hang up</button><button type="button" id="phone-dock-hold" class="secondary" hidden>Hold</button>
+        <button type="button" id="phone-dock-mute" class="secondary" hidden>Mute</button><button type="button" data-go="webphone" class="secondary">Open phone</button>
+      </div>
+    </section>
     <section id="overview" class="page">
       <p class="intro">Manage extensions, call routing and the telephone engine.</p>
       <div class="metrics">
@@ -87,6 +95,17 @@
         <article><span>SIP trunks</span><strong id="trunk-count">0</strong></article>
         <article><span>Inbound routes</span><strong id="in-count">0</strong></article>
         <article><span>Outbound permissions</span><strong id="out-count">0</strong></article>
+      </div>
+      <div class="panel dashboard-live">
+        <div class="panel-head"><h2>Live engine status</h2><button id="refresh-dashboard" class="secondary" type="button">Refresh status</button></div>
+        <p id="dashboard-status" role="status">Waiting for engine telemetry.</p>
+        <div class="live-metrics">
+          <div><span>Active calls</span><strong id="dashboard-calls">—</strong></div>
+          <div><span>Active channels</span><strong id="dashboard-channels">—</strong></div>
+          <div><span>Calls processed</span><strong id="dashboard-processed">—</strong></div>
+        </div>
+        <p id="dashboard-deployment">Checking deployment...</p>
+        <div class="form-actions"><button data-go="engine" class="secondary">SIP contacts &amp; registrations</button><button data-go="live_calls" class="secondary">Eligible live calls</button><button data-go="queue_report" class="secondary">Queue dashboard</button></div>
       </div>
       <div class="overview-workspace">
         <div class="panel config-panel"><h2>Configuration status</h2><p id="config-status"></p><p id="network-status"></p><button data-go="deploy">Review deployment</button></div>
@@ -439,17 +458,22 @@
       </div>
     </section>
     <section id="portal" class="page" hidden>
-      <div class="panel"><h2 id="portal-title">My extension</h2><p id="portal-status"></p>
-        <form id="portal-form" class="fieldgrid">
-          <label>Ring duration (seconds)<input name="ring_timeout" type="number" min="5" max="90" required></label>
-          <label>Forward direct calls<select name="forward_mode"><option value="off">Off</option><option value="always">Always</option><option value="unanswered">When unanswered / unavailable</option></select></label>
-          <label>Forward to extension<select name="forward_to"></select></label>
-          <label class="full toggle-field"><input name="do_not_disturb" type="checkbox"> Do not disturb</label>
-          <label class="full toggle-field"><input name="share_presence" type="checkbox"> Share my phone state and optional declared availability with internal directory users</label>
-          <label class="full toggle-field"><input name="share_blf" type="checkbox"> Share busy lamp status with individually authorized SIP watchers (applies after deployment)</label>
-          <div class="full"><button type="submit">Save draft preferences</button></div>
-        </form><p class="small">An administrator must generate and apply the new revision. Audio, credentials and call routing permissions are not editable here.</p>
-      </div><div class="panel"><div class="panel-head"><h2>Internal phone directory</h2><button id="refresh-directory" class="secondary">Refresh</button></div><label>Search directory<input id="directory-search" type="search" placeholder="Name or extension" maxlength="60"></label><label class="toggle-field"><input id="directory-favorites-only" type="checkbox"> Favorites only</label><p class="small">Phone state is opt-in and reflects periodic endpoint status. A user may separately declare temporary availability; this is not verified phone reachability or call routing.</p><div id="portal-directory"></div>
+      <div class="panel employee-hero">
+        <div><h2 id="portal-title">My extension</h2><p id="portal-status"></p></div>
+        <div class="form-actions">
+          <button type="button" data-go="webphone">Open phone</button><button type="button" data-go="chat" class="secondary">Chat</button><button type="button" data-go="personal_sms" class="secondary">SMS / MMS</button>
+        </div>
+      </div>
+      <div class="portal-switcher" role="group" aria-label="Employee workspace views">
+        <button type="button" data-portal-view="people" aria-pressed="true">People</button>
+        <button type="button" data-portal-view="contacts" aria-pressed="false">My contacts</button>
+        <button type="button" data-portal-view="voicemail" aria-pressed="false">Voicemail</button>
+        <button type="button" data-portal-view="meetings" aria-pressed="false">Meetings</button>
+        <button type="button" data-portal-view="queues" aria-pressed="false">Queue tools</button>
+        <button type="button" data-portal-view="settings" aria-pressed="false">Phone settings</button>
+      </div>
+      <div class="portal-pane" data-portal-pane="people">
+        <div class="panel"><div class="panel-head"><h2>Internal phone directory</h2><button id="refresh-directory" class="secondary">Refresh</button></div><label>Search directory<input id="directory-search" type="search" placeholder="Name or extension" maxlength="60"></label><label class="toggle-field"><input id="directory-favorites-only" type="checkbox"> Favorites only</label><p class="small">Phone state is opt-in and reflects periodic endpoint status. A user may separately declare temporary availability; this is not verified phone reachability or call routing.</p><div id="portal-directory"></div>
         <h3>My declared availability</h3><p class="small">Optional status shared only with internal directory users when presence sharing is enabled. It expires automatically and is cleared on configuration revision changes. It does not set DND or forward calls.</p>
         <form id="availability-form" class="fieldgrid">
           <label>Status<select name="status"><option value="available">Available</option><option value="away">Away</option><option value="busy">Busy</option><option value="meeting">In a meeting</option></select></label>
@@ -469,7 +493,9 @@
           </div>
         </div>
       </div>
-      <div class="panel"><div class="panel-head"><h2>My external contacts</h2><button id="refresh-contacts" type="button" class="secondary">Refresh</button></div>
+      </div>
+      <div class="portal-pane" data-portal-pane="contacts" hidden>
+        <div class="panel"><div class="panel-head"><h2>My external contacts</h2><button id="refresh-contacts" type="button" class="secondary">Refresh</button></div>
         <label>Search contacts<input id="contact-search" type="search" maxlength="60" placeholder="Name or number"></label>
         <p id="contacts-status" role="status"></p><div id="contacts-table"></div>
         <form id="contact-form" class="fieldgrid">
@@ -478,7 +504,7 @@
           <div class="form-actions full"><button type="submit" id="save-contact">Add contact</button><button id="clear-contact" type="button" class="secondary">Clear</button></div>
         </form><p class="small">Private address book, up to 100 contacts. Saving a number does not authorize a call, send a message or change PBX routing.</p>
       </div>
-      <div class="panel">
+        <div class="panel">
         <h2>Import my external contacts</h2>
         <p>Use a UTF-8 CSV with <code>name,number</code> as its header, international-format numbers and up to 100 rows. Import affects only your private address book.</p>
         <form id="private-import-form" class="fieldgrid" autocomplete="off">
@@ -489,17 +515,38 @@
         </form>
         <p id="private-import-status" role="status"></p><div id="private-import-results"></div>
       </div>
-      <div id="portal-blf-panel" class="panel" hidden><h2>Approved desk-phone BLF targets</h2><div id="portal-blf"></div><p class="small">Shows saved permission and target sharing preference, not active subscription or device compatibility. Configure an approved internal extension as a busy lamp key on your compatible phone after deployment.</p></div>
-      <div class="panel"><h2>Phone connection settings</h2><div id="portal-profile"></div><p class="small">Ask your administrator for your SIP password and reachable server address. Saved credentials are not displayed here.</p></div>
-      <div class="panel"><h2>Visual voicemail</h2><p id="visual-voicemail-status">Waiting for mailbox status.</p><div id="visual-voicemail-list"></div><audio controls id="visual-voicemail-audio" hidden></audio><p class="small">Preview the latest ten supported Inbox/Old messages. Message controls appear when explicitly enabled, the current engine is ready, and the message has a native ID. Use *97 for other messages.</p></div>
-      <div class="panel" id="portal-supervision-panel" hidden><h2>My consented queue supervision codes</h2><p class="small">From your assigned compatible SIP phone. Only approved queue calls that accepted the recording and supervision notice qualify. Dial 0 to exit or hang up. Codes reflect saved permission, not live session availability.</p><div id="portal-supervision"></div></div>
-      <div class="panel"><h2>My queue feature codes</h2><p class="small">From your own phone dial an available code to log in, log out, pause or resume queue calls. These codes reflect saved permissions, not runtime status.</p><div id="portal-queues"></div></div>
-      <div class="panel" id="portal-bookings-panel" hidden><div class="panel-head"><h2>Upcoming private meetings</h2><button id="download-bookings" class="secondary" type="button">Export calendar</button></div><p class="small">Saved admission bookings, shown in your local time; engine application is not verified. PINs must be obtained separately. Showing up to the next 24 bookings; export includes all upcoming bookings. Overlap warnings concern your own one-off bookings only.</p><div id="portal-bookings"></div>
+      </div>
+      <div class="portal-pane" data-portal-pane="voicemail" hidden>
+        <div class="panel"><h2>Visual voicemail</h2><p id="visual-voicemail-status">Waiting for mailbox status.</p><div id="visual-voicemail-list"></div><audio controls id="visual-voicemail-audio" hidden></audio><p class="small">Preview the latest ten supported Inbox/Old messages. Message controls appear when explicitly enabled, the current engine is ready, and the message has a native ID. Use *97 for other messages.</p></div>
+      </div>
+      <div class="portal-pane" data-portal-pane="meetings" hidden>
+        <div id="portal-no-meetings" class="panel" hidden><h2>Upcoming meetings</h2><p>No private conference bookings are assigned to this extension.</p></div>
+        <div class="panel" id="portal-bookings-panel" hidden><div class="panel-head"><h2>Upcoming private meetings</h2><button id="download-bookings" class="secondary" type="button">Export calendar</button></div><p class="small">Saved admission bookings, shown in your local time; engine application is not verified. PINs must be obtained separately. Showing up to the next 24 bookings; export includes all upcoming bookings. Overlap warnings concern your own one-off bookings only.</p><div id="portal-bookings"></div>
         <h3>Check external calendar conflicts</h3><p class="small">Choose an iCalendar VFREEBUSY snapshot (not a full event calendar). It is checked in this browser; no file or calendar contents are uploaded, retained or synchronized.</p>
         <label>Free/busy file<input type="file" id="calendar-busy-file" accept=".ics,text/calendar"></label>
         <button id="clear-calendar-busy" class="secondary" type="button">Clear comparison</button><p id="calendar-busy-status" role="status"></p><div id="calendar-busy-results"></div>
       </div>
-      <div class="panel" id="portal-recording-panel" hidden><h2>Approved recorded call codes</h2><p class="small">Use only after both participants have agreed to recording. These are saved permissions; the administrator must apply them.</p><div id="portal-recording-codes"></div></div>
+      </div>
+      <div class="portal-pane" data-portal-pane="queues" hidden>
+        <div class="panel" id="portal-supervision-panel" hidden><h2>My consented queue supervision codes</h2><p class="small">From your assigned compatible SIP phone. Only approved queue calls that accepted the recording and supervision notice qualify. Dial 0 to exit or hang up. Codes reflect saved permission, not live session availability.</p><div id="portal-supervision"></div></div>
+        <div class="panel"><h2>My queue feature codes</h2><p class="small">From your own phone dial an available code to log in, log out, pause or resume queue calls. These codes reflect saved permissions, not runtime status.</p><div id="portal-queues"></div></div>
+        <div class="panel" id="portal-recording-panel" hidden><h2>Approved recorded call codes</h2><p class="small">Use only after both participants have agreed to recording. These are saved permissions; the administrator must apply them.</p><div id="portal-recording-codes"></div></div>
+      </div>
+      <div class="portal-pane" data-portal-pane="settings" hidden>
+        <div class="panel"><h2>Call preferences</h2>
+        <form id="portal-form" class="fieldgrid">
+          <label>Ring duration (seconds)<input name="ring_timeout" type="number" min="5" max="90" required></label>
+          <label>Forward direct calls<select name="forward_mode"><option value="off">Off</option><option value="always">Always</option><option value="unanswered">When unanswered / unavailable</option></select></label>
+          <label>Forward to extension<select name="forward_to"></select></label>
+          <label class="full toggle-field"><input name="do_not_disturb" type="checkbox"> Do not disturb</label>
+          <label class="full toggle-field"><input name="share_presence" type="checkbox"> Share my phone state and optional declared availability with internal directory users</label>
+          <label class="full toggle-field"><input name="share_blf" type="checkbox"> Share busy lamp status with individually authorized SIP watchers (applies after deployment)</label>
+          <div class="full"><button type="submit">Save draft preferences</button></div>
+        </form><p class="small">An administrator must generate and apply the new revision. Audio, credentials and call routing permissions are not editable here.</p>
+      </div>
+        <div id="portal-blf-panel" class="panel" hidden><h2>Approved desk-phone BLF targets</h2><div id="portal-blf"></div><p class="small">Shows saved permission and target sharing preference, not active subscription or device compatibility. Configure an approved internal extension as a busy lamp key on your compatible phone after deployment.</p></div>
+        <div class="panel"><h2>Phone connection settings</h2><div id="portal-profile"></div><p class="small">Ask your administrator for your SIP password and reachable server address. Saved credentials are not displayed here.</p></div>
+      </div>
     </section>
     <section id="security" class="page" hidden>
       <div class="panel" id="password-panel"><h2>Change account password</h2><form id="password-form" class="fieldgrid">
@@ -600,11 +647,70 @@
       </div>
     </section>
     <section id="webphone" class="page" hidden>
-      <div class="panel"><h2>Web phone</h2><p id="webphone-extension">Assigned extension</p>
+      <div class="phone-workspace">
+        <div class="panel phone-command">
+          <div class="panel-head"><h2>Dialer</h2><p id="webphone-extension">Assigned extension</p></div>
+          <div class="phone-display">
         <p id="webphone-status" role="status">Not connected</p>
         <p id="webphone-call-party" class="small" hidden></p>
         <p id="webphone-duration" class="small" hidden></p>
         <p id="webphone-media" role="status" class="small" hidden></p>
+          </div>
+        <form id="webphone-dial" class="fieldgrid">
+          <label>Internal number<input id="webphone-number" type="tel" maxlength="12" autocomplete="off" required disabled></label>
+          <div class="form-actions"><button id="webphone-call" type="submit" disabled>Call</button></div>
+        </form>
+          <div id="webphone-dial-pad">
+          <div class="dial-keypad" role="group" aria-label="Prepare a phone number">
+            <button type="button" class="secondary" data-dial-digit="1" disabled>1</button>
+            <button type="button" class="secondary" data-dial-digit="2" disabled>2</button>
+            <button type="button" class="secondary" data-dial-digit="3" disabled>3</button>
+            <button type="button" class="secondary" data-dial-digit="4" disabled>4</button>
+            <button type="button" class="secondary" data-dial-digit="5" disabled>5</button>
+            <button type="button" class="secondary" data-dial-digit="6" disabled>6</button>
+            <button type="button" class="secondary" data-dial-digit="7" disabled>7</button>
+            <button type="button" class="secondary" data-dial-digit="8" disabled>8</button>
+            <button type="button" class="secondary" data-dial-digit="9" disabled>9</button>
+            <button type="button" class="secondary" data-dial-digit="*" disabled>*</button>
+            <button type="button" class="secondary" data-dial-digit="0" disabled>0</button>
+            <button type="button" class="secondary" data-dial-digit="#" disabled>#</button>
+          </div>
+          <div class="form-actions dial-edit"><button id="webphone-dial-backspace" type="button" class="secondary" disabled>Backspace</button><button id="webphone-dial-clear" type="button" class="secondary" disabled>Clear number</button></div>
+          </div>
+          <h3>Call controls</h3>
+        <div class="form-actions">
+          <button id="webphone-answer" disabled>Answer</button><button id="webphone-decline" class="danger" disabled>Decline</button>
+          <button id="webphone-hangup" class="danger" disabled>Hang up</button><button id="webphone-hold" class="secondary" disabled>Hold</button><button id="webphone-mute" class="secondary" disabled>Mute</button>
+        </div>
+          <div id="webphone-incall" class="incall-controls" hidden>
+        <h3>In-call keypad</h3><div id="webphone-keypad" class="phone-keypad"></div>
+        <audio id="webphone-audio" autoplay controls></audio>
+          </div>
+          <section id="webphone-features" class="call-features" aria-label="Extension call features" hidden>
+            <h3>Call features</h3>
+            <div id="webphone-native-transfer" hidden>
+              <label>Transfer to an internal extension<select id="webphone-transfer-target" disabled><option value="">Choose extension</option></select></label>
+              <button id="webphone-transfer" type="button" class="secondary" disabled>Blind transfer</button>
+              <p class="small">Isolated SIP REFER lab only. The PBX reports the outcome; a submitted request does not mean the destination answered.</p>
+            </div>
+            <div id="webphone-dtmf-transfer" hidden>
+              <div class="form-actions"><button id="webphone-blind-code" type="button" class="secondary" disabled>Start blind transfer</button><button id="webphone-attended-code" type="button" class="secondary" disabled>Start attended transfer</button></div>
+              <p class="small">For an eligible internal call, listen for the PBX prompt and use the in-call keypad to enter the destination. Quick codes are limited to direct outgoing calls; manual #1 and *2 remain available when your actual bridge permits them.</p>
+            </div>
+            <div id="webphone-parking" hidden>
+              <div class="form-actions"><button id="webphone-park" type="button" class="secondary" disabled>Request park</button></div>
+              <p class="small">Listen for the announced space. Quick park is limited to eligible outgoing direct calls; authorized receiving phones may use #72 on an eligible bridge. Assigned spaces are not live occupancy.</p>
+              <label>Retrieve from my lot<select id="webphone-parking-slot" disabled><option value="">Choose space</option></select></label>
+              <button id="webphone-prepare-park" type="button" class="secondary" disabled>Prepare retrieval</button>
+            </div>
+            <div id="webphone-pickup" hidden><button id="webphone-prepare-pickup" type="button" class="secondary" disabled>Prepare group pickup</button></div>
+            <p id="webphone-feature-status" role="status" aria-live="polite"></p>
+          </section>
+          <p class="small">Internal numbers and supported feature codes only. The phone stays connected while you move between employee workspace pages. Disconnect or sign out when finished. Browser close, permission loss and session expiration end the phone session. No emergency or external calls.</p>
+        </div>
+        <div class="panel phone-connection">
+          <h2>Connection &amp; audio</h2>
+          <p class="small">Connect your assigned SIP extension using a trusted HTTPS connection. Allow microphone access when prompted.</p>
         <div class="fieldgrid">
           <label>Microphone<select id="webphone-input" disabled><option value="">System default</option></select></label>
           <div class="form-actions"><button id="webphone-input-refresh" type="button" class="secondary" disabled>List microphones</button></div>
@@ -615,22 +721,23 @@
           <label>Extension SIP password<input id="webphone-password" type="password" autocomplete="off" required></label>
           <div class="form-actions"><button id="webphone-connect" type="submit" disabled>Connect</button><button id="webphone-disconnect" type="button" class="secondary" disabled>Disconnect</button></div>
         </form>
-        <form id="webphone-dial" class="fieldgrid">
-          <label>Internal number<input id="webphone-number" type="tel" maxlength="12" autocomplete="off" required disabled></label>
-          <div class="form-actions"><button id="webphone-call" type="submit" disabled>Call</button></div>
-        </form>
-        <div class="form-actions">
-          <button id="webphone-answer" disabled>Answer</button><button id="webphone-decline" class="danger" disabled>Decline</button>
-          <button id="webphone-hangup" class="danger" disabled>Hang up</button><button id="webphone-hold" class="secondary" disabled>Hold</button><button id="webphone-mute" class="secondary" disabled>Mute</button>
         </div>
-        <h3>In-call keypad</h3><div id="webphone-keypad" class="phone-keypad"></div>
-        <audio id="webphone-audio" autoplay controls></audio>
-        <p class="small">Internal lab only. Keep this page open and allow microphone access. Leaving the page disconnects the phone. No emergency or external calls.</p>
-      </div>
-      <div class="panel"><div class="panel-head"><h2>Current phone session calls</h2><button id="webphone-clear-calls" type="button" class="secondary" disabled>Clear history</button></div>
-        <p class="small">Up to 30 locally observed calls. Unanswered does not imply a missed call on another device. This list clears on disconnect or leaving the phone page.</p>
+        <div class="panel phone-history"><div class="panel-head"><h2>Current phone session calls</h2><button id="webphone-clear-calls" type="button" class="secondary" disabled>Clear history</button></div>
+        <p class="small">Up to 30 locally observed calls. Unanswered does not imply a missed call on another device. This list clears on disconnect or sign-out.</p>
         <p id="webphone-recent-empty" class="small">No completed calls in this phone session.</p>
         <div class="table-scroll" id="webphone-recent-wrap" hidden><table><thead><tr><th>Ended (local)</th><th>Direction</th><th>Peer</th><th>Result</th><th>Connected</th><th>Prepare call</th></tr></thead><tbody id="webphone-recent-calls"></tbody></table></div>
+      </div>
+      <div class="panel phone-history" id="webphone-saved-history">
+        <div class="panel-head"><h2>Saved call history</h2><button id="webphone-history-refresh" type="button" class="secondary" disabled>Refresh</button></div>
+        <p class="small">Off by default. If enabled, this account retains up to 100 browser-observed calls for 30 days across sign-ins. No caller names, feature digits, recordings, or billing records are saved. Calls on other devices and calls interrupted by disconnection may be missing.</p>
+        <div class="form-actions">
+          <button id="webphone-history-enable" type="button" disabled>Enable saved history</button>
+          <button id="webphone-history-clear" type="button" class="secondary" disabled>Clear saved history</button>
+          <button id="webphone-history-disable" type="button" class="danger" disabled>Disable and clear</button>
+        </div>
+        <p id="webphone-history-status" role="status" aria-live="polite">Open the assigned phone workspace to check history.</p>
+        <div class="table-scroll" id="webphone-saved-wrap" hidden><table><thead><tr><th>Saved (local)</th><th>Direction</th><th>Reported number</th><th>Browser result</th><th>Connected</th><th>Prepare call</th></tr></thead><tbody id="webphone-saved-rows"></tbody></table></div>
+      </div>
       </div>
     </section>
     <section id="deploy" class="page" hidden>

@@ -51,6 +51,7 @@ class Store:
         return sqlite3.connect(self.path, timeout=15)
 
     allow_live_messaging = True
+    browser_history_supported = False
     message_order = "rowid"
     session_order = "rowid"
     chat_order = "rowid"
@@ -67,9 +68,10 @@ class Store:
         with self.connect() as c:
             c.executescript(ddl)
             existing={r[1] for r in c.execute("PRAGMA table_info(accounts)")}
-            for field in ("directory_favorites","private_contacts"):
+            for field,default in (("directory_favorites","[]"),("private_contacts","[]"),("private_call_journal","{}")):
                 if field not in existing:
-                    c.execute("ALTER TABLE accounts ADD COLUMN "+field+" TEXT NOT NULL DEFAULT '[]'")
+                    c.execute("ALTER TABLE accounts ADD COLUMN "+field+" TEXT NOT NULL DEFAULT '"+default+"'")
+        self.browser_history_supported=True
 
     def account_connection(self):
         c=self.connect()

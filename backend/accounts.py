@@ -298,6 +298,10 @@ class Accounts:
     def conn(self):
         return self.store.account_connection()
 
+    def reset_browser_journal(self,c,username):
+        if getattr(self.store,"browser_history_supported",False):
+            c.execute("UPDATE accounts SET private_call_journal='{}' WHERE username=?",(username,))
+
     def throttle(self, name, now):
         # Persist attempts (including failures) before expensive password work.
         with self.conn() as c:
@@ -353,6 +357,8 @@ class Accounts:
                 c.execute("UPDATE accounts SET directory_favorites='[]',private_contacts='[]' WHERE username=?",(a.username,))
                 c.execute("DELETE FROM oidc_bindings WHERE username=?",(a.username,))
                 c.execute("DELETE FROM declared_availability WHERE username=?",(a.username,))
+            if row and (row["role"]!=a.role or row["extension"]!=a.extension or not a.enabled or a.password):
+                self.reset_browser_journal(c,a.username)
             # Prevent old sessions from inheriting new permissions, assignment or credentials.
             c.execute("DELETE FROM account_sessions WHERE username=?", (a.username,))
             self.store.audit_event(c, "account-create" if not row else "account-update",
@@ -632,6 +638,7 @@ class Accounts:
             c.execute("UPDATE accounts SET mfa_secret='',mfa_last_step=-1,mfa_pending='',mfa_pending_until=0 WHERE username=?", (name,))
             c.execute("DELETE FROM account_sessions WHERE username=?", (name,))
             c.execute("DELETE FROM oidc_bindings WHERE username=?", (name,))
+            self.reset_browser_journal(c,name)
             self.store.audit_event(c, "mfa-recovery-reset", self.store.current(c)[0], actor.username, name)
 
     def clean_sessions(self, c, now):
@@ -655,6 +662,7 @@ class Accounts:
             c.execute("""INSERT INTO oidc_bindings VALUES(?,?,?) ON CONFLICT(username) DO UPDATE SET provider=excluded.provider,subject=excluded.subject""",
                       (username,provider,subject))
             c.execute("DELETE FROM account_sessions WHERE username=?",(username,))
+            self.reset_browser_journal(c,username)
             self.store.audit_event(c,"oidc-binding-write",self.store.current(c)[0],actor.username,username)
 
     def revoke_oidc_binding(self,username,actor):
@@ -663,6 +671,7 @@ class Accounts:
             self.store.begin_write(c)
             c.execute("DELETE FROM oidc_bindings WHERE username=?",(username,))
             c.execute("DELETE FROM account_sessions WHERE username=?",(username,))
+            self.reset_browser_journal(c,username)
             self.store.audit_event(c,"oidc-binding-revoke",self.store.current(c)[0],actor.username,username)
 
     def oidc_account(self,provider,subject):
@@ -715,18 +724,23 @@ class Accounts:
                 c.execute("UPDATE accounts SET mfa_last_step=? WHERE username=?", (step,body.username))
             return self._issue_session(c,row,now,"account-login")
 
-    def resolve(self, raw):
+    def resolve(self, raw, *, touch=True):
         if not re.fullmatch(r"pbxs_[A-Za-z0-9_-]{43}",raw):
             raise AuthError("Invalid or expired session")
         now = int(time.time())
         with self.conn() as c:
-            self.store.begin_write(c)
-            self.clean_sessions(c, now)
+            if touch:
+                self.store.begin_write(c)
+                self.clean_sessions(c, now)
+            # A background phone permission probe must not renew session idle
+            # expiry. Both paths independently enforce the expiry boundaries.
             row = c.execute("""SELECT a.* FROM accounts a JOIN account_sessions s ON a.username=s.username
-                               WHERE s.digest=? AND a.enabled=1""", (session_digest(raw),)).fetchone()
+                               WHERE s.digest=? AND a.enabled=1 AND s.issued>? AND s.last_seen>?""",
+                            (session_digest(raw),now-SESSION_MAX,now-SESSION_IDLE)).fetchone()
             if not row:
                 raise AuthError("Invalid or expired session")
-            c.execute("UPDATE account_sessions SET last_seen=? WHERE digest=?", (now,session_digest(raw)))
+            if touch:
+                c.execute("UPDATE account_sessions SET last_seen=? WHERE digest=?", (now,session_digest(raw)))
             return self.principal(row)
 
     def logout(self, raw):
@@ -754,6 +768,7 @@ class Accounts:
                       (salt,password_hash(body.new_password,salt),
                        accepted_step(row["mfa_secret"],body.code,row["mfa_last_step"],now) if row["mfa_secret"] else -1,actor.username))
             c.execute("DELETE FROM account_sessions WHERE username=?", (actor.username,))
+            self.reset_browser_journal(c,actor.username)
             self.store.audit_event(c,"password-change",self.store.current(c)[0],actor.username)
 
     def start_mfa(self, actor, body):
@@ -784,4 +799,5 @@ class Accounts:
             c.execute("""UPDATE accounts SET mfa_secret=mfa_pending,mfa_last_step=?,
                          mfa_pending='',mfa_pending_until=0 WHERE username=?""", (step,actor.username))
             c.execute("DELETE FROM account_sessions WHERE username=?", (actor.username,))
+            self.reset_browser_journal(c,actor.username)
             self.store.audit_event(c,"mfa-enable",self.store.current(c)[0],actor.username)

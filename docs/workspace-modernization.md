@@ -139,3 +139,13 @@ A dedicated read-only engine monitor uses only fixed configured lot commands and
 The previous fifth increment passed all 18 exact-head GitHub workflows at `ed777786e64fb70c51f694e8b1f483e298a338c7`. This increment requires its own workflow results. The browser remains a single-dialog client; multiple call lines, broader native clients/video and production acceptance gates are still open. No live environment, carrier or emergency testing was performed.
 
 The native parking and second-lot cases passed on the first sixth-increment head; browser direct WSS media and controls also passed. The relay phase regenerated the snapshot without restarting the engine, correctly causing occupancy to become unknown. Its fixture now asserts that exact-snapshot safety boundary instead of expecting empty. The corrected head needs a complete CI run.
+
+### Optional two-line employee phone
+
+The phone connection panel now offers an opt-in two-line mode with a single
+SIP registration and two isolated call slots. Explicit hold confirmation,
+line selection, answer/dial, and resume are required; the UI does not
+automatically switch or mix calls. The native single-line workflow remains
+the default, including its guided transfer and park/pickup controls. See
+[the phone guide](webphone.md#optional-two-line-calling) for scope and
+acceptance limitations.

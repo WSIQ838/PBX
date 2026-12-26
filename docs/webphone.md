@@ -227,3 +227,25 @@ active direct call can review transfer or park controls; native REFER
 selection is bound to the current dialog and still requires confirmation.
 No slot occupancy, other user's call details, or new SIP permissions are
 exposed. The connected phone remains in the foreground workspace dock.
+
+## Optional two-line calling
+
+Before connecting, select **Enable two-line calling for this connection**.
+The browser uses a single SIP registration with at most two local dialog slots.
+A second incoming call appears on the other line. Confirm Hold on the active
+line, select the waiting line, then Answer; to return, hold the current line,
+select the first line, then Resume. You can also select an empty line after
+holding the current call and explicitly dial an allowed internal destination.
+Ending a call never automatically resumes another. The selected established
+dialog alone gets the microphone and playback; unconfirmed signaling or unsafe
+media state disconnects instead of permitting overlapping audio. A third
+incoming dialog is rejected; a late callback cannot select a reused slot.
+Each completed dialog has its own session history observation, subject to
+existing optional saved-history consent.
+
+Single-line mode remains the default. Two-line mode currently excludes guided
+transfer, parking/pickup shortcuts, inbound REFER, and conferencing between
+the two dialogs. Existing number restrictions remain unchanged. Connection
+loss or permission revocation ends both lines. Browser/device, TURN
+multi-dialog, and live carrier interoperability still require acceptance
+testing; no external or emergency calls are performed by the automated tests.

@@ -11,6 +11,7 @@ export function workspaceIntent(profile,state,intent,callEpoch){
     const value=directoryDialNumber(intent.number,profile);
     return value?{field:"number",value}:null;
   }
+  if(state.lineLimit===2)return null; // Multi-dialog feature use is deliberately not enabled.
   if(!registered||!Number.isSafeInteger(intent.callEpoch)||intent.callEpoch!==callEpoch)return null;
   if(intent.kind==="retrieve"||intent.kind==="pickup"){
     const value=preparedFeatureNumber(profile,intent.kind==="pickup"?"*8":intent.number);

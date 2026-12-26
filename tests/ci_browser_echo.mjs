@@ -366,8 +366,8 @@ try{
   await evaluate(`document.querySelector('[data-page="webphone"]').click();true`);
   await until(()=>evaluate(`document.getElementById("phone-dock").hidden&&document.getElementById("webphone-status").textContent==="Call connected"`),"same call on return to phone");
   assert.equal(nativeContacts(),1,"Returning to phone must not register a second contact");
-  const stats=async()=>evaluate(`(async()=>{
-    const pc=window.__pbxTestPeers.at(-1);
+  const stats=async(index=-1)=>evaluate(`(async()=>{
+    const pc=window.__pbxTestPeers.at(${index});
     if(!pc)return null;let dtls=false,rx=0,tx=0,energy=0,selected=null;
     const report=await pc.getStats();
     for(const row of report.values()){
@@ -532,6 +532,67 @@ try{
   await until(()=>evaluate(`!document.getElementById("webphone-history-enable").disabled&&document.getElementById("webphone-saved-rows").rows.length===0`),"saved history disabled");
   console.log("Native browser hangup, deregistration, opt-in history, redaction, refresh, clear and disable verified");
   if(!expectRelay){
+    // Opt in to two distinct dialogs on the same registered extension. All
+    // calls stay in the isolated synthetic Echo fixture; no carrier access.
+    const click=async id=>evaluate(`document.getElementById(${JSON.stringify(id)}).click();true`);
+    const lineState=(slot,state)=>evaluate(`document.getElementById("webphone-line-${slot}").dataset.state===${JSON.stringify(state)}`);
+    const peerQuiet=index=>evaluate(`(()=>{const pc=window.__pbxTestPeers.at(${index});return !!pc&&[...pc.getSenders(),...pc.getReceivers()].every(e=>!e.track||!e.track.enabled||e.track.readyState==="ended")})()`);
+    const foreground=index=>evaluate(`(()=>{const pc=window.__pbxTestPeers.at(${index});const audio=document.getElementById("webphone-audio");return !!pc&&pc.getSenders().some(s=>s.track?.kind==="audio"&&s.track.enabled)&&pc.getReceivers().some(r=>r.track?.kind==="audio"&&r.track.enabled&&audio.srcObject?.getTracks().includes(r.track))})()`);
+    const verifyAudio=async(index,label)=>{
+      const initial=await until(async()=>{const v=await stats(index);return v?.dtls&&v.rx>=20&&v.tx>=20&&v.energy>0?v:null;},label+" encrypted echo media",30000);
+      await sleep(1200);
+      const final=await stats(index);
+      assert.ok(final.dtls&&final.rx>initial.rx&&final.tx>initial.tx&&final.energy>initial.energy,label+" two-way audio continues");
+      assert.equal(await foreground(index),true,label+" is the selected media stream");
+    };
+    await evaluate(`document.getElementById("webphone-two-lines").checked=true;
+      document.getElementById("webphone-password").value=${JSON.stringify(fixture.sip)};
+      document.getElementById("webphone-signin").requestSubmit();true`);
+    await until(()=>nativeContacts()===1,"two-line mode single SIP contact",45000);
+    await until(()=>evaluate(`!document.getElementById("webphone-lines").hidden&&!document.getElementById("webphone-call").disabled`),"two-line registration");
+    const first=await evaluate("window.__pbxTestPeers.length");
+    const dialEcho=()=>evaluate(`document.getElementById("webphone-number").value="*43";document.getElementById("webphone-dial").requestSubmit();true`);
+    await dialEcho();
+    await until(()=>lineState(1,"active"),"first two-line outgoing call",45000);
+    await verifyAudio(first,"first dialog");
+    const second=await evaluate("window.__pbxTestPeers.length");
+    await qualifyBrowserContact();
+    nativeCli("channel originate PJSIP/101 application Echo");
+    await until(()=>lineState(2,"incoming"),"second dialog waiting",45000);
+    assert.equal(await evaluate(`document.getElementById("webphone-line-2").disabled`),true,"Cannot switch away from an unheld foreground");
+    assert.equal(nativeContacts(),1,"Two dialogs use one registration");
+    await click("webphone-hold");await until(()=>lineState(1,"held"),"confirmed first hold");
+    assert.equal(await peerQuiet(first),true,"Held first dialog is locally silent");
+    assert.equal(await evaluate(`document.getElementById("webphone-audio").srcObject===null`),true,"Held audio is detached");
+    await click("webphone-line-2");await click("webphone-answer");
+    await until(()=>lineState(2,"active"),"waiting dialog answered",45000);
+    await verifyAudio(second,"second dialog");
+    assert.equal(await peerQuiet(first),true,"First dialog remains locally silent while second is live");
+    assert.equal(nativeChannels(),"2","Two independent native Echo channels");
+    await click("webphone-hold");await until(()=>lineState(2,"held"),"confirmed second hold");
+    await click("webphone-line-1");await click("webphone-hold");
+    await until(()=>lineState(1,"active"),"confirmed first resume");
+    await verifyAudio(first,"resumed first dialog");
+    assert.equal(await peerQuiet(second),true,"Second remains locally silent");
+    await click("webphone-hangup");await until(()=>lineState(1,"idle"),"first dialog ended");
+    await until(()=>nativeChannels()==="1","other native channel remains");
+    assert.equal(await lineState(2,"held"),true,"Other dialog does not automatically resume");
+    assert.equal(await peerQuiet(second),true);
+    const third=await evaluate("window.__pbxTestPeers.length");
+    await dialEcho();await until(()=>lineState(1,"active"),"new outgoing on freed line",45000);
+    await verifyAudio(third,"reused first slot");
+    assert.equal(await peerQuiet(second),true);
+    await click("webphone-hangup");await until(()=>lineState(1,"idle"),"reused line ended");
+    await click("webphone-line-2");await click("webphone-hold");
+    await until(()=>lineState(2,"active"),"second explicit resume");
+    await verifyAudio(second,"resumed second dialog");
+    await click("webphone-hangup");await until(()=>lineState(2,"idle"),"second dialog ended");
+    await until(()=>nativeChannels()==="0","both native channels torn down",45000);
+    assert.equal(await evaluate(`document.getElementById("webphone-recent-calls").rows.length`),3,"Each completed dialog has one history row");
+    await click("webphone-disconnect");await until(()=>nativeContacts()===0,"two-line deregistration",45000);
+    await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"two-line disconnect completes",45000);
+    console.log("Native two-line waiting, hold, explicit switch/resume, slot reuse, independent encrypted echo, one SIP contact and teardown passed");
+
     // Verify real queue-operations navigation on the same disposable engine.
     // No caller is queued and no external call or provider is involved.
     const signOut=async()=>{

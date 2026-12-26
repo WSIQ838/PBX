@@ -1,7 +1,9 @@
 import {workspaceIntent,boardPhoneState} from "./workspace-actions.js";
 import {BrowserJournal} from "./browser-journal.js";
 import {allowedTransferTarget,preparedFeatureNumber,quickFeatureCode} from "./call-features.js";
-import { Web } from "sip.js";
+import { Web,Invitation } from "sip.js";
+import { TwoLineUser } from "./two-line-user.js";
+import { TwoLinePhone } from "./two-line-phone.js";
 import { Phone, directoryDialNumber, connectedDuration, editDialNumber } from "./phone-core.js";
 import { MediaMonitor,mediaLabel } from "./media-monitor.js";
 import { AudioInputs } from "./audio-input.js";
@@ -18,8 +20,9 @@ const monitor=new MediaMonitor(()=>renderMedia(phone.state));
 const inputs=new AudioInputs(navigator.mediaDevices,s=>{renderInputs(s);$("webphone-connect").disabled=!inputEditable()||s.busy;});
 const defaultHandler=Web.defaultSessionDescriptionHandlerFactory();
 const journal=new BrowserJournal(renderJournal);
-const phone=new Phone((p,password,delegate)=>{
-  const epoch=phone.epoch;
+let phone;
+const singlePhone=new Phone((p,password,delegate)=>{
+  const epoch=singlePhone.epoch;
   return new SingleSessionUser(Web.SessionManager,p.wss_url,{
   aor:p.aor,delegate,reconnectionAttempts:0,
   sendDTMFUsingSessionDescriptionHandler:true,
@@ -35,13 +38,57 @@ const phone=new Phone((p,password,delegate)=>{
     },
     sessionDescriptionHandlerFactory:(session,options)=>{
       const handler=defaultHandler(session,options);
-      if(epoch===phone.epoch && phone.state.registration==="registered")monitor.attach(handler.peerConnection);
+      if(phone===singlePhone && epoch===singlePhone.epoch && singlePhone.state.registration==="registered")monitor.attach(handler.peerConnection);
       return handler;
     },
     sessionDescriptionHandlerFactoryOptions:{peerConnectionConfiguration:{iceServers:p.ice_servers??[],iceTransportPolicy:p.ice_transport_policy??"all"},iceGatheringTimeout:p.ice_servers?.length?10000:5000}}
   });
-},render);
-phone.observer={start:p=>journal.capture(p),finish:(context,record)=>journal.observe(context,record)};
+},s=>{if(phone===singlePhone)render(s);});
+const twoLinePhone=new TwoLinePhone((p,password,delegate)=>new TwoLineUser(Web.SessionManager,p.wss_url,{
+  aor:p.aor,delegate,reconnectionAttempts:0,sendDTMFUsingSessionDescriptionHandler:true,
+  media:{constraints:{audio:inputs.constraints(),video:false}},
+  userAgentOptions:{authorizationUsername:p.extension,authorizationPassword:password,contactName:p.extension,
+    logBuiltinEnabled:false,logConfiguration:false,logLevel:"warn",
+    logConnector:(level,category,_label,content)=>{
+      const code=signalingDiagnostic(level,category,content);if(code)console.warn("PBX signaling diagnostic: "+code);
+    },
+    sessionDescriptionHandlerFactory:defaultHandler,
+    sessionDescriptionHandlerFactoryOptions:{peerConnectionConfiguration:{iceServers:p.ice_servers??[],iceTransportPolicy:p.ice_transport_policy??"all"},iceGatheringTimeout:p.ice_servers?.length?10000:5000}}
+},s=>s instanceof Invitation,{factory:Web.defaultSessionDescriptionHandlerFactory,
+  acquire:constraints=>constraints.audio||constraints.video?navigator.mediaDevices.getUserMedia(constraints):Promise.resolve(new MediaStream())}),
+  s=>{if(phone===twoLinePhone)render(s);});
+phone=singlePhone;
+const observer={start:p=>journal.capture(p),finish:(context,record)=>journal.observe(context,record)};
+singlePhone.observer=observer;twoLinePhone.observer=observer;
+
+function syncSelectedMedia(s){
+  if(s.lineLimit!==2)return;
+  const {peer,stream}=phone.media();
+  if(monitor.peer!==peer){if(peer)monitor.attach(peer);else monitor.stop();}
+  if(audio.srcObject!== (stream??null)){
+    audio.srcObject=stream??null;
+    if(stream)void audio.play().catch(()=>{});
+  }
+}
+function renderLines(s){
+  const panel=$("webphone-lines");panel.hidden=s.lineLimit!==2;
+  $("webphone-two-lines").disabled=connecting||s.registration!=="disconnected";
+  if(panel.hidden)return;
+  for(const line of s.lines){
+    const b=$("webphone-line-"+line.slot);
+    const label=line.call==="idle"?"Available":line.held?"On hold":{incoming:"Ringing",outgoing:"Dialing",active:"Connected"}[line.call];
+    b.querySelector("span").textContent=label+(line.peer?" · "+line.peer:"");
+    b.dataset.state=line.held?"held":line.call;
+    b.setAttribute("aria-pressed",String(s.selectedLine===line.slot));
+    b.disabled=s.selectedLine===line.slot||!line.canSelect;
+  }
+}
+for(const slot of [1,2])$("webphone-line-"+slot).addEventListener("click",()=>{
+  if(phone===twoLinePhone&&phone.select(slot)){
+    $("webphone-number").value="";preparedBoardRevision=null;$("webphone-intent-status").textContent="";
+  }
+});
+
 
 function renderMedia(s){
   const label=$("webphone-media");
@@ -49,7 +96,7 @@ function renderMedia(s){
     monitor.stop();label.hidden=true;return;
   }
   label.hidden=false;
-  const message=mediaLabel(monitor.latest,s.held,profile?.ice_transport_policy==="relay");
+  const message=s.lineLimit===2&&s.held?"Media: on hold — local audio detached":mediaLabel(monitor.latest,s.held,profile?.ice_transport_policy==="relay");
   if(label.textContent!==message)label.textContent=message;
 }
 function inputEditable(){return !!profile&&!connecting&&phone.state.registration==="disconnected";}
@@ -80,7 +127,8 @@ function renderCallDetails(s){
   }
 }
 function renderRinger(s){
-  ringer.setRinging(!!profile&&s.registration==="registered"&&s.call==="incoming"&&!s.busy&&$("webphone-ringer").checked);
+  const incoming=s.lineLimit===2?s.lines.some(l=>l.call==="incoming")&&!s.lines.some(l=>l.call==="active"&&!l.held||l.call==="outgoing"):s.call==="incoming";
+  ringer.setRinging(!!profile&&s.registration==="registered"&&incoming&&!s.busy&&$("webphone-ringer").checked);
 }
 $("webphone-ringer").addEventListener("change",()=>{
   if($("webphone-ringer").checked)ringer.arm();
@@ -170,7 +218,7 @@ function renderFeatures(s){
   if(featureCallEpoch!==phone.callEpoch){
     featureCallEpoch=phone.callEpoch;$("webphone-transfer-target").value="";
   }
-  const f=profile?.call_features;
+  const f=s.lineLimit===2?null:profile?.call_features;
   const native=Array.isArray(f?.native_refer_targets)&&f.native_refer_targets.length>0;
   const parking=Array.isArray(f?.parking_slots)&&f.parking_slots.length>0;
   const dtmf=f?.dtmf_transfer===true,pickup=f?.pickup===true;
@@ -197,12 +245,12 @@ function renderDock(s){
   const dock=$("phone-dock");
   const visible=workspace&&workspace!=="webphone"&&(s.registration!=="disconnected"||connecting||leaseNotice);
   dock.hidden=!visible;
-  $("phone-dock-status").textContent=s.status;
+  $("phone-dock-status").textContent=s.lineLimit===2?"Line "+s.selectedLine+" · "+s.status+(s.lines.some(l=>l.slot!==s.selectedLine&&l.call!=="idle")?" · Other line "+(s.lines.find(l=>l.slot!==s.selectedLine).held?"held":s.lines.find(l=>l.slot!==s.selectedLine).call):""):s.status;
   $("phone-dock-peer").hidden=s.call==="idle";$("phone-dock-peer").textContent=s.call==="idle"?"":s.peer;
   const allowed=s.registration==="registered"&&!s.busy;
   for(const [kind,show] of [["answer",s.call==="incoming"],["decline",s.call==="incoming"],
       ["hangup",["outgoing","active"].includes(s.call)],["hold",s.call==="active"],["mute",s.call==="active"]]){
-    const control=$("phone-dock-"+kind);control.hidden=!show;control.disabled=!allowed;
+    const control=$("phone-dock-"+kind);control.hidden=!show;control.disabled=!allowed||(kind==="mute"&&s.lineLimit===2&&s.held);
   }
   $("phone-dock-hold").textContent=s.held?"Resume":"Hold";
   $("phone-dock-mute").textContent=s.muted?"Unmute":"Mute";
@@ -223,11 +271,12 @@ function render(s){
   $("webphone-decline").disabled=$("webphone-answer").disabled;
   $("webphone-hangup").disabled=!registered||!["outgoing","active"].includes(s.call)||s.busy;
   $("webphone-hold").disabled=!registered||!active||s.busy;
-  $("webphone-mute").disabled=$("webphone-hold").disabled;
+  $("webphone-mute").disabled=$("webphone-hold").disabled||(s.lineLimit===2&&s.held);
   $("webphone-hold").textContent=s.held?"Resume":"Hold";
   $("webphone-mute").textContent=s.muted?"Unmute":"Mute";
   document.querySelectorAll("[data-dtmf]").forEach(b=>b.disabled=!registered||!active||s.held||s.busy);
   if(idle){audio.srcObject=null;}
+  syncSelectedMedia(s);renderLines(s);
   renderMedia(s);
   renderRinger(s);
   renderCallDetails(s);
@@ -254,18 +303,20 @@ $("webphone-signin").addEventListener("submit",async e=>{
     }
     renderProfile();
     if(profile.turn_expires_at && profile.turn_expires_at*1000<=Date.now())throw Error("TURN credentials expired. Reopen the phone.");
+    phone=$("webphone-two-lines").checked?twoLinePhone:singlePhone;
+    monitor.stop();audio.srcObject=null;render(phone.state);
     await phone.connect(profile,password);
   }catch(err){error=err.message;}
   finally{connecting=false;render(phone.state);if(current===view&&error)$("webphone-status").textContent=error;}
 });
 async function workspaceAction(kind,value=""){
-  const epoch=phone.epoch,callEpoch=phone.callEpoch;
+  const controller=phone,epoch=phone.epoch,callEpoch=phone.callEpoch;
   const state={...phone.state};
   if(state.registration!=="registered"||state.busy)return;
-  if(["call","answer","transfer","feature"].includes(kind)){
+  if(["call","answer","transfer","feature"].includes(kind)||(kind==="hold"&&state.lineLimit===2&&state.held)){
     if(kind==="call"&&state.call!=="idle"||kind==="answer"&&state.call!=="incoming")return;
     const allowed=await lease.check();
-    if(!allowed||phone.epoch!==epoch||phone.callEpoch!==callEpoch||phone.state.call!==state.call||phone.state.peer!==state.peer||phone.state.startedAt!==state.startedAt)return;
+    if(!allowed||phone!==controller||phone.epoch!==epoch||phone.callEpoch!==callEpoch||phone.state.call!==state.call||phone.state.peer!==state.peer||phone.state.startedAt!==state.startedAt)return;
   }
   await phone.action(kind,value);
 }
@@ -349,7 +400,7 @@ function close(reason="Disconnected",showNotice=false){
   ++view;profile=undefined;profileLoader=undefined;leaseLoader=undefined;lease.stop();journal.detach();leaseNotice=showNotice;
   if(!showNotice)workspace="";
   $("webphone-extension").textContent="Assigned extension";$("webphone-intent-status").textContent="";preparedBoardRevision=null;
-  inputs.reset();ringer.close();$("webphone-ringer").checked=true;$("webphone-password").value="";$("webphone-number").value="";
+  inputs.reset();ringer.close();$("webphone-ringer").checked=true;$("webphone-two-lines").checked=false;$("webphone-password").value="";$("webphone-number").value="";
   void phone.close(typeof reason==="string"?reason:"Disconnected");audio.srcObject=null;render(phone.state);
 }
 window.PBXWebphone={

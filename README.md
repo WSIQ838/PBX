@@ -452,3 +452,8 @@ See [roadmap](docs/roadmap.md).
 ### Receptionist parking status
 
 In the assigned employee Switchboard, parking spaces now show their most recent observed **Occupied**, **Empty**, or **Unknown** state. The fixed engine monitor publishes only numeric spaces and an exact-snapshot timestamp; no caller identity is exposed. Old or missing observations become unknown, and the UI does not reserve or automatically retrieve a call. Regenerate the approved configuration and restart during an idle maintenance window to enable the new policy. See [Call parking and pickup](docs/parking.md#receptionist-occupancy-observations).
+
+**Optional two-line browser phone:** One SIP registration, two isolated
+dialog slots, explicit confirmed hold and resume, separate call history, and
+no automatic switching or mixed audio. Single-line remains the default.
+[Workflow and limits](docs/webphone.md#optional-two-line-calling).

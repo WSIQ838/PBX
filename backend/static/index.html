@@ -708,7 +708,14 @@
         <p id="webphone-duration" class="small" hidden></p>
         <p id="webphone-media" role="status" class="small" hidden></p>
           </div>
-        <form id="webphone-dial" class="fieldgrid">
+        <section id="webphone-lines" class="call-lines" aria-label="Phone lines" hidden>
+            <div class="line-choices">
+              <button id="webphone-line-1" type="button" class="secondary" aria-pressed="true" disabled>Line 1<span>Available</span></button>
+              <button id="webphone-line-2" type="button" class="secondary" aria-pressed="false" disabled>Line 2<span>Available</span></button>
+            </div>
+            <p class="small">Hold the current call before choosing another line. Resume held calls explicitly. Only the selected unheld call has audio.</p>
+          </section>
+          <form id="webphone-dial" class="fieldgrid">
           <label>Internal number<input id="webphone-number" type="tel" maxlength="12" autocomplete="off" required disabled></label>
           <div class="form-actions"><button id="webphone-call" type="submit" disabled>Call</button></div>
         </form>
@@ -768,6 +775,8 @@
           <div class="form-actions"><button id="webphone-input-refresh" type="button" class="secondary" disabled>List microphones</button></div>
           <p id="webphone-input-status" role="status" class="small"></p>
           <label class="toggle-field"><input id="webphone-ringer" type="checkbox" checked> Ring on incoming calls</label>
+          <label class="toggle-field"><input id="webphone-two-lines" type="checkbox"> Enable two-line calling for this connection</label>
+          <p class="small">Optional. Use one registration with two call slots. Quick transfer, parking and pickup controls are available in single-line mode. Incoming waiting calls are shown without interrupting active audio.</p>
         </div>
         <form id="webphone-signin" class="fieldgrid">
           <label>Extension SIP password<input id="webphone-password" type="password" autocomplete="off" required></label>

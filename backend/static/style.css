@@ -243,3 +243,13 @@ tbody tr:hover { background: #f3f9fe; }
 @media(max-width:1120px){ .switchboard-layout { grid-template-columns:1fr; } .switchboard-side { grid-template-columns:repeat(2,minmax(0,1fr)); } }
 @media(max-width:640px){ .switchboard-side { grid-template-columns:1fr; } .board-toolbar label { flex:1 1 100%; } .board-filters label:nth-child(2){ flex:1 1 140px; } }
 #webphone-intent-status:empty { display:none; }
+
+/* Explicit foreground phone lines: state is conveyed in text as well as color. */
+.call-lines { margin: 10px 0; }
+.line-choices { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px; }
+.line-choices button { display:grid;gap:5px;text-align:left;min-width:0;overflow-wrap:anywhere; }
+.line-choices button span { font-size:12px;font-weight:500; }
+.line-choices button[aria-pressed="true"] { background:#deedf0;border-color:#087e8b;color:#173a45;opacity:1; }
+.line-choices button[data-state="incoming"] { border-color:#c18a24;background:#fff5df;color:#65440c; }
+.line-choices button[data-state="held"] span { color:#83551c; }
+.call-lines p { margin:6px 0; }

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PBX — Administration</title><meta name="theme-color" content="#172637"><link rel="manifest" href="/static/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icon-192.png"><script defer src="/static/install-app.js"></script><link rel="stylesheet" href="/static/style.css"><script defer src="/static/greeting-audio.js"></script><script defer src="/static/webphone.js"></script><script defer src="/static/calendar-busy.js"></script><script defer src="/static/app.js"></script></head>
+<title>PBX — Administration</title><meta name="theme-color" content="#172637"><link rel="manifest" href="/static/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icon-192.png"><script defer src="/static/install-app.js"></script><link rel="stylesheet" href="/static/style.css"><script defer src="/static/greeting-audio.js"></script><script defer src="/static/webphone.js"></script><script defer src="/static/calendar-busy.js"></script><script defer src="/static/workspace-board.js"></script><script defer src="/static/app.js"></script></head>
 <body>
 <main id="login" class="login">
   <div class="brand"><span class="brandmark">P</span><span>PBX Console</span></div>
@@ -28,6 +28,7 @@
         <button data-page="overview" class="active">Overview</button>
         <button data-page="engine">Engine status</button>
         <button data-page="live_calls">Live internal calls</button>
+        <button data-page="operations_board">Queue operations</button>
       </div>
       <div class="nav-group" role="group" aria-label="Phone system">
         <span class="nav-label" aria-hidden="true">Phone system</span>
@@ -68,6 +69,7 @@
       <div class="nav-group" role="group" aria-label="Communications and directory">
         <span class="nav-label" aria-hidden="true">Communications</span>
         <button data-page="portal" hidden>People &amp; my extension</button>
+        <button data-page="switchboard" hidden>Switchboard</button>
         <button data-page="webphone" hidden>Phone</button>
         <button data-page="chat" hidden>Chat</button>
         <button data-page="personal_sms" hidden>SMS / MMS</button>
@@ -105,7 +107,7 @@
           <div><span>Calls processed</span><strong id="dashboard-processed">—</strong></div>
         </div>
         <p id="dashboard-deployment">Checking deployment...</p>
-        <div class="form-actions"><button data-go="engine" class="secondary">SIP contacts &amp; registrations</button><button data-go="live_calls" class="secondary">Eligible live calls</button><button data-go="queue_report" class="secondary">Queue dashboard</button></div>
+        <div class="form-actions"><button data-go="engine" class="secondary">SIP contacts &amp; registrations</button><button data-go="live_calls" class="secondary">Eligible live calls</button><button data-go="operations_board" class="secondary">Queue operations</button></div>
       </div>
       <div class="overview-workspace">
         <div class="panel config-panel"><h2>Configuration status</h2><p id="config-status"></p><p id="network-status"></p><button data-go="deploy">Review deployment</button></div>
@@ -323,12 +325,29 @@
       </div>
       <div class="panel"><div class="form-actions"><h2>Completed recordings</h2><button id="refresh-recordings" type="button" class="secondary">Refresh recordings</button></div><p id="recording-status" role="status"></p><div id="recording-table"></div><div id="recording-preview" hidden><p id="recording-preview-label"></p><audio id="recording-player" controls preload="none"></audio><button id="close-recording" type="button" class="secondary">Close playback</button></div></div>
     </section>
-    <section id="queue_report" class="page" hidden>
-      <div class="panel"><h2>Live queue wallboard</h2><p id="queue-wallboard-status" role="status">Checking engine…</p>
-        <button id="refresh-queue-wallboard" type="button" class="secondary">Refresh live status</button>
-        <div id="queue-wallboard-table"></div><p class="small">Current waiting callers and aggregate device/membership states, only for enabled queues. Idle device does not guarantee routing eligibility (wrap-up and other policy may affect delivery). No caller or individual agent identities are shown here.</p>
+    <section id="operations_board" class="page" hidden>
+      <div class="panel board-toolbar">
+        <div><h2>Current queue status</h2><p id="operations-status" role="status">Checking queue status…</p></div>
+        <label>Queue<select id="operations-queue" disabled><option value="">All enabled queues</option></select></label>
+        <button id="refresh-operations" type="button" class="secondary">Refresh</button>
+        <button data-go="queue_report" type="button" class="secondary">Queue analytics</button>
       </div>
-      <div class="panel"><h2>Queue supervision</h2><p id="supervisor-status" role="status">Checking engine…</p><button id="refresh-supervisor" type="button">Refresh agents</button><div id="supervisor-table"></div><p class="small">Queue membership is not SIP device availability. Administrators can act only on explicitly enabled queues. Operators can view status.</p></div>
+      <div class="metrics board-metrics" aria-label="Observed wallboard totals across selected queues">
+        <article><span>Waiting callers</span><strong id="operations-waiting">—</strong></article>
+        <article><span>Longest wait</span><strong id="operations-longest">—</strong></article>
+        <article><span>Idle devices*</span><strong id="operations-idle">—</strong></article>
+        <article><span>Paused memberships*</span><strong id="operations-paused">—</strong></article>
+      </div>
+      <div class="panel"><div class="panel-head"><h2>Live queue wallboard</h2><p id="queue-wallboard-status" role="status"></p></div>
+        <div id="queue-wallboard-table"></div><p class="small">Only opted-in wallboard queues. *Device and membership counts are queue-specific; a phone in two queues counts twice. Idle does not guarantee routing eligibility. No caller identities are displayed.</p>
+      </div>
+      <div class="panel"><div class="panel-head"><h2>Queue supervision</h2><p id="supervisor-status" role="status"></p></div>
+        <p id="supervisor-operation" role="status"></p><div id="supervisor-table"></div>
+        <p class="small">Only queues with administrator controls enabled. Membership is not device availability. Administrators can change eligible membership; operators can view only. A submission is not an engine-confirmed result.</p>
+      </div>
+    </section>
+    <section id="queue_report" class="page" hidden>
+      <div class="panel"><div class="panel-head"><h2>Live operations</h2><button type="button" data-go="operations_board" class="secondary">Open queue operations</button></div><p>Live queue activity and supervisor controls are in Queue operations. This view contains historical samples and reports.</p></div>
       <div class="panel"><h2>Queue event analytics</h2><p id="queue-report-status" role="status">Checking status…</p>
         <div id="queue-report-table"></div><p class="small">Counts refer to events in the latest 24 hours of the current engine log, limited to its most recent 512 KiB. Re-entry and calls crossing the sample window can cause counts to differ. For current member/queue status, see Engine status.</p>
       </div>
@@ -646,7 +665,39 @@
         </div>
       </div>
     </section>
+    <section id="switchboard" class="page" hidden>
+      <div class="panel board-toolbar">
+        <div><h2>Directory status</h2><p id="switchboard-status" role="status">Checking directory…</p></div>
+        <button id="refresh-switchboard" type="button" class="secondary">Refresh</button>
+        <button data-go="webphone" type="button">Open phone</button>
+      </div>
+      <div class="switchboard-layout">
+        <div class="panel">
+          <div class="panel-head"><h2>People</h2><span id="switchboard-count" class="small"></span></div>
+          <div class="board-filters">
+            <label>Search<input id="switchboard-search" placeholder="Name or extension" maxlength="80" autocomplete="off"></label>
+            <label>Phone status<select id="switchboard-presence"><option value="">All statuses</option><option value="idle">Idle</option><option value="busy">Busy / ringing</option><option value="unavailable">Unavailable</option><option value="unknown">Unknown</option><option value="private">Private</option></select></label>
+            <label class="toggle-field"><input id="switchboard-favorites" type="checkbox"> Favorites only</label>
+          </div>
+          <div id="switchboard-people" class="switchboard-people"></div>
+          <p class="small">Phone status is coarse, opt-in engine telemetry, not a promise someone can answer. Declared and calendar availability are separate. No non-consenting call details are shown.</p>
+        </div>
+        <div class="switchboard-side">
+          <div class="panel"><h2>My phone</h2><p id="switchboard-phone-status" role="status">Open the phone to connect.</p>
+            <button data-go="webphone" type="button" class="secondary">Phone controls &amp; call history</button>
+            <p class="small">The connected phone stays active during workspace navigation. Preparing a call or transfer does not send SIP commands.</p>
+          </div>
+          <div class="panel"><h2>Parking &amp; pickup</h2><p id="switchboard-feature-status" role="status"></p>
+            <div id="switchboard-slots" class="switchboard-slots"></div>
+            <div class="form-actions"><button type="button" id="switchboard-pickup" class="secondary" hidden disabled>Prepare group pickup</button>
+              <button type="button" id="switchboard-park" class="secondary" hidden disabled>Review park controls</button><button type="button" id="switchboard-dtmf" class="secondary" hidden disabled>Review transfer controls</button></div>
+            <p class="small">Only assigned lot retrieval numbers. Slot occupancy is not verified here. Pickup and parking follow the saved phone policy and the existing PBX call controls.</p>
+          </div>
+        </div>
+      </div>
+    </section>
     <section id="webphone" class="page" hidden>
+      <p id="webphone-intent-status" class="notice" role="status"></p>
       <div class="phone-workspace">
         <div class="panel phone-command">
           <div class="panel-head"><h2>Dialer</h2><p id="webphone-extension">Assigned extension</p></div>

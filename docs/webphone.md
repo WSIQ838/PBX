@@ -215,3 +215,15 @@ staging refuses active journal consent. SQLite adds the field automatically.
 Fresh owner-provisioned PostgreSQL lab schema v6 includes it; existing v6
 installations without the optional column continue with the feature unavailable.
 No production database migration or carrier validation is implied.
+
+## Receptionist switchboard
+
+In the assigned HTTPS employee workspace, Switchboard shows the same
+consented directory and favorites as People, with name/extension and
+phone-status filters. Prepare call opens the existing phone with the numeric
+internal destination filled, but does not connect or dial. When registered
+and idle, assigned parking slots and pickup can be prepared. A permitted
+active direct call can review transfer or park controls; native REFER
+selection is bound to the current dialog and still requires confirmation.
+No slot occupancy, other user's call details, or new SIP permissions are
+exposed. The connected phone remains in the foreground workspace dock.

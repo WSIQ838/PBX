@@ -18,10 +18,12 @@ const expectRelay=process.env.PBX_BROWSER_EXPECT_RELAY==="1";
 if(expectRelay)assert.equal(process.env.PBX_TURN_URL,"turns:relay.example.test:5349?transport=tcp");
 if(typeof WebSocket!=="function")throw Error("Node built-in WebSocket support is required");
 const fixture=JSON.parse(await readFile("/tmp/pbx-ci-web-echo.json","utf8"));
-assert.deepEqual(Object.keys(fixture).sort(),["account","chat_account","sip","username"]);
+assert.deepEqual(Object.keys(fixture).sort(),["account","admin_account","chat_account","operator_account","sip","username"]);
 assert.equal(fixture.username,"web-user");
 assert.match(fixture.account,/^[A-Za-z0-9_-]{32}$/);
 assert.match(fixture.chat_account,/^[A-Za-z0-9_-]{32}$/);
+assert.match(fixture.operator_account,/^[A-Za-z0-9_-]{32}$/);
+assert.match(fixture.admin_account,/^[A-Za-z0-9_-]{32}$/);
 assert.match(fixture.sip,/^[a-f0-9]{48}$/);
 const pins=[];
 for(const file of ["tls/admin.crt","tls/sip.crt"]){
@@ -311,6 +313,27 @@ try{
     return document.getElementById("webphone-number").value==="*8"&&document.getElementById("webphone-transfer").disabled&&document.getElementById("webphone-park").disabled;
   })()`),true,"Only assigned lot spaces and group pickup prepare explicit dialing; no native REFER permission");
   assert.equal(nativeChannels(),"0","Preparing parking retrieval and pickup must not originate a call");
+  // Receptionist shortcuts use the same registered phone, and never dial.
+  const beforeSwitchboard=sipTrace.filter(r=>r.direction==="out"&&r.method==="INVITE").length;
+  await evaluate(`document.querySelector('[data-page="switchboard"]').click();true`);
+  await until(()=>evaluate(`!!document.querySelector('[data-switchboard-dial="102"]')&&!document.getElementById("switchboard-pickup").disabled`),"assigned switchboard and pickup controls");
+  assert.equal(await evaluate(`(()=>{const slots=[...document.querySelectorAll("[data-parking-space]")].map(b=>b.dataset.parkingSpace);
+    const search=document.getElementById("switchboard-search");search.value="102";search.dispatchEvent(new Event("input"));
+    return slots.join(",")==="721,722,723,724,725,726,727,728,729,730"&&document.querySelectorAll(".person-card").length===1&&!!document.querySelector('[data-switchboard-dial="102"]')&&document.querySelector('[data-page="operations_board"]').hidden})()`),true,"Receptionist filtering, assigned parking and role-separated navigation");
+  await evaluate(`document.querySelector('[data-switchboard-dial="102"]').click();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone").hidden&&document.getElementById("webphone-number").value==="102"`),"switchboard prepares extension");
+  await evaluate(`document.querySelector('[data-page="switchboard"]').click();true`);
+  await until(()=>evaluate(`!!document.querySelector('[data-parking-space="721"]:not(:disabled)')`),"assigned parking retrieval shortcut");
+  await evaluate(`document.querySelector('[data-parking-space="721"]').click();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone").hidden&&document.getElementById("webphone-number").value==="721"`),"switchboard prepares parking slot");
+  await evaluate(`document.querySelector('[data-page="switchboard"]').click();true`);
+  await until(()=>evaluate(`!document.getElementById("switchboard-pickup").disabled`),"assigned group pickup shortcut");
+  await evaluate(`document.getElementById("switchboard-pickup").click();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone").hidden&&document.getElementById("webphone-number").value==="*8"`),"switchboard prepares group pickup");
+  assert.equal(nativeContacts(),1,"Switchboard must preserve the existing contact");
+  assert.equal(nativeChannels(),"0","Switchboard preparation must not originate a call");
+  assert.equal(sipTrace.filter(r=>r.direction==="out"&&r.method==="INVITE").length,beforeSwitchboard,"Switchboard must not emit an INVITE");
+
 
   assert.equal(await evaluate(`(()=>{const field=document.getElementById("webphone-number");
     document.getElementById("webphone-dial-clear").click();
@@ -328,6 +351,10 @@ try{
   assert.equal(await evaluate(`document.getElementById("webphone-dial-pad").hidden&&!document.getElementById("webphone-incall").hidden&&[...document.querySelectorAll("[data-dial-digit]")].every(b=>b.disabled)`),true,"In-call DTMF is separated from preparing a dial number");
   assert.equal(await evaluate(`document.getElementById("webphone-call-party").textContent==="Dialed: *43"`),true);
   await until(()=>evaluate(`!document.getElementById("webphone-duration").hidden&&document.getElementById("webphone-duration").textContent.startsWith("Connected ")`),"connected duration visible");
+  await evaluate(`document.querySelector('[data-page="switchboard"]').click();true`);
+  await until(()=>evaluate(`!document.getElementById("phone-dock").hidden&&document.querySelectorAll(".person-card").length>0`),"live call remains on switchboard");
+  assert.equal(await evaluate(`document.querySelectorAll("[data-switchboard-dial],[data-switchboard-transfer]").length===0&&document.getElementById("switchboard-pickup").disabled`),true,"Active feature dialog cannot prepare another call or unsupported transfer");
+  assert.equal(nativeContacts(),1,"Switchboard must not replace the active phone");
   await evaluate(`document.querySelector('[data-page="portal"]').click();true`);
   await until(()=>evaluate(`!document.getElementById("phone-dock").hidden&&document.getElementById("webphone").hidden&&!document.getElementById("phone-dock-mute").disabled&&!document.getElementById("phone-dock-hangup").disabled`),"active phone dock away from phone page");
   assert.equal(nativeContacts(),1,"Workspace navigation must preserve the SIP contact");
@@ -499,6 +526,48 @@ try{
   await evaluate(`(()=>{const old=window.confirm;window.confirm=()=>true;document.getElementById("webphone-history-disable").click();window.confirm=old;return true})()`);
   await until(()=>evaluate(`!document.getElementById("webphone-history-enable").disabled&&document.getElementById("webphone-saved-rows").rows.length===0`),"saved history disabled");
   console.log("Native browser hangup, deregistration, opt-in history, redaction, refresh, clear and disable verified");
+  if(!expectRelay){
+    // Verify real queue-operations navigation on the same disposable engine.
+    // No caller is queued and no external call or provider is involved.
+    const signOut=async()=>{
+      await evaluate(`document.getElementById("logout").click();true`);
+      await until(()=>evaluate(`document.readyState==="complete"&&document.getElementById("login")?.hidden===false`),"signed out browser");
+    };
+    const signIn=async(name,password)=>{
+      await evaluate(`(()=>{const f=document.getElementById("account-login");f.elements.username.value=${JSON.stringify(name)};
+        f.elements.password.value=${JSON.stringify(password)};f.requestSubmit();return true})()`);
+      await until(()=>evaluate(`document.getElementById("shell")?.hidden===false`),"operations sign-in");
+    };
+    const openOperations=async()=>{
+      await evaluate(`document.querySelector('[data-page="operations_board"]').click();true`);
+      await until(()=>evaluate(`document.getElementById("operations-waiting").textContent==="0"&&
+        document.querySelectorAll("#supervisor-table tbody tr").length===2&&
+        document.getElementById("supervisor-status").textContent.startsWith("Membership observed")`),"native queue board and membership",45000);
+    };
+    await signOut();await signIn("web-operator",fixture.operator_account);await openOperations();
+    assert.equal(await evaluate(`document.querySelectorAll("#supervisor-table button").length===0&&document.querySelector('[data-page="switchboard"]').hidden`),true,"Operations monitor may view but cannot change membership");
+    assert.equal(await evaluate(`(()=>{const s=document.getElementById("operations-queue");s.value="221";s.dispatchEvent(new Event("change"));
+      return document.querySelectorAll("#supervisor-table tbody tr").length===1&&document.querySelectorAll("#queue-wallboard-table tbody tr").length===1})()`),true,"Queue filter scopes both reports");
+    await evaluate(`document.querySelector('[data-page="queue_report"]').click();true`);
+    assert.equal(await evaluate(`document.querySelectorAll("#supervisor-table tbody tr").length===0&&document.getElementById("operations-waiting").textContent==="—"`),true,"Leaving operations clears live reports");
+    await signOut();await signIn("web-admin",fixture.admin_account);await openOperations();
+    await evaluate(`(()=>{const s=document.getElementById("operations-queue");s.value="221";s.dispatchEvent(new Event("change"));return true})()`);
+    assert.equal(await evaluate(`(()=>{const b=[...document.querySelectorAll("#supervisor-table button")].find(b=>b.textContent==="Pause");
+      if(!b)return false;const old=window.confirm;let asked=false;window.confirm=()=>{asked=true;return false};b.click();window.confirm=old;return asked})()`),true,"Administrator action requires explicit confirmation");
+    assert.equal(await evaluate(`(()=>{const b=[...document.querySelectorAll("#supervisor-table button")].find(b=>b.textContent==="Pause");
+      if(!b)return false;const old=window.confirm;window.confirm=()=>true;b.click();window.confirm=old;return true})()`),true);
+    await until(()=>evaluate(`document.getElementById("supervisor-operation").textContent==="Queue operation verified by the engine."&&
+      [...document.querySelectorAll("#supervisor-table button")].some(b=>b.textContent==="Resume")`),"native supervisor pause receipt",45000);
+    await evaluate(`(()=>{const s=document.getElementById("operations-queue");s.value="221";s.dispatchEvent(new Event("change"));
+      const b=[...document.querySelectorAll("#supervisor-table button")].find(b=>b.textContent==="Resume");if(!b)return false;
+      const old=window.confirm;window.confirm=()=>true;b.click();window.confirm=old;return true})()`);
+    await until(()=>evaluate(`document.getElementById("supervisor-operation").textContent==="Queue operation verified by the engine."&&
+      [...document.querySelectorAll("#supervisor-table button")].some(b=>b.textContent==="Pause")`),"native supervisor resume receipt",45000);
+    assert.equal(nativeChannels(),"0","Queue management does not originate calls");
+    await signOut();
+    console.log("Native operator read-only board, queue filtering, admin confirmation and engine-verified pause/resume passed");
+  }
+
 }catch(err){
   console.log("Sanitized browser SIP transaction trace",JSON.stringify(sipTrace));
   console.log("Sanitized browser signaling diagnostic codes",JSON.stringify(signalingTrace),{optionsAnswered});

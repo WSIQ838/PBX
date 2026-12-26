@@ -4,6 +4,18 @@ An independently developed, self-hosted phone system using Asterisk/PJSIP, with 
 
 **Version 0.2.0 — development/lab build. Not a production replacement yet.** The 0.1.0 foundation was installed and Asterisk loaded two extensions on the owner's Windows Docker host. The new 0.2.0 branch has not been installed on that host. Disposable Linux CI has verified internal SIP/RTP, encrypted private TLS/SDES echo, browser DTLS-SRTP and restricted TURN. No live Voxtelesys call, physical-phone/Windows media, real VPN, emergency calling or public administration acceptance is claimed. Do not migrate operational numbers or routes to this build until validated and approved.
 
+## Workspace development — December 26, 2026 (draft PR #53)
+
+The independently designed PBX workspace adds role-specific navigation,
+persistent foreground browser calling, assigned call feature controls,
+opt-in private browser call history, a receptionist Switchboard and a
+dedicated Queue operations view. The previous saved-history commit
+[`52920a0`](https://github.com/WSIQ838/PBX/commit/52920a0985748e3dfd2c849818cf3faa346d34cd/checks)
+passed all 18 exact-head GitHub pull-request workflows. The latest workspace
+increment is under review and needs its own exact-head native CI and visual
+acceptance; this is not a production release or permission to deploy to a
+live carrier. [Workspace architecture and validation](docs/workspace-modernization.md).
+
 ## Latest development update — December 22, 2026
 
 **Agent staffing sample:** optional per-queue, per-approved-agent pause/resume and membership transition counts, exact matched pause durations, separately reported ambiguity/unmatched/open periods and audited CSV. Uses both existing history and agent-report opt-ins; no caller IDs, pause-reason text or inferred occupancy. Four focused synthetic tests and a native no-call pause/resume fixture. [Reporting guide](docs/queue-history.md#agent-staffing-sample).

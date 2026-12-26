@@ -42,7 +42,7 @@ class WorkspaceContracts(unittest.TestCase):
     def test_unique_ids_and_one_page_per_navigation_target(self):
         self.assertEqual(len(set(self.markup.ids)), len(self.markup.ids))
         self.assertEqual(Counter(self.markup.pages), Counter(self.markup.navigation))
-        for name in ("portal", "webphone", "chat", "personal_sms", "security"):
+        for name in ("portal", "switchboard", "operations_board", "webphone", "chat", "personal_sms", "security"):
             self.assertIn(name, self.markup.navigation)
 
     def test_controller_dom_ids_exist(self):
@@ -56,6 +56,16 @@ class WorkspaceContracts(unittest.TestCase):
         self.assertEqual(self.markup.views, [(name, str(name=="people").lower()) for name in names])
         for name in ("phone-dock","phone-dock-status","phone-dock-answer","phone-dock-decline","phone-dock-hangup","phone-dock-hold","phone-dock-mute","dashboard-calls","dashboard-channels","dashboard-processed"):
             self.assertIn(name, self.markup.ids)
+
+    def test_new_workspace_controls_exist(self):
+        for name in ("switchboard-people","switchboard-search","switchboard-pickup",
+                     "switchboard-slots","operations-queue","operations-waiting",
+                     "supervisor-operation","queue-wallboard-table","supervisor-table",
+                     "webphone-intent-status"):
+            self.assertIn(name,self.markup.ids)
+        html=(ROOT/"backend/static/index.html").read_text()
+        self.assertLess(html.index("/static/workspace-board.js"),html.index("/static/app.js"))
+        self.assertIn("static/workspace-board.js",(ROOT/"backend/Dockerfile").read_text())
 
     def test_prepare_keypad_is_disabled_and_never_submits_by_default(self):
         self.assertEqual("".join(key[1] for key in self.markup.keys), "123456789*0#")

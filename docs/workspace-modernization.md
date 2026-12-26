@@ -87,3 +87,47 @@ credential resets, retention, bounded fields and stale browser callbacks.
 Native CI fixture additionally exercises the opt-in toggle, feature-code
 redaction, saved history after disconnect, refresh, clear and disable. New
 exact-head CI, visual review and production acceptance remain gates.
+
+## Fifth UI increment — receptionist and queue operations workspaces
+
+The assigned employee's **Switchboard** is an independent, responsive view of
+the existing internal directory. It filters by name/extension, favorites and
+coarse opt-in phone status. Declared and calendar availability are separate
+signals, not proof of reachability. The narrow HTTPS read model returns the
+directory and the assigned phone's current generated feature policy, without
+SIP passwords, TURN credentials, recordings, live call parties, raw engine
+reports or any new visibility into other extensions. It does not extend idle
+session expiry.
+
+With the single foreground phone, an employee can prepare another internal
+extension, select an assigned parking retrieval slot or group pickup, and
+review eligible native transfer/park/DTMF transfer controls. Shortcuts only
+prepare existing inputs or focus review controls: no INVITE, REFER, DTMF tone
+or queue command is sent by navigation. They are checked against the current
+generated revision, phone call state, permitted targets and dialog epoch;
+the existing phone confirmation, permission lease and native engine are
+still authoritative. Parking occupancy is deliberately unknown. There is no
+new independent SIP client, multi-line receptionist, or dedicated privilege.
+
+**Queue operations** separates the live wallboard and supervisor membership
+from the historical Queue analytics page. It displays independent observation
+timestamps, queue-specific filters, aggregate waiting/longest-wait counts,
+idle device and paused membership counts (not unique people), and explicitly
+enabled agent membership. Operators remain read-only; administrators can
+request existing pause/resume/log-in/log-out actions after a confirmation.
+Only a verified engine receipt is success. An interrupted or stale receipt
+is uncertain, not retried, and must be checked before another action.
+Incomplete or mismatched supervisor reports now yield unknown membership,
+not falsely logged-out agents. Existing supervisor endpoint clients keep
+their original response contract.
+
+Both workspaces use bounded, foreground-only, non-renewing poll requests;
+leaving the view, hiding the browser tab, logout, or session changes clears
+live data and aborts pending reads. A submitted operation can still execute
+at the engine after the browser leaves, so returning shows an uncertainty
+notice where applicable. The lab fixtures exercise role denial, session
+expiry, opt-in disclosure, selection restrictions, stale responses, native
+SIP preparation without INVITE, native operator view-only filtering and
+administrator-confirmed queue pause/resume in the disposable engine. Exact
+head CI and a visual review remain required; production/Voxtelesys and
+physical phone operation are not validated by this increment.

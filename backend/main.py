@@ -789,11 +789,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:return store.rotate_sip_passwords(body.revision,body.extensions,body.preview_digest,actor.username)
         except ValueError:raise HTTPException(422,"Invalid phone selection or rotation")
 
-    def portal_state(actor,secure=False,authorization=""):
-        rev, config = store.read()
-        phone = next((e for e in config.extensions if e.number==actor.extension),None)
-        if not phone:
-            raise HTTPException(404,"Assigned phone extension not found")
+    def directory_snapshot(actor,rev,config,secure=False,authorization=""):
         opted={e.number for e in config.extensions if e.share_presence}
         presence=coarse_presence(telemetry_path,store.generated,rev,network.model_dump(),opted)
         try:
@@ -801,12 +797,22 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             declared=accounts.availability(actor,rev)
             calendar_signals=calendar_presence.directory(actor,authorization,rev) if secure else {}
         except (ValueError,ContactConflict,CalendarDenied):raise HTTPException(409,"Account or configuration changed; refresh")
+        return [{"number":e.number,"name":e.name,"favorite":e.number in favorites,
+                 "presence":presence.get(e.number,"unknown") if e.share_presence else "private",
+                 "declared_availability":declared.get(e.number),"calendar_availability":calendar_signals.get(e.number)}
+                for e in config.extensions]
+
+    def portal_state(actor,secure=False,authorization=""):
+        rev, config = store.read()
+        phone = next((e for e in config.extensions if e.number==actor.extension),None)
+        if not phone:
+            raise HTTPException(404,"Assigned phone extension not found")
+        directory=directory_snapshot(actor,rev,config,secure,authorization)
+        mine=next(e for e in directory if e["number"]==phone.number)
         return {"revision":rev,"generated_revision":store.generated_revision(),
                 "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone), "web_voicemail":any(m.extension==phone.number and m.web_access for m in config.mailboxes),
-                "directory":[{"number":e.number,"name":e.name,"favorite":e.number in favorites,
-                              "presence":presence.get(e.number,"unknown") if e.share_presence else "private",
-                              "declared_availability":declared.get(e.number),"calendar_availability":calendar_signals.get(e.number)} for e in config.extensions],
-                "my_availability":declared.get(phone.number),"calendar_presence_enabled":bool(secure and calendar_presence.enabled),
+                "directory":directory,
+                "my_availability":mine["declared_availability"],"calendar_presence_enabled":bool(secure and calendar_presence.enabled),
                 "blf_targets":[{"number":e.number,"name":e.name,"share_blf":e.share_blf}
                     for e in config.extensions if e.number in phone.blf_targets],
                 "conference_bookings":conference_bookings(config,phone.number),
@@ -997,10 +1003,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except ContactConflict:raise HTTPException(409,"Directory or import changed; preview again")
         except ValueError:raise HTTPException(422,"Import invalid, unchanged, conflicting or exceeds directory capacity")
 
-    def webphone_binding(request: Request, actor: Principal):
+    def webphone_binding(request: Request, actor: Principal, current=None):
         if request.url.scheme!="https" or network.sip_security!="wss-dtls":
             raise HTTPException(403,"Browser calling requires the private HTTPS WebRTC deployment")
-        rev, cfg=store.read()
+        rev,cfg=store.read() if current is None else current
         phone=next((e for e in cfg.extensions if e.number==actor.extension),None)
         if phone is None:
             raise HTTPException(404,"Assigned extension not found")
@@ -1045,6 +1051,27 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         if actor.recovery or needs_mfa(actor) or actor.role!="user":
             raise HTTPException(403,"Assigned extension account required")
         return webphone_binding(request,actor)
+
+    @app.get("/api/portal/switchboard")
+    def receptionist_switchboard(request:Request,actor:Principal=Depends(read_only_actor),authorization:str=Header(default="")):
+        # Background refresh must not keep a session alive. Return only the
+        # existing consented directory metadata and assigned phone policy.
+        if actor.recovery or needs_mfa(actor) or actor.role!="user" or request.url.scheme!="https":
+            raise HTTPException(403,"Assigned extension HTTPS account required")
+        rev,cfg=store.read()
+        if not any(e.number==actor.extension for e in cfg.extensions):
+            raise HTTPException(404,"Assigned phone extension not found")
+        directory=directory_snapshot(actor,rev,cfg,True,authorization)
+        features=None
+        try:features=webphone_binding(request,actor,(rev,cfg))["call_features"]
+        except HTTPException as exc:
+            if exc.status_code not in (403,409):raise
+        # Discard snapshots spanning configuration or account/session changes.
+        if store.read()[0]!=rev or resolve_actor(authorization,touch=False)!=actor:
+            raise HTTPException(409,"Account or configuration changed; refresh")
+        return {"revision":rev,"extension":actor.extension,"directory":directory,
+                "calendar_presence_enabled":calendar_presence.enabled,
+                "phone_ready":features is not None,"call_features":features}
 
     def journal_actor(request:Request,actor:Principal=Depends(read_only_actor)):
         if actor.recovery or needs_mfa(actor) or actor.role!="user" or request.url.scheme!="https":
@@ -1205,9 +1232,27 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:return conference_receipt(store,telemetry_path.with_name("conferences.json"),identifier)
         except FileNotFoundError:raise HTTPException(404,"Conference operation not available")
 
+    @app.get("/api/operations/queue-board")
+    def operations_board(actor: Principal=Depends(read_only_actor),authorization:str=Header(default="")):
+        if needs_mfa(actor) or actor.role not in ("admin","operator"):
+            raise HTTPException(403,"Operations permission required")
+        # Two independently observed reports. Never merge mismatched revisions
+        # or claim the wallboard and membership readings were simultaneous.
+        rev,_=store.read()
+        snapshot=(store.generated/"current").resolve()
+        wall=queue_wallboard_report(store,telemetry_path.with_name("queue-wallboard.json"))
+        members=supervisor_available(store,telemetry_path.with_name("supervisor.json"))
+        if wall["revision"]!=rev or members["revision"]!=rev or store.read()[0]!=rev or (store.generated/"current").resolve()!=snapshot or resolve_actor(authorization,touch=False)!=actor:
+            raise HTTPException(409,"Queue configuration changed; refresh")
+        return {"revision":rev,"wallboard":wall,"membership":members,"can_control":actor.role=="admin"}
+
     @app.get("/api/supervisor")
     def supervisor_state(actor: Principal=Depends(monitor)):
-        return {**supervisor_available(store,telemetry_path.with_name("supervisor.json")),"can_control":actor.role=="admin"}
+        # Preserve the established endpoint's public schema. The new board
+        # has a distinct disabled state and independent observation timestamp.
+        result=supervisor_available(store,telemetry_path.with_name("supervisor.json"))
+        return {"revision":result["revision"],"status":"ready" if result["status"]=="ready" else "unavailable",
+                "agents":result["agents"],"can_control":actor.role=="admin"}
 
     @app.post("/api/supervisor/actions")
     def supervisor_action(body: QueueAction,actor: Principal=Depends(authorize)):
@@ -1215,7 +1260,9 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except (ValueError,OSError):raise HTTPException(422,"Queue operation unavailable or not permitted")
 
     @app.get("/api/supervisor/actions/{identifier}")
-    def supervisor_action_status(identifier:str,actor: Principal=Depends(authorize)):
+    def supervisor_action_status(identifier:str,actor: Principal=Depends(read_only_actor)):
+        if needs_mfa(actor) or actor.role!="admin":
+            raise HTTPException(403,"Administrator permission required")
         try:return supervisor_receipt(store,telemetry_path.with_name("supervisor.json"),identifier)
         except FileNotFoundError:raise HTTPException(404,"Queue operation not available")
 

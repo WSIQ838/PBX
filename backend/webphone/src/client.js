@@ -1,3 +1,4 @@
+import {workspaceIntent,boardPhoneState} from "./workspace-actions.js";
 import {BrowserJournal} from "./browser-journal.js";
 import {allowedTransferTarget,preparedFeatureNumber,quickFeatureCode} from "./call-features.js";
 import { Web } from "sip.js";
@@ -164,7 +165,11 @@ function renderChoices(select,values,label,predicate=()=>true){
   for(const option of select.options)option.disabled=!!option.value&&!predicate(option.value);
   select.value=choices.includes(previous)&&predicate(previous)?previous:"";
 }
+let featureCallEpoch=-1,boardPhoneKey="",preparedBoardRevision=null;
 function renderFeatures(s){
+  if(featureCallEpoch!==phone.callEpoch){
+    featureCallEpoch=phone.callEpoch;$("webphone-transfer-target").value="";
+  }
   const f=profile?.call_features;
   const native=Array.isArray(f?.native_refer_targets)&&f.native_refer_targets.length>0;
   const parking=Array.isArray(f?.parking_slots)&&f.parking_slots.length>0;
@@ -227,6 +232,8 @@ function render(s){
   renderRinger(s);
   renderCallDetails(s);
   renderRecentCalls(s);renderFeatures(s);renderJournal();renderDock(s);
+  const boardKey=JSON.stringify(boardPhoneState(profile,s,phone.callEpoch));
+  if(boardPhoneKey!==boardKey){boardPhoneKey=boardKey;window.dispatchEvent(new Event("pbx-phone-state"));}
   if(s.registration==="registered"&&profile&&leaseLoader&&!lease.load){lease.start(profile,leaseLoader);void lease.check();}
   else if(s.registration==="disconnected"||s.registration==="disconnecting")lease.stop();
 }
@@ -241,6 +248,10 @@ $("webphone-signin").addEventListener("submit",async e=>{
     const fresh=await profileLoader();
     if(current!==view)return;
     profile=fresh;
+    if(preparedBoardRevision!==null&&preparedBoardRevision!==fresh.generated_revision){
+      preparedBoardRevision=null;$("webphone-number").value="";
+      $("webphone-intent-status").textContent="Configuration changed after selection. Prepare the destination again.";
+    }
     renderProfile();
     if(profile.turn_expires_at && profile.turn_expires_at*1000<=Date.now())throw Error("TURN credentials expired. Reopen the phone.");
     await phone.connect(profile,password);
@@ -258,10 +269,12 @@ async function workspaceAction(kind,value=""){
   }
   await phone.action(kind,value);
 }
-$("webphone-dial").addEventListener("submit",e=>{e.preventDefault();void workspaceAction("call",$("webphone-number").value);});
+$("webphone-dial").addEventListener("submit",e=>{e.preventDefault();preparedBoardRevision=null;$("webphone-intent-status").textContent="";void workspaceAction("call",$("webphone-number").value);});
+$("webphone-number").addEventListener("input",()=>{preparedBoardRevision=null;$("webphone-intent-status").textContent="";});
 function prepareDigit(key){
   const s=phone.state;
   if(s.registration!=="registered"||s.call!=="idle"||s.busy)return;
+  preparedBoardRevision=null;$("webphone-intent-status").textContent="";
   const field=$("webphone-number");field.value=editDialNumber(field.value,key);
 }
 for(const b of document.querySelectorAll("[data-dial-digit]"))b.addEventListener("click",()=>prepareDigit(b.dataset.dialDigit));
@@ -303,14 +316,44 @@ function renderProfile(){
   $("webphone-extension").textContent="Extension "+profile.extension+" · WSS / DTLS-SRTP"
     +(profile.ice_transport_policy==="relay"?" · TURN relay required":profile.ice_servers?.length?" · TURN available":"");
 }
+function applyWorkspaceIntent(selection){
+  if(!selection||workspace!=="webphone")return;
+  // Preserve the existing directory shortcut for legacy People navigation.
+  if(typeof selection==="string"){
+    if(phone.state.call==="idle"&&!phone.state.busy){
+      const number=directoryDialNumber(selection,profile);
+      if(number){preparedBoardRevision=null;$("webphone-number").value=number;}
+    }
+    return;
+  }
+  const result=workspaceIntent(profile,phone.state,selection,phone.callEpoch);
+  if(!result){
+    $("webphone-intent-status").textContent="That switchboard selection is no longer available. Review the current phone state.";
+    return;
+  }
+  if(result.field==="number"){
+    preparedBoardRevision=profile.generated_revision;$("webphone-number").value=result.value;
+    $("webphone-intent-status").textContent="Number prepared. Connect if required, then choose Call when ready.";
+    $("webphone-number").focus();
+  }else if(result.field==="transfer"){
+    $("webphone-transfer-target").value=result.value;renderFeatures(phone.state);
+    $("webphone-intent-status").textContent="Transfer destination selected. Review and confirm on the phone.";
+    $("webphone-transfer-target").focus();
+  }else{
+    $("webphone-intent-status").textContent="Review the enabled call feature and confirm before sending tones.";
+    $(result.field==="park"?"webphone-park":"webphone-blind-code").focus();
+  }
+}
+
 function close(reason="Disconnected",showNotice=false){
   ++view;profile=undefined;profileLoader=undefined;leaseLoader=undefined;lease.stop();journal.detach();leaseNotice=showNotice;
   if(!showNotice)workspace="";
-  $("webphone-extension").textContent="Assigned extension";
+  $("webphone-extension").textContent="Assigned extension";$("webphone-intent-status").textContent="";preparedBoardRevision=null;
   inputs.reset();ringer.close();$("webphone-ringer").checked=true;$("webphone-password").value="";$("webphone-number").value="";
   void phone.close(typeof reason==="string"?reason:"Disconnected");audio.srcObject=null;render(phone.state);
 }
 window.PBXWebphone={
+  boardState(){return boardPhoneState(profile,phone.state,phone.callEpoch);},
   workspacePage(page){
     workspace=page;
     // Never retain a typed SIP password in a hidden form.
@@ -319,15 +362,11 @@ window.PBXWebphone={
     if(phone.state.registration==="registered")void lease.check();
   },
   async open(load,directoryNumber="",checkLease,historyTransport){
-    workspace="webphone";leaseNotice=false;
+    workspace="webphone";leaseNotice=false;$("webphone-intent-status").textContent="";
     if(!journal.transport)journal.attach(historyTransport);
     else void journal.refresh();
     if(profile&&phone.state.registration!=="disconnected"){
-      if(directoryNumber&&phone.state.call==="idle"&&!phone.state.busy){
-        const number=directoryDialNumber(directoryNumber,profile);
-        if(number)$("webphone-number").value=number;
-      }
-      render(phone.state);
+      render(phone.state);applyWorkspaceIntent(directoryNumber);
       if(phone.state.registration==="registered")void lease.check();
       return;
     }
@@ -338,8 +377,7 @@ window.PBXWebphone={
       const p=await load();if(id!==view)return;
       profile=p;renderProfile();
       // Prefill only after the assigned user's HTTPS profile is approved.
-      if(phone.state.call==="idle"&&directoryNumber)$("webphone-number").value=directoryDialNumber(directoryNumber,p);
-      render(phone.state);
+      render(phone.state);applyWorkspaceIntent(directoryNumber);
     }catch(err){if(id===view)$("webphone-status").textContent=err.message;}
   },close
 };

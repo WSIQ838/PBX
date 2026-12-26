@@ -41,20 +41,26 @@ def available(store,telemetry):
     rev,cfg=store.read()
     report=read_report(telemetry)
     current=(store.generated/"current").resolve().name
-    fresh=report is not None and report["revision"]==rev==store.generated_revision() and report["snapshot"]==current
+    selected=[q for q in cfg.queues if q.supervisor_controls]
+    # A missing queue header is an unknown report, not logged-out agents.
+    # The worker normally publishes exactly the selected queue set.
+    fresh=bool(selected) and report is not None and report["revision"]==rev==store.generated_revision() and report["snapshot"]==current and set(report["queues"])=={q.number for q in selected}
     phones={p.number:p for p in cfg.extensions}
+    if fresh and any(set(report["queues"][q.number])-{n for n in q.members if not phones[n].do_not_disturb} for q in selected):
+        fresh=False
+    if fresh and ((store.generated/"current").resolve().name!=current or store.read()[0]!=rev):
+        fresh=False
     rows=[]
-    for q in cfg.queues:
-        if not q.supervisor_controls:continue
-        members=report["queues"].get(q.number,{}) if fresh else {}
-        if type(members)!=dict:members={};fresh=False
+    for q in selected:
+        members=report["queues"][q.number] if fresh else {}
         for n in q.members:
             if phones[n].do_not_disturb:continue
             state=members.get(n)
             paused=state.get("paused") if isinstance(state,dict) else None
             rows.append({"queue":q.number,"queue_name":q.name,"extension":n,"name":phones[n].name,
                          "dynamic":q.dynamic_membership,"membership":("logged-out" if state is None else "paused" if paused is True else "logged-in" if paused is False else "unknown") if fresh else "unknown"})
-    return {"revision":rev,"status":"ready" if fresh else "unavailable","agents":rows}
+    return {"revision":rev,"status":"disabled" if not selected else "ready" if fresh else "unavailable",
+            "timestamp":report["timestamp"] if fresh else None,"agents":rows}
 
 def enqueue(store,telemetry,body,actor):
     now=int(time.time());directory=store.generated/"supervisor-requests"

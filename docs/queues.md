@@ -47,7 +47,7 @@ These are event counts in a bounded sample, not unique calls, exact abandonment/
 
 ## Administrator queue supervision (opt-in)
 
-Enable **Allow administrators to control assigned queue agents** on a queue, save, generate and explicitly restart the engine as usual. In **Queue analytics**, an administrator can pause/resume an existing assigned agent or log in/out an assigned dynamic agent. Operations monitors see membership but cannot issue changes. DND agents are excluded; static agents cannot be added/removed. Logging in applies the assigned penalty in the generated policy. Membership means queue presence and pause state, not SIP availability.
+Enable **Allow administrators to control assigned queue agents** on a queue, save, generate and explicitly restart the engine as usual. In **Queue operations**, an administrator can pause/resume an existing assigned agent or log in/out an assigned dynamic agent. Operations monitors see membership but cannot issue changes. DND agents are excluded; static agents cannot be added/removed. Logging in applies the assigned penalty in the generated policy. Membership means queue presence and pause state, not SIP availability.
 
 The API publishes a bounded, boot- and snapshot-bound request to the existing generated volume. The non-root engine worker reads it and constructs one of four fixed Asterisk CLI operations with validated numeric identifiers, then separately checks queue state. No arbitrary commands, AMI, ARI, Docker socket, network management port, or call listening is enabled. Requests expire after 30 seconds and do not replay across engine restart or snapshot replacement. A fresh engine report and matching saved/generated revision are required. The API audits the actor, action and target. If the result is unverified, do not assume the operation failed or retry until you refresh and check membership. This does not listen to, record, terminate, or transfer active calls.
 
@@ -117,10 +117,10 @@ Reference: [Asterisk ChanSpy](https://docs.asterisk.org/Latest_API/API_Documenta
 Enable **Show live aggregate queue wallboard to administrators and operators**
 for each intended queue in Call queues. Save, generate and apply the matching
 configuration. The default is off, independent of history, agent reporting
-and supervisor-control permissions. The Queue analytics page displays the
+and supervisor-control permissions. The Queue operations page displays the
 live wallboard; it requests a fresh snapshot approximately every five seconds
 while visible and clears it on navigation, logout, hidden tab or failed
-refresh. No control actions or arbitrary Asterisk commands are added.
+refresh. It shares a queue filter with the separately enabled supervisor membership panel. No new control permissions or arbitrary Asterisk commands are added.
 
 The private engine worker reads the native `queue show` status and produces
 only the selected queue number, waiting count, longest measured wait (seconds)

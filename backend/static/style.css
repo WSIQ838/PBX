@@ -208,3 +208,34 @@ tbody tr:hover { background: #f3f9fe; }
 .call-features>div{display:grid;gap:.5rem}
 .call-features select{width:100%}
 .call-features #webphone-feature-status:empty{display:none}
+
+/* Dedicated employee switchboard and operations workspace. */
+.board-toolbar { display:flex; align-items:end; flex-wrap:wrap; gap:12px; }
+.board-toolbar > div:first-child { flex:1 1 250px; min-width:0; }
+.board-toolbar h2, .board-toolbar p { margin:0; }
+.board-toolbar p { margin-top:5px; }
+.board-toolbar label { min-width:180px; }
+.board-metrics article { min-height:92px; }
+.switchboard-layout { display:grid; grid-template-columns:minmax(0,1fr) minmax(250px, 320px); gap:16px; align-items:start; }
+.switchboard-side { display:grid; gap:16px; min-width:0; }
+.board-filters { display:flex; gap:10px; flex-wrap:wrap; align-items:end; margin:14px 0; }
+.board-filters label:first-child { flex:1 1 200px; }
+.board-filters label:nth-child(2) { flex:0 1 160px; }
+.board-filters .toggle-field { align-self:end; min-height:37px; margin:0; }
+.switchboard-people { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,220px),1fr)); gap:9px; }
+.person-card { display:grid; gap:9px; padding:13px; min-width:0; border:1px solid var(--line); border-radius:7px; background:#f9fbfc; }
+.person-card h3 { margin:0; font-size:14px; overflow-wrap:anywhere; }
+.person-card .person-number { font-size:12px; color:var(--muted); }
+.person-card .person-actions { display:flex; flex-wrap:wrap; gap:5px; align-items:center; }
+.person-card .person-actions button { font-size:12px; padding:7px 10px; }
+.person-card .person-meta { display:grid; gap:4px; font-size:12px; color:var(--muted); }
+.person-card .presence { display:inline-flex; align-items:center; width:max-content; max-width:100%; padding:3px 8px; border-radius:4px; font-size:12px; font-weight:600; color:#415467; background:#e9eef2; }
+.person-card .presence[data-presence="idle"] { color:#175a3f; background:#dff2e8; }
+.person-card .presence[data-presence="busy"] { color:#893c14; background:#fceada; }
+.person-card .presence[data-presence="unavailable"] { color:#8b3030; background:#fbe7e7; }
+.switchboard-slots { display:grid; grid-template-columns:repeat(auto-fill,minmax(64px,1fr)); gap:6px; margin:10px 0; }
+.switchboard-slots button { font-variant-numeric:tabular-nums; padding:8px; }
+#supervisor-operation:not(:empty) { padding:10px 12px; background:#eaf3f7; border-radius:5px; color:#244657; }
+@media(max-width:1120px){ .switchboard-layout { grid-template-columns:1fr; } .switchboard-side { grid-template-columns:repeat(2,minmax(0,1fr)); } }
+@media(max-width:640px){ .switchboard-side { grid-template-columns:1fr; } .board-toolbar label { flex:1 1 100%; } .board-filters label:nth-child(2){ flex:1 1 140px; } }
+#webphone-intent-status:empty { display:none; }

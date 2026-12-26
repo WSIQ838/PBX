@@ -68,6 +68,52 @@ class SupervisorTests(unittest.TestCase):
         self.worker.tick()
         self.assertNotIn("queue pause member PJSIP/101 queue q-201",self.commands)
         self.assertEqual(self.request().status_code,409)
+    def test_operations_board_exact_scope_and_no_idle_renewal(self):
+        from accounts import SESSION_IDLE
+        url="/api/operations/queue-board"
+        self.assertEqual(self.client.get(url).status_code,401)
+        data=self.client.get(url,headers=H)
+        self.assertEqual(data.status_code,200,data.text)
+        self.assertEqual(data.headers["cache-control"],"no-store")
+        self.assertEqual(data.json()["wallboard"]["status"],"disabled")
+        self.assertEqual(data.json()["membership"]["status"],"ready")
+        self.assertTrue(data.json()["can_control"])
+        self.assertIsInstance(data.json()["membership"]["timestamp"],int)
+        self.assertEqual([a["extension"] for a in data.json()["membership"]["agents"]],["101","102"])
+        password="Synthetic-account-password-123"
+        for name,role,extension in (("operations","operator",""),("desk-user","user","101")):
+            acc={"username":name,"display_name":name,"role":role,"extension":extension,"password":password}
+            self.assertEqual(self.client.post("/api/accounts",headers=H,json={"create":True,"account":acc}).status_code,200)
+            r=self.client.post("/api/session/login",json={"username":name,"password":password})
+            headers={"Authorization":"Bearer "+r.json()["token"]}
+            if role=="user":
+                self.assertEqual(self.client.get(url,headers=headers).status_code,403)
+                continue
+            stamp=int(time.time())-120
+            with self.store.connect() as c:c.execute("UPDATE account_sessions SET last_seen=? WHERE username=?",(stamp,name))
+            self.assertFalse(self.client.get(url,headers=headers).json()["can_control"])
+            with self.store.connect() as c:
+                self.assertEqual(c.execute("SELECT last_seen FROM account_sessions WHERE username=?",(name,)).fetchone()[0],stamp)
+                c.execute("UPDATE account_sessions SET last_seen=? WHERE username=?",(int(time.time())-SESSION_IDLE-2,name))
+            self.assertEqual(self.client.get(url,headers=headers).status_code,401)
+        admin={"username":"admin-user","display_name":"Admin","role":"admin","extension":"","password":password}
+        self.assertEqual(self.client.post("/api/accounts",headers=H,json={"create":True,"account":admin}).status_code,200)
+        r=self.client.post("/api/session/login",json={"username":admin["username"],"password":password})
+        headers={"Authorization":"Bearer "+r.json()["token"]}
+        request=self.request();self.assertEqual(request.status_code,200,request.text)
+        stamp=int(time.time())-120
+        with self.store.connect() as c:c.execute("UPDATE account_sessions SET last_seen=? WHERE username='admin-user'",(stamp,))
+        self.assertEqual(self.client.get("/api/supervisor/actions/"+request.json()["id"],headers=headers).json()["status"],"submitted")
+        with self.store.connect() as c:self.assertEqual(c.execute("SELECT last_seen FROM account_sessions WHERE username='admin-user'").fetchone()[0],stamp)
+        # Even a recently published but incomplete queue report cannot
+        # assert all missing agents are logged out or enable operations.
+        path=self.telemetry/"supervisor.json"
+        report=json.loads(path.read_text());report["queues"]={};path.write_text(json.dumps(report))
+        membership=self.client.get(url,headers=H).json()["membership"]
+        self.assertEqual(membership["status"],"unavailable")
+        self.assertIsNone(membership["timestamp"])
+        self.assertTrue(all(a["membership"]=="unknown" for a in membership["agents"]))
+
     def test_parser_ignores_callers_and_other_queues(self):
         out="q-201 has 1 calls\n Members:\n PJSIP/101 (paused was 2 secs ago) (Not in use)\n Callers:\n PJSIP/102\nq-202 has 0 calls\n Members:\n PJSIP/101\n"
         self.assertEqual(parse_status(out,{"201":{"members":{"101":0,"102":0}}}),{"201":{"101":{"paused":True}}})

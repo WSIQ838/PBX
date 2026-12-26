@@ -5,6 +5,14 @@ export function dialTarget(value, domain) {
       /^(?:911|933|112|999|988)$/.test(n)) throw Error("Enter an internal extension or supported feature code.");
   return "sip:" + n + "@" + domain;
 }
+// Number preparation never sends DTMF or originates a call. The existing
+// dialTarget validator remains authoritative when the explicit Call action runs.
+export function editDialNumber(value, key) {
+  if(key==="clear")return "";
+  if(key==="backspace")return value.slice(0,-1);
+  if(typeof key==="string"&&/^[0-9*#]$/.test(key)&&/^[0-9*#]{0,11}$/.test(value))return value+key;
+  return value;
+}
 // Directory navigation prepares an internal extension, never a feature code,
 // emergency number, external phone or automatic call.
 export function directoryDialNumber(value,profile) {

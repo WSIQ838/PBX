@@ -1,5 +1,5 @@
 import { Web } from "sip.js";
-import { Phone, directoryDialNumber, connectedDuration } from "./phone-core.js";
+import { Phone, directoryDialNumber, connectedDuration, editDialNumber } from "./phone-core.js";
 import { MediaMonitor,mediaLabel } from "./media-monitor.js";
 import { AudioInputs } from "./audio-input.js";
 import { ForegroundRinger } from "./ringer.js";
@@ -112,6 +112,9 @@ function render(s){
   $("webphone-password").disabled=s.registration!=="disconnected";
   $("webphone-call").disabled=!registered||!idle||s.busy;
   $("webphone-number").disabled=!registered||!idle;
+  $("webphone-dial-pad").hidden=!idle;
+  $("webphone-incall").hidden=!active;
+  for(const b of document.querySelectorAll("[data-dial-digit],#webphone-dial-backspace,#webphone-dial-clear"))b.disabled=!registered||!idle||s.busy;
   $("webphone-answer").disabled=!registered||s.call!=="incoming"||s.busy;
   $("webphone-decline").disabled=$("webphone-answer").disabled;
   $("webphone-hangup").disabled=!registered||!["outgoing","active"].includes(s.call)||s.busy;
@@ -144,6 +147,15 @@ $("webphone-signin").addEventListener("submit",async e=>{
   finally{connecting=false;render(phone.state);if(current===view&&error)$("webphone-status").textContent=error;}
 });
 $("webphone-dial").addEventListener("submit",e=>{e.preventDefault();void phone.action("call",$("webphone-number").value);});
+function prepareDigit(key){
+  const s=phone.state;
+  if(s.registration!=="registered"||s.call!=="idle"||s.busy)return;
+  const field=$("webphone-number");field.value=editDialNumber(field.value,key);
+}
+for(const b of document.querySelectorAll("[data-dial-digit]"))b.addEventListener("click",()=>prepareDigit(b.dataset.dialDigit));
+$("webphone-dial-backspace").addEventListener("click",()=>prepareDigit("backspace"));
+$("webphone-dial-clear").addEventListener("click",()=>prepareDigit("clear"));
+
 $("webphone-disconnect").addEventListener("click",()=>void phone.close());
 for(const action of ["answer","decline","hangup","hold","mute"])
   $("webphone-"+action).addEventListener("click",()=>void phone.action(action));

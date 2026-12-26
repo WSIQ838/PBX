@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>PBX — Administration</title><meta name="theme-color" content="#101b2c"><link rel="manifest" href="/static/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icon-192.png"><script defer src="/static/install-app.js"></script><link rel="stylesheet" href="/static/style.css"><script defer src="/static/greeting-audio.js"></script><script defer src="/static/webphone.js"></script><script defer src="/static/calendar-busy.js"></script><script defer src="/static/app.js"></script></head>
+<title>PBX — Administration</title><meta name="theme-color" content="#172637"><link rel="manifest" href="/static/manifest.webmanifest"><link rel="apple-touch-icon" href="/static/icon-192.png"><script defer src="/static/install-app.js"></script><link rel="stylesheet" href="/static/style.css"><script defer src="/static/greeting-audio.js"></script><script defer src="/static/webphone.js"></script><script defer src="/static/calendar-busy.js"></script><script defer src="/static/app.js"></script></head>
 <body>
 <main id="login" class="login">
   <div class="brand"><span class="brandmark">P</span><span>PBX Console</span></div>
@@ -21,8 +21,8 @@
 </main>
 <div id="shell" hidden>
   <aside>
-    <div class="brand"><span class="brandmark">P</span><span>PBX Console</span></div>
-    <nav aria-label="Administration">
+    <div class="brand"><span class="brandmark" aria-hidden="true">P</span><span id="workspace-name">PBX Console</span></div>
+    <nav aria-label="PBX workspace">
       <div class="nav-group" role="group" aria-label="Workspace">
         <span class="nav-label" aria-hidden="true">Workspace</span>
         <button data-page="overview" class="active">Overview</button>
@@ -60,25 +60,25 @@
       <div class="nav-group" role="group" aria-label="Administration">
         <span class="nav-label" aria-hidden="true">Administration</span>
         <button data-page="accounts">User accounts</button>
-        <button data-page="shared_contacts">Shared directory</button>
         <button data-page="branch_fleet">Branch gateways</button>
         <button data-page="audit">Configuration audit</button>
         <button data-page="deploy">Deployment</button>
         <button data-page="backup" hidden>Encrypted backup</button>
       </div>
-      <div class="nav-group" role="group" aria-label="My workspace">
-        <span class="nav-label" aria-hidden="true">My workspace</span>
-        <button data-page="portal" hidden>My extension</button>
-        <button data-page="webphone" hidden>Web phone</button>
-        <button data-page="chat" hidden>Internal messages</button>
+      <div class="nav-group" role="group" aria-label="Communications and directory">
+        <span class="nav-label" aria-hidden="true">Communications</span>
+        <button data-page="portal" hidden>People &amp; my extension</button>
+        <button data-page="webphone" hidden>Phone</button>
+        <button data-page="chat" hidden>Chat</button>
         <button data-page="personal_sms" hidden>SMS / MMS</button>
+        <button data-page="shared_contacts">Company directory</button>
         <button data-page="security" hidden>My security</button>
       </div>
     </nav>
     <div class="aside-footer"><span id="identity-label">Version 0.2.0</span> <button id="logout" class="secondary">Sign out</button></div>
   </aside>
   <main class="main">
-    <header><div><p class="eyebrow">Administration</p><h1 id="heading">Overview</h1></div><button id="refresh" class="secondary">Refresh</button></header>
+    <header><div><p id="workspace-label" class="eyebrow">Administration</p><h1 id="heading">Overview</h1></div><button id="refresh" class="secondary">Refresh</button></header>
     <p id="notice" class="notice" role="status" hidden></p>
     <section id="overview" class="page">
       <p class="intro">Manage extensions, call routing and the telephone engine.</p>
@@ -600,11 +600,50 @@
       </div>
     </section>
     <section id="webphone" class="page" hidden>
-      <div class="panel"><h2>Web phone</h2><p id="webphone-extension">Assigned extension</p>
+      <div class="phone-workspace">
+        <div class="panel phone-command">
+          <div class="panel-head"><h2>Dialer</h2><p id="webphone-extension">Assigned extension</p></div>
+          <div class="phone-display">
         <p id="webphone-status" role="status">Not connected</p>
         <p id="webphone-call-party" class="small" hidden></p>
         <p id="webphone-duration" class="small" hidden></p>
         <p id="webphone-media" role="status" class="small" hidden></p>
+          </div>
+        <form id="webphone-dial" class="fieldgrid">
+          <label>Internal number<input id="webphone-number" type="tel" maxlength="12" autocomplete="off" required disabled></label>
+          <div class="form-actions"><button id="webphone-call" type="submit" disabled>Call</button></div>
+        </form>
+          <div id="webphone-dial-pad">
+          <div class="dial-keypad" role="group" aria-label="Prepare a phone number">
+            <button type="button" class="secondary" data-dial-digit="1" disabled>1</button>
+            <button type="button" class="secondary" data-dial-digit="2" disabled>2</button>
+            <button type="button" class="secondary" data-dial-digit="3" disabled>3</button>
+            <button type="button" class="secondary" data-dial-digit="4" disabled>4</button>
+            <button type="button" class="secondary" data-dial-digit="5" disabled>5</button>
+            <button type="button" class="secondary" data-dial-digit="6" disabled>6</button>
+            <button type="button" class="secondary" data-dial-digit="7" disabled>7</button>
+            <button type="button" class="secondary" data-dial-digit="8" disabled>8</button>
+            <button type="button" class="secondary" data-dial-digit="9" disabled>9</button>
+            <button type="button" class="secondary" data-dial-digit="*" disabled>*</button>
+            <button type="button" class="secondary" data-dial-digit="0" disabled>0</button>
+            <button type="button" class="secondary" data-dial-digit="#" disabled>#</button>
+          </div>
+          <div class="form-actions dial-edit"><button id="webphone-dial-backspace" type="button" class="secondary" disabled>Backspace</button><button id="webphone-dial-clear" type="button" class="secondary" disabled>Clear number</button></div>
+          </div>
+          <h3>Call controls</h3>
+        <div class="form-actions">
+          <button id="webphone-answer" disabled>Answer</button><button id="webphone-decline" class="danger" disabled>Decline</button>
+          <button id="webphone-hangup" class="danger" disabled>Hang up</button><button id="webphone-hold" class="secondary" disabled>Hold</button><button id="webphone-mute" class="secondary" disabled>Mute</button>
+        </div>
+          <div id="webphone-incall" class="incall-controls" hidden>
+        <h3>In-call keypad</h3><div id="webphone-keypad" class="phone-keypad"></div>
+        <audio id="webphone-audio" autoplay controls></audio>
+          </div>
+          <p class="small">Internal numbers and supported feature codes only. Leaving this page disconnects your phone and ends active calls. No emergency or external calls.</p>
+        </div>
+        <div class="panel phone-connection">
+          <h2>Connection &amp; audio</h2>
+          <p class="small">Connect your assigned SIP extension using a trusted HTTPS connection. Allow microphone access when prompted.</p>
         <div class="fieldgrid">
           <label>Microphone<select id="webphone-input" disabled><option value="">System default</option></select></label>
           <div class="form-actions"><button id="webphone-input-refresh" type="button" class="secondary" disabled>List microphones</button></div>
@@ -615,22 +654,12 @@
           <label>Extension SIP password<input id="webphone-password" type="password" autocomplete="off" required></label>
           <div class="form-actions"><button id="webphone-connect" type="submit" disabled>Connect</button><button id="webphone-disconnect" type="button" class="secondary" disabled>Disconnect</button></div>
         </form>
-        <form id="webphone-dial" class="fieldgrid">
-          <label>Internal number<input id="webphone-number" type="tel" maxlength="12" autocomplete="off" required disabled></label>
-          <div class="form-actions"><button id="webphone-call" type="submit" disabled>Call</button></div>
-        </form>
-        <div class="form-actions">
-          <button id="webphone-answer" disabled>Answer</button><button id="webphone-decline" class="danger" disabled>Decline</button>
-          <button id="webphone-hangup" class="danger" disabled>Hang up</button><button id="webphone-hold" class="secondary" disabled>Hold</button><button id="webphone-mute" class="secondary" disabled>Mute</button>
         </div>
-        <h3>In-call keypad</h3><div id="webphone-keypad" class="phone-keypad"></div>
-        <audio id="webphone-audio" autoplay controls></audio>
-        <p class="small">Internal lab only. Keep this page open and allow microphone access. Leaving the page disconnects the phone. No emergency or external calls.</p>
-      </div>
-      <div class="panel"><div class="panel-head"><h2>Current phone session calls</h2><button id="webphone-clear-calls" type="button" class="secondary" disabled>Clear history</button></div>
+        <div class="panel phone-history"><div class="panel-head"><h2>Current phone session calls</h2><button id="webphone-clear-calls" type="button" class="secondary" disabled>Clear history</button></div>
         <p class="small">Up to 30 locally observed calls. Unanswered does not imply a missed call on another device. This list clears on disconnect or leaving the phone page.</p>
         <p id="webphone-recent-empty" class="small">No completed calls in this phone session.</p>
         <div class="table-scroll" id="webphone-recent-wrap" hidden><table><thead><tr><th>Ended (local)</th><th>Direction</th><th>Peer</th><th>Result</th><th>Connected</th><th>Prepare call</th></tr></thead><tbody id="webphone-recent-calls"></tbody></table></div>
+      </div>
       </div>
     </section>
     <section id="deploy" class="page" hidden>

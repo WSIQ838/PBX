@@ -3,10 +3,14 @@ import assert from "node:assert/strict";
 import {PhoneLease,samePhoneBinding} from "../src/phone-lease.js";
 const binding={extension:"101",aor:"sip:101@pbx.example.test",sip_domain:"pbx.example.test",
   wss_url:"wss://pbx.example.test:8089/ws",media_security:"DTLS-SRTP",
-  generated_revision:3,ice_transport_policy:"all"};
+  generated_revision:3,ice_transport_policy:"all",call_features:{native_refer_targets:["102"],dtmf_transfer:false,
+    dtmf_transfer_targets:[],parking_slots:[],parking_targets:[],pickup:false}};
 
 test("compare binding only, never relay credentials",()=>{
   assert.equal(samePhoneBinding({...binding,ice_servers:[{credential:"test"}]},binding),true);
+  assert.equal(samePhoneBinding(binding,structuredClone(binding)),true);
+  assert.equal(samePhoneBinding(binding,{...binding,call_features:{...binding.call_features,native_refer_targets:["103"]}}),false);
+  assert.equal(samePhoneBinding(binding,{...binding,call_features:{...binding.call_features,pickup:true}}),false);
   for(const key of Object.keys(binding)){
     assert.equal(samePhoneBinding(binding,{...binding,[key]:null}),false);
     const missing={...binding};delete missing[key];

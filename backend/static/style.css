@@ -202,3 +202,9 @@ tbody tr:hover { background: #f3f9fe; }
 #dashboard-status[data-quality="recent"]{color:#086e4e}
 #dashboard-status[data-quality="stale"],#dashboard-status[data-quality="unavailable"]{color:#a35b17}
 @media(max-width:600px){.phone-dock{position:static}.portal-switcher button{flex:1 1 auto}.live-metrics>div{padding:9px}.live-metrics strong{font-size:20px}}
+
+.call-features{border-top:1px solid var(--line,#dbe2ea);margin-top:1rem;padding-top:.8rem;display:grid;gap:.75rem}
+.call-features[hidden],.call-features [hidden]{display:none!important}
+.call-features>div{display:grid;gap:.5rem}
+.call-features select{width:100%}
+.call-features #webphone-feature-status:empty{display:none}

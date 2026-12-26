@@ -126,7 +126,7 @@ class WebphoneTests(unittest.TestCase):
                 res=c.get(path,headers=user)
                 self.assertEqual(res.status_code,200,res.text)
                 self.assertEqual(res.headers["cache-control"],"no-store")
-                self.assertEqual(set(res.json()),{"extension","aor","sip_domain","wss_url","media_security","generated_revision","ice_transport_policy"})
+                self.assertEqual(set(res.json()),{"extension","aor","sip_domain","wss_url","media_security","generated_revision","ice_transport_policy","call_features"})
                 self.assertEqual(res.json()["extension"],"101")
                 self.assertEqual(res.json()["generated_revision"],1)
                 self.assertNotIn(SIP,res.text)
@@ -142,3 +142,47 @@ class WebphoneTests(unittest.TestCase):
                 user=login()
                 self.assertEqual(c.put("/api/state",headers=H,json={"revision":1,"config":cfg}).status_code,200)
                 self.assertEqual(c.get(path,headers=user).status_code,409)
+
+
+    def test_feature_permissions_follow_assigned_extension_and_generated_revision(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);store=Store(root/"state",root/"generated")
+            app=create_app(store,TOKEN,Network(**NET))
+            def phone(number,**extra):
+                return {"number":number,"name":"Desk "+number,"password":SIP,**extra}
+            with TestClient(app,base_url="https://testserver") as c:
+                cfg={"extensions":[phone("101",native_refer=True),phone("102"),phone("103")]}
+                self.assertEqual(c.put("/api/state",headers=H,json={"revision":0,"config":cfg}).status_code,200)
+                def user(number):
+                    name="desk"+number
+                    response=c.post("/api/accounts",headers=H,json={"create":True,"account":{"username":name,"display_name":name,"role":"user","extension":number,"password":PW}})
+                    self.assertEqual(response.status_code,200,response.text)
+                    return {"Authorization":"Bearer "+c.post("/api/session/login",json={"username":name,"password":PW}).json()["token"]}
+                a,b=user("101"),user("102")
+                self.assertEqual(c.post("/api/generate",headers=H,json={"revision":1}).status_code,200)
+                def features(headers):
+                    res=c.get("/api/portal/webphone",headers=headers)
+                    self.assertEqual(res.status_code,200,res.text)
+                    found=res.json()["call_features"]
+                    self.assertEqual(c.get("/api/portal/webphone/lease",headers=headers).json()["call_features"],found)
+                    return found
+                self.assertEqual(features(a)["native_refer_targets"],["102","103"])
+                self.assertEqual(features(b)["native_refer_targets"],[])
+                self.assertEqual(features(a)["parking_slots"],[])
+                cfg={"extensions":[phone("101",pickup_group=1),phone("102",pickup_group=1),phone("103",internal_transfer=True),phone("104",forward_mode="always",forward_to="102")],
+                    "additional_parking":[{"base":720,"members":["101","102"],"timeout":60,"fallback":"101"}]}
+                self.assertEqual(c.put("/api/state",headers=H,json={"revision":1,"config":cfg}).status_code,200)
+                self.assertEqual(c.get("/api/portal/webphone/lease",headers=a).status_code,409)
+                third=user("103")
+                self.assertEqual(c.post("/api/generate",headers=H,json={"revision":2}).status_code,200)
+                f=features(a)
+                self.assertEqual(f["native_refer_targets"],[])
+                self.assertEqual(f["parking_slots"],[str(n) for n in range(721,731)])
+                self.assertEqual(f["parking_targets"],["102"])
+                self.assertTrue(f["pickup"])
+                f=features(third)
+                self.assertEqual(f["parking_slots"],[])
+                self.assertEqual(f["parking_targets"],[])
+                self.assertEqual(f["dtmf_transfer_targets"],["101","102"])
+                self.assertTrue(f["dtmf_transfer"])
+                self.assertFalse(f["pickup"])

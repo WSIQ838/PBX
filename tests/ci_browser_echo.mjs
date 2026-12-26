@@ -296,6 +296,17 @@ try{
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"digest-authenticated WSS registration");
   await until(()=>nativeContacts()===1,"native endpoint contact");
   assert.equal(await evaluate(`document.getElementById("webphone-input").disabled&&document.getElementById("webphone-input-refresh").disabled`),true,"Device settings must stay fixed while registered");
+  assert.equal(await evaluate(`(()=>{
+    const select=document.getElementById("webphone-parking-slot"),prepare=document.getElementById("webphone-prepare-park");
+    const values=[...select.options].map(o=>o.value);
+    if(document.getElementById("webphone-parking").hidden||values.join(",")!==",721,722,723,724,725,726,727,728,729,730")return false;
+    select.value="721";select.dispatchEvent(new Event("change"));if(prepare.disabled)return false;
+    prepare.click();if(document.getElementById("webphone-number").value!=="721")return false;
+    document.getElementById("webphone-prepare-pickup").click();
+    return document.getElementById("webphone-number").value==="*8"&&document.getElementById("webphone-transfer").disabled&&document.getElementById("webphone-park").disabled;
+  })()`),true,"Only assigned lot spaces and group pickup prepare explicit dialing; no native REFER permission");
+  assert.equal(nativeChannels(),"0","Preparing parking retrieval and pickup must not originate a call");
+
   assert.equal(await evaluate(`(()=>{const field=document.getElementById("webphone-number");
     document.getElementById("webphone-dial-clear").click();
     for(const digit of ["1","0","2"])document.querySelector('[data-dial-digit="'+digit+'"]').click();
@@ -307,6 +318,8 @@ try{
   })()`),true,"Dialpad edits the pending number without originating a call");
   await evaluate(`document.getElementById("webphone-number").value="*43";document.getElementById("webphone-dial").requestSubmit();true`);
   await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native internal echo dialog");
+  assert.equal(await evaluate(`document.getElementById("webphone-park").disabled&&document.getElementById("webphone-prepare-park").disabled&&document.getElementById("webphone-prepare-pickup").disabled&&document.getElementById("webphone-transfer").disabled`),true,"Echo feature dialog cannot park, transfer or prepare another call");
+
   assert.equal(await evaluate(`document.getElementById("webphone-dial-pad").hidden&&!document.getElementById("webphone-incall").hidden&&[...document.querySelectorAll("[data-dial-digit]")].every(b=>b.disabled)`),true,"In-call DTMF is separated from preparing a dial number");
   assert.equal(await evaluate(`document.getElementById("webphone-call-party").textContent==="Dialed: *43"`),true);
   await until(()=>evaluate(`!document.getElementById("webphone-duration").hidden&&document.getElementById("webphone-duration").textContent.startsWith("Connected ")`),"connected duration visible");

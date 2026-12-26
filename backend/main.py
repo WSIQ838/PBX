@@ -989,7 +989,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         if request.url.scheme!="https" or network.sip_security!="wss-dtls":
             raise HTTPException(403,"Browser calling requires the private HTTPS WebRTC deployment")
         rev, cfg=store.read()
-        if not any(e.number==actor.extension for e in cfg.extensions):
+        phone=next((e for e in cfg.extensions if e.number==actor.extension),None)
+        if phone is None:
             raise HTTPException(404,"Assigned extension not found")
         try:
             snapshot=json.loads((store.generated/"current"/"revision.json").read_text())
@@ -997,10 +998,25 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             snapshot={}
         if snapshot.get("revision")!=rev or snapshot.get("network")!=network.model_dump():
             raise HTTPException(409,"Generate the current WebRTC configuration and restart the engine first")
+        # Saved policy only: Asterisk still decides whether the actual dialog
+        # has transfer/parking bridge permissions. Forwarded destinations and
+        # service dialogs are deliberately omitted from quick-code controls.
+        mailboxes={m.extension for m in cfg.mailboxes}
+        direct=sorted(e.number for e in cfg.extensions if e.number!=phone.number and e.forward_mode=="off"
+                      and not e.do_not_disturb and e.number not in mailboxes)
+        lot=next(((base,l) for base,l in cfg.parking_map().items() if phone.number in l.members),None)
+        parking_slots=[str(n) for n in range(lot[0]+1,lot[0]+11)] if lot else []
+        parking_targets=sorted(e.number for e in cfg.extensions if lot and not phone.internal_transfer
+                               and e.number in lot[1].members and e.number in direct and not e.internal_transfer)
+        features={"native_refer_targets":sorted(e.number for e in cfg.extensions if e.number!=phone.number) if phone.native_refer else [],
+                  "dtmf_transfer":phone.internal_transfer,
+                  "dtmf_transfer_targets":direct if phone.internal_transfer else [],
+                  "parking_slots":parking_slots,"parking_targets":parking_targets,
+                  "pickup":bool(phone.pickup_group)}
         return {"extension":actor.extension,"aor":f"sip:{actor.extension}@{network.external_host}",
                 "sip_domain":network.external_host,"wss_url":f"wss://{network.external_host}:{network.sip_port}/ws",
                 "media_security":"DTLS-SRTP","generated_revision":rev,
-                "ice_transport_policy":"relay" if network.turn_relay_only else "all"}
+                "ice_transport_policy":"relay" if network.turn_relay_only else "all","call_features":features}
 
     @app.get("/api/portal/webphone")
     def webphone_profile(request: Request, actor: Principal = Depends(personal)):

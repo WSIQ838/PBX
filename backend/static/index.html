@@ -686,6 +686,26 @@
         <h3>In-call keypad</h3><div id="webphone-keypad" class="phone-keypad"></div>
         <audio id="webphone-audio" autoplay controls></audio>
           </div>
+          <section id="webphone-features" class="call-features" aria-label="Extension call features" hidden>
+            <h3>Call features</h3>
+            <div id="webphone-native-transfer" hidden>
+              <label>Transfer to an internal extension<select id="webphone-transfer-target" disabled><option value="">Choose extension</option></select></label>
+              <button id="webphone-transfer" type="button" class="secondary" disabled>Blind transfer</button>
+              <p class="small">Isolated SIP REFER lab only. The PBX reports the outcome; a submitted request does not mean the destination answered.</p>
+            </div>
+            <div id="webphone-dtmf-transfer" hidden>
+              <div class="form-actions"><button id="webphone-blind-code" type="button" class="secondary" disabled>Start blind transfer</button><button id="webphone-attended-code" type="button" class="secondary" disabled>Start attended transfer</button></div>
+              <p class="small">For an eligible internal call, listen for the PBX prompt and use the in-call keypad to enter the destination. Quick codes are limited to direct outgoing calls; manual #1 and *2 remain available when your actual bridge permits them.</p>
+            </div>
+            <div id="webphone-parking" hidden>
+              <div class="form-actions"><button id="webphone-park" type="button" class="secondary" disabled>Request park</button></div>
+              <p class="small">Listen for the announced space. Quick park is limited to eligible outgoing direct calls; authorized receiving phones may use #72 on an eligible bridge. Assigned spaces are not live occupancy.</p>
+              <label>Retrieve from my lot<select id="webphone-parking-slot" disabled><option value="">Choose space</option></select></label>
+              <button id="webphone-prepare-park" type="button" class="secondary" disabled>Prepare retrieval</button>
+            </div>
+            <div id="webphone-pickup" hidden><button id="webphone-prepare-pickup" type="button" class="secondary" disabled>Prepare group pickup</button></div>
+            <p id="webphone-feature-status" role="status" aria-live="polite"></p>
+          </section>
           <p class="small">Internal numbers and supported feature codes only. The phone stays connected while you move between employee workspace pages. Disconnect or sign out when finished. Browser close, permission loss and session expiration end the phone session. No emergency or external calls.</p>
         </div>
         <div class="panel phone-connection">

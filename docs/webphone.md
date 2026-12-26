@@ -131,3 +131,47 @@ apply. No public/external or emergency calling is added.
 ### Permission and lifetime
 
 The foreground phone periodically requests a read-only assigned-user lease, also checked on workspace navigation, foreground return, and before placing or answering a call. This check does not return SIP or TURN credentials and does not renew the portal session. Failure, timeout, a changed assignment/network, or a changed generated revision closes the local phone. This is best-effort browser lifecycle enforcement: timer throttling can delay checks, and it cannot revoke separate SIP credentials. Sign out or explicitly disconnect when finished; rotate SIP extension credentials and apply configuration to retire an independent endpoint. No background mobile/push capability or carrier/emergency dialing is enabled by the workspace change.
+
+### Transfer, parking and group pickup controls
+
+The browser phone exposes **Call features** only when the assigned extension's
+current generated policy contains applicable capabilities. Asterisk's running
+endpoint and the actual bridge remain authoritative; the profile and non-renewing
+phone lease contain the same saved capability list. Nothing here changes route
+admission or applies a snapshot.
+
+- **Blind transfer (native SIP REFER):** available only in the existing isolated
+  direct-call-only lab and only for an explicitly enabled extension. Choose an
+  exact different configured phone number during an active unheld call. The UI
+  distinguishes submission, acceptance, progress, reported destination answer,
+  refusal and unknown outcome. It never treats a 2xx REFER receipt as an answered
+  call, and allows at most one attempt in a dialog. Do not disconnect the original
+  call to force transfer completion. There is no native attended REFER or multiple
+  simultaneous browser dialogs.
+- **Start blind / attended transfer:** for an extension configured for DTMF
+  transfer, the quick actions queue only fixed RTP DTMF feature codes `#1` or
+  `*2` for an eligible direct outgoing phone target. Listen for the engine prompt
+  and enter the destination manually on the in-call keypad. The browser does
+  not interpret a DTMF send, consultation or bridge as a successful transfer.
+  Handset-style manual feature-code operation is still subject to the actual
+  bridge's permissions. Service and forwarded calls cannot use quick actions.
+- **Request park:** for an eligible direct outgoing call within the assigned
+  parking lot, queue only `#72`. Listen for the announced space; no occupancy or
+  success is inferred from SIP status or local tone queueing. Manual `#72` remains
+  subject to the actual bridge. **Prepare retrieval** fills one of the ten
+  assigned numeric slots, but does not dial or access another lot. Select Call
+  explicitly; the engine checks membership and whether a call is present.
+- **Prepare group pickup:** fills `*8` only for an assigned pickup group. Explicit
+  Call is required, and only the native engine may authorize pickup.
+
+Quick feature codes exclude targets configured for forwarding, DND or voicemail
+and are not offered during incoming/service, held or busy dialogs. Even direct
+outgoing bridges may behave differently at runtime, so the user must explicitly
+confirm tone sending and listen for the result. A feature workflow does not
+automatically originate a second call, disclose a raw SIP URI or use a carrier
+route. Source tests exercise authorization, per-dialog duplicate suppression,
+stale and uncertain callbacks, fixed tone sequencing, and prepare-only
+behavior. The disposable browser echo fixture exercises assigned parking/pickup
+preparation and disabled feature actions on an echo dialog; actual browser
+REFER, attended feature transfer and parking media acceptance remain separate
+native scenarios to validate.

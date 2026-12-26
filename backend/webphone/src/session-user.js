@@ -1,3 +1,4 @@
+import {referNotifyResult} from "./call-features.js";
 // Adapter around SIP.js' public SessionManager. Keep exactly one session and
 // expose the remote identity on incoming INVITEs without accessing private API.
 export function callerLabel(identity){
@@ -47,4 +48,26 @@ export class SingleSessionUser {
   unmute(){return this.manager.unmute(this.needSession());}
   isMuted(){return this.manager.isMuted(this.needSession());}
   sendDTMF(digit){return this.manager.sendDTMF(this.needSession(),digit);}
+  // Queue the entire fixed sequence once, instead of overwriting the RTP DTMF
+  // sender buffer with multiple back-to-back single-tone calls.
+  sendFeatureCode(code){
+    if(!["#1","*2","#72"].includes(code))throw Error("Unsupported feature code");
+    const handler=this.needSession().sessionDescriptionHandler;
+    if(typeof handler?.sendDtmf!=="function"||!handler.sendDtmf(code,{duration:120,interToneGap:90}))
+      throw Error("Feature tones unavailable");
+    return new Promise(resolve=>setTimeout(resolve,800));
+  }
+  transfer(target,report){
+    const session=this.needSession();
+    const own=result=>{if(this.session===session)report(result);};
+    return this.manager.transfer(session,target,{
+      requestDelegate:{onAccept:()=>own("accepted"),onReject:()=>own("refused"),onRedirect:()=>own("refused")},
+      onNotify:notification=>{
+        // Acknowledge the in-dialog NOTIFY even when the status is unknown.
+        void Promise.resolve().then(()=>notification.accept()).catch(()=>{});
+        const result=referNotifyResult(notification.request);
+        if(result)own(result);
+      }
+    });
+  }
 }

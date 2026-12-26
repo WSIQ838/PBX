@@ -52,3 +52,21 @@ The baseline was inspected for Python/JavaScript/YAML syntax, frontend page/elem
 - Added lease lifecycle and binding tests, account/expiry/role coverage, telemetry parsing and dashboard authorization tests, portal/dock markup contracts, and native CI assertions for a connected call across workspace navigation. Actual native CI results must be checked against the new commit before merging.
 
 This increment does not add multiple SIP calls, native REFER/parking controls in the web client, durable per-user CDR, mobile background ringing, video or a production HA architecture. Those are separate capabilities with distinct acceptance gates.
+
+## Third UI increment — scoped browser phone call features
+
+The browser phone now consumes a saved, assigned-extension call-feature policy
+on its HTTPS profile and the non-renewing lease. It provides explicit native
+blind REFER only within the existing isolated direct-call-only configuration,
+conservative direct-call DTMF transfer/park shortcuts, and prepare-only lot
+retrieval and group pickup. No new engine routing, carrier capability or mixed
+native REFER policy is introduced. Transfer responses are displayed only as
+reported signaling, with bounded timeout and one attempt per dialog; fixed
+feature tones are queued without claiming an engine result. See
+[Browser phone](webphone.md#transfer-parking-and-group-pickup-controls).
+
+The second increment's 14 exact-head GitHub pull-request workflows completed
+successfully at `24e98b8bfad2064e3aebea447ebfed2f41fe3803`. The third increment
+adds focused source and browser-fixture assertions and requires new exact-head
+CI plus positive native browser feature/media acceptance. Live production
+and visual acceptance remain outstanding.

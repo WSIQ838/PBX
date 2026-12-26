@@ -1,3 +1,4 @@
+import {allowedTransferTarget,preparedFeatureNumber,quickFeatureCode} from "./call-features.js";
 import { Web } from "sip.js";
 import { Phone, directoryDialNumber, connectedDuration, editDialNumber } from "./phone-core.js";
 import { MediaMonitor,mediaLabel } from "./media-monitor.js";
@@ -105,6 +106,40 @@ function renderRecentCalls(s){
   }
 }
 $("webphone-clear-calls").addEventListener("click",()=>phone.clearRecentCalls());
+function renderChoices(select,values,label,predicate=()=>true){
+  const previous=select.value;
+  const choices=Array.isArray(values)?values:[];
+  // Keep the selected value across ordinary media/registration renders.
+  if(select.options.length!==choices.length+1||choices.some((n,i)=>select.options[i+1]?.value!==n)){
+    select.replaceChildren(new Option(label,""),...choices.map(n=>new Option(n,n)));
+  }
+  for(const option of select.options)option.disabled=!!option.value&&!predicate(option.value);
+  select.value=choices.includes(previous)&&predicate(previous)?previous:"";
+}
+function renderFeatures(s){
+  const f=profile?.call_features;
+  const native=Array.isArray(f?.native_refer_targets)&&f.native_refer_targets.length>0;
+  const parking=Array.isArray(f?.parking_slots)&&f.parking_slots.length>0;
+  const dtmf=f?.dtmf_transfer===true,pickup=f?.pickup===true;
+  $("webphone-features").hidden=!(native||parking||dtmf||pickup);
+  $("webphone-native-transfer").hidden=!native;
+  $("webphone-dtmf-transfer").hidden=!dtmf;
+  $("webphone-parking").hidden=!parking;
+  $("webphone-pickup").hidden=!pickup;
+  const active=s.registration==="registered"&&s.call==="active"&&!s.held&&!s.busy&&!s.transferState&&!s.featureUsed;
+  const idle=s.registration==="registered"&&s.call==="idle"&&!s.busy;
+  const target=$("webphone-transfer-target"),slot=$("webphone-parking-slot");
+  renderChoices(target,f?.native_refer_targets,"Choose extension",n=>!!allowedTransferTarget(profile,n)&&!(s.direction==="outgoing"&&s.peer===n));
+  renderChoices(slot,f?.parking_slots,"Choose space",n=>!!preparedFeatureNumber(profile,n));
+  target.disabled=!(native&&active);
+  $("webphone-transfer").disabled=target.disabled||!target.value;
+  for(const [id,kind] of [["webphone-blind-code","blind"],["webphone-attended-code","attended"],["webphone-park","park"]])
+    $(id).disabled=!active||!quickFeatureCode(profile,s,kind);
+  slot.disabled=!(parking&&idle);
+  $("webphone-prepare-park").disabled=slot.disabled||!slot.value;
+  $("webphone-prepare-pickup").disabled=!(pickup&&idle);
+  $("webphone-feature-status").textContent=s.featureMessage||"";
+}
 function renderDock(s){
   const dock=$("phone-dock");
   const visible=workspace&&workspace!=="webphone"&&(s.registration!=="disconnected"||connecting||leaseNotice);
@@ -143,7 +178,7 @@ function render(s){
   renderMedia(s);
   renderRinger(s);
   renderCallDetails(s);
-  renderRecentCalls(s);renderDock(s);
+  renderRecentCalls(s);renderFeatures(s);renderDock(s);
   if(s.registration==="registered"&&profile&&leaseLoader&&!lease.load){lease.start(profile,leaseLoader);void lease.check();}
   else if(s.registration==="disconnected"||s.registration==="disconnecting")lease.stop();
 }
@@ -165,13 +200,13 @@ $("webphone-signin").addEventListener("submit",async e=>{
   finally{connecting=false;render(phone.state);if(current===view&&error)$("webphone-status").textContent=error;}
 });
 async function workspaceAction(kind,value=""){
-  const epoch=phone.epoch;
+  const epoch=phone.epoch,callEpoch=phone.callEpoch;
   const state={...phone.state};
   if(state.registration!=="registered"||state.busy)return;
-  if(kind==="call"||kind==="answer"){
+  if(["call","answer","transfer","feature"].includes(kind)){
     if(kind==="call"&&state.call!=="idle"||kind==="answer"&&state.call!=="incoming")return;
     const allowed=await lease.check();
-    if(!allowed||phone.epoch!==epoch||phone.state.call!==state.call||phone.state.peer!==state.peer||phone.state.startedAt!==state.startedAt)return;
+    if(!allowed||phone.epoch!==epoch||phone.callEpoch!==callEpoch||phone.state.call!==state.call||phone.state.peer!==state.peer||phone.state.startedAt!==state.startedAt)return;
   }
   await phone.action(kind,value);
 }
@@ -185,6 +220,27 @@ for(const b of document.querySelectorAll("[data-dial-digit]"))b.addEventListener
 $("webphone-dial-backspace").addEventListener("click",()=>prepareDigit("backspace"));
 $("webphone-dial-clear").addEventListener("click",()=>prepareDigit("clear"));
 
+$("webphone-transfer-target").addEventListener("change",()=>renderFeatures(phone.state));
+$("webphone-parking-slot").addEventListener("change",()=>renderFeatures(phone.state));
+$("webphone-transfer").addEventListener("click",()=>{
+  const target=$("webphone-transfer-target").value;
+  if(!$("webphone-transfer").disabled&&allowedTransferTarget(profile,target)&&confirm("Transfer this call to extension "+target+"?"))
+    void workspaceAction("transfer",target);
+});
+for(const [id,kind] of [["webphone-blind-code","blind"],["webphone-attended-code","attended"],["webphone-park","park"]]){
+  $(id).addEventListener("click",()=>{
+    if(!$(id).disabled&&quickFeatureCode(profile,phone.state,kind)&&confirm("Send the PBX feature tones on this call? Listen for the PBX prompt; the request may not complete."))
+      void workspaceAction("feature",kind);
+  });
+}
+function prepareFeature(value){
+  const s=phone.state,n=preparedFeatureNumber(profile,value);
+  if(n&&s.registration==="registered"&&s.call==="idle"&&!s.busy){
+    $("webphone-number").value=n;$("webphone-number").focus();
+  }
+}
+$("webphone-prepare-park").addEventListener("click",()=>prepareFeature($("webphone-parking-slot").value));
+$("webphone-prepare-pickup").addEventListener("click",()=>prepareFeature("*8"));
 $("webphone-disconnect").addEventListener("click",()=>void phone.close());
 for(const action of ["answer","decline","hangup","hold","mute"])
   {

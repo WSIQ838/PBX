@@ -49,10 +49,11 @@ class SwitchboardTests(unittest.TestCase):
                     r=c.get(PATH,headers=first)
                     self.assertEqual(r.status_code,200,r.text)
                     self.assertEqual(presence.call_args.args[-1],{"102"})
-                board=r.json();self.assertEqual(set(board),{"revision","extension","directory","calendar_presence_enabled","phone_ready","call_features"})
+                board=r.json();self.assertEqual(set(board),{"revision","extension","directory","calendar_presence_enabled","phone_ready","call_features","parking"})
                 self.assertTrue(board["phone_ready"]);self.assertEqual(board["extension"],"101")
                 self.assertEqual(board["call_features"]["parking_slots"],[str(n) for n in range(721,731)])
                 self.assertTrue(board["call_features"]["pickup"])
+                self.assertEqual(board["parking"]["status"],"unavailable")
                 rows={r["number"]:r for r in board["directory"]}
                 self.assertTrue(rows["102"]["favorite"]);self.assertEqual(rows["102"]["presence"],"idle")
                 self.assertEqual(rows["102"]["declared_availability"]["status"],"away")
@@ -64,6 +65,7 @@ class SwitchboardTests(unittest.TestCase):
                 self.assertEqual(outside_board["extension"],"103")
                 self.assertEqual(outside_board["call_features"]["parking_slots"],[])
                 self.assertFalse(outside_board["call_features"]["pickup"])
+                self.assertEqual(outside_board["parking"]["status"],"disabled")
                 self.assertFalse(any(x["favorite"] for x in outside_board["directory"]))
                 self.assertEqual(c.get("/api/operations/queue-board",headers=first).status_code,403)
                 with store.connect() as db:

@@ -131,3 +131,9 @@ SIP preparation without INVITE, native operator view-only filtering and
 administrator-confirmed queue pause/resume in the disposable engine. Exact
 head CI and a visual review remain required; production/Voxtelesys and
 physical phone operation are not validated by this increment.
+
+## Sixth UI increment — assigned parking occupancy
+
+A dedicated read-only engine monitor uses only fixed configured lot commands and strictly validates native lot identity, range, enabled/static state, complete parked call rows and exact runtime snapshot. It publishes only occupied numeric spaces and observation timestamps; the assigned HTTPS employee receives only their own lot. Unavailable, stale, mismatched and malformed data are unknown, not empty. Browser expiry clears the displayed observation, and offline recovery removes it. Occupancy is not a reservation and prepares no call automatically. Source tests and disposable native occupancy/retrieval and browser assertions are included; regenerate and restart during a reviewed maintenance window to enable the new staged policy.
+
+The previous fifth increment passed all 18 exact-head GitHub workflows at `ed777786e64fb70c51f694e8b1f483e298a338c7`. This increment requires its own workflow results. The browser remains a single-dialog client; multiple call lines, broader native clients/video and production acceptance gates are still open. No live environment, carrier or emergency testing was performed.

@@ -448,3 +448,7 @@ See [roadmap](docs/roadmap.md).
 - [Docker Desktop networking](https://docs.docker.com/desktop/features/networking/)
 - [Voxtelesys PJSIP IP-authentication setup](https://voxtelesys.com/tutorial/free-pbx-ip-auth-sip-trunk-setup)
 
+
+### Receptionist parking status
+
+In the assigned employee Switchboard, parking spaces now show their most recent observed **Occupied**, **Empty**, or **Unknown** state. The fixed engine monitor publishes only numeric spaces and an exact-snapshot timestamp; no caller identity is exposed. Old or missing observations become unknown, and the UI does not reserve or automatically retrieve a call. Regenerate the approved configuration and restart during an idle maintenance window to enable the new policy. See [Call parking and pickup](docs/parking.md#receptionist-occupancy-observations).

@@ -1,6 +1,6 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
-const {people,choices,queueTotals,membershipActions,ForegroundPoll}=require("../backend/static/workspace-board.js");
+const {people,parkingView,choices,queueTotals,membershipActions,ForegroundPoll}=require("../backend/static/workspace-board.js");
 const wait=()=>new Promise(resolve=>setImmediate(resolve));
 
 test("switchboard filters favorites and consented statuses without inferring availability",()=>{
@@ -50,4 +50,12 @@ test("foreground refresh times out, drops stale data, and stops without retrying
     value:()=>assert.fail("late response"),unavailable:()=>errors++,reset:()=>{},delay:10,timeout:15});
   await p.start({});assert.equal(errors,1);assert.equal(calls,1);
   visible=false;p.stop();await new Promise(r=>setTimeout(r,30));assert.equal(calls,1);
+});
+
+test("parking observations are exact assigned-slot and expire to unknown",()=>{
+  const slots=["721","722"],report={status:"ready",timestamp:100,age_seconds:3,occupied:["721"]};
+  assert.deepEqual(parkingView(report,slots),{known:true,labels:{"721":"occupied","722":"empty"}});
+  for(const [data,elapsed] of [[report,12],[{...report,occupied:["701"]},0],[{...report,occupied:["721","721"]},0],[{...report,status:"unavailable"},0],[{...report,age_seconds:-1},0]]){
+    assert.deepEqual(parkingView(data,slots,elapsed),{known:false,labels:{"721":"unknown","722":"unknown"}});
+  }
 });

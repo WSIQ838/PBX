@@ -199,7 +199,7 @@ def sanitize_restored_state(root):
             if "private_call_journal" in {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}:
                 conn.execute("UPDATE accounts SET private_call_journal='{}'")
     # These are derived reports, not original customer voicemail/CDR. Never serve restored telemetry as live.
-    for name in ("status.txt","queues.json","queue-wallboard.json","queue-history.json","queue-hourly.json","supervisor.json","conferences.json",
+    for name in ("status.txt","queues.json","queue-wallboard.json","parking-status.json","queue-history.json","queue-hourly.json","supervisor.json","conferences.json",
                  "live-calls.json","voicemail-actions.json","recording-control.json"):
         (root/"telemetry"/name).unlink(missing_ok=True)
     # Restored commands have no valid worker boot and must not be offered for

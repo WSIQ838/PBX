@@ -9,6 +9,14 @@
       (!q||(row.name+" "+row.number).toLocaleLowerCase().includes(q)))
       .sort((a,b)=>Number(b.favorite)-Number(a.favorite)||a.name.localeCompare(b.name)||a.number.localeCompare(b.number));
   }
+  function parkingView(report,slots,elapsed=0){
+    const unknown={known:false,labels:Object.fromEntries(slots.map(n=>[n,"unknown"]))};
+    if(report?.status!=="ready"||!Number.isFinite(report.age_seconds)||report.age_seconds<0||
+       !Number.isFinite(elapsed)||elapsed<0||report.age_seconds+elapsed>=15||
+       !Number.isSafeInteger(report.timestamp)||!Array.isArray(report.occupied)||
+       new Set(report.occupied).size!==report.occupied.length||report.occupied.some(n=>!slots.includes(n)))return unknown;
+    return {known:true,labels:Object.fromEntries(slots.map(n=>[n,report.occupied.includes(n)?"occupied":"empty"]))};
+  }
   function choices(snapshot){
     const queues=new Map();
     for(const q of snapshot.wallboard.queues)queues.set(q.queue,q.name);
@@ -60,7 +68,7 @@
       }
     }
   }
-  const api={people,choices,queueTotals,membershipActions,ForegroundPoll};
+  const api={people,parkingView,choices,queueTotals,membershipActions,ForegroundPoll};
   if(typeof module==="object"&&module.exports)module.exports=api;
   else root.PBXBoards=api;
 })(typeof window==="undefined"?null:window);

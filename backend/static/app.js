@@ -2835,14 +2835,15 @@ async function boardRequest(scope,path,signal,method="GET",body){
   return response.json();
 }
 
-let switchboardSnapshot=null,switchboardKey="",switchboardReadAt=0;
+let switchboardSnapshot=null,switchboardKey="",switchboardReadAt=0,parkingExpiry=null;
 function resetSwitchboardData(){
+  clearTimeout(parkingExpiry);parkingExpiry=null;
   switchboardSnapshot=null;switchboardKey="";switchboardReadAt=0;
   $("switchboard-count").textContent="";$("switchboard-people").replaceChildren();
   $("switchboard-slots").replaceChildren();$("switchboard-pickup").hidden=true;$("switchboard-pickup").disabled=true;
   $("switchboard-park").hidden=true;$("switchboard-park").disabled=true;$("switchboard-dtmf").hidden=true;$("switchboard-dtmf").disabled=true;
   $("switchboard-phone-status").textContent="Open the phone to connect.";
-  $("switchboard-feature-status").textContent="";
+  $("switchboard-feature-status").textContent="";$("switchboard-parking-status").textContent="";
 }
 function clearSwitchboard(){
   switchboardPoll.stop();$("switchboard-search").value="";$("switchboard-presence").value="";$("switchboard-favorites").checked=false;
@@ -2859,6 +2860,10 @@ const switchboardPoll=new PBXBoards.ForegroundPoll({
   value:(data,scope)=>{
     if(data.extension!==scope.actor.extension||!Number.isSafeInteger(data.revision)||!Array.isArray(data.directory)||data.directory.length>100)throw Error("Invalid directory");
     switchboardSnapshot=data;switchboardReadAt=performance.now();
+    clearTimeout(parkingExpiry);parkingExpiry=null;
+    if(data.parking?.status==="ready"&&Number.isFinite(data.parking.age_seconds)&&data.parking.age_seconds>=0&&data.parking.age_seconds<15){
+      parkingExpiry=setTimeout(()=>renderSwitchboard(),(15-data.parking.age_seconds)*1000+20);
+    }
     $("switchboard-status").textContent="Extension "+data.extension+" · refreshed "+new Date().toLocaleTimeString()+" · refreshes every 8 seconds";
     renderSwitchboard();
   },
@@ -2885,7 +2890,8 @@ function renderSwitchboard(force=false){
   const data=switchboardSnapshot;if(!data||!boardCurrent(boardScope("switchboard")))return;
   const phone=switchboardPhone(),matched=phone?.revision===data.revision,features=data.call_features||{};
   const filters={query:$("switchboard-search").value,presence:$("switchboard-presence").value,favorites:$("switchboard-favorites").checked};
-  const key=JSON.stringify([data,phone,filters]);if(!force&&key===switchboardKey)return;switchboardKey=key;
+  const slots=features.parking_slots||[],parking=PBXBoards.parkingView(data.parking,slots,(performance.now()-switchboardReadAt)/1000);
+  const key=JSON.stringify([data,phone,filters,parking]);if(!force&&key===switchboardKey)return;switchboardKey=key;
   const rows=PBXBoards.people(data.directory,filters);
   const canDial=data.phone_ready&&phone?.canDial&&(phone.registration==="disconnected"||matched);
   const presenceLabels={idle:"Idle",busy:"Busy / ringing",unavailable:"Unavailable",unknown:"Unknown",private:"Private"};
@@ -2916,10 +2922,16 @@ function renderSwitchboard(force=false){
     !phone?"Rebuild the phone bundle.":(registration[phone.registration]||"Phone unavailable")+(phone.registration==="registered"?" · "+(call[phone.call]||"Status unknown"):"")+
     (phone.registration==="registered"&&!matched?" · Configuration changed; reconnect.":"");
   $("switchboard-slots").replaceChildren();
-  for(const n of features.parking_slots||[]){
-    const b=button(n,()=>prepareBoardPhone("retrieve",n));b.dataset.parkingSpace=n;
+  for(const n of slots){
+    const state=parking.labels[n],label={occupied:"Occupied",empty:"Empty",unknown:"Unknown"}[state];
+    const b=button(n,()=>prepareBoardPhone("retrieve",n));b.dataset.parkingSpace=n;b.dataset.occupancy=state;
+    const caption=document.createElement("span");caption.textContent=label;b.append(caption);
+    b.setAttribute("aria-label","Prepare retrieval from "+n+" · "+label);
     b.disabled=!(matched&&phone.parkingSlots.includes(n));$("switchboard-slots").append(b);
   }
+  $("switchboard-parking-status").textContent=!slots.length?"":parking.known?
+    "Observed "+new Date(data.parking.timestamp*1000).toLocaleTimeString()+" · occupancy can change before retrieval.":
+    "Occupancy unknown · check the engine or use the announced slot.";
   $("switchboard-feature-status").textContent=!data.phone_ready?"Phone policy unavailable.":
     (features.parking_slots?.length||features.pickup||features.dtmf_transfer||features.native_refer_targets?.length)?"Assigned features only. Connect the phone to use enabled controls.":"No parking, pickup or transfer features assigned.";
   $("switchboard-pickup").hidden=!features.pickup;$("switchboard-pickup").disabled=!(matched&&phone.pickup);

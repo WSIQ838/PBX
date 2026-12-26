@@ -317,6 +317,7 @@ try{
   const beforeSwitchboard=sipTrace.filter(r=>r.direction==="out"&&r.method==="INVITE").length;
   await evaluate(`document.querySelector('[data-page="switchboard"]').click();true`);
   await until(()=>evaluate(`!!document.querySelector('[data-switchboard-dial="102"]')&&!document.getElementById("switchboard-pickup").disabled`),"assigned switchboard and pickup controls");
+  await until(()=>evaluate(`document.querySelectorAll('[data-parking-space][data-occupancy="empty"]').length===10`),"native empty assigned parking lot observed");
   assert.equal(await evaluate(`(()=>{const slots=[...document.querySelectorAll("[data-parking-space]")].map(b=>b.dataset.parkingSpace);
     const search=document.getElementById("switchboard-search");search.value="102";search.dispatchEvent(new Event("input"));
     return slots.join(",")==="721,722,723,724,725,726,727,728,729,730"&&document.querySelectorAll(".person-card").length===1&&!!document.querySelector('[data-switchboard-dial="102"]')&&document.querySelector('[data-page="operations_board"]').hidden})()`),true,"Receptionist filtering, assigned parking and role-separated navigation");

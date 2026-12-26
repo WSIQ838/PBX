@@ -59,7 +59,7 @@ class WorkspaceContracts(unittest.TestCase):
 
     def test_new_workspace_controls_exist(self):
         for name in ("switchboard-people","switchboard-search","switchboard-pickup",
-                     "switchboard-slots","operations-queue","operations-waiting",
+                     "switchboard-slots","switchboard-parking-status","operations-queue","operations-waiting",
                      "supervisor-operation","queue-wallboard-table","supervisor-table",
                      "webphone-intent-status"):
             self.assertIn(name,self.markup.ids)

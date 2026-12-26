@@ -23,6 +23,7 @@ from branch_fleet import BranchFleet,SiteWrite,SiteAction,BranchReport,FleetDeni
 from branch_delivery import BranchDelivery,DeliveryIssue,DeliveryStage,DeliveryAction
 from queue_report import queue_report
 from queue_wallboard import report as queue_wallboard_report
+from parking_status import report as parking_status_report
 from queue_history_report import report as queue_history_report, csv_export as queue_history_csv, period_csv_export as queue_period_csv
 from queue_hourly_report import report as queue_hourly_report, csv_export as queue_hourly_csv
 from queue_cohort_report import report as queue_cohort_report, csv_export as queue_cohort_csv
@@ -1066,12 +1067,13 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:features=webphone_binding(request,actor,(rev,cfg))["call_features"]
         except HTTPException as exc:
             if exc.status_code not in (403,409):raise
+        parking=parking_status_report(store,telemetry_path.with_name("parking-status.json"),rev,cfg,actor.extension)
         # Discard snapshots spanning configuration or account/session changes.
         if store.read()[0]!=rev or resolve_actor(authorization,touch=False)!=actor:
             raise HTTPException(409,"Account or configuration changed; refresh")
         return {"revision":rev,"extension":actor.extension,"directory":directory,
                 "calendar_presence_enabled":calendar_presence.enabled,
-                "phone_ready":features is not None,"call_features":features}
+                "phone_ready":features is not None,"call_features":features,"parking":parking}
 
     def journal_actor(request:Request,actor:Principal=Depends(read_only_actor)):
         if actor.recovery or needs_mfa(actor) or actor.role!="user" or request.url.scheme!="https":

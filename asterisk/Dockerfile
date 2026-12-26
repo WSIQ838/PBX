@@ -12,6 +12,7 @@ COPY start.sh /usr/local/bin/pbx-start
 COPY stage_snapshot.py /usr/local/bin/stage_snapshot.py
 COPY voice_mirror.py /usr/local/bin/voice_mirror.py
 COPY queue_wallboard_worker.py /usr/local/bin/queue_wallboard_worker.py
+COPY parking_worker.py /usr/local/bin/parking_worker.py
 COPY queue_summary.py /usr/local/bin/queue_summary.py
 COPY queue_history.py /usr/local/bin/queue_history.py
 COPY queue_cohort.py /usr/local/bin/queue_cohort.py

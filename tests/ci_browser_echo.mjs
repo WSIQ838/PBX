@@ -176,8 +176,8 @@ try{
     }
     const NativePC=window.RTCPeerConnection;
     window.RTCPeerConnection=class extends NativePC {
-      constructor(...args){super(...args);window.__pbxTestPeers.push(this);
-        this.addEventListener("icecandidate",ev=>{if(ev.candidate)window.__pbxIceEvents.push({type:ev.candidate.type,protocol:ev.candidate.protocol,
+      constructor(...args){super(...args);const peer=window.__pbxTestPeers.push(this)-1;
+        this.addEventListener("icecandidate",ev=>{if(ev.candidate)window.__pbxIceEvents.push({peer,type:ev.candidate.type,protocol:ev.candidate.protocol,
           approvedRelayAllocation:ev.candidate.type==="relay"&&ev.candidate.address==="10.77.88.2"&&ev.candidate.port>=49160&&ev.candidate.port<=49200});});
         this.addEventListener("icecandidateerror",ev=>window.__pbxIceEvents.push({errorCode:ev.errorCode,approvedUrl:ev.url==="turns:relay.example.test:5349?transport=tcp",
           cause:/network interface/i.test(ev.errorText)?"interface-mismatch":/certificat|ssl|tls/i.test(ev.errorText)?"tls":/lookup|resolv|dns/i.test(ev.errorText)?"dns":/timed out/i.test(ev.errorText)?"timeout":/connect/i.test(ev.errorText)?"connect":"other"}));
@@ -531,7 +531,7 @@ try{
   await evaluate(`(()=>{const old=window.confirm;window.confirm=()=>true;document.getElementById("webphone-history-disable").click();window.confirm=old;return true})()`);
   await until(()=>evaluate(`!document.getElementById("webphone-history-enable").disabled&&document.getElementById("webphone-saved-rows").rows.length===0`),"saved history disabled");
   console.log("Native browser hangup, deregistration, opt-in history, redaction, refresh, clear and disable verified");
-  if(!expectRelay){
+  {
     // Opt in to two distinct dialogs on the same registered extension. All
     // calls stay in the isolated synthetic Echo fixture; no carrier access.
     const click=async id=>evaluate(`document.getElementById(${JSON.stringify(id)}).click();true`);
@@ -540,10 +540,21 @@ try{
     const foreground=index=>evaluate(`(()=>{const pc=window.__pbxTestPeers.at(${index});const audio=document.getElementById("webphone-audio");return !!pc&&pc.getSenders().some(s=>s.track?.kind==="audio"&&s.track.enabled)&&pc.getReceivers().some(r=>r.track?.kind==="audio"&&r.track.enabled&&audio.srcObject?.getTracks().includes(r.track))})()`);
     const verifyAudio=async(index,label)=>{
       const initial=await until(async()=>{const v=await stats(index);return v?.dtls&&v.rx>=20&&v.tx>=20&&v.energy>0?v:null;},label+" encrypted echo media",30000);
+      const relayStart=expectRelay?relayMediaPackets():0;
       await sleep(1200);
       const final=await stats(index);
       assert.ok(final.dtls&&final.rx>initial.rx&&final.tx>initial.tx&&final.energy>initial.energy,label+" two-way audio continues");
       assert.equal(await foreground(index),true,label+" is the selected media stream");
+      if(expectRelay){
+        assert.equal(final.policy,"relay");assert.equal(final.approvedRelay,true);
+        assert.ok(["relay","prflx"].includes(final.selected?.type),label+" uses relay allocation");
+        assert.equal(final.selected?.address,"expected-relay");
+        assert.equal(final.selected?.relayProtocol,"tls");assert.equal(final.selected?.expectedUrl,true);
+        assert.equal(final.selected?.protocol,"udp");
+        if(final.selected.type==="relay")assert.equal(final.selected.expectedPort,true);
+        assert.equal(await evaluate(`window.__pbxIceEvents.some(e=>e.peer===${index}&&e.approvedRelayAllocation)`),true,label+" gathered its own approved TLS relay candidate");
+        assert.ok(relayMediaPackets()-relayStart>=10,label+" native TURN egress increases");
+      }
     };
     await evaluate(`document.getElementById("webphone-two-lines").checked=true;
       document.getElementById("webphone-password").value=${JSON.stringify(fixture.sip)};
@@ -556,16 +567,19 @@ try{
     await until(()=>lineState(1,"active"),"first two-line outgoing call",45000);
     await verifyAudio(first,"first dialog");
     const second=await evaluate("window.__pbxTestPeers.length");
-    await qualifyBrowserContact();
-    nativeCli("channel originate PJSIP/101 application Echo");
-    await until(()=>lineState(2,"incoming"),"second dialog waiting",45000);
+    if(!expectRelay){
+      await qualifyBrowserContact();
+      nativeCli("channel originate PJSIP/101 application Echo");
+      await until(()=>lineState(2,"incoming"),"second dialog waiting",45000);
+    }
     assert.equal(await evaluate(`document.getElementById("webphone-line-2").disabled`),true,"Cannot switch away from an unheld foreground");
     assert.equal(nativeContacts(),1,"Two dialogs use one registration");
     await click("webphone-hold");await until(()=>lineState(1,"held"),"confirmed first hold");
     assert.equal(await peerQuiet(first),true,"Held first dialog is locally silent");
     assert.equal(await evaluate(`document.getElementById("webphone-audio").srcObject===null`),true,"Held audio is detached");
-    await click("webphone-line-2");await click("webphone-answer");
-    await until(()=>lineState(2,"active"),"waiting dialog answered",45000);
+    await click("webphone-line-2");
+    if(expectRelay)await dialEcho();else await click("webphone-answer");
+    await until(()=>lineState(2,"active"),"second dialog connected",45000);
     await verifyAudio(second,"second dialog");
     assert.equal(await peerQuiet(first),true,"First dialog remains locally silent while second is live");
     assert.equal(nativeChannels(),"2","Two independent native Echo channels");
@@ -591,8 +605,10 @@ try{
     assert.equal(await evaluate(`document.getElementById("webphone-recent-calls").rows.length`),3,"Each completed dialog has one history row");
     await click("webphone-disconnect");await until(()=>nativeContacts()===0,"two-line deregistration",45000);
     await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"two-line disconnect completes",45000);
-    console.log("Native two-line waiting, hold, explicit switch/resume, slot reuse, independent encrypted echo, one SIP contact and teardown passed");
+    console.log("Native two-line "+(expectRelay?"relay-only outbound":"direct waiting")+", hold, explicit switch/resume, slot reuse, independent encrypted echo, one SIP contact and teardown passed");
+  }
 
+  if(!expectRelay){
     // Verify real queue-operations navigation on the same disposable engine.
     // No caller is queued and no external call or provider is involved.
     const signOut=async()=>{

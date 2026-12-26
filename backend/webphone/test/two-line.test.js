@@ -139,3 +139,21 @@ test("remote termination retires both media tracks before slot reuse without tou
   assert.equal(p.media().stream,c.remote);assert.equal(c.sender.enabled,true);
   await p.close();
 });
+
+test("teardown stops acquired tracks even before the SDK attaches them to the peer",async()=>{
+  const t=track(),stream={getTracks:()=>[t]};let manager,getMedia;
+  class Manager{
+    constructor(_server,options){manager=this;this.d=options.delegate;this.factory=options.userAgentOptions.sessionDescriptionHandlerFactory;}
+    connect(){} register(){} disconnect(){}
+    getLocalMediaStream(){return undefined;} getRemoteMediaStream(){return undefined;}
+  }
+  const u=new TwoLineUser(Manager,"wss://test.invalid",{delegate:{},userAgentOptions:{}},s=>s.incoming,{
+    factory:acquire=>(_session,_options)=>{getMedia=acquire;return {enableSenderTracks(){},enableReceiverTracks(){}};},
+    acquire:async()=>stream
+  });
+  const session={incoming:true,delegate:{},remoteIdentity:{uri:{user:"102"}}};
+  manager.d.onCallCreated(session);manager.factory(session,{});
+  await getMedia({audio:true});assert.equal(t.enabled,false);assert.equal(t.readyState,"live");
+  u.quiesce();assert.equal(t.readyState,"ended");
+  await u.disconnect();
+});

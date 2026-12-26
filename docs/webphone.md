@@ -246,6 +246,6 @@ existing optional saved-history consent.
 Single-line mode remains the default. Two-line mode currently excludes guided
 transfer, parking/pickup shortcuts, inbound REFER, and conferencing between
 the two dialogs. Existing number restrictions remain unchanged. Connection
-loss or permission revocation ends both lines. Browser/device, TURN
-multi-dialog, and live carrier interoperability still require acceptance
-testing; no external or emergency calls are performed by the automated tests.
+loss or permission revocation ends both lines. Browser/device, relay-only multi-dialog acceptance, and live carrier
+interoperability require verified results (the isolated CI exercises both
+direct waiting and relay-only outgoing calls); no external or emergency calls are performed by the automated tests.

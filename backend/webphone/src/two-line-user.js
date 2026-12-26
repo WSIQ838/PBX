@@ -6,12 +6,13 @@ import {callerLabel,callerNumber} from "./session-user.js";
 // SIP.js publicly supports a media-stream factory and per-session description
 // handlers. Newly acquired microphone tracks start disabled. A held or
 // non-selected peer cannot be re-enabled by an SDK re-INVITE callback.
-export function guardedHandlerFactory(factory,acquire,permitted,current){
+export function guardedHandlerFactory(factory,acquire,permitted,current,remember=()=>{}){
   return (session,options)=>{
     const handler=factory(async constraints=>{
       const stream=await acquire(constraints);
       for(const track of stream.getTracks())track.enabled=false;
       if(!current(session)){for(const track of stream.getTracks())track.stop();throw Error("Dialog closed");}
+      remember(session,stream);
       // Preserve mute and hold: acquisition itself never activates a sender.
       return stream;
     })(session,options);
@@ -26,14 +27,15 @@ export function guardedHandlerFactory(factory,acquire,permitted,current){
 }
 export class TwoLineUser {
   constructor(Manager,server,options,isIncoming,mediaFactory=null){
-    this.slots=new Map();this.sequence=0;this.outgoing=null;this.closed=false;this.permitted=null;
+    this.slots=new Map();this.acquired=new Map();this.sequence=0;this.outgoing=null;this.closed=false;this.permitted=null;
     this.isIncoming=isIncoming;this.delegate=options.delegate;
     const d=this.delegate;
     // Do not give the SDK a shared media element. Only the chosen established
     // dialog is attached by the UI; cleanup of another dialog cannot clear it.
     const uaOptions={...options.userAgentOptions};
     if(mediaFactory)uaOptions.sessionDescriptionHandlerFactory=guardedHandlerFactory(mediaFactory.factory,mediaFactory.acquire,
-      session=>!this.closed&&this.permitted===session,session=>!this.closed&&!!this.find(session));
+      session=>!this.closed&&this.permitted===session,session=>!this.closed&&!!this.find(session),
+      (session,stream)=>{const tracks=this.acquired.get(session)||new Set();for(const track of stream.getTracks())tracks.add(track);this.acquired.set(session,tracks);});
     this.manager=new Manager(server,{...options,userAgentOptions:uaOptions,media:{constraints:options.media?.constraints},maxSimultaneousSessions:2,delegate:{
       onRegistered:()=>{if(!this.closed)d.onRegistered?.();},
       onUnregistered:()=>{if(!this.closed)d.onUnregistered?.();},
@@ -162,7 +164,8 @@ export class TwoLineUser {
     }catch{return {};}
   }
   stopDialog(session){
-    const tracks=new Set();
+    const tracks=this.acquired.get(session)||new Set();
+    this.acquired.delete(session);
     try{
       const pc=session.sessionDescriptionHandler?.peerConnection;
       if(pc)for(const endpoint of [...pc.getSenders(),...pc.getReceivers()])if(endpoint.track)tracks.add(endpoint.track);

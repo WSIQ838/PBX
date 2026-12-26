@@ -4,6 +4,7 @@ import hmac
 from pathlib import Path
 import sys
 import tempfile
+import time
 import unittest
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/"backend"))
@@ -99,3 +100,45 @@ class WebphoneTests(unittest.TestCase):
                     self.assertEqual(plain.get("/api/portal/webphone",headers=user).status_code,403)
                 self.assertEqual(client.put("/api/state",headers=H,json={"revision":1,"config":cfg}).status_code,200)
                 self.assertEqual(client.get("/api/portal/webphone",headers=user).status_code,409)
+
+    def test_workspace_lease_is_scoped_read_only_and_expires(self):
+        from accounts import SESSION_IDLE
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            store=Store(root/"state",root/"generated")
+            net=Network(**NET,turn_url="turns:relay.example.test:5349?transport=tcp")
+            app=create_app(store,TOKEN,net,turn_secret=b"synthetic-test-secret-"+b"x"*40)
+            path="/api/portal/webphone/lease"
+            with TestClient(app,base_url="https://testserver") as c:
+                cfg={"extensions":[{"number":"101","name":"Desk","password":SIP}]}
+                self.assertEqual(c.put("/api/state",headers=H,json={"revision":0,"config":cfg}).status_code,200)
+                self.assertEqual(c.post("/api/accounts",headers=H,json={"create":True,"account":{"username":"desk","display_name":"Desk","role":"user","extension":"101","password":PW}}).status_code,200)
+                def login():
+                    return {"Authorization":"Bearer "+c.post("/api/session/login",json={"username":"desk","password":PW}).json()["token"]}
+                user=login()
+                self.assertEqual(c.get(path).status_code,401)
+                self.assertEqual(c.get(path,headers=H).status_code,403)
+                self.assertEqual(c.get(path,headers=user).status_code,409)
+                self.assertEqual(c.post("/api/generate",headers=H,json={"revision":1}).status_code,200)
+                stamp=int(time.time())-120
+                with store.connect() as db:
+                    db.execute("UPDATE account_sessions SET last_seen=? WHERE username='desk'",(stamp,))
+                res=c.get(path,headers=user)
+                self.assertEqual(res.status_code,200,res.text)
+                self.assertEqual(res.headers["cache-control"],"no-store")
+                self.assertEqual(set(res.json()),{"extension","aor","sip_domain","wss_url","media_security","generated_revision","ice_transport_policy"})
+                self.assertEqual(res.json()["extension"],"101")
+                self.assertEqual(res.json()["generated_revision"],1)
+                self.assertNotIn(SIP,res.text)
+                with store.connect() as db:
+                    self.assertEqual(db.execute("SELECT last_seen FROM account_sessions WHERE username='desk'").fetchone()[0],stamp)
+                    db.execute("UPDATE account_sessions SET last_seen=? WHERE username='desk'",(int(time.time())-SESSION_IDLE-2,))
+                self.assertEqual(c.get(path,headers=user).status_code,401)
+                user=login()
+                with TestClient(app,base_url="http://testserver") as plain:
+                    self.assertEqual(plain.get(path,headers=user).status_code,403)
+                self.assertEqual(c.post("/api/session/logout",headers=user,json={}).status_code,200)
+                self.assertEqual(c.get(path,headers=user).status_code,401)
+                user=login()
+                self.assertEqual(c.put("/api/state",headers=H,json={"revision":1,"config":cfg}).status_code,200)
+                self.assertEqual(c.get(path,headers=user).status_code,409)

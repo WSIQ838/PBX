@@ -180,3 +180,25 @@ tbody tr:hover { background: #f3f9fe; }
   #shell nav button { min-height: 33px; }
 }
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; } }
+
+/* In-session communications and recent engine telemetry. */
+.phone-dock{position:sticky;top:0;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:12px 16px;margin-bottom:16px;border:1px solid #a6d2d6;border-radius:8px;background:#f2faf9;box-shadow:0 2px 8px #17263716}
+.dock-details{display:flex;flex-direction:column;min-width:0;gap:3px;overflow-wrap:anywhere}
+.dock-details span{font-size:13px;color:var(--muted)}
+.phone-dock .form-actions{flex-wrap:wrap}
+.employee-hero{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.employee-hero h2{font-size:20px;margin:0 0 4px}
+.employee-hero p{margin:0}
+.portal-switcher{display:flex;gap:6px;flex-wrap:wrap;background:#e9eff1;border:1px solid var(--line);border-radius:8px;padding:5px}
+.portal-switcher button{color:var(--ink);background:transparent;border-color:transparent;border-radius:6px;padding:9px 13px}
+.portal-switcher button[aria-pressed="true"]{background:white;color:var(--blue);border-color:#cad8df;box-shadow:0 1px 3px #17263710}
+.portal-pane{display:grid;gap:16px;min-width:0}
+.dashboard-live .panel-head h2{margin:0}
+.dashboard-live .panel-head{margin-bottom:10px}
+.live-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:12px 0}
+.live-metrics>div{display:grid;gap:6px;background:#f3f7f8;padding:12px 14px;border-radius:6px;min-width:0}
+.live-metrics span{font-size:12px;color:var(--muted)}
+.live-metrics strong{font-size:25px;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+#dashboard-status[data-quality="recent"]{color:#086e4e}
+#dashboard-status[data-quality="stale"],#dashboard-status[data-quality="unavailable"]{color:#a35b17}
+@media(max-width:600px){.phone-dock{position:static}.portal-switcher button{flex:1 1 auto}.live-metrics>div{padding:9px}.live-metrics strong{font-size:20px}}

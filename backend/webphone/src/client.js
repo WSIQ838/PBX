@@ -5,9 +5,11 @@ import { AudioInputs } from "./audio-input.js";
 import { ForegroundRinger } from "./ringer.js";
 import { SingleSessionUser } from "./session-user.js";
 import { signalingDiagnostic } from "./signaling-diagnostic.js";
+import { PhoneLease } from "./phone-lease.js";
 const $=id=>document.getElementById(id);
 const audio=$("webphone-audio");
-let profile, profileLoader, view=0, connecting=false, callClock=null;
+let profile, profileLoader, leaseLoader, view=0, connecting=false, callClock=null, workspace="", leaseNotice=false;
+const lease=new PhoneLease(()=>close("Phone permission or configuration changed. Reopen the phone to reconnect.",true));
 const ringer=new ForegroundRinger(()=>new (window.AudioContext||window.webkitAudioContext)());
 const monitor=new MediaMonitor(()=>renderMedia(phone.state));
 const inputs=new AudioInputs(navigator.mediaDevices,s=>{renderInputs(s);$("webphone-connect").disabled=!inputEditable()||s.busy;});
@@ -103,6 +105,20 @@ function renderRecentCalls(s){
   }
 }
 $("webphone-clear-calls").addEventListener("click",()=>phone.clearRecentCalls());
+function renderDock(s){
+  const dock=$("phone-dock");
+  const visible=workspace&&workspace!=="webphone"&&(s.registration!=="disconnected"||connecting||leaseNotice);
+  dock.hidden=!visible;
+  $("phone-dock-status").textContent=s.status;
+  $("phone-dock-peer").hidden=s.call==="idle";$("phone-dock-peer").textContent=s.call==="idle"?"":s.peer;
+  const allowed=s.registration==="registered"&&!s.busy;
+  for(const [kind,show] of [["answer",s.call==="incoming"],["decline",s.call==="incoming"],
+      ["hangup",["outgoing","active"].includes(s.call)],["hold",s.call==="active"],["mute",s.call==="active"]]){
+    const control=$("phone-dock-"+kind);control.hidden=!show;control.disabled=!allowed;
+  }
+  $("phone-dock-hold").textContent=s.held?"Resume":"Hold";
+  $("phone-dock-mute").textContent=s.muted?"Unmute":"Mute";
+}
 function render(s){
   $("webphone-status").textContent=s.status;
   const registered=s.registration==="registered", idle=s.call==="idle", active=s.call==="active";
@@ -127,10 +143,12 @@ function render(s){
   renderMedia(s);
   renderRinger(s);
   renderCallDetails(s);
-  renderRecentCalls(s);
+  renderRecentCalls(s);renderDock(s);
+  if(s.registration==="registered"&&profile&&leaseLoader&&!lease.load){lease.start(profile,leaseLoader);void lease.check();}
+  else if(s.registration==="disconnected"||s.registration==="disconnecting")lease.stop();
 }
 $("webphone-signin").addEventListener("submit",async e=>{
-  e.preventDefault();if(!profile||!profileLoader||connecting||inputs.busy)return;
+  e.preventDefault();if(!profile||!profileLoader||!leaseLoader||connecting||inputs.busy||phone.state.registration!=="disconnected")return;
   const password=$("webphone-password").value;$("webphone-password").value="";
   if(!window.isSecureContext||!navigator.mediaDevices){$("webphone-status").textContent="A trusted HTTPS browser with microphone access is required.";return;}
   const current=view;let error;connecting=true;
@@ -146,7 +164,18 @@ $("webphone-signin").addEventListener("submit",async e=>{
   }catch(err){error=err.message;}
   finally{connecting=false;render(phone.state);if(current===view&&error)$("webphone-status").textContent=error;}
 });
-$("webphone-dial").addEventListener("submit",e=>{e.preventDefault();void phone.action("call",$("webphone-number").value);});
+async function workspaceAction(kind,value=""){
+  const epoch=phone.epoch;
+  const state={...phone.state};
+  if(state.registration!=="registered"||state.busy)return;
+  if(kind==="call"||kind==="answer"){
+    if(kind==="call"&&state.call!=="idle"||kind==="answer"&&state.call!=="incoming")return;
+    const allowed=await lease.check();
+    if(!allowed||phone.epoch!==epoch||phone.state.call!==state.call||phone.state.peer!==state.peer||phone.state.startedAt!==state.startedAt)return;
+  }
+  await phone.action(kind,value);
+}
+$("webphone-dial").addEventListener("submit",e=>{e.preventDefault();void workspaceAction("call",$("webphone-number").value);});
 function prepareDigit(key){
   const s=phone.state;
   if(s.registration!=="registered"||s.call!=="idle"||s.busy)return;
@@ -158,7 +187,10 @@ $("webphone-dial-clear").addEventListener("click",()=>prepareDigit("clear"));
 
 $("webphone-disconnect").addEventListener("click",()=>void phone.close());
 for(const action of ["answer","decline","hangup","hold","mute"])
-  $("webphone-"+action).addEventListener("click",()=>void phone.action(action));
+  {
+    $("webphone-"+action).addEventListener("click",()=>void workspaceAction(action));
+    $("phone-dock-"+action).addEventListener("click",()=>void workspaceAction(action));
+  }
 for(const digit of "123456789*0#"){
   const b=document.createElement("button");b.type="button";b.className="secondary";b.dataset.dtmf=digit;b.textContent=digit;
   b.addEventListener("click",()=>void phone.action("dtmf",digit));$("webphone-keypad").append(b);
@@ -167,23 +199,44 @@ function renderProfile(){
   $("webphone-extension").textContent="Extension "+profile.extension+" · WSS / DTLS-SRTP"
     +(profile.ice_transport_policy==="relay"?" · TURN relay required":profile.ice_servers?.length?" · TURN available":"");
 }
-function close(){
-  ++view;profile=undefined;profileLoader=undefined;inputs.reset();ringer.close();$("webphone-ringer").checked=true;$("webphone-password").value="";$("webphone-number").value="";
-  void phone.close();audio.srcObject=null;render(phone.state);
+function close(reason="Disconnected",showNotice=false){
+  ++view;profile=undefined;profileLoader=undefined;leaseLoader=undefined;lease.stop();leaseNotice=showNotice;
+  if(!showNotice)workspace="";
+  $("webphone-extension").textContent="Assigned extension";
+  inputs.reset();ringer.close();$("webphone-ringer").checked=true;$("webphone-password").value="";$("webphone-number").value="";
+  void phone.close(typeof reason==="string"?reason:"Disconnected");audio.srcObject=null;render(phone.state);
 }
 window.PBXWebphone={
-  async open(load,directoryNumber=""){
-    const id=++view;profile=undefined;profileLoader=load;inputs.reset();phone.clearRecentCalls();render(phone.state);
+  workspacePage(page){
+    workspace=page;
+    // Never retain a typed SIP password in a hidden form.
+    if(page!=="webphone")$("webphone-password").value="";
+    renderDock(phone.state);
+    if(phone.state.registration==="registered")void lease.check();
+  },
+  async open(load,directoryNumber="",checkLease){
+    workspace="webphone";leaseNotice=false;
+    if(profile&&phone.state.registration!=="disconnected"){
+      if(directoryNumber&&phone.state.call==="idle"&&!phone.state.busy){
+        const number=directoryDialNumber(directoryNumber,profile);
+        if(number)$("webphone-number").value=number;
+      }
+      render(phone.state);
+      if(phone.state.registration==="registered")void lease.check();
+      return;
+    }
+    if(connecting||phone.state.registration==="disconnecting")return;
+    const id=++view;profile=undefined;profileLoader=load;leaseLoader=checkLease;inputs.reset();render(phone.state);
     $("webphone-status").textContent="Checking browser-phone availability…";
     try{
       const p=await load();if(id!==view)return;
       profile=p;renderProfile();
       // Prefill only after the assigned user's HTTPS profile is approved.
-      // Connecting and initiating a call remain separate explicit actions.
-      if(phone.state.call==="idle")$("webphone-number").value=directoryDialNumber(directoryNumber,p);
+      if(phone.state.call==="idle"&&directoryNumber)$("webphone-number").value=directoryDialNumber(directoryNumber,p);
       render(phone.state);
     }catch(err){if(id===view)$("webphone-status").textContent=err.message;}
   },close
 };
-window.addEventListener("pagehide",close);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&phone.state.registration==="registered")void lease.check();});
+window.addEventListener("pagehide",()=>close());
 render(phone.state);

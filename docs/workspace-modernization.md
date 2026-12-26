@@ -37,8 +37,18 @@ The baseline was inspected for Python/JavaScript/YAML syntax, frontend page/elem
 ## Follow-up increments
 
 1. Verify first UI PR and merge only after exact-head CI and visual browser review.
-2. Split employee tasks into coherent views without weakening backend scoping or dropping portal controls, then add persistent phone lifecycle tests.
-3. Improve administrator dashboard and configuration management while preserving draft/generate/apply safety.
+2. Employee task views, persistent phone lifecycle, and fresh dashboard counters: implemented in the second increment; native CI and visual verification remain required.
+3. Improve remaining administrator configuration forms and tables while preserving draft/generate/apply safety.
 4. Design receptionist and supervisor workflows, transfer/parking affordances, durable personal history, and permissioned notifications.
 5. Develop native desktop/mobile and video capabilities as separate reviewed increments with isolated integration tests.
 6. Complete production readiness gates from the existing roadmap; do not equate a new UI with release acceptance.
+
+## Second UI increment
+
+- The employee workspace exposes People, My contacts, Voicemail, Meetings, Queue tools, and Phone settings as coherent task views, using existing scoped APIs. Calendar connector secrets, private-import previews, voicemail audio previews and calendar file previews are cleared when leaving their corresponding views. No new carrier permission or automatic dialing is enabled.
+- A single existing foreground WSS/DTLS-SRTP phone stays registered across in-app navigation. The compact call dock exposes the current observed state and applicable answer, decline, hang up, hold and mute actions. Opening the phone again reuses the existing controller and does not register a second endpoint. Browser exit, logout, session loss and explicit disconnect retain their cleanup behavior; no SIP password is retained in the hidden form.
+- A no-credential, no-idle-renewal HTTPS permission endpoint checks the assigned extension, current generated revision and network binding. While registered, the foreground client checks it every 15 seconds, on in-app navigation and on foreground return, and before placing/answering a call. An error, changed binding or eight-second timeout closes the local phone. Browser throttling can delay timers; this is a UI safeguard, not immediate Asterisk SIP credential revocation. Rotate SIP credentials and apply configuration to revoke independent phones. Unrelated draft changes can also require reconnection because the generated revision must be current.
+- The operations dashboard uses recent engine telemetry only, with independently parsed channel/call/processed counters, plus existing deployment identity checks. Missing, duplicate, stale or unavailable counters display as unknown, not zero. Polling does not extend account idle expiry; it stops when leaving the overview. No new engine commands or automatic deployment are introduced.
+- Added lease lifecycle and binding tests, account/expiry/role coverage, telemetry parsing and dashboard authorization tests, portal/dock markup contracts, and native CI assertions for a connected call across workspace navigation. Actual native CI results must be checked against the new commit before merging.
+
+This increment does not add multiple SIP calls, native REFER/parking controls in the web client, durable per-user CDR, mobile background ringing, video or a production HA architecture. Those are separate capabilities with distinct acceptance gates.

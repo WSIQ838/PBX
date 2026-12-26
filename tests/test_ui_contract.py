@@ -15,6 +15,8 @@ class Markup(HTMLParser):
         self.pages = []
         self.navigation = []
         self.keys = []
+        self.panes = []
+        self.views = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -24,6 +26,10 @@ class Markup(HTMLParser):
             self.pages.append(attrs["id"])
         if tag == "button" and "data-page" in attrs:
             self.navigation.append(attrs["data-page"])
+        if "data-portal-pane" in attrs:
+            self.panes.append((attrs["data-portal-pane"],"hidden" in attrs))
+        if "data-portal-view" in attrs:
+            self.views.append((attrs["data-portal-view"],attrs.get("aria-pressed")))
         if "data-dial-digit" in attrs:
             self.keys.append((tag, attrs["data-dial-digit"], attrs.get("type"), "disabled" in attrs))
 
@@ -43,6 +49,13 @@ class WorkspaceContracts(unittest.TestCase):
         for path in ("backend/static/app.js", "backend/webphone/src/client.js"):
             refs = set(re.findall(r'\$\("([^"]+)"\)', (ROOT / path).read_text()))
             self.assertEqual(refs - set(self.markup.ids), set(), path)
+
+    def test_employee_workspace_has_one_pane_per_view_and_dock_controls(self):
+        names = ["people","contacts","voicemail","meetings","queues","settings"]
+        self.assertEqual(self.markup.panes, [(name, name!="people") for name in names])
+        self.assertEqual(self.markup.views, [(name, str(name=="people").lower()) for name in names])
+        for name in ("phone-dock","phone-dock-status","phone-dock-answer","phone-dock-decline","phone-dock-hangup","phone-dock-hold","phone-dock-mute","dashboard-calls","dashboard-channels","dashboard-processed"):
+            self.assertIn(name, self.markup.ids)
 
     def test_prepare_keypad_is_disabled_and_never_submits_by_default(self):
         self.assertEqual("".join(key[1] for key in self.markup.keys), "123456789*0#")

@@ -715,18 +715,23 @@ class Accounts:
                 c.execute("UPDATE accounts SET mfa_last_step=? WHERE username=?", (step,body.username))
             return self._issue_session(c,row,now,"account-login")
 
-    def resolve(self, raw):
+    def resolve(self, raw, *, touch=True):
         if not re.fullmatch(r"pbxs_[A-Za-z0-9_-]{43}",raw):
             raise AuthError("Invalid or expired session")
         now = int(time.time())
         with self.conn() as c:
-            self.store.begin_write(c)
-            self.clean_sessions(c, now)
+            if touch:
+                self.store.begin_write(c)
+                self.clean_sessions(c, now)
+            # A background phone permission probe must not renew session idle
+            # expiry. Both paths independently enforce the expiry boundaries.
             row = c.execute("""SELECT a.* FROM accounts a JOIN account_sessions s ON a.username=s.username
-                               WHERE s.digest=? AND a.enabled=1""", (session_digest(raw),)).fetchone()
+                               WHERE s.digest=? AND a.enabled=1 AND s.issued>? AND s.last_seen>?""",
+                            (session_digest(raw),now-SESSION_MAX,now-SESSION_IDLE)).fetchone()
             if not row:
                 raise AuthError("Invalid or expired session")
-            c.execute("UPDATE account_sessions SET last_seen=? WHERE digest=?", (now,session_digest(raw)))
+            if touch:
+                c.execute("UPDATE account_sessions SET last_seen=? WHERE digest=?", (now,session_digest(raw)))
             return self.principal(row)
 
     def logout(self, raw):

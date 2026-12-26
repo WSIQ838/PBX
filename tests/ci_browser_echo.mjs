@@ -266,6 +266,7 @@ try{
     console.log("Native HTTPS browser internal chat: consent, scoped send/reply, literal text rendering, read receipt, opt-out and page cleanup passed");
     // Private contact import is intentionally separate from company directory
     // and never authorizes a call. Exercise the real user preview and apply.
+    await evaluate(`document.querySelector('[data-portal-view="contacts"]').click();true`);
     const privateName="Synthetic <b>private contact</b>";
     const privateCSV="name,number\n"+privateName+",+12025550199";
     await until(()=>evaluate(`document.getElementById("contacts-status").textContent==="0 / 100 private contacts"`),"empty private phone book");
@@ -278,6 +279,7 @@ try{
     assert.equal(await evaluate(`document.getElementById("contacts-table").textContent.includes(${JSON.stringify(privateName)})&&document.querySelector("#contacts-table b")===null`),true);
     assert.equal(nativeContacts(),0,"Private contact import must not register or dial");
     console.log("Native HTTPS private contact preview, confirmation, apply, literal text and cleanup passed");
+    await evaluate(`document.querySelector('[data-portal-view="people"]').click();true`);
 
   }
   await until(()=>evaluate(`!!document.querySelector('[data-pbx-dial="102"]')`),"approved internal directory dial action");
@@ -308,6 +310,12 @@ try{
   assert.equal(await evaluate(`document.getElementById("webphone-dial-pad").hidden&&!document.getElementById("webphone-incall").hidden&&[...document.querySelectorAll("[data-dial-digit]")].every(b=>b.disabled)`),true,"In-call DTMF is separated from preparing a dial number");
   assert.equal(await evaluate(`document.getElementById("webphone-call-party").textContent==="Dialed: *43"`),true);
   await until(()=>evaluate(`!document.getElementById("webphone-duration").hidden&&document.getElementById("webphone-duration").textContent.startsWith("Connected ")`),"connected duration visible");
+  await evaluate(`document.querySelector('[data-page="portal"]').click();true`);
+  await until(()=>evaluate(`!document.getElementById("phone-dock").hidden&&document.getElementById("webphone").hidden&&!document.getElementById("phone-dock-mute").disabled&&!document.getElementById("phone-dock-hangup").disabled`),"active phone dock away from phone page");
+  assert.equal(nativeContacts(),1,"Workspace navigation must preserve the SIP contact");
+  await evaluate(`document.querySelector('[data-page="webphone"]').click();true`);
+  await until(()=>evaluate(`document.getElementById("phone-dock").hidden&&document.getElementById("webphone-status").textContent==="Call connected"`),"same call on return to phone");
+  assert.equal(nativeContacts(),1,"Returning to phone must not register a second contact");
   const stats=async()=>evaluate(`(async()=>{
     const pc=window.__pbxTestPeers.at(-1);
     if(!pc)return null;let dtls=false,rx=0,tx=0,energy=0,selected=null;

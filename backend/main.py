@@ -16,7 +16,7 @@ from store import Store, Conflict, StoreUnavailable
 from history import recent_calls, filter_calls, csv_report
 from call_archive import ArchiveUnavailable, CallArchive
 from postgres_cdr import select_archive
-from engine_status import engine_status, deployment_status
+from engine_status import engine_status, deployment_status, dashboard_summary
 from presence import coarse_presence
 from calendar_presence import CalendarPresence,CalendarConsent,CalendarSignal,CalendarDenied,CalendarLimited
 from branch_fleet import BranchFleet,SiteWrite,SiteAction,BranchReport,FleetDenied,FleetLimited
@@ -155,12 +155,18 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     oidc=OIDC(oidc_config,oidc_secret,accounts,oidc_transport) if oidc_config else None
 
 
-    def session_actor(authorization: str = Header(default="")):
+    def resolve_actor(authorization: str, *, touch: bool):
         if hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             return Principal("local-recovery","admin",recovery=True)
         if authorization.startswith("Bearer "):
-            return accounts.resolve(authorization[7:])
+            return accounts.resolve(authorization[7:],touch=touch)
         raise AuthError("Invalid administration token or session")
+
+    def session_actor(authorization: str = Header(default="")):
+        return resolve_actor(authorization,touch=True)
+
+    def read_only_actor(authorization: str = Header(default="")):
+        return resolve_actor(authorization,touch=False)
 
     def needs_mfa(actor: Principal):
         return (not actor.recovery and not actor.mfa and
@@ -979,8 +985,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except ContactConflict:raise HTTPException(409,"Directory or import changed; preview again")
         except ValueError:raise HTTPException(422,"Import invalid, unchanged, conflicting or exceeds directory capacity")
 
-    @app.get("/api/portal/webphone")
-    def webphone_profile(request: Request, actor: Principal = Depends(personal)):
+    def webphone_binding(request: Request, actor: Principal):
         if request.url.scheme!="https" or network.sip_security!="wss-dtls":
             raise HTTPException(403,"Browser calling requires the private HTTPS WebRTC deployment")
         rev, cfg=store.read()
@@ -992,11 +997,26 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             snapshot={}
         if snapshot.get("revision")!=rev or snapshot.get("network")!=network.model_dump():
             raise HTTPException(409,"Generate the current WebRTC configuration and restart the engine first")
-        ice=ice_profile(network.turn_url,turn_secret,actor.extension,network.turn_relay_only) if turn_secret is not None else {
-            "ice_servers":[],"ice_transport_policy":"all","turn_expires_at":None}
         return {"extension":actor.extension,"aor":f"sip:{actor.extension}@{network.external_host}",
                 "sip_domain":network.external_host,"wss_url":f"wss://{network.external_host}:{network.sip_port}/ws",
-                "media_security":"DTLS-SRTP","generated_revision":rev,**ice}
+                "media_security":"DTLS-SRTP","generated_revision":rev,
+                "ice_transport_policy":"relay" if network.turn_relay_only else "all"}
+
+    @app.get("/api/portal/webphone")
+    def webphone_profile(request: Request, actor: Principal = Depends(personal)):
+        binding=webphone_binding(request,actor)
+        ice=ice_profile(network.turn_url,turn_secret,actor.extension,network.turn_relay_only) if turn_secret is not None else {
+            "ice_servers":[],"ice_transport_policy":"all","turn_expires_at":None}
+        return {**binding,**ice}
+
+    @app.get("/api/portal/webphone/lease")
+    def webphone_lease(request: Request, actor: Principal=Depends(read_only_actor)):
+        # No credentials are issued and idle expiry is not extended by a
+        # background permission check. Local recovery and other roles cannot
+        # authenticate as an assigned webphone user.
+        if actor.recovery or needs_mfa(actor) or actor.role!="user":
+            raise HTTPException(403,"Assigned extension account required")
+        return webphone_binding(request,actor)
 
     def own_web_mailbox(actor):
         _,cfg=store.read()
@@ -1267,6 +1287,15 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/engine", dependencies=[Depends(monitor)])
     def engine():
         return engine_status(telemetry_path)
+
+    @app.get("/api/dashboard")
+    def dashboard(actor: Principal=Depends(read_only_actor)):
+        if needs_mfa(actor) or actor.role not in ("admin","operator"):
+            raise HTTPException(403,"Operations permission required")
+        revision,_=store.read()
+        report=engine_status(telemetry_path)
+        return {**dashboard_summary(report),
+                "deployment":deployment_status(telemetry_path,store.generated,revision,network.model_dump())}
 
     @app.get("/api/deployment",dependencies=[Depends(monitor)])
     def deployment():

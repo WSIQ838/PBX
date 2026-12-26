@@ -203,6 +203,7 @@ def source_snapshot(path,kind,before,budget,count):
                 if name=="accounts":
                     by_name=dict(zip((c.name for c in cols),row))
                     if by_name.get("mfa_pending") or by_name.get("mfa_pending_until"):raise Refused("Pending MFA enrollment must be revoked")
+                    if by_name.get("private_call_journal","{}")!="{}":raise Refused("Saved browser history consent must be revoked before staging")
                 if name=="device_inventory":
                     by_name=dict(zip((c.name for c in cols),row))
                     if by_name.get("claimed_at") is not None or by_name.get("claimed_revision") is not None:raise Refused("Device claim must be reset")

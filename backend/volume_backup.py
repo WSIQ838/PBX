@@ -196,6 +196,8 @@ def sanitize_restored_state(root):
             conn.execute("UPDATE device_inventory SET claimed_at=NULL,claimed_revision=NULL")
         if "accounts" in tables:
             conn.execute("UPDATE accounts SET mfa_pending='',mfa_pending_until=0")
+            if "private_call_journal" in {r[1] for r in conn.execute("PRAGMA table_info(accounts)")}:
+                conn.execute("UPDATE accounts SET private_call_journal='{}'")
     # These are derived reports, not original customer voicemail/CDR. Never serve restored telemetry as live.
     for name in ("status.txt","queues.json","queue-wallboard.json","queue-history.json","queue-hourly.json","supervisor.json","conferences.json",
                  "live-calls.json","voicemail-actions.json","recording-control.json"):

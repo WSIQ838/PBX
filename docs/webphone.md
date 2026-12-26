@@ -175,3 +175,43 @@ behavior. The disposable browser echo fixture exercises assigned parking/pickup
 preparation and disabled feature actions on an echo dialog; actual browser
 REFER, attended feature transfer and parking media acceptance remain separate
 native scenarios to validate.
+
+## Optional saved browser call history
+
+The Phone view has two independent histories. The current browser session list
+is volatile and cleared on disconnect; saved call history is **off by default**.
+An assigned extension account may explicitly enable saving future observations,
+refresh its own entries, clear them while retaining consent, or disable and
+clear. After manual phone disconnect, saved entries remain available to the
+signed-in account. Signing out clears the browser view, not the stored entries.
+An administrator changing the account's role/extension, disabling it, resetting
+credentials, changing MFA enrollment or changing its OIDC binding also removes
+saved entries and revokes consent. The separate account endpoint never
+aggregates physical phones, carrier CDRs, billing or recordings.
+
+Only completed observations under consent captured at the beginning of the
+dialog are eligible. A disconnected or lost browser dialog is not fabricated
+into a finished call. A server receipt time, direction, bounded numeric
+reported peer, observed result and browser-measured connected seconds are stored
+(up to 100 entries, 30 days). Caller names, raw signaling, recordings, passwords,
+PIN/keypad digits and star feature codes are not saved. Numeric internal
+destinations can be prepared, never automatically called; incoming identities
+are not verified caller IDs and cannot be redialed from this list. An
+observation is client-reported, not authoritative evidence of a call, answer,
+duration, route or charge. No emergency or external outbound dialing is added.
+
+The HTTPS history endpoint uses the assigned session without extending idle
+expiry. Writes require current generated WSS configuration; save consent and
+session identity are checked again within the store transaction. Clear/disable
+rotate or remove consent, so delayed writes cannot restore deleted entries.
+Expired entries are filtered on read and pruned hourly while the service is
+running. Timeout or failed save displays an uncertainty status; no offline
+queue or local browser storage is used. Database and full-volume encrypted
+backup archives may still contain private metadata; erasure from historical
+backups, PostgreSQL WAL, disk snapshots or underlying storage is not promised.
+Full-volume restore and logical recovery remove prior journal consent and
+observations; portable configuration backups omit them. Reviewed SQLite-to-PG
+staging refuses active journal consent. SQLite adds the field automatically.
+Fresh owner-provisioned PostgreSQL lab schema v6 includes it; existing v6
+installations without the optional column continue with the feature unavailable.
+No production database migration or carrier validation is implied.

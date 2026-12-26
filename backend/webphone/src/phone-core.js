@@ -8,9 +8,10 @@ export function connectedDuration(startedAt,now){
   return (minutes>=60?Math.floor(minutes/60)+":":"")+String(minutes%60).padStart(2,"0")+":"+String(seconds%60).padStart(2,"0");
 }
 export class Phone {
-  constructor(create, update, time = 15000, closeTime = 35000, now = () => performance.now(), wallClock = () => Date.now(), transferTimeout = 30000) {
+  constructor(create, update, time = 15000, closeTime = 35000, now = () => performance.now(), wallClock = () => Date.now(), transferTimeout = 30000, observer = {}) {
     this.create=create; this.update=update; this.time=time; this.closeTime=closeTime; this.now=now; this.wallClock=wallClock; this.epoch=0; this.ua=null; this.timer=null;
     this.callEpoch=0;this.transferAttempt=null;this.transferTimer=null;this.transferTimeout=transferTimeout;
+    this.observer=observer;this.observation=null;this.observedNumber="";
     this.state={registration:"disconnected",call:"idle",direction:"",peer:"",startedAt:null,held:false,muted:false,busy:false,status:"Not connected",recentCalls:[],
       transferState:"",featureUsed:false,featureMessage:""};
   }
@@ -21,6 +22,8 @@ export class Phone {
   }
   newCall(){
     this.clearFeatureAttempt();
+    this.observedNumber="";
+    try{this.observation=this.observer.start?.(this.profile)??null;}catch(_){this.observation=null;}
     return {transferState:"",featureUsed:false,featureMessage:""};
   }
   async requestTransfer(value){
@@ -71,18 +74,23 @@ export class Phone {
   // billing record. Never include SIP headers, DTMF, credentials or media.
   finishCall(failed=false){
     const s=this.state;
-    const recentCalls=s.call!=="idle"&&s.direction
-      ?[{direction:s.direction,peer:s.peer,endedAt:this.wallClock(),
+    const record=s.call!=="idle"&&s.direction?{direction:s.direction,peer:s.peer,endedAt:this.wallClock(),
           durationSeconds:s.startedAt===null?null:Math.max(0,Math.floor((this.now()-s.startedAt)/1000)),
-          result:s.startedAt!==null?"Connected":failed?"Could not start":s.direction==="incoming"?"Not answered":"Not connected"},
-          ...s.recentCalls].slice(0,30)
-      :s.recentCalls;
+          result:s.startedAt!==null?"Connected":failed?"Could not start":s.direction==="incoming"?"Not answered":"Not connected"}:null;
+    const recentCalls=record?[record,...s.recentCalls].slice(0,30):s.recentCalls;
+    const observation=this.observation,number=this.observedNumber;
+    this.observation=null;this.observedNumber="";
     this.clearFeatureAttempt();
     const featureMessage=s.transferState&&s.transferState!=="reported-answered"&&s.transferState!=="refused"?
       "Original dialog ended; transfer outcome was not confirmed. Verify the destination.":s.featureUsed?
       "Original dialog ended. Verify the PBX feature outcome.":s.featureMessage;
     this.patch({call:"idle",direction:"",peer:"",startedAt:null,held:false,muted:false,busy:false,featureMessage,
       status:failed?"Call could not start. Check the internal number, microphone permission and engine.":"Call ended",recentCalls});
+    // A completed observation may be saved only under the consent captured
+    // when this exact dialog began. Disconnect/lost dialog is not invented.
+    if(record&&observation){
+      try{void Promise.resolve(this.observer.finish?.(observation,{...record,number})).catch(()=>{});}catch(_){}
+    }
   }
   async connect(profile,password) {
     if(this.ua || this.closing || this.state.busy || this.state.registration!=="disconnected") return;
@@ -95,7 +103,11 @@ export class Phone {
       onRegistered:only(()=>{clearTimeout(this.timer);this.patch({registration:"registered",status:"Registered — ready"});}),
       onUnregistered:fail,onServerDisconnect:fail,
       onCallCreated:only(()=>{if(this.state.call==="idle")this.patch({...this.newCall(),call:"incoming",direction:"incoming",peer:"Unknown caller",startedAt:null,status:"Incoming call"});}),
-      onCallReceived:only(peer=>this.patch({...(this.state.call==="idle"?this.newCall():{}),call:"incoming",direction:"incoming",peer:peer||"Unknown caller",startedAt:null,status:"Incoming call — answer or decline",busy:false})),
+      onCallReceived:only((peer,number)=>{
+        const reset=this.state.call==="idle"?this.newCall():{};
+        this.observedNumber=typeof number==="string"&&/^\+?[0-9]{1,15}$/.test(number)?number:"";
+        this.patch({...reset,call:"incoming",direction:"incoming",peer:peer||"Unknown caller",startedAt:null,status:"Incoming call — answer or decline",busy:false});
+      }),
       onCallAnswered:only(()=>this.patch({call:"active",startedAt:this.state.startedAt??this.now(),status:"Call connected",busy:false})),
       onCallHangup:only(()=>this.finishCall()),
       onCallHold:only(held=>this.patch({held,status:held?"On hold":"Call connected",busy:false}))
@@ -111,6 +123,7 @@ export class Phone {
     }catch(_){if(epoch===this.epoch)await this.close("Could not connect or register. Check certificate trust, password and network.");}
   }
   async close(message="Disconnected") {
+    this.observation=null;this.observedNumber="";
     this.clearFeatureAttempt();
     this.patch({transferState:"",featureUsed:false,featureMessage:""});
     this.clearRecentCalls();
@@ -146,7 +159,8 @@ export class Phone {
     try{
       if(kind==="call" && s.call==="idle"){
         const target=dialTarget(value,this.profile.sip_domain);
-        this.patch({...this.newCall(),call:"outgoing",direction:"outgoing",peer:value.trim(),startedAt:null,status:"Dialing "+value.trim()});action=()=>ua.call(target);
+        const reset=this.newCall();this.observedNumber=/^[1-9][0-9]{2,3}$/.test(value.trim())?value.trim():"";
+        this.patch({...reset,call:"outgoing",direction:"outgoing",peer:value.trim(),startedAt:null,status:"Dialing "+value.trim()});action=()=>ua.call(target);
       }else if(kind==="answer" && s.call==="incoming")action=()=>ua.answer();
       else if(kind==="decline" && s.call==="incoming")action=()=>ua.decline();
       else if(kind==="hangup" && ["outgoing","active"].includes(s.call))action=()=>ua.hangup();

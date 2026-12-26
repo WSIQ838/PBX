@@ -82,9 +82,10 @@ class LogicalRecoveryTests(unittest.TestCase):
             with self.subTest(change=change),self.assertRaises((Refused,ValueError,KeyError)):unpack(payload)
 
     def test_sanitize_ephemeral_claim_and_mfa_without_source_mutation(self):
-        cols=[Column("mfa_pending","TEXT",True,0),Column("mfa_pending_until","INTEGER",True,0)]
-        original=("mfa-pending",100)
-        self.assertEqual(sanitize("accounts",cols,original),("",0));self.assertEqual(original,("mfa-pending",100))
+        cols=[Column("mfa_pending","TEXT",True,0),Column("mfa_pending_until","INTEGER",True,0),
+              Column("private_call_journal","TEXT",True,0)]
+        original=("mfa-pending",100,"private observations")
+        self.assertEqual(sanitize("accounts",cols,original),("",0,"{}"));self.assertEqual(original,("mfa-pending",100,"private observations"))
         cols=[Column("claimed_at","INTEGER",False,0),Column("claimed_revision","INTEGER",False,0)]
         self.assertEqual(sanitize("device_inventory",cols,(100,1)),(None,None))
 

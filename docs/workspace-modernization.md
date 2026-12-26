@@ -70,3 +70,20 @@ successfully at `24e98b8bfad2064e3aebea447ebfed2f41fe3803`. The third increment
 adds focused source and browser-fixture assertions and requires new exact-head
 CI plus positive native browser feature/media acceptance. Live production
 and visual acceptance remain outstanding.
+
+## Fourth UI increment — opt-in saved browser call history
+
+A scoped HTTPS account journal, separate from CDR and the volatile session
+history, adds explicit enable, refresh, clear, disable and internal-number
+preparation actions. Only bounded browser-observed metadata is saved, up to
+100 entries for 30 days. Consent epochs, generated-revision and live-session
+checks prevent delayed writes after clear or account changes. SQLite supports
+existing installs additively; newly provisioned PostgreSQL lab schemas support
+the optional field. Recovery sanitizes consent and metadata rather than
+restoring private history. See [the history privacy and retention contract](webphone.md#optional-saved-browser-call-history).
+
+Source tests cover consent, isolation, stale sessions, account reassignment,
+credential resets, retention, bounded fields and stale browser callbacks.
+Native CI fixture additionally exercises the opt-in toggle, feature-code
+redaction, saved history after disconnect, refresh, clear and disable. New
+exact-head CI, visual review and production acceptance remain gates.

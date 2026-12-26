@@ -49,7 +49,8 @@ CREATE TABLE pbx_core.accounts(
     password_hash bytea NOT NULL CHECK(octet_length(password_hash)=32),
     mfa_secret text NOT NULL DEFAULT '',mfa_last_step bigint NOT NULL DEFAULT -1,
     mfa_pending text NOT NULL DEFAULT '',mfa_pending_until bigint NOT NULL DEFAULT 0,
-    directory_favorites text NOT NULL DEFAULT '[]',private_contacts text NOT NULL DEFAULT '[]');
+    directory_favorites text NOT NULL DEFAULT '[]',private_contacts text NOT NULL DEFAULT '[]',
+    private_call_journal text NOT NULL DEFAULT '{}');
 CREATE UNIQUE INDEX enabled_extension_account ON pbx_core.accounts(extension) WHERE enabled=1 AND role='user';
 CREATE TABLE pbx_core.account_sessions(
     digest text PRIMARY KEY, username text NOT NULL, issued bigint NOT NULL,last_seen bigint NOT NULL,

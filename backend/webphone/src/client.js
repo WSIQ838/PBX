@@ -1,3 +1,4 @@
+import {BrowserJournal} from "./browser-journal.js";
 import {allowedTransferTarget,preparedFeatureNumber,quickFeatureCode} from "./call-features.js";
 import { Web } from "sip.js";
 import { Phone, directoryDialNumber, connectedDuration, editDialNumber } from "./phone-core.js";
@@ -15,6 +16,7 @@ const ringer=new ForegroundRinger(()=>new (window.AudioContext||window.webkitAud
 const monitor=new MediaMonitor(()=>renderMedia(phone.state));
 const inputs=new AudioInputs(navigator.mediaDevices,s=>{renderInputs(s);$("webphone-connect").disabled=!inputEditable()||s.busy;});
 const defaultHandler=Web.defaultSessionDescriptionHandlerFactory();
+const journal=new BrowserJournal(renderJournal);
 const phone=new Phone((p,password,delegate)=>{
   const epoch=phone.epoch;
   return new SingleSessionUser(Web.SessionManager,p.wss_url,{
@@ -38,6 +40,8 @@ const phone=new Phone((p,password,delegate)=>{
     sessionDescriptionHandlerFactoryOptions:{peerConnectionConfiguration:{iceServers:p.ice_servers??[],iceTransportPolicy:p.ice_transport_policy??"all"},iceGatheringTimeout:p.ice_servers?.length?10000:5000}}
   });
 },render);
+phone.observer={start:p=>journal.capture(p),finish:(context,record)=>journal.observe(context,record)};
+
 function renderMedia(s){
   const label=$("webphone-media");
   if(s.registration!=="registered"||s.call==="idle"){
@@ -106,6 +110,50 @@ function renderRecentCalls(s){
   }
 }
 $("webphone-clear-calls").addEventListener("click",()=>phone.clearRecentCalls());
+function renderJournal(snapshot=journal.snapshot()){
+  const {data,busy,message}=snapshot;
+  const enabled=data?.enabled===true,supported=data?.supported===true;
+  $("webphone-history-refresh").disabled=!journal.transport||busy;
+  $("webphone-history-enable").disabled=!supported||enabled||busy||!profile;
+  $("webphone-history-clear").disabled=!enabled||busy;
+  $("webphone-history-disable").disabled=!enabled||busy;
+  const rows=enabled?data.entries:[];
+  const body=$("webphone-saved-rows");body.replaceChildren();
+  $("webphone-saved-wrap").hidden=!rows.length;
+  $("webphone-history-status").textContent=message||(busy?"Checking saved history…":!data?
+    "Open or refresh the assigned phone workspace to check history.":!supported?
+    "Saved history is not available on this database schema.":enabled?
+    rows.length+" saved observations.":"Saved history is off.");
+  const labels={"connected":"Connected","not-answered":"Not answered","not-connected":"Not connected","could-not-start":"Could not start"};
+  for(const row of rows){
+    const tr=document.createElement("tr"),values=[new Date(row.recorded_at*1000).toLocaleString(),
+      row.direction==="incoming"?"Incoming":"Outgoing",row.peer||(row.direction==="incoming"?"Unknown caller":"Internal feature"),
+      labels[row.result]||"Unknown",row.connected_seconds===null?"—":connectedDuration(0,row.connected_seconds*1000)];
+    for(const value of values){const td=document.createElement("td");td.textContent=value;tr.append(td);}
+    const cell=document.createElement("td"),number=row.direction==="outgoing"&&profile?directoryDialNumber(row.peer,profile):"";
+    if(number){
+      const button=document.createElement("button");button.type="button";button.className="secondary";button.textContent="Prepare "+number;
+      button.disabled=phone.state.registration!=="registered"||phone.state.call!=="idle"||phone.state.busy;
+      button.addEventListener("click",()=>{
+        if(journal.data?.enabled&&journal.data.generation===data.generation&&phone.state.registration==="registered"&&phone.state.call==="idle"&&!phone.state.busy&&directoryDialNumber(number,profile)){
+          $("webphone-number").value=number;$("webphone-number").focus();
+        }
+      });cell.append(button);
+    }else cell.textContent="—";
+    tr.append(cell);body.append(tr);
+  }
+}
+$("webphone-history-refresh").addEventListener("click",()=>void journal.refresh());
+$("webphone-history-enable").addEventListener("click",()=>{
+  if(!$("webphone-history-enable").disabled&&confirm("Save future browser-observed call metadata on this PBX for up to 30 days?"))
+    void journal.change("enable");
+});
+$("webphone-history-clear").addEventListener("click",()=>{
+  if(!$("webphone-history-clear").disabled&&confirm("Clear all saved call observations for this account?"))void journal.change("clear");
+});
+$("webphone-history-disable").addEventListener("click",()=>{
+  if(!$("webphone-history-disable").disabled&&confirm("Disable saved history and delete all saved observations for this account?"))void journal.change("disable");
+});
 function renderChoices(select,values,label,predicate=()=>true){
   const previous=select.value;
   const choices=Array.isArray(values)?values:[];
@@ -178,7 +226,7 @@ function render(s){
   renderMedia(s);
   renderRinger(s);
   renderCallDetails(s);
-  renderRecentCalls(s);renderFeatures(s);renderDock(s);
+  renderRecentCalls(s);renderFeatures(s);renderJournal();renderDock(s);
   if(s.registration==="registered"&&profile&&leaseLoader&&!lease.load){lease.start(profile,leaseLoader);void lease.check();}
   else if(s.registration==="disconnected"||s.registration==="disconnecting")lease.stop();
 }
@@ -256,7 +304,7 @@ function renderProfile(){
     +(profile.ice_transport_policy==="relay"?" · TURN relay required":profile.ice_servers?.length?" · TURN available":"");
 }
 function close(reason="Disconnected",showNotice=false){
-  ++view;profile=undefined;profileLoader=undefined;leaseLoader=undefined;lease.stop();leaseNotice=showNotice;
+  ++view;profile=undefined;profileLoader=undefined;leaseLoader=undefined;lease.stop();journal.detach();leaseNotice=showNotice;
   if(!showNotice)workspace="";
   $("webphone-extension").textContent="Assigned extension";
   inputs.reset();ringer.close();$("webphone-ringer").checked=true;$("webphone-password").value="";$("webphone-number").value="";
@@ -270,8 +318,10 @@ window.PBXWebphone={
     renderDock(phone.state);
     if(phone.state.registration==="registered")void lease.check();
   },
-  async open(load,directoryNumber="",checkLease){
+  async open(load,directoryNumber="",checkLease,historyTransport){
     workspace="webphone";leaseNotice=false;
+    if(!journal.transport)journal.attach(historyTransport);
+    else void journal.refresh();
     if(profile&&phone.state.registration!=="disconnected"){
       if(directoryNumber&&phone.state.call==="idle"&&!phone.state.busy){
         const number=directoryDialNumber(directoryNumber,profile);

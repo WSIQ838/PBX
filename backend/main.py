@@ -48,6 +48,7 @@ from delivery_receipts import observations as delivery_observations
 from personal_messaging import PersonalMessaging, LineAssign, LineRevoke, LineSend, LineUnavailable
 from internal_chat import InternalChat, ChatMembership, ChatSend, ChatRead, ChatUnavailable, ChatConflict, ChatLimited
 from oidc import OIDC, OIDCConfig, Binding, Complete, read_config as read_oidc_config, read_secret as read_oidc_secret, provider_json as oidc_transport_default, COOKIE_FLOW, COOKIE_PROOF, FLOW_TTL, PROOF_TTL
+from browser_journal import BrowserJournal, JournalRecord, JournalChange, JournalUnavailable, JournalConflict
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
                       PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, AvailabilityChange, ContactWrite, ContactRemove, ContactConflict, DirectoryImport, DirectoryImportApply, PrivateContactImportApply)
 
@@ -142,6 +143,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     if branch_delivery_enabled and not branch_fleet_enabled:
         raise RuntimeError("Branch delivery requires enabled private branch fleet")
     accounts = Accounts(store)
+    browser_journal=BrowserJournal(store)
     branch_fleet=BranchFleet(store,branch_fleet_enabled,mfa_policy)
     branch_delivery=BranchDelivery(store,branch_fleet,branch_delivery_enabled)
     calendar_presence=CalendarPresence(store,calendar_presence_enabled,mfa_policy)
@@ -229,6 +231,12 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             try:await asyncio.to_thread(calendar_presence.cleanup)
             except Exception:pass
 
+    async def prune_browser_history():
+        while True:
+            try:await asyncio.to_thread(browser_journal.cleanup)
+            except Exception:pass  # Retry on the next interval; never log private contents.
+            await asyncio.sleep(3600)
+
     @asynccontextmanager
     async def lifespan(_app):
         if scheduled_backup: scheduled_backup.start(store)
@@ -236,8 +244,12 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         cleanup=asyncio.create_task(prune_message_history()) if messaging and messaging.history else None
         chat_cleanup=asyncio.create_task(prune_internal_chat()) if chat.enabled else None
         calendar_cleanup=asyncio.create_task(prune_calendar_presence()) if calendar_presence.enabled else None
+        journal_cleanup=asyncio.create_task(prune_browser_history()) if browser_journal.supported else None
         try: yield
         finally:
+            if journal_cleanup:
+                journal_cleanup.cancel()
+                with suppress(asyncio.CancelledError):await journal_cleanup
             if calendar_cleanup:
                 calendar_cleanup.cancel()
                 with suppress(asyncio.CancelledError):await calendar_cleanup
@@ -261,7 +273,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
-        if request.url.path.startswith(("/api/portal/chat","/api/portal/sms","/api/messaging/owner","/api/conference-bookings/preview-calendar","/api/portal/calendar-presence","/api/calendar-presence","/api/branch-fleet","/api/enrollments/batch/")) and request.method in ("POST","PUT"):
+        if request.url.path.startswith(("/api/portal/webphone/history","/api/portal/chat","/api/portal/sms","/api/messaging/owner","/api/conference-bookings/preview-calendar","/api/portal/calendar-presence","/api/calendar-presence","/api/branch-fleet","/api/enrollments/batch/")) and request.method in ("POST","PUT"):
             try:size=int(request.headers.get("content-length","-1"))
             except ValueError:size=-1
             if not 0 < size <= 8192:
@@ -1033,6 +1045,35 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         if actor.recovery or needs_mfa(actor) or actor.role!="user":
             raise HTTPException(403,"Assigned extension account required")
         return webphone_binding(request,actor)
+
+    def journal_actor(request:Request,actor:Principal=Depends(read_only_actor)):
+        if actor.recovery or needs_mfa(actor) or actor.role!="user" or request.url.scheme!="https":
+            raise HTTPException(403,"Assigned extension HTTPS account required")
+        return actor
+
+    @app.get("/api/portal/webphone/history")
+    def own_browser_history(request:Request,actor:Principal=Depends(journal_actor),authorization:str=Header(default="")):
+        return browser_journal.read(actor,authorization)
+
+    @app.put("/api/portal/webphone/history")
+    def change_browser_history(body:JournalChange,request:Request,actor:Principal=Depends(journal_actor),authorization:str=Header(default="")):
+        if body.action=="enable":webphone_binding(request,actor)
+        return browser_journal.change(actor,authorization,body)
+
+    @app.post("/api/portal/webphone/history")
+    def append_browser_history(body:JournalRecord,request:Request,actor:Principal=Depends(journal_actor),authorization:str=Header(default="")):
+        binding=webphone_binding(request,actor)
+        if binding["generated_revision"]!=body.revision:
+            raise JournalConflict("Phone configuration changed")
+        return browser_journal.record(actor,authorization,body)
+
+    @app.exception_handler(JournalConflict)
+    async def browser_history_conflict(_request,exc):
+        return JSONResponse({"detail":str(exc)},409,headers={"Cache-Control":"no-store"})
+
+    @app.exception_handler(JournalUnavailable)
+    async def browser_history_unavailable(_request,exc):
+        return JSONResponse({"detail":str(exc)},503,headers={"Cache-Control":"no-store"})
 
     def own_web_mailbox(actor):
         _,cfg=store.read()

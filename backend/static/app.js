@@ -43,11 +43,12 @@ function showPage(page,directoryNumber="") {
   });
   $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="overview")startDashboard(); if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="branch_fleet")openFleet(); if(page==="portal")loadPortal(); if(page==="chat")openChat(); if(page==="personal_sms")openPersonalSms(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){
     const session=token,phoneIdentity=identity;
-    const load=(path,signal)=>{
+    const load=(path,signal,method="GET",body)=>{
       if(session!==token||identity!==phoneIdentity||identity.role!=="user"||identity.mfa_required)throw Error("Phone session changed");
-      return request(path,"GET",undefined,signal);
+      return request(path,method,body,signal);
     };
-    if(window.PBXWebphone)window.PBXWebphone.open(()=>load("/api/portal/webphone"),directoryNumber,signal=>load("/api/portal/webphone/lease",signal));
+    if(window.PBXWebphone)window.PBXWebphone.open(()=>load("/api/portal/webphone"),directoryNumber,signal=>load("/api/portal/webphone/lease",signal),
+      (method,body,signal)=>load("/api/portal/webphone/history",signal,method,body));
     else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";
   }
 }

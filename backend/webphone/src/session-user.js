@@ -1,11 +1,13 @@
 import {referNotifyResult} from "./call-features.js";
 // Adapter around SIP.js' public SessionManager. Keep exactly one session and
 // expose the remote identity on incoming INVITEs without accessing private API.
+export function callerNumber(identity){
+  return typeof identity?.uri?.user==="string"&&/^\+?[0-9]{1,15}$/.test(identity.uri.user)?identity.uri.user:"";
+}
 export function callerLabel(identity){
   const name=typeof identity?.displayName==="string"
     ?identity.displayName.replace(/[\p{Cc}\p{Cf}]/gu," ").trim().slice(0,60):"";
-  const number=typeof identity?.uri?.user==="string"&&/^\+?[0-9]{1,15}$/.test(identity.uri.user)
-    ?identity.uri.user:"";
+  const number=callerNumber(identity);
   return name&&number&&name!==number?name+" ("+number+")":name||number||"Unknown caller";
 }
 
@@ -25,7 +27,7 @@ export class SingleSessionUser {
       },
       onCallReceived:s=>{
         if(this.session!==s){void Promise.resolve().then(()=>this.manager.decline(s)).catch(()=>{});return;}
-        d.onCallReceived?.(callerLabel(s.remoteIdentity));
+        d.onCallReceived?.(callerLabel(s.remoteIdentity),callerNumber(s.remoteIdentity));
       },
       onCallAnswered:s=>own(s,()=>d.onCallAnswered?.()),
       onCallHangup:s=>own(s,()=>{this.session=null;d.onCallHangup?.();}),

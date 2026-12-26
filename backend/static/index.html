@@ -727,6 +727,17 @@
         <p id="webphone-recent-empty" class="small">No completed calls in this phone session.</p>
         <div class="table-scroll" id="webphone-recent-wrap" hidden><table><thead><tr><th>Ended (local)</th><th>Direction</th><th>Peer</th><th>Result</th><th>Connected</th><th>Prepare call</th></tr></thead><tbody id="webphone-recent-calls"></tbody></table></div>
       </div>
+      <div class="panel phone-history" id="webphone-saved-history">
+        <div class="panel-head"><h2>Saved call history</h2><button id="webphone-history-refresh" type="button" class="secondary" disabled>Refresh</button></div>
+        <p class="small">Off by default. If enabled, this account retains up to 100 browser-observed calls for 30 days across sign-ins. No caller names, feature digits, recordings, or billing records are saved. Calls on other devices and calls interrupted by disconnection may be missing.</p>
+        <div class="form-actions">
+          <button id="webphone-history-enable" type="button" disabled>Enable saved history</button>
+          <button id="webphone-history-clear" type="button" class="secondary" disabled>Clear saved history</button>
+          <button id="webphone-history-disable" type="button" class="danger" disabled>Disable and clear</button>
+        </div>
+        <p id="webphone-history-status" role="status" aria-live="polite">Open the assigned phone workspace to check history.</p>
+        <div class="table-scroll" id="webphone-saved-wrap" hidden><table><thead><tr><th>Saved (local)</th><th>Direction</th><th>Reported number</th><th>Browser result</th><th>Connected</th><th>Prepare call</th></tr></thead><tbody id="webphone-saved-rows"></tbody></table></div>
+      </div>
       </div>
     </section>
     <section id="deploy" class="page" hidden>

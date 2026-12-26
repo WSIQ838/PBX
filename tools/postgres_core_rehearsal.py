@@ -101,6 +101,11 @@ def verify_import_rows(conn,store,tables,order,cfg):
         post=conn.execute("SELECT "+",".join(qi(c.name) for c in table.columns)+" FROM "+qualified(name)).fetchall()
         if len(post)!=len(table.rows) or digest_rows(post,table.columns)!=table.digest:
             raise Refused("Typed native readback differs")
+    if "accounts" in tables and "private_call_journal" not in {c.name for c in tables["accounts"].columns}:
+        exists=conn.execute("""SELECT 1 FROM information_schema.columns WHERE table_schema='pbx_core'
+            AND table_name='accounts' AND column_name='private_call_journal'""").fetchone()
+        if exists and conn.execute("SELECT 1 FROM pbx_core.accounts WHERE private_call_journal<>'{}' LIMIT 1").fetchone():
+            raise Refused("Unexpected browser journal data outside source contract")
     for name in TABLES-set(tables)-{"schema_version"}:
         if conn.execute("SELECT 1 FROM "+qualified(name)+" LIMIT 1").fetchone() is not None:
             raise Refused("Unexpected native data outside source contract")
@@ -122,7 +127,13 @@ def exercise(conn,store,tables,order,cfg,*,durable=False):
     for name,table in tables.items():
         expected={c.name:(c.kind,False) for c in table.columns}
         if name in IDENTITIES:expected[IDENTITIES[name]]=("INTEGER",True)
-        if native.get(name)!=expected:
+        actual=native.get(name)
+        # The only accepted additive account column is the private journal
+        # default. Older sanitized SQLite/recovery sources can import into a
+        # freshly provisioned schema without reviving consent or observations.
+        if name=="accounts" and "private_call_journal" not in expected and actual and actual.get("private_call_journal")==("TEXT",False):
+            actual={k:v for k,v in actual.items() if k!="private_call_journal"}
+        if actual!=expected:
             raise Refused("Source-to-native column contract differs")
     # The target's independently provisioned calendar installation identity
     # cannot be overwritten by the restricted application role.

@@ -23,11 +23,11 @@ FILES = {
 REQUIRED = {"revision.json", "pjsip.conf", "extensions.conf"}
 
 
-def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False,remote_phone_ip="",carrier_external_host=""):
+def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False,remote_phone_ip="",carrier_external_host="",desk_tls=False):
     root, runtime = Path(root), Path(runtime)
     mixed=mode=="wss-dtls" and secure_carriers
     if (mode not in ("udp","tls-srtp","wss-dtls") or (secure_carriers and mode=="udp")
-        or bool(carrier_external_host)!=mixed or (remote_phone_ip and (mode!="tls-srtp" or secure_carriers))):
+        or bool(carrier_external_host)!=mixed or (desk_tls and mode!="wss-dtls") or (remote_phone_ip and (mode!="tls-srtp" or secure_carriers))):
         raise ValueError("invalid engine mode")
     current=root/"current"
     source=None
@@ -51,6 +51,8 @@ def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False,remote_pho
                 raise ValueError("snapshot remote phone deployment identity mismatch")
             if network.get("carrier_external_host","")!=carrier_external_host or (mixed and network.get("sip_port")==5061):
                 raise ValueError("snapshot mixed carrier deployment identity mismatch")
+            if network.get("allow_desk_tls",False) is not desk_tls or (desk_tls and network.get("sip_port")==5063):
+                raise ValueError("snapshot private desk TLS deployment identity mismatch")
             if remote_phone_ip:
                 addr=ipaddress.IPv4Address(remote_phone_ip)
                 private=[ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")]
@@ -125,10 +127,11 @@ def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False,remote_pho
 if __name__=="__main__":
     try:
         secure=os.environ.get("PBX_SECURE_CARRIERS","0")
-        if secure not in ("0","1"):raise ValueError("invalid carrier flag")
+        desk=os.environ.get("PBX_WEBRTC_DESK_TLS","0")
+        if secure not in ("0","1") or desk not in ("0","1"):raise ValueError("invalid secure deployment flag")
         print(stage(mode=os.environ.get("PBX_SIP_SECURITY","udp"),secure_carriers=secure=="1",
                     remote_phone_ip=os.environ.get("PBX_REMOTE_PHONE_IP",""),
-                    carrier_external_host=os.environ.get("PBX_CARRIER_EXTERNAL_HOST","")))
+                    carrier_external_host=os.environ.get("PBX_CARRIER_EXTERNAL_HOST",""),desk_tls=desk=="1"))
     except (OSError,ValueError,TypeError,KeyError):
         print("PBX runtime snapshot could not be staged; verify generated configuration and restart.",file=sys.stderr)
         raise SystemExit(1)

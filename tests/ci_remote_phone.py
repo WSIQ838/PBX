@@ -7,15 +7,27 @@ from pylibsrtp import Policy,Session
 from pathlib import Path
 from ci_sip import auth,parse,parse_request
 
-HOST="10.77.89.1"
-PORT=5061
-FILES=["-f","compose.yaml","-f","compose.secure.yaml","-f","compose.remote-phone.yaml"]
-if (os.getenv("GITHUB_ACTIONS")!="true" or os.getenv("PBX_DISPOSABLE_REMOTE_PHONE")!="1" or
-    os.getenv("PBX_VPN_BIND_IP")!=HOST or
-    not re.fullmatch(r"pbx-ci-remote-[0-9]+-[0-9]+",os.getenv("COMPOSE_PROJECT_NAME",""))):
-    raise SystemExit("Disposable private remote-phone fixture required")
-fixture=json.loads(Path("/tmp/pbx-ci-remote-phones.json").read_text())
-assert set(fixture)=={"101","102"} and len(set(fixture.values()))==2
+MIXED=os.getenv("PBX_DISPOSABLE_MIXED_DESK")=="1"
+if MIXED:
+    HOST="10.77.88.1"
+    PORT=5063
+    FILES=["-f","compose.yaml","-f","compose.webrtc.yaml","-f","compose.webrtc-carrier.yaml","-f","compose.webrtc-desk.yaml","-f","compose.mixed-ci.yaml"]
+    USERS=("103","104")
+    fixture_path="/tmp/pbx-ci-mixed-desks.json"
+    valid=(os.getenv("PBX_DISPOSABLE_BROWSER")=="1" and os.getenv("PBX_WEBRTC_MEDIA_IP")==HOST and
+           bool(re.fullmatch(r"pbx-ci-webphone-[0-9]+-[0-9]+",os.getenv("COMPOSE_PROJECT_NAME",""))))
+else:
+    HOST="10.77.89.1"
+    PORT=5061
+    FILES=["-f","compose.yaml","-f","compose.secure.yaml","-f","compose.remote-phone.yaml"]
+    USERS=("101","102")
+    fixture_path="/tmp/pbx-ci-remote-phones.json"
+    valid=(os.getenv("PBX_DISPOSABLE_REMOTE_PHONE")=="1" and os.getenv("PBX_VPN_BIND_IP")==HOST and
+           bool(re.fullmatch(r"pbx-ci-remote-[0-9]+-[0-9]+",os.getenv("COMPOSE_PROJECT_NAME",""))))
+if os.getenv("GITHUB_ACTIONS")!="true" or not valid:
+    raise SystemExit("Disposable private TLS phone fixture required")
+fixture=json.loads(Path(fixture_path).read_text())
+assert set(fixture)==set(USERS) and len(set(fixture.values()))==2
 assert all(re.fullmatch(r"[a-f0-9]{48}",value) for value in fixture.values())
 context=ssl.create_default_context(cafile="tls/sip.crt")
 context.minimum_version=ssl.TLSVersion.TLSv1_2
@@ -193,18 +205,18 @@ except ssl.SSLCertVerificationError:pass
 try:
     with socket.create_connection(("127.0.0.1",PORT),timeout=2):raise AssertionError("SIP exposed on unselected loopback address")
 except OSError:pass
-bad=TLSUA("101",fixture["101"])
+bad=TLSUA(USERS[0],fixture[USERS[0]])
 try:bad.register(wrong=True)
 finally:bad.close()
-assert "No objects found" in native("pjsip show contacts")
-clients=[TLSUA(n,fixture[n]) for n in ("101","102")]
+assert not any(re.search(r"(?m)^\s*Contact:\s+"+n+r"/",native("pjsip show contacts")) for n in USERS)
+clients=[TLSUA(n,fixture[n]) for n in USERS]
 try:
     for client in clients:client.register()
     contacts=native("pjsip show contacts")
-    for n in ("101","102"):
+    for n in USERS:
         assert re.search(r"(?m)^\s*Contact:\s+"+n+r"/",contacts),f"Missing native TLS contact for {n}"
         endpoint=native("pjsip show endpoint "+n)
-        assert "transport-tls" in endpoint and re.search(r"media_encryption\s*:\s*sdes",endpoint)
+        assert ("transport-desk-tls" if MIXED else "transport-tls") in endpoint and re.search(r"media_encryption\s*:\s*sdes",endpoint)
     clients[0].echo(encrypted=False)
     echoed=clients[0].echo()
     for attempt in range(10):
@@ -212,7 +224,7 @@ try:
         time.sleep(.5)
     else:raise AssertionError("Native echo channel remained after BYE")
     for client in clients:client.register(expiry=0)
-    assert "No objects found" in native("pjsip show contacts")
+    assert not any(re.search(r"(?m)^\s*Contact:\s+"+n+r"/",native("pjsip show contacts")) for n in USERS)
     print("Private published TLS/SRTP policy verified: wrong certificate/password refused, two digest registrations and deregistrations passed; plaintext offer rejected; "+str(echoed)+" authenticated SRTP echo frames; channel removed")
 finally:
     for client in clients:client.close()

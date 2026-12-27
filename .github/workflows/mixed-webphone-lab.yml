@@ -15,6 +15,7 @@ jobs:
       COMPOSE_PROJECT_NAME: pbx-ci-webphone-${{ github.run_id }}-${{ github.run_attempt }}
       PBX_DISPOSABLE_BROWSER: "1"
       PBX_BROWSER_EXPECT_MIXED: "1"
+      PBX_DISPOSABLE_MIXED_DESK: "1"
       PBX_WEBRTC_MEDIA_IP: 10.77.88.1
       PBX_EXTERNAL_HOST: 10.77.88.1
       PBX_CARRIER_EXTERNAL_HOST: 127.0.0.1
@@ -56,8 +57,8 @@ jobs:
           from pathlib import Path
           Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
           PY
-          docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.mixed-ci.yaml config --quiet
-          docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.mixed-ci.yaml up -d --build --wait --wait-timeout 180 admin
+          docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.webrtc-desk.yaml -f compose.mixed-ci.yaml config --quiet
+          docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.webrtc-desk.yaml -f compose.mixed-ci.yaml up -d --build --wait --wait-timeout 180 admin
       - name: Generate isolated exact carrier permissions
         run: |
           python3 - <<'PY'
@@ -69,19 +70,24 @@ jobs:
               req=urllib.request.Request("https://127.0.0.1:8445"+path,method=method,headers={"Authorization":"Bearer "+auth,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
               with urllib.request.urlopen(req,context=ctx,timeout=10) as response:return json.load(response)
           sip=secrets.token_hex(24)
+          desks={n:secrets.token_hex(24) for n in ("103","104")}
           cfg={"extensions":[{"number":"101","name":"Browser","password":sip},{"number":"102","name":"Unrelated","password":secrets.token_hex(24)}],
                "trunk":{"mode":"ip","host":"carrier-fixture.test","port":5062,"security":"udp","source_ips":["192.0.0.9/32"],"caller_id":"+12025550101","max_concurrent":1},
                "inbound":[{"did":"+12025550101","extension":"101"}],
                "outbound":[{"extension":"101","dial":"2025550102","destination":"+12025550102","accept_nanp_forms":True,"max_connected_seconds":60},
                            {"extension":"102","dial":"2025550103","destination":"+12025550103"}],
                "outbound_admission":{"minimum_attempt_gap":5}}
+          cfg["extensions"].extend({"number":n,"name":"Synthetic desk "+n,"password":pw,"device_transport":"desk-tls"} for n,pw in desks.items())
           try:call("/api/state","PUT",{"revision":0,"config":cfg})
           except urllib.error.HTTPError as exc:assert exc.code==422
           else:raise AssertionError("Mixed deployment accepted plaintext carrier")
           cfg["trunk"]["security"]="tls-srtp"
           state=call("/api/state","PUT",{"revision":0,"config":cfg})
           assert state["network"]["allow_secure_carriers"] and state["network"]["carrier_external_host"]=="127.0.0.1"
+          assert state["network"]["allow_desk_tls"]
           call("/api/generate","POST",{"revision":state["revision"]})
+          with os.fdopen(os.open("/tmp/pbx-ci-mixed-desks.json",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:
+              json.dump(desks,f)
           account=secrets.token_urlsafe(24)
           call("/api/accounts","POST",{"create":True,"account":{"username":"web-user","display_name":"Browser","role":"user","extension":"101","password":account}})
           login=call("/api/session/login","POST",{"username":"web-user","password":account})
@@ -94,11 +100,13 @@ jobs:
           PY
       - name: Start engine and its loopback-only native TLS/SDES echo peer
         run: |
-          dc() { docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.mixed-ci.yaml "$@"; }
+          dc() { docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.webrtc-desk.yaml -f compose.mixed-ci.yaml "$@"; }
           dc up -d --build --wait --wait-timeout 180
           dc exec -T asterisk asterisk -rx 'pjsip show transports' > /tmp/pbx-mixed-transports
           grep -F transport-wss /tmp/pbx-mixed-transports
           grep -F transport-tls /tmp/pbx-mixed-transports
+          grep -F transport-desk-tls /tmp/pbx-mixed-transports
+          dc exec -T asterisk asterisk -rx 'pjsip show endpoint 103' | grep -E 'media_encryption[[:space:]]*:.*sdes'
           ! grep -F transport-udp /tmp/pbx-mixed-transports
           dc exec -T asterisk asterisk -rx 'pjsip show endpoint 101' | grep -E 'media_encryption[[:space:]]*:.*dtls'
           dc exec -T asterisk asterisk -rx 'pjsip show endpoint carrier' | grep -E 'media_encryption[[:space:]]*:.*sdes'
@@ -145,17 +153,23 @@ jobs:
           PY
       - name: Verify assigned browser outbound and inbound carrier calls, ingress denial and encrypted audio
         run: node tests/ci_browser_echo.mjs
+      - name: Install disposable SRTP verification dependency
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends python3-pylibsrtp
+      - name: Verify two privately published desk TLS registrations and encrypted echo
+        run: /usr/bin/python3 tests/ci_remote_phone.py
       - name: Sanitized native diagnostics on failure
         if: failure()
         run: |
-          dc() { docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.mixed-ci.yaml "$@"; }
+          dc() { docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.webrtc-desk.yaml -f compose.mixed-ci.yaml "$@"; }
           dc exec -T asterisk asterisk -rx 'core show channels count' || true
           dc exec -T asterisk asterisk -C /tmp/pbx-mixed-peer/asterisk.conf -rx 'core show channels count' || true
           dc ps || true
       - name: Remove disposable mixed lab
         if: always()
         run: |
-          rm -f /tmp/pbx-ci-web-echo.json
+          rm -f /tmp/pbx-ci-web-echo.json /tmp/pbx-ci-mixed-desks.json
           if test -f compose.mixed-ci.yaml; then
-            docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.mixed-ci.yaml down -v
+            docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.webrtc-desk.yaml -f compose.mixed-ci.yaml down -v
           fi

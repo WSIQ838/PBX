@@ -18,7 +18,7 @@ if(process.env.GITHUB_ACTIONS!=="true" || process.env.PBX_DISPOSABLE_BROWSER!=="
 const expectRelay=process.env.PBX_BROWSER_EXPECT_RELAY==="1";
 const expectMixed=process.env.PBX_BROWSER_EXPECT_MIXED==="1";
 assert.ok(!expectMixed||!expectRelay,"Mixed carrier fixture must use private direct ICE");
-const composeFiles=["-f","compose.yaml","-f","compose.webrtc.yaml",...(expectMixed?["-f","compose.webrtc-carrier.yaml","-f","compose.mixed-ci.yaml"]:[])];
+const composeFiles=["-f","compose.yaml","-f","compose.webrtc.yaml",...(expectMixed?["-f","compose.webrtc-carrier.yaml","-f","compose.webrtc-desk.yaml","-f","compose.mixed-ci.yaml"]:[])];
 if(expectRelay)assert.equal(process.env.PBX_TURN_URL,"turns:relay.example.test:5349?transport=tcp");
 if(typeof WebSocket!=="function")throw Error("Node built-in WebSocket support is required");
 const fixture=JSON.parse(await readFile("/tmp/pbx-ci-web-echo.json","utf8"));

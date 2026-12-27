@@ -61,7 +61,7 @@ class WorkspaceContracts(unittest.TestCase):
         for name in ("switchboard-people","switchboard-search","switchboard-pickup",
                      "switchboard-slots","switchboard-parking-status","operations-queue","operations-waiting",
                      "supervisor-operation","queue-wallboard-table","supervisor-table",
-                     "webphone-intent-status","webphone-two-lines","webphone-lines","webphone-line-1","webphone-line-2"):
+                     "extension-device-transport","webphone-intent-status","webphone-two-lines","webphone-lines","webphone-line-1","webphone-line-2"):
             self.assertIn(name,self.markup.ids)
         html=(ROOT/"backend/static/index.html").read_text()
         self.assertLess(html.index("/static/workspace-board.js"),html.index("/static/app.js"))

@@ -698,9 +698,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         return {"status":"sign_in_again"}
 
     def phone_profile(phone):
+        try:security,host,port=network.phone_connection(phone)
+        except ValueError:raise HTTPException(409,"Assigned TLS desk overlay is not enabled")
         return {"extension":phone.number,"display_name":phone.name,"auth_username":phone.number,
-                "advertised_host":network.external_host,"port":network.sip_port,"transport":{"tls-srtp":"TLS","wss-dtls":"WSS","udp":"UDP"}[network.sip_security],
-                "media_security":{"tls-srtp":"SRTP (SDES required)","wss-dtls":"DTLS-SRTP","udp":"Unencrypted RTP"}[network.sip_security],
+                "advertised_host":host,"port":port,"transport":{"tls-srtp":"TLS","wss-dtls":"WSS","udp":"UDP"}[security],
+                "media_security":{"tls-srtp":"SRTP (SDES required)","wss-dtls":"DTLS-SRTP","udp":"Unencrypted RTP"}[security],
                 "codecs":["PCMU","PCMA"],"dtmf":"RFC4733","max_contacts":1}
 
     @app.get("/api/device-inventory")
@@ -1011,6 +1013,8 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         phone=next((e for e in cfg.extensions if e.number==actor.extension),None)
         if phone is None:
             raise HTTPException(404,"Assigned extension not found")
+        if phone.device_transport=="desk-tls":
+            raise HTTPException(403,"This extension is assigned to a TLS desk phone")
         try:
             snapshot=json.loads((store.generated/"current"/"revision.json").read_text())
         except (OSError,ValueError):
@@ -1021,9 +1025,9 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         # Require recent, exact startup identity in the experimental mixed
         # deployment, including lease renewals, without changing the default
         # internal-only direct/relay workflow.
-        if network.allow_secure_carriers and deployment_status(
+        if (network.allow_secure_carriers or network.allow_desk_tls) and deployment_status(
             telemetry_path,store.generated,rev,network.model_dump())["status"]!="startup-matched":
-            raise HTTPException(409,"Apply the current mixed carrier configuration and confirm engine startup before connecting")
+            raise HTTPException(409,"Apply the current mixed encrypted configuration and confirm engine startup before connecting")
         # Saved policy only: Asterisk still decides whether the actual dialog
         # has transfer/parking bridge permissions. Forwarded destinations and
         # service dialogs are deliberately omitted from quick-code controls.
@@ -1560,7 +1564,7 @@ def from_postgres_core_lab_env():
         raise RuntimeError("Explicit disposable PostgreSQL core lab selection required")
     # No live external infrastructure in this lab; do not silently downgrade.
     if any(os.environ.get(key,"0")!="0" for key in
-           ("PBX_OIDC","PBX_SECURE_CARRIERS","PBX_SCHEDULED_BACKUP","PBX_CDR_ARCHIVE","PBX_INBOX")):
+           ("PBX_OIDC","PBX_SECURE_CARRIERS","PBX_WEBRTC_DESK_TLS","PBX_SCHEDULED_BACKUP","PBX_CDR_ARCHIVE","PBX_INBOX")):
         raise RuntimeError("External or recovery service not supported by the PostgreSQL core lab")
     if os.environ.get("PBX_MESSAGING_MODE","disabled") not in ("disabled","preview") or os.environ.get("PBX_TURN_URL"):
         raise RuntimeError("Live provider or public media services not supported by the PostgreSQL core lab")
@@ -1572,12 +1576,14 @@ def from_postgres_core_lab_env():
 def app_from_store_env(store):
     relay_only=os.environ.get("PBX_TURN_RELAY_ONLY","0")
     secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")
-    if relay_only not in ("0","1") or secure_carriers not in ("0","1"):
-        raise RuntimeError("PBX_TURN_RELAY_ONLY and PBX_SECURE_CARRIERS must be 0 or 1")
+    desk_tls=os.environ.get("PBX_WEBRTC_DESK_TLS","0")
+    if any(flag not in ("0","1") for flag in (relay_only,secure_carriers,desk_tls)):
+        raise RuntimeError("PBX_TURN_RELAY_ONLY, PBX_SECURE_CARRIERS and PBX_WEBRTC_DESK_TLS must be 0 or 1")
     net = Network(external_host=os.environ.get("PBX_EXTERNAL_HOST", ""),
                   sip_port=int(os.environ.get("PBX_SIP_PORT", "5060")),
                   sip_security=os.environ.get("PBX_SIP_SECURITY","udp"),
                   allow_secure_carriers=secure_carriers=="1",
+                  allow_desk_tls=desk_tls=="1",
                   carrier_external_host=os.environ.get("PBX_CARRIER_EXTERNAL_HOST",""),
                   docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"),
                   remote_phone_ip=os.environ.get("PBX_REMOTE_PHONE_IP",""),

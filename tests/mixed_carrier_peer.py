@@ -58,7 +58,7 @@ verify_client=no
 [fixture-inbound]
 type=transport
 protocol=tls
-bind=192.0.0.9:5063
+bind=192.0.0.9:5065
 method=tlsv1_2
 cert_file={CERT}/peer.crt
 priv_key_file={CERT}/peer.key

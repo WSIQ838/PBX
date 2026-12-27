@@ -14,7 +14,8 @@ def main():
         draft=conn.execute("SELECT revision FROM settings WHERE id=1").fetchone()[0]
     secure=os.environ.get("PBX_SECURE_CARRIERS","0")
     relay=os.environ.get("PBX_TURN_RELAY_ONLY","0")
-    if secure not in ("0","1") or relay not in ("0","1"):
+    desk=os.environ.get("PBX_WEBRTC_DESK_TLS","0")
+    if any(flag not in ("0","1") for flag in (secure,relay,desk)):
         raise ValueError("Invalid deployment flags")
     network=Network(external_host=os.environ.get("PBX_EXTERNAL_HOST",""),
                     sip_port=int(os.environ.get("PBX_SIP_PORT","5060")),
@@ -22,7 +23,7 @@ def main():
                     docker_subnet=os.environ.get("PBX_DOCKER_SUBNET","172.29.88.0/24"),
                     ice_container_ip=os.environ.get("PBX_ICE_CONTAINER_IP",""),
                     ice_media_ip=os.environ.get("PBX_ICE_MEDIA_IP",""),
-                    allow_secure_carriers=secure=="1", carrier_external_host=os.environ.get("PBX_CARRIER_EXTERNAL_HOST",""),
+                    allow_secure_carriers=secure=="1", allow_desk_tls=desk=="1", carrier_external_host=os.environ.get("PBX_CARRIER_EXTERNAL_HOST",""),
                     remote_phone_ip=os.environ.get("PBX_REMOTE_PHONE_IP",""),
                     turn_url=os.environ.get("PBX_TURN_URL",""),turn_relay_only=relay=="1")
     result=deployment_status(Path("/telemetry/status.txt"),Path(os.environ.get("PBX_GENERATED_DIR","/generated")),

@@ -1,0 +1,22 @@
+# Experimental privately bound TLS/SDES desk extensions alongside WebRTC.
+# Apply AFTER compose.webrtc.yaml, and AFTER compose.webrtc-carrier.yaml if used.
+# The existing media UDP bind and WSS/TLS carrier ports are preserved.
+services:
+  admin:
+    environment:
+      PBX_WEBRTC_DESK_TLS: "1"
+  asterisk:
+    environment:
+      PBX_WEBRTC_DESK_TLS: "1"
+    ports:
+      - "${PBX_WEBRTC_MEDIA_IP:?Set private host media IPv4 address}:5063:5063/tcp"
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          asterisk -rx 'pjsip show transport transport-wss' | grep -q 'Transport:.*transport-wss'
+          && asterisk -rx 'pjsip show transport transport-desk-tls' | grep -q 'Transport:.*transport-desk-tls'
+          && asterisk -rx 'module show like res_srtp.so' | grep -q 'Running'
+          && asterisk -rx 'module show like res_pjsip_transport_websocket.so' | grep -q 'Running'
+          && ! asterisk -rx 'pjsip show transports' | grep -q 'transport-udp'
+          && { [ "$${PBX_SECURE_CARRIERS:-0}" != 1 ] || asterisk -rx 'pjsip show transport transport-tls' | grep -q 'Transport:.*transport-tls'; }

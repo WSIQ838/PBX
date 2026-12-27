@@ -9,7 +9,7 @@ the PBX on the Internet or to replace a live phone system. The default
 
 - Use a new disposable Compose project and fresh volumes. Compose v2.24.4+
   supports the port override. Apply the three files in the documented order.
-  Do not combine them with the physical-phone, UDP, or remote-phone overlay.
+  Do not combine them with the secure-only physical-phone, UDP, or remote-phone overlay. The separate experimental [mixed desk overlay](webrtc-desk.md) may be applied last.
 - Configure the private browser HTTPS/WSS deployment as in the WebRTC guide.
   Supply trusted admin and SIP certificates/keys in the configured TLS directory.
   The SIP certificate must match the browser's `PBX_EXTERNAL_HOST` **and** the
@@ -100,7 +100,7 @@ at commit `f20bded126b937290f9ee6a0b375f44918ee8676`: unapproved TLS source
 401, wrong WSS listener 403, incoming echo 123/131 browser RX/TX packets,
 single-line outgoing echo 122/126 and two-line outgoing echo 121/125.
 These are disposable synthetic media counters; the subsequently tightened
-exact-startup profile/lease gate must be checked at its own exact commit.
+exact-startup profile/lease gate passed [its native CI run](https://github.com/WSIQ838/PBX/actions/runs/52140507559) at `bcceb8cf9a349c2727fd7bee1587926b4500d658`. The additional mixed desk fixture must pass at the new candidate.
 
 Still required: successful exact-head expanded native CI after subsequent changes, physical microphone and phone acceptance, real provider TLS,
 SDES and DID interoperability with owner-approved test credentials, verified

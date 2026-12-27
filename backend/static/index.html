@@ -129,6 +129,7 @@
         <form id="extension-form" class="fieldgrid">
           <label>Extension<input name="number" inputmode="numeric" pattern="[1-9][0-9]{2,3}" required placeholder="101"></label>
           <label>Display name<input name="name" required maxlength="60" placeholder="Reception"></label>
+          <label>Phone connection<select name="device_transport" id="extension-device-transport"><option value="deployment">Deployment default</option><option value="desk-tls" disabled>Private TLS desk phone (5063)</option></select></label>
           <label>New SIP password<input name="password" type="password" autocomplete="new-password" minlength="16" placeholder="16+ characters"></label>
           <div class="form-actions"><button type="button" id="make-password" class="secondary">Generate password</button><button type="button" id="show-password" class="secondary">Show password</button></div>
           <label>Pickup group (0 = disabled)<input name="pickup_group" type="number" min="0" max="63" value="0" required></label>

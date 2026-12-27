@@ -459,6 +459,10 @@ no automatic switching or mixed audio. Single-line remains the default.
 [Workflow and limits](docs/webphone.md#optional-two-line-calling).
 
 
+### Experimental mixed browser and desk phones
+
+Separate private desk TLS/SDES extensions can coexist with WSS/DTLS browser extensions (and optionally a dedicated TLS/SDES carrier). Per-extension setup and enrollment use the correct port, with a separate private TCP 5063 listener and no plaintext fallback. [Desk lab guide](docs/webrtc-desk.md). Physical phones and production networking remain unverified.
+
 ### Experimental mixed browser and carrier calling
 
 The [mixed encrypted WebRTC/carrier lab](docs/webrtc-carrier.md) adds separate WSS/DTLS-SRTP browser and TLS/SDES-SRTP carrier transports. Explicitly assigned external dial forms are available in both foreground phone modes while exact-route admission and certificate validation remain enforced. Default WebRTC remains internal-only. Native mixed CI and positive inbound/provider/real-host acceptance are required before production use.

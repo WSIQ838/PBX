@@ -139,18 +139,19 @@ def filename(kind,mac):
 
 
 def render_profile(phone,network,kind):
-    if network.sip_security!="tls-srtp" or not network.external_host:
-        raise ValueError("TLS-only deployment and advertised host required")
+    security,host,port=network.phone_connection(phone)
+    if security!="tls-srtp" or not host:
+        raise ValueError("A TLS desk extension and advertised host are required")
     if kind=="generic":
         return json.dumps({"extension":phone.number,"auth_username":phone.number,"password":phone.password,
-            "host":network.external_host,"port":network.sip_port,"transport":"TLS","media_encryption":"SDES-SRTP required",
+            "host":host,"port":port,"transport":"TLS","media_encryption":"SDES-SRTP required",
             "codecs":["PCMU","PCMA"],"dtmf":"RFC4733"}),"application/json"
     if kind=="grandstream-gxp21xx":
         # Documented GXP21xx account-1 values; leave trust and firmware settings untouched.
         root=ET.Element("gs_provision",version="1")
         cfg=ET.SubElement(root,"config",version="1")
         values={"P271":"1","P270":phone.name,"P35":phone.number,"P36":phone.number,
-                "P34":phone.password,"P3":phone.name,"P47":f"{network.external_host}:{network.sip_port}",
+                "P34":phone.password,"P3":phone.name,"P47":f"{host}:{port}",
                 "P31":"1","P130":"2","P183":"2"}
         for key,value in values.items():ET.SubElement(cfg,key).text=value
         return ET.tostring(root,encoding="utf-8",xml_declaration=True).decode("utf-8"),"application/xml"
@@ -160,20 +161,20 @@ def render_profile(phone,network,kind):
         root=ET.Element("flat-profile")
         values={"Line_Enable_1_":"Yes","Display_Name_1_":phone.name,"User_ID_1_":phone.number,
                 "Use_Auth_ID_1_":"Yes","Auth_ID_1_":phone.number,"Password_1_":phone.password,
-                "Proxy_1_":f"{network.external_host}:{network.sip_port}","Register_1_":"Yes",
+                "Proxy_1_":f"{host}:{port}","Register_1_":"Yes",
                 "SIP_Transport_1_":"TLS","Secure_Call_Option_1_":"Required","Secure_Call_Serv":"Yes"}
         for key,value in values.items():ET.SubElement(root,key,ua="na").text=value
         return ET.tostring(root,encoding="utf-8",xml_declaration=True).decode("utf-8"),"application/xml"
     if kind=="poly-vvx-ucs64":
         # Manual line-1 XML overrides, per Poly UC Software 6.4.0 guide.
         # The documented explicit TLS transport uses the standard TLS port.
-        if network.sip_port!=5061:raise ValueError("Poly VVX template requires TLS port 5061")
+        if port!=5061:raise ValueError("Poly VVX template requires TLS port 5061")
         root=ET.Element("PHONE_CONFIG")
         values={
             "reg.1.address":phone.number,"reg.1.auth.userId":phone.number,
             "reg.1.auth.password":phone.password,"reg.1.auth.useLoginCredentials":"0",
             "reg.1.label":phone.name,"reg.1.displayName":phone.name,
-            "reg.1.server.1.address":network.external_host,"reg.1.server.1.port":"5061",
+            "reg.1.server.1.address":host,"reg.1.server.1.port":"5061",
             "reg.1.server.1.transport":"TLS","reg.1.server.1.register":"1",
             "reg.1.server.1.useOutboundProxy":"0",
             "reg.1.srtp.enable":"1","reg.1.srtp.offer":"1","reg.1.srtp.require":"1",
@@ -185,7 +186,7 @@ def render_profile(phone,network,kind):
     # Yealink V73 account-1 template. Values already have strict renderer allowlists.
     values={"enable":"1","label":phone.name,"display_name":phone.name,"auth_name":phone.number,
             "user_name":phone.number,"password":phone.password,"transport":"2",
-            "sip_server.1.address":network.external_host,"sip_server.1.port":str(network.sip_port),"srtp_encryption":"2"}
+            "sip_server.1.address":host,"sip_server.1.port":str(port),"srtp_encryption":"2"}
     return "#!version:1.0.0.1\n"+"".join(f"account.1.{k} = {v}\n" for k,v in values.items()),"text/plain"
 
 
@@ -321,11 +322,11 @@ class Enrollments:
             self.store.audit_event(c,"device-inventory-remove",rev,actor,body.extension)
 
     def batch_plan(self,c,body,network,now):
-        if network.sip_security!="tls-srtp" or not network.external_host:
-            raise ValueError("HTTPS and TLS/SRTP deployment required")
+        if (network.sip_security!="tls-srtp" and not network.allow_desk_tls) or not network.external_host:
+            raise ValueError("HTTPS and TLS/SRTP desk deployment required")
         rev,cfg=self.store.current(c)
         if rev!=body.revision or not self.snapshot_matches(rev,network):
-            raise Conflict("Generate the current TLS-only draft before reviewing enrollment")
+            raise Conflict("Generate the current TLS desk draft before reviewing enrollment")
         valid={e.number for e in cfg.extensions}
         selected=set(body.extensions)
         if not selected<=valid:raise ValueError("Unknown extension")
@@ -343,8 +344,6 @@ class Enrollments:
             if not row:raise ValueError("Every selected extension needs a device inventory record")
             entry=DeviceEntry.model_validate(dict(zip(DeviceEntry.model_fields,row[:6],strict=True)))
             if not entry.version or entry.template=="manual":raise ValueError("Every selected device needs a supported vendor template")
-            if entry.template=="poly-vvx-ucs64" and network.sip_port!=5061:
-                raise ValueError("Poly VVX template requires TLS port 5061")
             request=EnrollmentRequest(revision=rev,extension=extension,format=entry.template,mac=entry.mac)
             # Prove the exact rendered credential profile is supported, but
             # discard its bytes; preview never emits or stores secrets.
@@ -390,9 +389,9 @@ class Enrollments:
         return {"revision":rev,"issued":issued,"expires":now+TTL}
 
     def issue(self,req,network,actor):
-        if network.sip_security!="tls-srtp" or not network.external_host:
-            raise ValueError("HTTPS and TLS/SRTP deployment required")
-        if req.format=="poly-vvx-ucs64" and network.sip_port!=5061:
+        if (network.sip_security!="tls-srtp" and not network.allow_desk_tls) or not network.external_host:
+            raise ValueError("HTTPS and TLS/SRTP desk deployment required")
+        if req.format=="poly-vvx-ucs64" and network.sip_security=="tls-srtp" and network.sip_port!=5061:
             raise ValueError("Poly VVX template requires TLS port 5061")
         now=int(time.time())
         raw=secrets.token_urlsafe(32)
@@ -400,8 +399,12 @@ class Enrollments:
             self.store.begin_write(c)
             rev,config=self.store.current(c)
             if rev!=req.revision or not self.snapshot_matches(rev,network):
-                raise Conflict("Generate the current TLS-only draft before issuing an enrollment")
-            if not any(e.number==req.extension for e in config.extensions):raise ValueError("Unknown extension")
+                raise Conflict("Generate the current TLS desk draft before issuing an enrollment")
+            phone=next((e for e in config.extensions if e.number==req.extension),None)
+            if phone is None:raise ValueError("Unknown extension")
+            # Check the selected endpoint's actual TLS connection and template
+            # before minting a one-time secret-bearing enrollment.
+            render_profile(phone,network,req.format)
             device=c.execute("SELECT template,mac FROM device_inventory WHERE extension=?",(req.extension,)).fetchone()
             if device and device[0]!="manual" and tuple(device)!=(req.format,req.mac):
                 raise ValueError("Enrollment must match the inventoried template and MAC")
@@ -412,7 +415,7 @@ class Enrollments:
         return {"path":f"/enroll/{raw}/{filename(req.format,req.mac)}","base_path":f"/enroll/{raw}/","expires":now+TTL,"extension":req.extension}
 
     def claim(self,raw,file,network):
-        if not TOKEN_RE.fullmatch(raw) or network.sip_security!="tls-srtp":raise FileNotFoundError()
+        if not TOKEN_RE.fullmatch(raw) or (network.sip_security!="tls-srtp" and not network.allow_desk_tls):raise FileNotFoundError()
         now=int(time.time())
         with self.store.connect() as c:
             self.store.begin_write(c)

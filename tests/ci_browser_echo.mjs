@@ -304,6 +304,35 @@ try{
           console.log("Native direct encrypted desk-to-browser call passed",{deskRx:Number(verified[1]),browserRx:deskAfter.rx,browserTx:deskAfter.tx});
         }finally{if(desk.exitCode===null&&!deskFailed)desk.kill();}
 
+        // Reverse direction: browser places an exact internal call to the
+        // second synthetic TLS desk. The desk authenticates the received
+        // microphone frames and echoes them with its own SRTP sender key.
+        const callee=spawn("/usr/bin/python3",["tests/ci_remote_phone.py","--answer-browser"],{stdio:["ignore","pipe","ignore"]});
+        let calleeOutput="",calleeFailed=false;
+        callee.once("error",()=>{calleeFailed=true;});
+        callee.stdout.on("data",chunk=>{if(calleeOutput.length<4096)calleeOutput+=chunk.toString();});
+        try{
+          await until(()=>{
+            if(calleeFailed||callee.exitCode!==null)throw Error("Disposable desk callee exited before registration");
+            return calleeOutput.includes("Synthetic desk ready to answer direct browser call");
+          },"second TLS desk ready");
+          await evaluate(`document.getElementById("webphone-number").value="104";document.getElementById("webphone-dial").requestSubmit();true`);
+          await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"browser-to-desk direct dialog");
+          const directFirst=await until(async()=>{const a=await stats();return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;},"browser-to-desk encrypted echo",20000);
+          await sleep(1500);
+          const directAfter=await stats();
+          assert.ok(directAfter?.dtls&&directAfter.rx-directFirst.rx>=20&&directAfter.tx-directFirst.tx>=20&&directAfter.energy>directFirst.energy,
+            "browser must receive returned authenticated desk echo");
+          await evaluate(`document.getElementById("webphone-hangup").click();true`);
+          await until(()=>calleeFailed||callee.exitCode!==null,"second desk verifies encrypted audio and hangup",20000);
+          assert.equal(callee.exitCode,0,"Second desk encrypted echo and deregistration");
+          const returned=calleeOutput.match(/Desk returned ([0-9]+) authenticated SRTP echo frames to browser/);
+          assert.ok(returned&&Number(returned[1])>=30,"missing independent desk echo verification");
+          await until(()=>nativeChannels()==="0","reverse encrypted browser/desk teardown");
+          await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"browser ready after direct desk call");
+          console.log("Native direct encrypted browser-to-desk call passed",{deskRx:Number(returned[1]),browserRx:directAfter.rx,browserTx:directAfter.tx});
+        }finally{if(callee.exitCode===null&&!calleeFailed)callee.kill();}
+
       }
       assert.equal(await evaluate(`(()=>{const select=document.getElementById("webphone-external-number");
         return !document.getElementById("webphone-external-panel").hidden&&[...select.options].map(o=>o.value).join(",")===",+12025550102,12025550102,2025550102"})()`),true,"only assigned exact aliases are offered");

@@ -2,7 +2,7 @@
 
 Disposable host-alias fixture; no real VPN, public connection or carrier calls.
 """
-import base64,json,os,re,secrets,socket,ssl,struct,subprocess,sys,time
+import base64,json,os,re,secrets,select,socket,ssl,struct,subprocess,sys,time
 from pylibsrtp import Policy,Session
 from pathlib import Path
 from ci_sip import auth,parse,parse_request
@@ -199,6 +199,73 @@ class TLSUA:
                 assert len(received)>=30,f"Insufficient authenticated synthetic echo frames: {len(received)}"
                 return len(received)
             finally:self.bye(remote,callid,tag,h["to"])
+    def reply(self,code,reason,headers,tag,body=""):
+        to=headers["to"] if ";tag=" in headers["to"] else headers["to"]+";tag="+tag
+        lines=[f"SIP/2.0 {code} {reason}","Via: "+headers["via"],"From: "+headers["from"],
+               "To: "+to,"Call-ID: "+headers["call-id"],"CSeq: "+headers["cseq"],"Contact: "+self.contact]
+        if body:lines.append("Content-Type: application/sdp")
+        lines.append(f"Content-Length: {len(body.encode('ascii'))}")
+        packet=("\r\n".join(lines)+"\r\n\r\n"+body).encode("ascii")
+        self.signal.sendall(packet)
+        return packet
+    def answer_browser(self):
+        if not MIXED or self.user!=USERS[1]:raise ValueError("Only isolated synthetic desk 104 may answer")
+        tag=secrets.token_hex(8);dialog=None;response=None
+        with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as media:
+            media.bind((HOST,0));media.setblocking(False)
+            deadline=time.monotonic()+30
+            while time.monotonic()<deadline:
+                message=self.recv();request=parse_request(message)
+                if not request:continue
+                method,uri,h,offer=request
+                if method=="OPTIONS":self.auxiliary(message);continue
+                if method=="INVITE" and dialog is None:
+                    assert uri.startswith(f"sip:{self.user}@") and re.search(r"<sips?:101@",h["from"]),"Unexpected direct-call identity"
+                    dialog=h["call-id"]
+                    addr=re.search(r"(?m)^c=IN IP4 ([0-9.]+)\r?$",offer)
+                    m=re.search(r"(?m)^m=audio ([0-9]+) RTP/SAVP ([0-9 ]+)\r?$",offer)
+                    crypto=re.search(r"(?m)^a=crypto:([0-9]+) AES_CM_128_HMAC_SHA1_80 inline:([A-Za-z0-9+/=]+)\r?$",offer)
+                    assert addr and addr[1]==HOST and m and "0" in m[2].split() and 10000<=int(m[1])<=10200 and crypto,"Invalid mandatory SDES offer"
+                    peer_key=base64.b64decode(crypto[2],validate=True)
+                    assert len(peer_key)==30
+                    key=secrets.token_bytes(30)
+                    rx=Session(policy=Policy(key=peer_key,ssrc_type=Policy.SSRC_ANY_INBOUND))
+                    tx=Session(policy=Policy(key=key,ssrc_type=Policy.SSRC_ANY_OUTBOUND))
+                    media.connect((HOST,int(m[1])))
+                    body="\r\n".join(["v=0",f"o=pbxci 1 1 IN IP4 {HOST}","s=PBX synthetic",f"c=IN IP4 {HOST}","t=0 0",
+                          f"m=audio {media.getsockname()[1]} RTP/SAVP 0","a=rtpmap:0 PCMU/8000","a=ptime:20","a=sendrecv",
+                          f"a=crypto:{crypto[1]} AES_CM_128_HMAC_SHA1_80 inline:"+base64.b64encode(key).decode("ascii"),""])
+                    self.reply(180,"Ringing",h,tag)
+                    response=self.reply(200,"OK",h,tag,body)
+                elif method=="INVITE" and h["call-id"]==dialog and response:self.signal.sendall(response)
+                elif method=="ACK" and dialog is not None and h["call-id"]==dialog:break
+            else:raise RuntimeError("Synthetic desk did not receive direct-call ACK")
+            ssrc=secrets.randbits(32);seq=0;timestamp=0;non_silent=0
+            deadline=time.monotonic()+20
+            while time.monotonic()<deadline:
+                readable=select.select([media,self.signal],[],[],.1)[0]
+                if media in readable:
+                    try:packet=media.recv(2048)
+                    except BlockingIOError:packet=b""
+                    if len(packet)>=12 and packet[1]&127==0:
+                        decoded=rx.unprotect(packet)
+                        assert len(packet)==len(decoded)+10,"Missing authenticated SRTP audio tag"
+                        payload=decoded[12:]
+                        if len(payload)>=80 and any(b not in (0xff,0x7f) for b in payload):non_silent+=1
+                        seq+=1;timestamp+=len(payload)
+                        plain=struct.pack("!BBHII",0x80,0,seq, timestamp,ssrc)+payload
+                        media.send(tx.protect(plain))
+                if self.signal in readable or self.signal.pending() or b"\r\n\r\n" in self.buffer:
+                    message=self.recv();request=parse_request(message)
+                    if not request:continue
+                    method,_,h,_=request
+                    if method=="OPTIONS":self.auxiliary(message)
+                    elif method=="BYE" and h["call-id"]==dialog:
+                        self.reply(200,"OK",h,tag)
+                        assert seq>=30 and non_silent>=20,"Insufficient authenticated browser-to-desk audio"
+                        return seq
+            raise RuntimeError("Browser did not clear the direct desk call")
+
     def register(self,expiry=120,wrong=False):
         code,h=self.send_register(expiry)
         assert code==401, f"Expected REGISTER digest challenge, got {code}"
@@ -220,6 +287,19 @@ if sys.argv[1:]==["--call-browser"]:
         assert all(re.search(r"(?m)^\s*Contact:\s+"+n+r"/",contacts) for n in (USERS[0],"101")),"Browser and desk must be registered concurrently"
         count=client.echo(browser=True)
         print(f"Desk authenticated {count} independent SRTP microphone frames from browser",flush=True)
+        client.register(expiry=0)
+    finally:client.close()
+    raise SystemExit(0)
+if sys.argv[1:]==["--answer-browser"]:
+    if not MIXED:raise SystemExit("Mixed disposable browser/desk fixture required")
+    client=TLSUA(USERS[1],fixture[USERS[1]])
+    try:
+        client.register()
+        contacts=native("pjsip show contacts")
+        assert all(re.search(r"(?m)^\s*Contact:\s+"+n+r"/",contacts) for n in (USERS[1],"101"))
+        print("Synthetic desk ready to answer direct browser call",flush=True)
+        count=client.answer_browser()
+        print(f"Desk returned {count} authenticated SRTP echo frames to browser",flush=True)
         client.register(expiry=0)
     finally:client.close()
     raise SystemExit(0)

@@ -65,9 +65,6 @@ provisioning, one-time enrollment and browser-profile denial. The expanded
 mixed native CI workflow adds two certificate-verified TLS digest
 registrations through the privately published desk port, negative password
 and certificate checks, mandatory SDES, authenticated synthetic echo and
-teardown, alongside separate native browser/carrier calls and a direct desk-initiated browser call where both endpoints independently verify received encrypted media. The [first expanded run](https://github.com/WSIQ838/PBX/actions/runs/52141720269) loaded all three transports and passed startup/ingress checks, but timed out on inbound browser audio before reaching desk registration. The next run executes the desk registration check independently. Until the
-workflow passes at the exact candidate, this is proposed native evidence,
-not completed acceptance. Direct browser-to-desk bidirectional media with
-hardware, real desk registrations, BLF/device firmware, actual Windows
+teardown, alongside separate native browser/carrier calls and a direct desk-initiated browser call where both endpoints independently verify received encrypted media. The [first expanded run](https://github.com/WSIQ838/PBX/actions/runs/52141720269) loaded all three transports and passed startup/ingress checks, but timed out on inbound browser audio before reaching desk registration. The [next native run passed](https://github.com/WSIQ838/PBX/actions/runs/52142173525/job/161233439039) at `e4b12810da69b6a38c3dd1d19b57968973ecf5c7`: two private TLS digest registrations/deregistrations, 100 authenticated desk echo frames, 302 independently authenticated frames at the desk and 97/98 browser RX/TX on a direct desk-initiated call; inbound carrier and both outgoing browser modes also passed. An additional browser-initiated direct encrypted echo through the second desk is now included; its exact-head CI has not yet been verified. Direct bidirectional media with hardware, real desk registrations, BLF/device firmware, actual Windows
 networking and live provider acceptance still require validation. See the
 [release acceptance checklist](acceptance-checklist.md).

@@ -86,7 +86,7 @@ The release reviewer must inspect actual evidence, validate the claimed
 results, artifact signatures, exact image-specific advisory results and
 license obligations; arbitrary JSON is not proof of a test.
 
-The `workflows.json` must list the release commit and each required workflow
+The `workflows.json` must list the release commit and each of the 23 required workflows (including the mixed encrypted browser, carrier and desk lab). The source test compares this exact list to the checked-in workflow names, preventing an omitted new workflow from silently weakening the gate. Include each workflow
 exactly once. Each check record has `name`, `head_sha`, numeric `run_id`,
 `status` and `conclusion`; all must be bound to the release commit and be
 completed successfully, including workflows not normally triggered by

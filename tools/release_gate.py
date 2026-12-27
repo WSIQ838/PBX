@@ -39,7 +39,7 @@ CHECKS=frozenset((
     "PBX native PostgreSQL fenced failover lab","PBX native internal call features lab",
     "PBX offline PostgreSQL CDR recovery lab","PBX offline inbox recovery lab","PBX outbound admission lab",
     "PBX private PostgreSQL core runtime lab","PBX private audit transport lab","PBX private branch gateway lab",
-    "PBX private remote phone lab"))
+    "PBX private remote phone lab","PBX mixed WebRTC and secure carrier lab"))
 
 class Refused(ValueError):
     pass

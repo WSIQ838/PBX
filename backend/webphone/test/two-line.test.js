@@ -157,3 +157,16 @@ test("teardown stops acquired tracks even before the SDK attaches them to the pe
   u.quiesce();assert.equal(t.readyState,"ended");
   await u.disconnect();
 });
+
+test("mixed two-line mode permits exact assigned carrier dialing without broadening other actions",async()=>{
+  const h=harness(),p=h.phone;
+  await p.connect({...profile,call_features:{...profile.call_features,external_dial_numbers:["2025550102"]}},"test-password");
+  for(const n of ["+12025550102","2025550103","911"]){await p.action("call",n);assert.equal(p.state.call,"idle");}
+  assert.equal(h.log.filter(x=>x[0]==="call").length,0);
+  await p.action("call","2025550102");
+  const a=h.log.find(x=>x[0]==="call");
+  assert.equal(a[1],"sip:2025550102@test.invalid");
+  h.manager.d.onCallAnswered(a[2]);h.manager.d.onCallHangup(a[2]);
+  assert.equal(h.records.length,1);assert.equal(h.records[0].record.number,"");
+  await p.close();
+});

@@ -1,0 +1,127 @@
+name: PBX mixed WebRTC and secure carrier lab
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  mixed-webphone:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      COMPOSE_PROJECT_NAME: pbx-ci-webphone-${{ github.run_id }}-${{ github.run_attempt }}
+      PBX_DISPOSABLE_BROWSER: "1"
+      PBX_BROWSER_EXPECT_MIXED: "1"
+      PBX_WEBRTC_MEDIA_IP: 10.77.88.1
+      PBX_EXTERNAL_HOST: 10.77.88.1
+      PBX_CARRIER_EXTERNAL_HOST: 127.0.0.1
+      PBX_CARRIER_BIND_IP: 127.0.0.1
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Start disposable HTTPS admin with explicit mixed overlay
+        run: |
+          sudo ip addr add "$PBX_WEBRTC_MEDIA_IP/32" dev lo
+          mkdir tls test-peer
+          for name in admin sip; do
+            address=127.0.0.1
+            if [ "$name" = sip ]; then address="$PBX_WEBRTC_MEDIA_IP"; fi
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$address" -addext "subjectAltName=IP:$address" -keyout "tls/$name.key" -out "tls/$name.crt"
+          done
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=carrier-fixture.test' -addext 'subjectAltName=DNS:carrier-fixture.test' -keyout test-peer/peer.key -out test-peer/peer.crt
+          cp test-peer/peer.crt tls/carrier-ca.pem
+          cp tests/mixed_carrier_peer.py test-peer/peer.py
+          chmod 644 tls/*.crt tls/*.key tls/carrier-ca.pem test-peer/peer.*
+          cat > compose.mixed-ci.yaml <<'YAML'
+          services:
+            asterisk:
+              extra_hosts:
+                - "carrier-fixture.test:127.0.0.1"
+              environment:
+                PBX_MIXED_FIXTURE: "1"
+                GITHUB_ACTIONS: "true"
+              volumes:
+                - ./test-peer:/run/pbx-test:ro
+          YAML
+          python3 - <<'PY'
+          import secrets
+          from pathlib import Path
+          Path(".env").write_text(Path(".env.example").read_text().replace("replace-with-random-secret",secrets.token_hex(32)))
+          PY
+          docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.mixed-ci.yaml config --quiet
+          docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.mixed-ci.yaml up -d --build --wait --wait-timeout 180 admin
+      - name: Generate isolated exact carrier permissions
+        run: |
+          python3 - <<'PY'
+          import json,os,secrets,ssl,urllib.error,urllib.request
+          from pathlib import Path
+          token=next(x.split("=",1)[1] for x in Path(".env").read_text().splitlines() if x.startswith("PBX_ADMIN_TOKEN="))
+          ctx=ssl.create_default_context(cafile="tls/admin.crt")
+          def call(path,method="GET",body=None,auth=token):
+              req=urllib.request.Request("https://127.0.0.1:8445"+path,method=method,headers={"Authorization":"Bearer "+auth,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
+              with urllib.request.urlopen(req,context=ctx,timeout=10) as response:return json.load(response)
+          sip=secrets.token_hex(24)
+          cfg={"extensions":[{"number":"101","name":"Browser","password":sip},{"number":"102","name":"Unrelated","password":secrets.token_hex(24)}],
+               "trunk":{"mode":"ip","host":"carrier-fixture.test","port":5062,"security":"udp","source_ips":["8.8.8.8/32"],"caller_id":"+12025550101","max_concurrent":1},
+               "inbound":[{"did":"+12025550101","extension":"101"}],
+               "outbound":[{"extension":"101","dial":"2025550102","destination":"+12025550102","accept_nanp_forms":True,"max_connected_seconds":60},
+                           {"extension":"102","dial":"2025550103","destination":"+12025550103"}],
+               "outbound_admission":{"minimum_attempt_gap":5}}
+          try:call("/api/state","PUT",{"revision":0,"config":cfg})
+          except urllib.error.HTTPError as exc:assert exc.code==422
+          else:raise AssertionError("Mixed deployment accepted plaintext carrier")
+          cfg["trunk"]["security"]="tls-srtp"
+          state=call("/api/state","PUT",{"revision":0,"config":cfg})
+          assert state["network"]["allow_secure_carriers"] and state["network"]["carrier_external_host"]=="127.0.0.1"
+          call("/api/generate","POST",{"revision":state["revision"]})
+          account=secrets.token_urlsafe(24)
+          call("/api/accounts","POST",{"create":True,"account":{"username":"web-user","display_name":"Browser","role":"user","extension":"101","password":account}})
+          login=call("/api/session/login","POST",{"username":"web-user","password":account})
+          profile=call("/api/portal/webphone",auth=login["token"])
+          assert profile["call_features"]["external_dial_numbers"]==["+12025550102","12025550102","2025550102"]
+          assert profile["ice_servers"]==[] and profile["media_security"]=="DTLS-SRTP"
+          # The other fixture slots are unused in the mixed scenario.
+          with os.fdopen(os.open("/tmp/pbx-ci-web-echo.json",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:
+              json.dump({"username":"web-user","account":account,"sip":sip,"chat_account":secrets.token_urlsafe(24),"operator_account":secrets.token_urlsafe(24),"admin_account":secrets.token_urlsafe(24)},f)
+          PY
+      - name: Start engine and its loopback-only native TLS/SDES echo peer
+        run: |
+          dc() { docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.mixed-ci.yaml "$@"; }
+          dc up -d --build --wait --wait-timeout 180
+          dc exec -T asterisk asterisk -rx 'pjsip show transports' > /tmp/pbx-mixed-transports
+          grep -F transport-wss /tmp/pbx-mixed-transports
+          grep -F transport-tls /tmp/pbx-mixed-transports
+          ! grep -F transport-udp /tmp/pbx-mixed-transports
+          dc exec -T asterisk asterisk -rx 'pjsip show endpoint 101' | grep -E 'media_encryption[[:space:]]*:.*dtls'
+          dc exec -T asterisk asterisk -rx 'pjsip show endpoint carrier' | grep -E 'media_encryption[[:space:]]*:.*sdes'
+          dc exec -d asterisk python3 /run/pbx-test/peer.py
+          qualified=0
+          for i in $(seq 1 15); do
+            dc exec -T asterisk asterisk -C /tmp/pbx-mixed-peer/asterisk.conf -rx 'core show uptime' || true
+            dc exec -T asterisk asterisk -rx 'pjsip qualify carrier' || true
+            sleep 3
+            if dc exec -T asterisk asterisk -rx 'pjsip show contacts' | grep -E 'carrier/sips:carrier-fixture.test:5062.*[[:space:]]Avail[[:space:]]'; then
+              qualified=1
+              break
+            fi
+          done
+          test "$qualified" = 1
+          dc exec -T asterisk asterisk -C /tmp/pbx-mixed-peer/asterisk.conf -rx 'pjsip show endpoint fixture' | grep -E 'media_encryption[[:space:]]*:.*sdes'
+      - name: Verify assigned real browser carrier calls and encrypted two-way audio
+        run: node tests/ci_browser_echo.mjs
+      - name: Sanitized native diagnostics on failure
+        if: failure()
+        run: |
+          dc() { docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.mixed-ci.yaml "$@"; }
+          dc exec -T asterisk asterisk -rx 'core show channels count' || true
+          dc exec -T asterisk asterisk -C /tmp/pbx-mixed-peer/asterisk.conf -rx 'core show channels count' || true
+          dc ps || true
+      - name: Remove disposable mixed lab
+        if: always()
+        run: |
+          rm -f /tmp/pbx-ci-web-echo.json
+          if test -f compose.mixed-ci.yaml; then
+            docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.mixed-ci.yaml down -v
+          fi

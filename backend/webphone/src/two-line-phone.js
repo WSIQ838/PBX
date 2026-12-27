@@ -133,7 +133,7 @@ export class TwoLinePhone {
     let work,number,wait=false;
     try{
       if(kind==="call"&&l.call==="idle"&&this.otherSafe(slot)){
-        number=value.trim();const target=dialTarget(number,this.profile.sip_domain);
+        number=value.trim();const target=dialTarget(number,this.profile.sip_domain,this.profile.call_features?.external_dial_numbers);
         work=()=>ua.call(slot,target);
       }else if(kind==="answer"&&l.call==="incoming"&&this.otherSafe(slot)){work=()=>ua.answer(slot,key);wait=true;}
       else if(kind==="decline"&&l.call==="incoming"){work=()=>ua.decline(slot,key);wait=true;}

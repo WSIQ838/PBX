@@ -4,7 +4,7 @@ const fields=["extension","aor","sip_domain","wss_url","media_security","generat
 function sameFeatures(a,b){
   if(!a||!b||typeof a.dtmf_transfer!=="boolean"||typeof a.pickup!=="boolean"||
     a.dtmf_transfer!==b.dtmf_transfer||a.pickup!==b.pickup)return false;
-  return ["native_refer_targets","dtmf_transfer_targets","parking_slots","parking_targets"].every(key=>
+  return ["native_refer_targets","dtmf_transfer_targets","parking_slots","parking_targets","external_dial_numbers"].every(key=>
     Array.isArray(a[key])&&Array.isArray(b[key])&&a[key].length===b[key].length&&a[key].every((value,i)=>typeof value==="string"&&value===b[key][i]));
 }
 export function samePhoneBinding(profile,lease){

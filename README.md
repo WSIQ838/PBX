@@ -457,3 +457,8 @@ In the assigned employee Switchboard, parking spaces now show their most recent 
 dialog slots, explicit confirmed hold and resume, separate call history, and
 no automatic switching or mixed audio. Single-line remains the default.
 [Workflow and limits](docs/webphone.md#optional-two-line-calling).
+
+
+### Experimental mixed browser and carrier calling
+
+The [mixed encrypted WebRTC/carrier lab](docs/webrtc-carrier.md) adds separate WSS/DTLS-SRTP browser and TLS/SDES-SRTP carrier transports. Explicitly assigned external dial forms are available in both foreground phone modes while exact-route admission and certificate validation remain enforced. Default WebRTC remains internal-only. Native mixed CI and positive inbound/provider/real-host acceptance are required before production use.

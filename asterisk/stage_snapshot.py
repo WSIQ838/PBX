@@ -23,9 +23,11 @@ FILES = {
 REQUIRED = {"revision.json", "pjsip.conf", "extensions.conf"}
 
 
-def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False,remote_phone_ip=""):
+def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False,remote_phone_ip="",carrier_external_host=""):
     root, runtime = Path(root), Path(runtime)
-    if mode not in ("udp","tls-srtp","wss-dtls") or (secure_carriers and mode!="tls-srtp") or (remote_phone_ip and (mode!="tls-srtp" or secure_carriers)):
+    mixed=mode=="wss-dtls" and secure_carriers
+    if (mode not in ("udp","tls-srtp","wss-dtls") or (secure_carriers and mode=="udp")
+        or bool(carrier_external_host)!=mixed or (remote_phone_ip and (mode!="tls-srtp" or secure_carriers))):
         raise ValueError("invalid engine mode")
     current=root/"current"
     source=None
@@ -47,6 +49,8 @@ def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False,remote_pho
             network=metadata.get("network",{})
             if not isinstance(network,dict) or network.get("remote_phone_ip","")!=remote_phone_ip:
                 raise ValueError("snapshot remote phone deployment identity mismatch")
+            if network.get("carrier_external_host","")!=carrier_external_host or (mixed and network.get("sip_port")==5061):
+                raise ValueError("snapshot mixed carrier deployment identity mismatch")
             if remote_phone_ip:
                 addr=ipaddress.IPv4Address(remote_phone_ip)
                 private=[ipaddress.ip_network(n) for n in ("10.0.0.0/8","172.16.0.0/12","192.168.0.0/16")]
@@ -120,8 +124,11 @@ def stage(root=ROOT, runtime=ACTIVE, mode="udp",secure_carriers=False,remote_pho
 
 if __name__=="__main__":
     try:
-        print(stage(mode=os.environ.get("PBX_SIP_SECURITY","udp"),secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")=="1",
-                    remote_phone_ip=os.environ.get("PBX_REMOTE_PHONE_IP","")))
+        secure=os.environ.get("PBX_SECURE_CARRIERS","0")
+        if secure not in ("0","1"):raise ValueError("invalid carrier flag")
+        print(stage(mode=os.environ.get("PBX_SIP_SECURITY","udp"),secure_carriers=secure=="1",
+                    remote_phone_ip=os.environ.get("PBX_REMOTE_PHONE_IP",""),
+                    carrier_external_host=os.environ.get("PBX_CARRIER_EXTERNAL_HOST","")))
     except (OSError,ValueError,TypeError,KeyError):
         print("PBX runtime snapshot could not be staged; verify generated configuration and restart.",file=sys.stderr)
         raise SystemExit(1)

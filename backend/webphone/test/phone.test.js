@@ -80,3 +80,22 @@ test("recent browser calls are bounded, nonduplicated and cleared on disconnect"
   await p.close();assert.deepEqual(p.state.recentCalls,[]);
   delegate.onCallReceived("stale");delegate.onCallHangup();assert.deepEqual(p.state.recentCalls,[]);
 });
+
+test("single-line carrier permission allows only exact approved calls and redacts the observation",async()=>{
+  let delegate;const dialed=[],observed=[];
+  const fake={connect:async()=>{},register:async()=>{},disconnect:async()=>{},call:async n=>dialed.push(n)};
+  const p=new Phone((_,__,d)=>(delegate=d,fake),()=>{});
+  p.observer={start:()=>({}),finish:(_,r)=>observed.push(r)};
+  const mixed={...profile,call_features:{external_dial_numbers:["+12025550102"]}};
+  await p.connect(mixed,"password");delegate.onRegistered();
+  for(const n of ["911","12025550102","+12025550103","sip:102@elsewhere.test"]){
+    await p.action("call",n);assert.equal(p.state.call,"idle");
+  }
+  assert.deepEqual(dialed,[]);
+  assert.equal(directoryDialNumber("+12025550102",mixed),"");
+  await p.action("call","+12025550102");
+  assert.deepEqual(dialed,["sip:+12025550102@pbx.test"]);
+  delegate.onCallAnswered();delegate.onCallHangup();
+  assert.equal(observed.length,1);assert.equal(observed[0].number,"");
+  await p.close();
+});

@@ -908,6 +908,7 @@ class Network(StrictModel):
     sip_port: int = Field(default=5060, ge=1, le=65535)
     sip_security: Literal["udp", "tls-srtp", "wss-dtls"] = "udp"
     allow_secure_carriers: bool = False
+    carrier_external_host: str = Field(default="", exclude_if=lambda value: not value)
     ice_container_ip: str = ""
     ice_media_ip: str = ""
     turn_url: str = ""
@@ -915,7 +916,7 @@ class Network(StrictModel):
     docker_subnet: str = "172.29.88.0/24"
     remote_phone_ip: str = ""
 
-    @field_validator("external_host")
+    @field_validator("external_host", "carrier_external_host")
     @classmethod
     def valid_external(cls, v): return hostname(v) if v else v
 
@@ -936,8 +937,13 @@ class Network(StrictModel):
             if (not any(address in n for n in private) or address in ipaddress.ip_network(self.docker_subnet)
                 or str(address)!=self.external_host or self.sip_port!=5061 or self.sip_security!="tls-srtp" or self.allow_secure_carriers):
                 raise ValueError("Remote phone lab requires internal-only TLS/SRTP on 5061 and a matching private host IP outside Docker")
-        if self.allow_secure_carriers and (self.sip_security!="tls-srtp" or not self.external_host):
-            raise ValueError("Secure carrier mode requires explicit TLS/SRTP deployment and advertised host")
+        mixed=self.sip_security=="wss-dtls" and self.allow_secure_carriers
+        if self.allow_secure_carriers and (self.sip_security not in ("tls-srtp","wss-dtls") or not self.external_host):
+            raise ValueError("Secure carrier mode requires explicit encrypted deployment and advertised host")
+        if mixed and (not self.carrier_external_host or self.sip_port==5061):
+            raise ValueError("Mixed WebRTC/carrier mode requires a separate advertised carrier host and WSS port")
+        if self.carrier_external_host and not mixed:
+            raise ValueError("Separate carrier host is only available in mixed WebRTC/carrier mode")
         if self.sip_security!="wss-dtls":
             if self.ice_container_ip or self.ice_media_ip or self.turn_url or self.turn_relay_only:
                 raise ValueError("ICE/TURN is only available in the WebRTC lab")
@@ -969,7 +975,7 @@ def validate_carrier_security(config: Configuration, network: Network):
     if network.sip_security=="udp":
         if any(t.security!="udp" for t in trunks):
             raise ValueError("TLS/SRTP trunks require the explicit secure carrier deployment")
-    elif network.sip_security=="tls-srtp" and network.allow_secure_carriers:
+    elif network.sip_security in ("tls-srtp","wss-dtls") and network.allow_secure_carriers:
         if any(t.security!="tls-srtp" for t in trunks):
             raise ValueError("All trunks must use TLS/SRTP in the secure carrier deployment")
     elif trunks:
@@ -980,6 +986,8 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
     tls = network.sip_security == "tls-srtp"
     web = network.sip_security == "wss-dtls"
     secure = tls or web
+    mixed = web and network.allow_secure_carriers
+    carrier_tls = tls or mixed
     validate_carrier_security(config,network)
     transport = "transport-wss" if web else "transport-tls" if tls else "transport-udp"
     native_refer = any(e.native_refer for e in config.extensions)
@@ -1001,6 +1009,16 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         p.extend([f"external_media_address={network.external_host}",
                   f"external_signaling_address={network.external_host}",
                   f"external_signaling_port={network.sip_port}"])
+    if mixed:
+        p.extend(["", "[transport-tls]", "type=transport", "protocol=tls", "bind=0.0.0.0:5061",
+                  f"local_net={network.docker_subnet}", "method=tlsv1_2",
+                  "cert_file=/run/pbx-tls/sip.crt", "priv_key_file=/run/pbx-tls/sip.key",
+                  "verify_client=no", "require_client_cert=no", "verify_server=yes",
+                  "ca_list_file=/run/pbx-tls/carrier-ca.pem",
+                  f"external_media_address={network.carrier_external_host}",
+                  f"external_signaling_address={network.carrier_external_host}",
+                  "external_signaling_port=5061"])
+    carrier_transport = "transport-tls" if carrier_tls else transport
     def conference_route(room, host=False):
         menu=f",menu-{room.number}" if room.participant_controls else ""
         profile=("host-" if host else "user-")+room.number
@@ -1046,9 +1064,9 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
         return "from-carrier" if identifier == "carrier" else "from-trunk-" + identifier
     for identifier, t in trunks.items():
         ep = endpoint(identifier)
-        scheme="sips" if tls else "sip"
-        p.extend(["", f"[{ep}]", "type=endpoint", f"transport={transport}",
-                  *(["media_encryption=sdes","media_encryption_optimistic=no"] if tls else []),
+        scheme="sips" if carrier_tls else "sip"
+        p.extend(["", f"[{ep}]", "type=endpoint", f"transport={carrier_transport}",
+                  *(["media_encryption=sdes","media_encryption_optimistic=no"] if carrier_tls else []),
                   f"context={trunk_context(identifier)}", "disallow=all", "allow=ulaw,alaw",
                   f"aors={ep}", "direct_media=no", "force_rport=yes", "rtp_symmetric=yes",
                   "rewrite_contact=yes", "allow_transfer=no", "identify_by=ip"])
@@ -1062,7 +1080,7 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
             p.extend(["", f"[{ep}-auth]", "type=auth", "auth_type=userpass",
                       f"username={t.username}", f"password={t.password}"])
         if t.mode == "registration":
-            p.extend(["", f"[{ep}-registration]", "type=registration", f"transport={transport}",
+            p.extend(["", f"[{ep}-registration]", "type=registration", f"transport={carrier_transport}",
                       f"outbound_auth={ep}-auth", f"server_uri={scheme}:{t.host}:{t.port}",
                       f"client_uri={scheme}:{t.username}@{t.host}:{t.port}",
                       f"contact_user={t.contact_user or t.username}", "retry_interval=60",
@@ -1343,10 +1361,15 @@ def render(config: Configuration, network: Network) -> dict[str, str]:
     for identifier in ["carrier"] + sorted(t.identifier for t in config.additional_trunks):
         d.extend(["", f"[{trunk_context(identifier)}]"])
         for r in sorted((r for r in config.inbound if r.trunk == identifier), key=lambda r: r.did):
-            if r.extension in {x.number for x in config.extensions}:
-                append_route(r.did, direct_dial(r.extension))
-            else:
-                append_route(r.did, [f"Goto(pbx-destinations,{r.extension},1)"])
+            actions=direct_dial(r.extension) if r.extension in phones else [f"Goto(pbx-destinations,{r.extension},1)"]
+            # IP identification does not restrict the incoming listener. In mixed
+            # mode require secure SIP on the dedicated TLS listener before DID routing.
+            if mixed:
+                actions=['GotoIf($["${CHANNEL(pjsip,secure)}"="1"]?tls_signal)',
+                         "Hangup(21)",
+                         '(tls_signal)GotoIf($["${REGEX("^[0-9.]+:5061$" ${CHANNEL(pjsip,local_addr)})}"="1"]?tls_listener)',
+                         "Hangup(21)", "(tls_listener)NoOp(PBX secure carrier ingress)", *actions]
+            append_route(r.did,actions)
         d.append("exten => s,1,Hangup(21)")
     d.extend(["", "[pbx-destinations]"])
     for e in config.extensions:

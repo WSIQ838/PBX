@@ -1,6 +1,6 @@
 # Private browser phone (development)
 
-The original UDP lab and optional TLS/SDES-SRTP phone lab are unchanged. This **separate, internal-only** WebRTC deployment uses SIP.js 0.21.2 (MIT; bundled license at `/static/sipjs-license.txt`), WSS signaling with a trusted certificate and DTLS-SRTP media. It provides registration, calls to internal numbers/service codes, incoming answer/decline, hangup, hold/resume, mute, and RFC4733 DTMF. One registered contact per extension is supported; registering another client may replace the existing one.
+The original UDP lab and optional TLS/SDES-SRTP phone lab are unchanged. By default, this **separate, internal-only** WebRTC deployment uses SIP.js 0.21.2 (MIT; bundled license at `/static/sipjs-license.txt`), WSS signaling with a trusted certificate and DTLS-SRTP media. It provides registration, calls to internal numbers/service codes, incoming answer/decline, hangup, hold/resume, mute, and RFC4733 DTMF. One registered contact per extension is supported; registering another client may replace the existing one.
 
 ## Prepare an isolated lab
 
@@ -66,8 +66,12 @@ metadata for the selected candidate or its exact address, port and protocol
 match a locally observed relay candidate. Those observations stay local. The browser reads statistics locally, does not upload or persist
 them, and removes listeners and polling when the call ends or the page closes.
 
-The assigned user's internal directory can open a different extension in the web phone when the current draft is generated for the WSS deployment. This only fills in an eligible internal number after the profile loads; the user must still connect and press Call. It does not initiate calls or allow external or emergency dialing.
+The assigned user's internal directory can open a different extension in the web phone when the current draft is generated for the WSS deployment. This only fills in an eligible internal number after the profile loads; the user must still connect and press Call. Directory selection does not initiate calls or authorize external or emergency dialing.
 
+
+## Optional mixed encrypted carrier lab
+
+The separate [mixed WebRTC/carrier deployment](webrtc-carrier.md) enables the browser's assigned exact outside dial forms over a secure TLS/SDES-SRTP trunk without exposing plaintext SIP. It is **experimental**, separate from the default internal-only setup. In the mixed profile, an approved-number selector prepares a number but never initiates a call. Only an explicit Call action places it. Schedules, per-extension admission, trunk limits and exact provider destinations remain enforced by the PBX. No emergency calling is enabled.
 
 ## Microphone selection
 
@@ -83,7 +87,7 @@ The **Ring on incoming calls** option uses a locally synthesized tone, with the 
 
 ## Current call details
 
-The phone shows the dialed internal target or the caller ID supplied by the native incoming SIP session. A bounded display name and numeric identity are shown when available; unknown caller details remain unknown. This indication is not authentication and never grants a call permission. A monotonic connected timer starts only after the answer callback, includes hold time and is not a billing or CDR record. Caller details and timer clear at termination and are not persisted or uploaded.
+The phone shows the dialed target or the caller ID supplied by the native incoming SIP session. A bounded display name and numeric identity are shown when available; unknown caller details remain unknown. This indication is not authentication and never grants a call permission. A monotonic connected timer starts only after the answer callback, includes hold time and is not a billing or CDR record. Caller details and timer clear at termination and are not persisted or uploaded.
 
 The direct native browser acceptance now also checks actual sender track mute/unmute, SIP re-INVITE hold/resume and restored encrypted audio, and browser RFC4733 entry into a test IVR/conference PIN. [Native direct and relay acceptance passed](https://github.com/WSIQ838/PBX/actions/runs/50539991731), including 135 received/sent incoming packets, actual browser mute/unmute, hold/resume and conference PIN, and 100 packets each direction over the independently verified relay-only path. Physical endpoint controls remain separate.
 
@@ -235,7 +239,7 @@ The browser uses a single SIP registration with at most two local dialog slots.
 A second incoming call appears on the other line. Confirm Hold on the active
 line, select the waiting line, then Answer; to return, hold the current line,
 select the first line, then Resume. You can also select an empty line after
-holding the current call and explicitly dial an allowed internal destination.
+holding the current call and explicitly dial an allowed internal destination (or an assigned exact carrier number in the experimental mixed deployment).
 The persistent call dock also displays both lines while you navigate the workspace;
 its line selectors use the same hold-before-switch rules. Ending a call never
 automatically resumes another. The selected established
@@ -247,7 +251,7 @@ existing optional saved-history consent.
 
 Single-line mode remains the default. Two-line mode currently excludes guided
 transfer, parking/pickup shortcuts, inbound REFER, and conferencing between
-the two dialogs. Existing number restrictions remain unchanged. Connection
+the two dialogs. Internal-only mode continues to refuse external numbers; mixed mode uses the same exact per-user carrier permission as single-line mode. Connection
 loss or permission revocation ends both lines. Browser/device, relay-only multi-dialog acceptance, and live carrier
 interoperability require verified results (the isolated CI exercises both
-direct waiting and relay-only outgoing calls); no external or emergency calls are performed by the automated tests.
+direct waiting and relay-only outgoing calls, plus a separate experimental mixed echo fixture); no real external, paid or emergency calls are performed by automated tests.

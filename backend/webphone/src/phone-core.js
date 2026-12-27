@@ -85,7 +85,7 @@ export class Phone {
       "Original dialog ended; transfer outcome was not confirmed. Verify the destination.":s.featureUsed?
       "Original dialog ended. Verify the PBX feature outcome.":s.featureMessage;
     this.patch({call:"idle",direction:"",peer:"",startedAt:null,held:false,muted:false,busy:false,featureMessage,
-      status:failed?"Call could not start. Check the internal number, microphone permission and engine.":"Call ended",recentCalls});
+      status:failed?"Call could not start. Check the number, microphone permission and engine.":"Call ended",recentCalls});
     // A completed observation may be saved only under the consent captured
     // when this exact dialog began. Disconnect/lost dialog is not invented.
     if(record&&observation){
@@ -158,7 +158,7 @@ export class Phone {
     let action;
     try{
       if(kind==="call" && s.call==="idle"){
-        const target=dialTarget(value,this.profile.sip_domain);
+        const target=dialTarget(value,this.profile.sip_domain,this.profile.call_features?.external_dial_numbers);
         const reset=this.newCall();this.observedNumber=/^[1-9][0-9]{2,3}$/.test(value.trim())?value.trim():"";
         this.patch({...reset,call:"outgoing",direction:"outgoing",peer:value.trim(),startedAt:null,status:"Dialing "+value.trim()});action=()=>ua.call(target);
       }else if(kind==="answer" && s.call==="incoming")action=()=>ua.answer();
@@ -175,7 +175,7 @@ export class Phone {
     }catch(_){
       if(epoch===this.epoch){
         if(kind==="call" && s.call==="outgoing")this.finishCall(true);
-        else this.patch({status:kind==="call"?"Call could not start. Check the internal number, microphone permission and engine.":"Call action failed."});
+        else this.patch({status:kind==="call"?"Call could not start. Check the number, microphone permission and engine.":"Call action failed."});
       }
     }finally{if(epoch===this.epoch)this.patch({busy:false});}
   }

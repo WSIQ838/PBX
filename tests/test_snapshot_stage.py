@@ -65,6 +65,21 @@ class SnapshotStageTests(unittest.TestCase):
         self.assertEqual(stage(self.generated,self.runtime,"tls-srtp",True),str(source))
         with self.assertRaises(ValueError):stage(self.generated,self.runtime,"udp",True)
 
+    def test_mixed_requires_matching_snapshot_and_explicit_carrier_host(self):
+        source=self.snapshot("revision-mixed",mode="wss-dtls")
+        for filename in ("http-pbx.conf","rtp-ice.conf"):(source/filename).write_text("fixture")
+        host="sip-pbx.example.test"
+        metadata={"revision":1,"sip_security":"wss-dtls","network":{
+            "allow_secure_carriers":True,"carrier_external_host":host,"sip_port":8089}}
+        (source/"revision.json").write_text(json.dumps(metadata))
+        for opts in ({},{"secure_carriers":True},{"secure_carriers":True,"carrier_external_host":"wrong.test"},
+                     {"carrier_external_host":host}):
+            with self.assertRaises(ValueError):stage(self.generated,self.runtime,"wss-dtls",**opts)
+        self.assertEqual(stage(self.generated,self.runtime,"wss-dtls",True,carrier_external_host=host),str(source))
+        metadata["network"]["sip_port"]=5061
+        (source/"revision.json").write_text(json.dumps(metadata))
+        with self.assertRaises(ValueError):stage(self.generated,self.runtime,"wss-dtls",True,carrier_external_host=host)
+
     def test_symlinks_and_invalid_prompt_rejected(self):
         source=self.snapshot("revision-one",prompt=b"hello")
         next((source/"prompts").iterdir()).write_bytes(b"tampered")

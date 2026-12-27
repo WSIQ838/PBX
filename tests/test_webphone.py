@@ -33,6 +33,60 @@ class WebphoneTests(unittest.TestCase):
         self.assertIn("enabled=no",render(cfg,Network())["http-pbx.conf"])
         for field,value in (("ice_media_ip","8.8.8.8"),("ice_container_ip","192.168.1.3"),("ice_media_ip","172.29.88.2"),("external_host","")):
             with self.assertRaises(ValueError):Network(**{**NET,field:value})
+    def test_mixed_carrier_configuration_and_assigned_numbers(self):
+        # Default deployments and previously generated snapshot identities stay unchanged.
+        self.assertNotIn("carrier_external_host",Network(**NET).model_dump())
+        net=Network(**NET,allow_secure_carriers=True,carrier_external_host="sip-pbx.example.test")
+        self.assertEqual(net.model_dump()["carrier_external_host"],"sip-pbx.example.test")
+        for fields in ({"allow_secure_carriers":True},{"carrier_external_host":"sip-pbx.example.test"},
+                       {"allow_secure_carriers":True,"carrier_external_host":"sip-pbx.example.test","sip_port":5061}):
+            with self.assertRaises(ValueError):Network(**{**NET,**fields})
+        cfg={"extensions":[{"number":n,"name":"Desk "+n,"password":SIP} for n in ("101","102")],
+             "trunk":{"host":"carrier-fixture.test","security":"tls-srtp","port":5062,"mode":"ip",
+                      "source_ips":["8.8.8.8/32"],"caller_id":"+12025550101"},
+             "inbound":[{"did":"+12025550101","extension":"101"}],
+             "outbound":[{"extension":"101","dial":"2025550102","destination":"+12025550102","accept_nanp_forms":True},
+                         {"extension":"102","dial":"2025550103","destination":"+12025550103"},
+                         {"extension":"101","dial":"2025550104","destination":"+12025550104","mode":"disabled"}]}
+        conf=Configuration.model_validate(cfg)
+        with self.assertRaises(ValueError):render(conf,Network(**NET))
+        plain={**cfg,"trunk":{**cfg["trunk"],"security":"udp"}}
+        with self.assertRaises(ValueError):render(Configuration.model_validate(plain),net)
+        f=render(conf,net)
+        p=f["pjsip.conf"];d=f["extensions.conf"]
+        self.assertIn("[transport-wss]\ntype=transport\nprotocol=wss",p)
+        self.assertIn("[101]\ntype=endpoint\ntransport=transport-wss\nwebrtc=yes",p)
+        self.assertIn("[transport-tls]\ntype=transport\nprotocol=tls\nbind=0.0.0.0:5061",p)
+        self.assertIn("[carrier]\ntype=endpoint\ntransport=transport-tls\nmedia_encryption=sdes\nmedia_encryption_optimistic=no",p)
+        for value in ("external_media_address=sip-pbx.example.test","external_signaling_address=sip-pbx.example.test",
+                      "external_signaling_port=5061","verify_server=yes","ca_list_file=/run/pbx-tls/carrier-ca.pem",
+                      "contact=sips:carrier-fixture.test:5062"):
+            self.assertIn(value,p)
+        self.assertNotIn("protocol=udp",p)
+        self.assertIn('exten => +12025550101,1,GotoIf($["${CHANNEL(pjsip,secure)}"="1"]?tls_signal)',d)
+        self.assertIn('${CHANNEL(pjsip,local_addr)}',d)
+        self.assertIn("same => n(tls_listener),NoOp(PBX secure carrier ingress)",d)
+        self.assertIn("Dial(PJSIP/+12025550102@carrier,45,iS(300))",d)
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp);store=Store(root/"state",root/"generated")
+            with TestClient(create_app(store,TOKEN,net),base_url="https://testserver") as c:
+                result=c.put("/api/state",headers=H,json={"revision":0,"config":cfg})
+                self.assertEqual(result.status_code,200,result.text)
+                self.assertEqual(c.post("/api/generate",headers=H,json={"revision":1}).status_code,200)
+                for number,expected in (("101",["+12025550102","12025550102","2025550102"]),("102",["2025550103"])):
+                    name="desk"+number
+                    res=c.post("/api/accounts",headers=H,json={"create":True,"account":{"username":name,"display_name":name,"role":"user","extension":number,"password":PW}})
+                    self.assertEqual(res.status_code,200,res.text)
+                    headers={"Authorization":"Bearer "+c.post("/api/session/login",json={"username":name,"password":PW}).json()["token"]}
+                    profile=c.get("/api/portal/webphone",headers=headers)
+                    self.assertEqual(profile.status_code,200,profile.text)
+                    self.assertEqual(profile.json()["call_features"]["external_dial_numbers"],expected)
+                    self.assertEqual(c.get("/api/portal/webphone/lease",headers=headers).json()["call_features"]["external_dial_numbers"],expected)
+                    self.assertNotIn("carrier-fixture.test",profile.text)
+                    self.assertNotIn(SIP,profile.text)
+                self.assertEqual(c.put("/api/state",headers=H,json={"revision":1,"config":cfg}).status_code,200)
+                self.assertEqual(c.get("/api/portal/webphone/lease",headers=headers).status_code,409)
+
     def test_private_turn_credentials_and_deployment_constraints(self):
         url="turns:relay.example.test:5349?transport=tcp"
         secret=b"synthetic-turn-secret-"+b"x"*40

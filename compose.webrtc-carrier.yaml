@@ -1,0 +1,24 @@
+# Experimental mixed WSS/DTLS browser and TLS/SRTP carrier deployment.
+# Apply AFTER compose.webrtc.yaml. Do not combine with other SIP overlays.
+services:
+  admin:
+    environment:
+      PBX_SECURE_CARRIERS: "1"
+      PBX_CARRIER_EXTERNAL_HOST: ${PBX_CARRIER_EXTERNAL_HOST:?Set separately advertised TLS carrier host}
+  asterisk:
+    environment:
+      PBX_SECURE_CARRIERS: "1"
+      PBX_CARRIER_EXTERNAL_HOST: ${PBX_CARRIER_EXTERNAL_HOST:?Set separately advertised TLS carrier host}
+    ports: !override
+      - "${PBX_WEBRTC_MEDIA_IP:?Set private host media IPv4 address}:${PBX_WSS_PORT:-8089}:8089/tcp"
+      - "${PBX_WEBRTC_MEDIA_IP:?Set private host media IPv4 address}:10000-10200:10000-10200/udp"
+      - "${PBX_CARRIER_BIND_IP:-127.0.0.1}:5061:5061/tcp"
+    volumes:
+      - type: bind
+        source: ${PBX_TLS_DIR:-./tls}/carrier-ca.pem
+        target: /run/pbx-tls/carrier-ca.pem
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: ["CMD-SHELL", "asterisk -rx 'pjsip show transport transport-wss' | grep -q 'Transport:.*transport-wss' && asterisk -rx 'pjsip show transport transport-tls' | grep -q 'Transport:.*transport-tls' && asterisk -rx 'module show like res_srtp.so' | grep -q 'Running' && asterisk -rx 'module show like res_pjsip_transport_websocket.so' | grep -q 'Running' && ! asterisk -rx 'pjsip show transports' | grep -q 'transport-udp'"]

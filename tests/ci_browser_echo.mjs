@@ -1,6 +1,7 @@
 // Only disposable CI: real Chrome + PBX web UI, fake microphone, private
-// certificate SPKI pins. No production sessions, devices, trunks or network
-// targets. Verify observed DTLS connection and bidirectional RTP counters.
+// certificate SPKI pins. No production sessions, devices or external network
+// targets. Mixed mode uses only a loopback TLS/SDES fixture. Verify observed
+// DTLS connection and bidirectional RTP counters.
 import {spawn,execFileSync} from "node:child_process";
 import {mkdtemp,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
@@ -15,6 +16,9 @@ if(process.env.GITHUB_ACTIONS!=="true" || process.env.PBX_DISPOSABLE_BROWSER!=="
    !/^pbx-ci-webphone-[0-9]+-[0-9]+$/.test(process.env.COMPOSE_PROJECT_NAME||""))
   throw Error("Refusing to run outside the disposable browser CI fixture");
 const expectRelay=process.env.PBX_BROWSER_EXPECT_RELAY==="1";
+const expectMixed=process.env.PBX_BROWSER_EXPECT_MIXED==="1";
+assert.ok(!expectMixed||!expectRelay,"Mixed carrier fixture must use private direct ICE");
+const composeFiles=["-f","compose.yaml","-f","compose.webrtc.yaml",...(expectMixed?["-f","compose.webrtc-carrier.yaml","-f","compose.mixed-ci.yaml"]:[])];
 if(expectRelay)assert.equal(process.env.PBX_TURN_URL,"turns:relay.example.test:5349?transport=tcp");
 if(typeof WebSocket!=="function")throw Error("Node built-in WebSocket support is required");
 const fixture=JSON.parse(await readFile("/tmp/pbx-ci-web-echo.json","utf8"));
@@ -53,7 +57,7 @@ let ws,seq=0;
 const pending=new Map(),sipTrace=[],signalingTrace=[];
 let optionsAnswered=0;
 function nativeCli(command){
-  return execFileSync("docker",["compose","-f","compose.yaml","-f","compose.webrtc.yaml","exec","-T","asterisk","asterisk","-rx",command],{encoding:"utf8",timeout:8000});
+  return execFileSync("docker",["compose",...composeFiles,"exec","-T","asterisk","asterisk","-rx",command],{encoding:"utf8",timeout:8000});
 }
 function nativeContactLines(){
   return nativeCli("pjsip show contacts").split("\n").filter(line=>/^\s*Contact:\s+101\//.test(line));
@@ -211,6 +215,70 @@ try{
     f.elements.username.value=${JSON.stringify(fixture.username)};
     f.elements.password.value=${JSON.stringify(fixture.account)};f.requestSubmit();return true;})()`);
   await until(()=>evaluate(`(()=>{const b=document.querySelector('[data-page="webphone"]');return b&&!b.hidden&&document.getElementById("login").hidden})()`),"assigned user portal");
+  const stats=async(index=-1)=>evaluate(`(async()=>{
+    const pc=window.__pbxTestPeers.at(${index});
+    if(!pc)return null;let dtls=false,rx=0,tx=0,energy=0,selected=null;
+    const report=await pc.getStats();
+    for(const row of report.values()){
+      if(row.type==="transport"&&row.dtlsState==="connected"){
+        dtls=true;
+        const pair=report.get(row.selectedCandidatePairId),local=pair&&report.get(pair.localCandidateId);
+        if(pair?.state==="succeeded" && local)selected={type:local.candidateType,protocol:local.protocol,
+          relayProtocol:local.relayProtocol,address:local.address=== "10.77.88.2"?"expected-relay":undefined,
+          expectedPort:Number.isInteger(local.port)&&local.port>=49160&&local.port<=49200,
+          matchedRelay:[...report.values()].some(c=>c.type==="local-candidate"&&c.candidateType==="relay"&&
+            c.address===local.address&&c.port===local.port&&c.protocol===local.protocol),
+          expectedUrl:local.url==="turns:relay.example.test:5349?transport=tcp"};
+      }
+      if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="inbound-rtp"){rx+=row.packetsReceived||0;energy+=row.totalAudioEnergy||0;}
+      if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="outbound-rtp")tx+=row.packetsSent||0;
+    }
+    const cfg=pc.getConfiguration();
+    return {dtls,rx,tx,energy,selected,policy:cfg.iceTransportPolicy,
+      approvedRelay:cfg.iceServers?.length===1 && [cfg.iceServers[0].urls].flat().length===1 &&
+        [cfg.iceServers[0].urls].flat()[0]==="turns:relay.example.test:5349?transport=tcp",
+      ice:pc.iceConnectionState,connection:pc.connectionState,gathering:pc.iceGatheringState};
+  })()`);
+  if(expectMixed){
+    const countInvites=()=>sipTrace.filter(r=>r.direction==="out"&&r.method==="INVITE").length;
+    const peerCli=command=>execFileSync("docker",["compose",...composeFiles,"exec","-T","asterisk","asterisk","-C","/tmp/pbx-mixed-peer/asterisk.conf","-rx",command],{encoding:"utf8",timeout:8000});
+    await evaluate(`document.querySelector('[data-page="webphone"]').click();true`);
+    await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"mixed WebRTC profile");
+    for(const twoLines of [false,true]){
+      await evaluate(`document.getElementById("webphone-two-lines").checked=${twoLines};
+        document.getElementById("webphone-password").value=${JSON.stringify(fixture.sip)};
+        document.getElementById("webphone-signin").requestSubmit();true`);
+      await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"mixed authenticated WSS registration");
+      await until(()=>nativeContacts()===1,"native browser contact");
+      assert.equal(await evaluate(`(()=>{const select=document.getElementById("webphone-external-number");
+        return !document.getElementById("webphone-external-panel").hidden&&[...select.options].map(o=>o.value).join(",")===",+12025550102,12025550102,2025550102"})()`),true,"only assigned exact aliases are offered");
+      const before=countInvites();
+      await evaluate(`document.getElementById("webphone-number").value="2025550103";document.getElementById("webphone-dial").requestSubmit();true`);
+      await until(()=>evaluate(`/Call could not start|Invalid or unavailable/.test(document.getElementById("webphone-status").textContent)`),"unapproved external number denied");
+      assert.equal(countInvites(),before,"unapproved number emitted an INVITE");
+      assert.equal(nativeChannels(),"0");
+      await evaluate(`(()=>{const s=document.getElementById("webphone-external-number");s.value="+12025550102";
+        s.dispatchEvent(new Event("change"));document.getElementById("webphone-prepare-external").click();return true})()`);
+      assert.equal(await evaluate(`document.getElementById("webphone-number").value`),"+12025550102");
+      assert.equal(countInvites(),before,"prepare must not dial");
+      await evaluate(`document.getElementById("webphone-dial").requestSubmit();true`);
+      await until(()=>evaluate(`document.getElementById("webphone-status").textContent.includes("Call connected")`),"native mixed carrier call");
+      await until(()=>/!Echo!/.test(peerCli("core show channels concise")),"synthetic TLS peer echo channel");
+      const beforeMedia=await until(async()=>{const a=await stats();return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;},"mixed encrypted media",30000);
+      await sleep(2000);
+      const after=await stats();
+      assert.ok(after?.dtls&&after.rx-beforeMedia.rx>=20&&after.tx-beforeMedia.tx>=20&&after.energy>beforeMedia.energy,
+        "mixed WSS/SDES echo must return actual audio");
+      assert.equal(await evaluate(`document.getElementById("webphone-transfer").disabled&&document.getElementById("webphone-park").disabled`),true,"carrier calls cannot transfer or park");
+      await evaluate(`document.getElementById("webphone-hangup").click();true`);
+      await until(()=>nativeChannels()==="0"&&/0 active channels?/.test(peerCli("core show channels count")),"mixed dialog teardown");
+      await evaluate(`document.getElementById("webphone-disconnect").click();true`);
+      await until(()=>nativeContacts()===0,"mixed browser deregistration");
+      await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"ready to reconnect");
+      console.log("Native mixed encrypted echo passed",twoLines?"two-line":"single-line",{rx:after.rx,tx:after.tx});
+      if(!twoLines)await sleep(6000); // explicit minimum paid-attempt gap in fixture
+    }
+  }else{
   if(!expectRelay){
     // The second assigned user is exercised through the real authenticated
     // HTTPS API; the foreground browser uses only the actual portal controls.
@@ -366,30 +434,6 @@ try{
   await evaluate(`document.querySelector('[data-page="webphone"]').click();true`);
   await until(()=>evaluate(`document.getElementById("phone-dock").hidden&&document.getElementById("webphone-status").textContent==="Call connected"`),"same call on return to phone");
   assert.equal(nativeContacts(),1,"Returning to phone must not register a second contact");
-  const stats=async(index=-1)=>evaluate(`(async()=>{
-    const pc=window.__pbxTestPeers.at(${index});
-    if(!pc)return null;let dtls=false,rx=0,tx=0,energy=0,selected=null;
-    const report=await pc.getStats();
-    for(const row of report.values()){
-      if(row.type==="transport"&&row.dtlsState==="connected"){
-        dtls=true;
-        const pair=report.get(row.selectedCandidatePairId),local=pair&&report.get(pair.localCandidateId);
-        if(pair?.state==="succeeded" && local)selected={type:local.candidateType,protocol:local.protocol,
-          relayProtocol:local.relayProtocol,address:local.address=== "10.77.88.2"?"expected-relay":undefined,
-          expectedPort:Number.isInteger(local.port)&&local.port>=49160&&local.port<=49200,
-          matchedRelay:[...report.values()].some(c=>c.type==="local-candidate"&&c.candidateType==="relay"&&
-            c.address===local.address&&c.port===local.port&&c.protocol===local.protocol),
-          expectedUrl:local.url==="turns:relay.example.test:5349?transport=tcp"};
-      }
-      if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="inbound-rtp"){rx+=row.packetsReceived||0;energy+=row.totalAudioEnergy||0;}
-      if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="outbound-rtp")tx+=row.packetsSent||0;
-    }
-    const cfg=pc.getConfiguration();
-    return {dtls,rx,tx,energy,selected,policy:cfg.iceTransportPolicy,
-      approvedRelay:cfg.iceServers?.length===1 && [cfg.iceServers[0].urls].flat().length===1 &&
-        [cfg.iceServers[0].urls].flat()[0]==="turns:relay.example.test:5349?transport=tcp",
-      ice:pc.iceConnectionState,connection:pc.connectionState,gathering:pc.iceGatheringState};
-  })()`);
   let lastStats=null;
   const before=await until(async()=>{const s=await stats();lastStats=s;return s?.dtls&&s.rx>=20&&s.tx>=20&&s.energy>0?s:null;},"DTLS and returned synthetic audio packets",30000).catch(err=>{console.log("Last browser media counters",lastStats);throw err;});
   assert.equal(await evaluate(`(()=>{const selected=document.getElementById("webphone-input").value;return !!selected&&window.__pbxTestPeers.at(-1)?.getSenders().some(s=>s.track?.kind==="audio"&&s.track.getSettings().deviceId===selected)})()`),true,"Native browser sender must use the selected fake microphone");
@@ -454,7 +498,7 @@ try{
   assert.equal(await evaluate(`document.getElementById("webphone-media").hidden`),true);
   assert.equal(await evaluate(`(()=>{const body=document.getElementById("webphone-recent-calls"),r=body.rows[0];return body.rows.length===1&&r.cells[1].textContent==="Outgoing"&&r.cells[2].textContent==="*43"&&r.cells[3].textContent==="Connected"&&/^\\d+:\\d+(?::\\d+)?$/.test(r.cells[4].textContent)&&!r.querySelector("button")})()`),true,"Connected echo history without feature replay");
   await until(()=>evaluate(`document.getElementById("webphone-saved-rows").rows.length===1&&!document.getElementById("webphone-history-refresh").disabled`),"saved browser observation");
-  assert.equal(await evaluate(`(()=>{const row=document.getElementById("webphone-saved-rows").rows[0];return row.cells[1].textContent==="Outgoing"&&row.cells[2].textContent==="Internal feature"&&row.cells[3].textContent==="Connected"&&!row.querySelector("button")})()`),true,"Saved echo history redacts feature code and cannot redial");
+  assert.equal(await evaluate(`(()=>{const row=document.getElementById("webphone-saved-rows").rows[0];return row.cells[1].textContent==="Outgoing"&&row.cells[2].textContent==="Redacted outgoing"&&row.cells[3].textContent==="Connected"&&!row.querySelector("button")})()`),true,"Saved echo history redacts feature code and cannot redial");
   if(!expectRelay){
     // Exercise native browser RFC4733 digits through a fixed menu and PIN,
     // never an external number or arbitrary dialplan input.
@@ -658,6 +702,7 @@ try{
     console.log("Native operator read-only board, queue filtering, admin confirmation and engine-verified pause/resume passed");
   }
 
+  } // internal-only direct/relay scenario
 }catch(err){
   console.log("Sanitized browser SIP transaction trace",JSON.stringify(sipTrace));
   console.log("Sanitized browser signaling diagnostic codes",JSON.stringify(signalingTrace),{optionsAnswered});

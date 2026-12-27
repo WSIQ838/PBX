@@ -4,6 +4,7 @@ import {allowedTransferTarget,preparedFeatureNumber,quickFeatureCode} from "./ca
 import { Web,Invitation } from "sip.js";
 import { TwoLineUser } from "./two-line-user.js";
 import { TwoLinePhone } from "./two-line-phone.js";
+import {approvedExternalDialNumber} from "./number-policy.js";
 import { Phone, directoryDialNumber, connectedDuration, editDialNumber } from "./phone-core.js";
 import { MediaMonitor,mediaLabel } from "./media-monitor.js";
 import { AudioInputs } from "./audio-input.js";
@@ -177,7 +178,7 @@ function renderJournal(snapshot=journal.snapshot()){
   const labels={"connected":"Connected","not-answered":"Not answered","not-connected":"Not connected","could-not-start":"Could not start"};
   for(const row of rows){
     const tr=document.createElement("tr"),values=[new Date(row.recorded_at*1000).toLocaleString(),
-      row.direction==="incoming"?"Incoming":"Outgoing",row.peer||(row.direction==="incoming"?"Unknown caller":"Internal feature"),
+      row.direction==="incoming"?"Incoming":"Outgoing",row.peer||(row.direction==="incoming"?"Unknown caller":"Redacted outgoing"),
       labels[row.result]||"Unknown",row.connected_seconds===null?"—":connectedDuration(0,row.connected_seconds*1000)];
     for(const value of values){const td=document.createElement("td");td.textContent=value;tr.append(td);}
     const cell=document.createElement("td"),number=row.direction==="outgoing"&&profile?directoryDialNumber(row.peer,profile):"";
@@ -265,6 +266,14 @@ function render(s){
   $("webphone-password").disabled=s.registration!=="disconnected";
   $("webphone-call").disabled=!registered||!idle||s.busy;
   $("webphone-number").disabled=!registered||!idle;
+  const approved=profile?.call_features?.external_dial_numbers;
+  const external=Array.isArray(approved)?approved.filter(n=>approvedExternalDialNumber(n,approved)):[];
+  const externalSelect=$("webphone-external-number");
+  $("webphone-external-panel").hidden=!external.length;
+  renderChoices(externalSelect,external,"Choose approved number");
+  externalSelect.disabled=!registered||!idle||s.busy;
+  $("webphone-prepare-external").disabled=externalSelect.disabled||!externalSelect.value;
+  $("webphone-number").maxLength=external.length?16:12;
   $("webphone-dial-pad").hidden=!idle;
   $("webphone-incall").hidden=!active;
   for(const b of document.querySelectorAll("[data-dial-digit],#webphone-dial-backspace,#webphone-dial-clear"))b.disabled=!registered||!idle||s.busy;
@@ -327,13 +336,22 @@ function prepareDigit(key){
   const s=phone.state;
   if(s.registration!=="registered"||s.call!=="idle"||s.busy)return;
   preparedBoardRevision=null;$("webphone-intent-status").textContent="";
-  const field=$("webphone-number");field.value=editDialNumber(field.value,key);
+  const field=$("webphone-number");field.value=editDialNumber(field.value,key,!!profile?.call_features?.external_dial_numbers?.length);
 }
 for(const b of document.querySelectorAll("[data-dial-digit]"))b.addEventListener("click",()=>prepareDigit(b.dataset.dialDigit));
 $("webphone-dial-backspace").addEventListener("click",()=>prepareDigit("backspace"));
 $("webphone-dial-clear").addEventListener("click",()=>prepareDigit("clear"));
 
 $("webphone-transfer-target").addEventListener("change",()=>renderFeatures(phone.state));
+$("webphone-external-number").addEventListener("change",()=>render(phone.state));
+$("webphone-prepare-external").addEventListener("click",()=>{
+  const s=phone.state,number=$("webphone-external-number").value;
+  if(s.registration!=="registered"||s.call!=="idle"||s.busy||
+    !approvedExternalDialNumber(number,profile?.call_features?.external_dial_numbers))return;
+  preparedBoardRevision=null;$("webphone-number").value=number;
+  $("webphone-intent-status").textContent="Review the number and press Call to place the carrier call.";
+  $("webphone-number").focus();
+});
 $("webphone-parking-slot").addEventListener("change",()=>renderFeatures(phone.state));
 $("webphone-transfer").addEventListener("click",()=>{
   const target=$("webphone-transfer-target").value;

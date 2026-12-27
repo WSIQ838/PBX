@@ -720,9 +720,14 @@
             <p class="small">Hold the current call before choosing another line. Resume held calls explicitly. Only the selected unheld call has audio.</p>
           </section>
           <form id="webphone-dial" class="fieldgrid">
-          <label>Internal number<input id="webphone-number" type="tel" maxlength="12" autocomplete="off" required disabled></label>
+          <label>Number<input id="webphone-number" type="tel" maxlength="12" autocomplete="off" required disabled></label>
           <div class="form-actions"><button id="webphone-call" type="submit" disabled>Call</button></div>
         </form>
+          <div id="webphone-external-panel" hidden>
+            <label>Approved carrier number<select id="webphone-external-number" disabled><option value="">Choose approved number</option></select></label>
+            <button id="webphone-prepare-external" type="button" class="secondary" disabled>Prepare number</button>
+            <p class="small">Carrier calls may incur charges. PBX call permissions, schedules and limits apply. Not an emergency calling service.</p>
+          </div>
           <div id="webphone-dial-pad">
           <div class="dial-keypad" role="group" aria-label="Prepare a phone number">
             <button type="button" class="secondary" data-dial-digit="1" disabled>1</button>

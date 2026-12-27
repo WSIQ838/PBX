@@ -1027,7 +1027,10 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         parking_slots=[str(n) for n in range(lot[0]+1,lot[0]+11)] if lot else []
         parking_targets=sorted(e.number for e in cfg.extensions if lot and not phone.internal_transfer
                                and e.number in lot[1].members and e.number in direct and not e.internal_transfer)
-        features={"native_refer_targets":sorted(e.number for e in cfg.extensions if e.number!=phone.number) if phone.native_refer else [],
+        external=sorted({form for r in cfg.outbound if r.extension==phone.number and r.mode!="disabled"
+                         and (r.number_format!="international-e164" or cfg.outbound_admission.international_enabled)
+                         for form in r.dial_forms()}) if network.allow_secure_carriers else []
+        features={"external_dial_numbers":external,"native_refer_targets":sorted(e.number for e in cfg.extensions if e.number!=phone.number) if phone.native_refer else [],
                   "dtmf_transfer":phone.internal_transfer,
                   "dtmf_transfer_targets":direct if phone.internal_transfer else [],
                   "parking_slots":parking_slots,"parking_targets":parking_targets,
@@ -1561,11 +1564,14 @@ def from_postgres_core_lab_env():
 
 def app_from_store_env(store):
     relay_only=os.environ.get("PBX_TURN_RELAY_ONLY","0")
-    if relay_only not in ("0","1"):raise RuntimeError("PBX_TURN_RELAY_ONLY must be 0 or 1")
+    secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")
+    if relay_only not in ("0","1") or secure_carriers not in ("0","1"):
+        raise RuntimeError("PBX_TURN_RELAY_ONLY and PBX_SECURE_CARRIERS must be 0 or 1")
     net = Network(external_host=os.environ.get("PBX_EXTERNAL_HOST", ""),
                   sip_port=int(os.environ.get("PBX_SIP_PORT", "5060")),
                   sip_security=os.environ.get("PBX_SIP_SECURITY","udp"),
-                  allow_secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")=="1",
+                  allow_secure_carriers=secure_carriers=="1",
+                  carrier_external_host=os.environ.get("PBX_CARRIER_EXTERNAL_HOST",""),
                   docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"),
                   remote_phone_ip=os.environ.get("PBX_REMOTE_PHONE_IP",""),
                   ice_container_ip=os.environ.get("PBX_ICE_CONTAINER_IP",""),

@@ -99,6 +99,7 @@ jobs:
               json.dump({"username":"web-user","account":account,"sip":sip,"chat_account":secrets.token_urlsafe(24),"operator_account":secrets.token_urlsafe(24),"admin_account":secrets.token_urlsafe(24)},f)
           PY
       - name: Start engine and its loopback-only native TLS/SDES echo peer
+        id: engine
         run: |
           dc() { docker compose -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-carrier.yaml -f compose.webrtc-desk.yaml -f compose.mixed-ci.yaml "$@"; }
           dc up -d --build --wait --wait-timeout 180
@@ -138,6 +139,7 @@ jobs:
           test "$qualified" = 1
           dc exec -T asterisk asterisk -C /tmp/pbx-mixed-peer/asterisk.conf -rx 'pjsip show endpoint fixture' | grep -E 'media_encryption[[:space:]]*:.*sdes'
       - name: Confirm engine applied the exact mixed policy before browser use
+        id: startup
         run: |
           python3 - <<'PY'
           import json,ssl,time,urllib.request
@@ -151,14 +153,16 @@ jobs:
               time.sleep(2)
           else:raise AssertionError("Mixed engine did not report matching startup identity")
           PY
-      - name: Verify assigned browser outbound and inbound carrier calls, ingress denial and encrypted audio
-        run: node tests/ci_browser_echo.mjs
       - name: Install disposable SRTP verification dependency
+        id: srtp
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends python3-pylibsrtp
       - name: Verify two privately published desk TLS registrations and encrypted echo
         run: /usr/bin/python3 tests/ci_remote_phone.py
+      - name: Verify browser carrier and direct desk calls, ingress denial and encrypted audio
+        if: ${{ !cancelled() && steps.engine.outcome == 'success' && steps.startup.outcome == 'success' && steps.srtp.outcome == 'success' }}
+        run: node tests/ci_browser_echo.mjs
       - name: Sanitized native diagnostics on failure
         if: failure()
         run: |

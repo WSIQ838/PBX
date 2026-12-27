@@ -2,7 +2,7 @@
 
 Disposable host-alias fixture; no real VPN, public connection or carrier calls.
 """
-import base64,json,os,re,secrets,socket,ssl,struct,subprocess,time
+import base64,json,os,re,secrets,socket,ssl,struct,subprocess,sys,time
 from pylibsrtp import Policy,Session
 from pathlib import Path
 from ci_sip import auth,parse,parse_request
@@ -119,10 +119,13 @@ class TLSUA:
             self.dialog_send("BYE",uri,callid,tag,4,self.branch(),to,authorization=digest)
             code,_,_=self.final(callid,4,"BYE")
         assert code==200,f"Echo BYE failed: {code}"
-    def echo(self,encrypted=True):
-        # Fixed internal echo route, fresh key and SSRC for every call.
+    def echo(self,encrypted=True,*,browser=False):
+        # Fixed internal echo or assigned synthetic browser; no external targets.
+        if browser and (not MIXED or self.user!=USERS[0] or not encrypted):
+            raise ValueError("Cross-device call must use the isolated mixed fixture")
         callid=secrets.token_hex(16)+"@pbx-ci-remote";tag=secrets.token_hex(8)
-        uri=f"sip:*43@{HOST}:{PORT}";to=f"<{uri}>"
+        target="101" if browser else "*43"
+        uri=f"sip:{target}@{HOST}:{PORT}";to=f"<{uri}>"
         with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as media:
             media.bind((HOST,0))
             key=secrets.token_bytes(30)
@@ -163,8 +166,9 @@ class TLSUA:
                 tx=Session(policy=Policy(key=key,ssrc_type=Policy.SSRC_ANY_OUTBOUND))
                 rx=Session(policy=Policy(key=answer_key,ssrc_type=Policy.SSRC_ANY_INBOUND))
                 media.connect((HOST,int(m[1])));media.setblocking(False)
-                ssrc=secrets.randbits(32);frames=set();received=set()
+                ssrc=secrets.randbits(32);frames=set();received=set();authenticated=0;non_silent=0
                 def drain():
+                    nonlocal authenticated,non_silent
                     while True:
                         try:packet=media.recv(2048)
                         except BlockingIOError:return
@@ -173,8 +177,12 @@ class TLSUA:
                         decoded=rx.unprotect(packet)
                         assert len(packet)==len(decoded)+10,"Missing SRTP authentication tag"
                         payload=decoded[12:]
-                        if payload in frames:received.add(payload)
-                for seq in range(1,101):
+                        if browser:
+                            authenticated+=1
+                            # A real independent microphone signal, not all PCMU silence.
+                            if len(payload)>=80 and any(b not in (0xff,0x7f) for b in payload):non_silent+=1
+                        elif payload in frames:received.add(payload)
+                for seq in range(1,251 if browser else 101):
                     # Distinct, deterministic synthetic mu-law frames; no recorded speech.
                     payload=bytes(32+((seq*7+i*13)%192) for i in range(160))
                     frames.add(payload)
@@ -185,6 +193,9 @@ class TLSUA:
                 deadline=time.monotonic()+1
                 while time.monotonic()<deadline:
                     drain();time.sleep(.02)
+                if browser:
+                    assert authenticated>=30 and non_silent>=20,"Insufficient authenticated browser microphone SRTP"
+                    return authenticated
                 assert len(received)>=30,f"Insufficient authenticated synthetic echo frames: {len(received)}"
                 return len(received)
             finally:self.bye(remote,callid,tag,h["to"])
@@ -196,6 +207,23 @@ class TLSUA:
         code,_=self.send_register(expiry,digest)
         if wrong:assert code in (401,403), f"Wrong credential accepted: {code}"
         else:assert code==200, f"Authenticated TLS REGISTER failed: {code}"
+
+# The browser orchestrator launches this narrow mode only after native WSS
+# registration. The desk uses its own distinct credential and TLS listener.
+if sys.argv[1:]==["--call-browser"]:
+    if not MIXED:raise SystemExit("Mixed disposable browser/desk fixture required")
+    client=TLSUA(USERS[0],fixture[USERS[0]])
+    try:
+        client.register()
+        print("Synthetic desk registered for cross-device call",flush=True)
+        contacts=native("pjsip show contacts")
+        assert all(re.search(r"(?m)^\s*Contact:\s+"+n+r"/",contacts) for n in (USERS[0],"101")),"Browser and desk must be registered concurrently"
+        count=client.echo(browser=True)
+        print(f"Desk authenticated {count} independent SRTP microphone frames from browser",flush=True)
+        client.register(expiry=0)
+    finally:client.close()
+    raise SystemExit(0)
+if sys.argv[1:]:raise SystemExit("Unexpected fixture arguments")
 
 # Wrong certificate identity and non-selected published address must fail.
 try:

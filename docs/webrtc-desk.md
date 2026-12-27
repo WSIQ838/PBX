@@ -65,7 +65,7 @@ provisioning, one-time enrollment and browser-profile denial. The expanded
 mixed native CI workflow adds two certificate-verified TLS digest
 registrations through the privately published desk port, negative password
 and certificate checks, mandatory SDES, authenticated synthetic echo and
-teardown, alongside separate native browser/carrier calls. Until the
+teardown, alongside separate native browser/carrier calls and a direct desk-initiated browser call where both endpoints independently verify received encrypted media. The [first expanded run](https://github.com/WSIQ838/PBX/actions/runs/52141720269) loaded all three transports and passed startup/ingress checks, but timed out on inbound browser audio before reaching desk registration. The next run executes the desk registration check independently. Until the
 workflow passes at the exact candidate, this is proposed native evidence,
 not completed acceptance. Direct browser-to-desk bidirectional media with
 hardware, real desk registrations, BLF/device firmware, actual Windows

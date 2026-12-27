@@ -265,7 +265,10 @@ try{
         await until(()=>evaluate(`!document.getElementById("webphone-answer").disabled`),"allowed TLS DID rings browser");
         await evaluate(`document.getElementById("webphone-answer").click();true`);
         await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native inbound carrier dialog");
-        const first=await until(async()=>{const a=await stats();return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;},"inbound mixed audio",30000);
+        let inboundMedia;
+        const first=await until(async()=>{const a=await stats();inboundMedia=a&&{dtls:a.dtls,rx:a.rx,tx:a.tx,energy:a.energy,ice:a.ice,connection:a.connection};return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;},"inbound mixed audio",30000).catch(err=>{
+          console.log("Sanitized inbound encrypted media counters",inboundMedia);throw err;
+        });
         await sleep(2000);
         const second=await stats();
         assert.ok(second?.dtls&&second.rx-first.rx>=20&&second.tx-first.tx>=20&&second.energy>first.energy,"inbound encrypted echo must carry real audio");
@@ -273,6 +276,34 @@ try{
         await until(()=>nativeChannels()==="0"&&/0 active channels?/.test(peerCli("core show channels count")),"inbound mixed dialog teardown");
         await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"browser ready after incoming call");
         console.log("Native approved TLS DID inbound encrypted echo and private ingress denial passed",{rx:second.rx,tx:second.tx});
+        // The assigned synthetic desk phone calls the already-registered
+        // browser directly, without any carrier route. Each independently
+        // verifies encrypted audio from the other endpoint.
+        const desk=spawn("/usr/bin/python3",["tests/ci_remote_phone.py","--call-browser"],{stdio:["ignore","pipe","ignore"]});
+        let deskOutput="",deskFailed=false;
+        desk.once("error",()=>{deskFailed=true;});
+        desk.stdout.on("data",chunk=>{if(deskOutput.length<4096)deskOutput+=chunk.toString();});
+        try{
+          await until(async()=>{
+            if(deskFailed||desk.exitCode!==null)throw Error("Disposable desk call exited before ringing");
+            return await evaluate(`!document.getElementById("webphone-answer").disabled`);
+          },"direct authenticated TLS desk rings browser");
+          await evaluate(`document.getElementById("webphone-answer").click();true`);
+          await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"direct desk-to-browser dialog");
+          const deskFirst=await until(async()=>{const a=await stats();return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;},"direct desk encrypted audio",20000);
+          await sleep(1500);
+          const deskAfter=await stats();
+          assert.ok(deskAfter?.dtls&&deskAfter.rx-deskFirst.rx>=20&&deskAfter.tx-deskFirst.tx>=20&&deskAfter.energy>deskFirst.energy,
+            "browser must independently receive authenticated desk audio");
+          await until(()=>deskFailed||desk.exitCode!==null,"direct desk test completion",20000);
+          assert.equal(desk.exitCode,0,"Desk independent SRTP verification and deregistration");
+          const verified=deskOutput.match(/Desk authenticated ([0-9]+) independent SRTP microphone frames from browser/);
+          assert.ok(verified&&Number(verified[1])>=30,"missing independent desk SRTP result");
+          await until(()=>nativeChannels()==="0","direct encrypted desk/browser teardown");
+          await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"browser ready after desk hangup");
+          console.log("Native direct encrypted desk-to-browser call passed",{deskRx:Number(verified[1]),browserRx:deskAfter.rx,browserTx:deskAfter.tx});
+        }finally{if(desk.exitCode===null&&!deskFailed)desk.kill();}
+
       }
       assert.equal(await evaluate(`(()=>{const select=document.getElementById("webphone-external-number");
         return !document.getElementById("webphone-external-panel").hidden&&[...select.options].map(o=>o.value).join(",")===",+12025550102,12025550102,2025550102"})()`),true,"only assigned exact aliases are offered");

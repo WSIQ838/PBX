@@ -18,7 +18,21 @@ only on that address; restrict it and the existing UDP media range
 port is exposed. Do not forward the private desk listener to the Internet.
 
 Use Compose v2.24.4 or later. Apply the desk overlay last, keeping the same
-file order for every invocation. With no carrier, for example, on Windows:
+file order for every invocation. On the Windows Docker host, run the
+read-only preflight first, using the actual name of the private adapter (and
+a separately prepared environment file with unique recovery token):
+
+```powershell
+.\preflight.ps1 -MixedDesk -ProjectName pbx-desk -EnvFile .env.desk -MediaInterfaceAlias "Your private adapter"
+```
+
+Add `-MixedCarrier` only if also using the separate carrier overlay. This
+lab preflight requires HTTPS and the optional carrier TLS listener on
+loopback, the exact RFC1918 adapter/media IP for WSS, desk TLS and RTP,
+and checks existing listeners and Windows reserved port ranges. It makes
+no host changes. This source check does not prove TLS certificate trust,
+DNS, NAT/firewall behavior or a real Windows deployment; verify these
+independently. With no carrier, for example, on Windows:
 
 ```powershell
 docker compose --env-file .env.desk -p pbx-desk -f compose.yaml -f compose.webrtc.yaml -f compose.webrtc-desk.yaml config --quiet

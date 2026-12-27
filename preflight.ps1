@@ -1,5 +1,5 @@
 [CmdletBinding()]
-param([switch]$FunctionsOnly, [switch]$RemotePhones, [string]$VpnInterfaceAlias, [string]$EnvFile, [string]$ProjectName)
+param([switch]$FunctionsOnly, [switch]$RemotePhones, [string]$VpnInterfaceAlias, [string]$EnvFile, [string]$ProjectName, [switch]$MixedDesk, [switch]$MixedCarrier, [string]$MediaInterfaceAlias)
 $ErrorActionPreference = 'Stop'
 
 function Expand-PbxPortRange([string]$Range) {
@@ -94,6 +94,52 @@ function Test-PbxRemotePhoneConfig($Config) {
     }
     return $address
 }
+function Test-PbxMixedDeskConfig($Config, [bool]$WithCarrier) {
+    $admin = $Config.services.admin.environment
+    $engine = $Config.services.asterisk.environment
+    $address = [string]$admin.PBX_ICE_MEDIA_IP
+    $parsed = $null
+    if (-not [System.Net.IPAddress]::TryParse($address,[ref]$parsed) -or $parsed.AddressFamily -ne [System.Net.Sockets.AddressFamily]::InterNetwork -or $parsed.ToString() -ne $address) {
+        throw 'Mixed desk media bind must be a canonical private IPv4 address.'
+    }
+    $b = $parsed.GetAddressBytes()
+    if (-not ($b[0] -eq 10 -or ($b[0] -eq 172 -and $b[1] -ge 16 -and $b[1] -le 31) -or ($b[0] -eq 192 -and $b[1] -eq 168))) {
+        throw 'Mixed desk media bind must be a private RFC1918 address.'
+    }
+    $wss = @(Expand-PbxPortRange ([string]$admin.PBX_SIP_PORT))
+    if ($wss.Count -ne 1 -or $wss[0] -eq 5063 -or ($WithCarrier -and $wss[0] -eq 5061) -or
+        $admin.PBX_SIP_SECURITY -ne 'wss-dtls' -or $engine.PBX_SIP_SECURITY -ne 'wss-dtls' -or
+        $admin.PBX_WEBRTC_DESK_TLS -ne '1' -or $engine.PBX_WEBRTC_DESK_TLS -ne '1' -or
+        [string]::IsNullOrWhiteSpace($admin.PBX_EXTERNAL_HOST) -or
+        $admin.PBX_REMOTE_PHONE_IP -or $engine.PBX_REMOTE_PHONE_IP) {
+        throw 'Mixed desk lab requires matching WebRTC and private TLS desk policy.'
+    }
+    if ($WithCarrier) {
+        if ($admin.PBX_SECURE_CARRIERS -ne '1' -or $engine.PBX_SECURE_CARRIERS -ne '1' -or
+            [string]::IsNullOrWhiteSpace($admin.PBX_CARRIER_EXTERNAL_HOST) -or
+            $admin.PBX_CARRIER_EXTERNAL_HOST -cne $engine.PBX_CARRIER_EXTERNAL_HOST) {
+            throw 'Mixed lab carrier policy is missing or differs between services.'
+        }
+    } elseif ($admin.PBX_SECURE_CARRIERS -eq '1' -or $engine.PBX_SECURE_CARRIERS -eq '1') {
+        throw 'Carrier overlay must be explicitly selected.'
+    }
+    $ports = @(Get-PbxPublishedPorts $Config)
+    $web = @($ports | Where-Object {$_.Service -eq 'admin'})
+    $tcp = @($ports | Where-Object {$_.Service -eq 'asterisk' -and $_.Protocol -eq 'tcp'})
+    $rtp = @($ports | Where-Object {$_.Service -eq 'asterisk' -and $_.Protocol -eq 'udp'})
+    $browser = @($tcp | Where-Object {$_.Address -eq $address -and $_.Port -eq $wss[0] -and $_.Target -eq 8089})
+    $desk = @($tcp | Where-Object {$_.Address -eq $address -and $_.Port -eq 5063 -and $_.Target -eq 5063})
+    $carrier = @($tcp | Where-Object {$_.Address -eq '127.0.0.1' -and $_.Port -eq 5061 -and $_.Target -eq 5061})
+    $carrierCount = [int]$WithCarrier
+    if ($ports.Count -ne (204+$carrierCount) -or $web.Count -ne 1 -or
+        $web[0].Address -ne '127.0.0.1' -or $web[0].Protocol -ne 'tcp' -or $web[0].Target -ne 8080 -or
+        $tcp.Count -ne (2+$carrierCount) -or $browser.Count -ne 1 -or $desk.Count -ne 1 -or $carrier.Count -ne $carrierCount -or
+        $rtp.Count -ne 201 -or @($rtp | Where-Object {$_.Address -ne $address -or $_.Port -ne $_.Target -or $_.Port -lt 10000 -or $_.Port -gt 10200}).Count -ne 0 -or
+        @($rtp.Port | Sort-Object -Unique).Count -ne 201) {
+        throw 'Unexpected mixed desk lab mappings; HTTPS and optional carrier TLS must stay loopback, WSS/desk/RTP on the exact private media address.'
+    }
+    return $address
+}
 if ($FunctionsOnly) { return }
 
 if ($env:OS -ne 'Windows_NT') { throw 'Run this preflight on the Windows Docker host.' }
@@ -108,6 +154,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw 'Could not determine Docker context.' }
     }
     if ("$dockerHost" -notmatch '^npipe:') { throw 'Use a local Windows Docker Desktop named-pipe context; remote engine ports cannot be checked here.' }
+    if (($RemotePhones -and $MixedDesk) -or ($MixedCarrier -and -not $MixedDesk)) { throw 'Choose only one explicit private lab profile.' }
     $composeArgs = @()
     if ($EnvFile) {
         if (-not (Test-Path -LiteralPath $EnvFile -PathType Leaf)) { throw 'Specified environment file does not exist.' }
@@ -119,6 +166,13 @@ try {
         if ([string]::IsNullOrWhiteSpace($VpnInterfaceAlias)) { throw 'Provide the exact host VPN adapter alias using -VpnInterfaceAlias.' }
         $composeArgs += @('-f','compose.yaml','-f','compose.secure.yaml','-f','compose.remote-phone.yaml')
     }
+    if ($MixedDesk) {
+        if ([string]::IsNullOrWhiteSpace($ProjectName) -or $ProjectName -eq 'pbx' -or -not $EnvFile) { throw 'Choose an explicit separate mixed-desk lab project and environment file.' }
+        if ([string]::IsNullOrWhiteSpace($MediaInterfaceAlias)) { throw 'Provide the exact private media adapter alias using -MediaInterfaceAlias.' }
+        $composeArgs += @('-f','compose.yaml','-f','compose.webrtc.yaml')
+        if ($MixedCarrier) { $composeArgs += @('-f','compose.webrtc-carrier.yaml') }
+        $composeArgs += @('-f','compose.webrtc-desk.yaml')
+    }
     $json = docker compose @composeArgs config --format json
     if ($LASTEXITCODE -ne 0) { throw 'Compose configuration invalid. Initialize .env privately or use install.ps1.' }
     # Resolved configuration may contain secrets; never print it.
@@ -128,6 +182,12 @@ try {
         $adapterAddresses = @(Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias $VpnInterfaceAlias -AddressState Preferred | Select-Object -ExpandProperty IPAddress)
         if ($vpnAddress -notin $adapterAddresses) { throw 'The exact remote phone bind IP is not assigned to the selected VPN adapter.' }
         Write-Host 'Private VPN adapter address and exact lab bindings verified. Review firewall and remote negative tests before enabling network access.'
+    }
+    if ($MixedDesk) {
+        $mediaAddress = Test-PbxMixedDeskConfig $config ([bool]$MixedCarrier)
+        $adapterAddresses = @(Get-NetIPAddress -AddressFamily IPv4 -InterfaceAlias $MediaInterfaceAlias -AddressState Preferred | Select-Object -ExpandProperty IPAddress)
+        if ($mediaAddress -notin $adapterAddresses) { throw 'The exact private media bind IP is not assigned to the selected adapter.' }
+        Write-Host 'Private media adapter address and exact encrypted mixed lab bindings verified. Independently review firewall, certificates and actual media.'
     }
     $expected = @(Get-PbxPublishedPorts $config)
     $existing = @()

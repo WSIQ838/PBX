@@ -75,10 +75,34 @@ by the exact per-extension routes.
 
 Source regression covers overlay selection, invalid combinations, both
 generated endpoint policies, direct internal route generation, per-device
-provisioning, one-time enrollment and browser-profile denial. The expanded
-mixed native CI workflow adds two certificate-verified TLS digest
-registrations through the privately published desk port, negative password
-and certificate checks, mandatory SDES, authenticated synthetic echo and
-teardown, alongside separate native browser/carrier calls and a direct desk-initiated browser call where both endpoints independently verify received encrypted media. The [first expanded run](https://github.com/WSIQ838/PBX/actions/runs/52141720269) loaded all three transports and passed startup/ingress checks, but timed out on inbound browser audio before reaching desk registration. The [next native run passed](https://github.com/WSIQ838/PBX/actions/runs/52142173525/job/161233439039) at `e4b12810da69b6a38c3dd1d19b57968973ecf5c7`: two private TLS digest registrations/deregistrations, 100 authenticated desk echo frames, 302 independently authenticated frames at the desk and 97/98 browser RX/TX on a direct desk-initiated call; inbound carrier and both outgoing browser modes also passed. The [initial reverse-call run](https://github.com/WSIQ838/PBX/actions/runs/52142778604) established a browser-initiated direct desk dialog but timed out on echo audio. The desk fixture now independently originates authenticated microphone packets and validates received browser frames; the [next run](https://github.com/WSIQ838/PBX/actions/runs/52143511241) established encrypted browser RX/TX but the desk-side hangup/deregistration fixture exited unsuccessfully. Prioritize authenticated TLS BYE and preserve verified counters when the engine closes RTP first; exact-head validation is pending. Direct bidirectional media with hardware, real desk registrations, BLF/device firmware, actual Windows
-networking and live provider acceptance still require validation. See the
-[release acceptance checklist](acceptance-checklist.md).
+provisioning, one-time enrollment and browser-profile denial.
+
+The [expanded native workflow passed](https://github.com/WSIQ838/PBX/actions/runs/52144134445/job/161239679393)
+at `3f7c3c57c5ab2ac39d5cd45ccf3e52173da7ac3e`:
+
+- Two certificate-verified private desk TLS digest registrations and
+  deregistrations, wrong password/certificate and plaintext offer refusal,
+  100 authenticated SRTP echo frames and native channel cleanup.
+- Approved carrier TLS DID inbound with 126/130 authenticated browser
+  RX/TX packets, with unapproved source and wrong-listener denial.
+- Direct desk-to-browser: 302 authenticated desk RX frames and browser
+  RX/TX 98/98. Direct browser-to-desk: 103 authenticated desk RX frames,
+  browser RX/TX 77/107, matching TLS BYE, deregistration and native cleanup.
+- Single-line and two-line browser outbound carrier echo: browser RX/TX
+  124/128 and 123/127 respectively, with exact route permissions and cleanup.
+
+The earlier [mixed native run](https://github.com/WSIQ838/PBX/actions/runs/52142173525/job/161233439039)
+also verified desk-initiated direct calling and both browser modes.
+The reverse fixture now sends independent synthetic microphone audio,
+verifies encrypted browser/desk reception independently and prioritizes
+the matching TLS BYE over RTP socket closure during teardown.
+The [Windows source checks passed](https://github.com/WSIQ838/PBX/actions/runs/52144134393)
+at the same commit, including the read-only mixed lab preflight policy.
+
+This is disposable Linux/Windows-runner evidence, not live carrier or
+physical phone acceptance. Exact release-head checks, physical hardware
+and actual browser microphones, device firmware/BLF, Windows Docker host
+adapter/firewall/NAT, real Voxtelesys TLS/SDES/provider authorization and
+the complete [release acceptance checklist](acceptance-checklist.md)
+remain required. No production deployment, paid call or emergency
+activation was performed.

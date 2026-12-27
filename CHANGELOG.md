@@ -5,6 +5,7 @@ Development updates are listed here and summarized in [README.md](README.md). Se
 ## 0.2.0 — Unreleased development branch (December 16–22, 2026)
 
 ### Added
+- Native private mixed encrypted desktop-phone/browser/carrier lab passed in both direct call directions, separate TLS registrations, mandatory SDES and DTLS media, exact inbound/outbound routes, teardown and browser single-/two-line carrier audio. Windows mixed desk preflight source CI passed. Real hardware, Windows host and live carrier acceptance remain open.
 - Signed v1.0 release evidence now requires the mixed encrypted browser/carrier/desk native workflow alongside all other 22 workflows; regression rejects omitted signed workflow evidence and checks the roster against the repository.
 - Experimental mixed private WSS/DTLS browser and TLS/SDES desk overlay, separate TCP 5063 listener, per-extension transport selection, correct TLS enrollment and browser-only identity checks. Focused source tests; expanded native registration/echo fixture, physical hardware and direct browser-to-desk media acceptance remain pending.
 - Experimental mixed WSS/DTLS browser and TLS/SDES carrier overlay: separate advertised host and TLS listener, verified carrier CA, exact assigned external dial forms in both phone modes, fail-closed deployment identity and source tests. Dedicated disposable native mixed echo workflow; live carrier, inbound native and Windows acceptance remain open. Existing deployments stay internal-only unless explicitly selected.

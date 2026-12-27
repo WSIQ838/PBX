@@ -309,6 +309,7 @@ try{
         // encrypted microphone audio, without depending on preexisting echo.
         const callee=spawn("/usr/bin/python3",["tests/ci_remote_phone.py","--answer-browser"],{stdio:["ignore","pipe","ignore"]});
         let calleeOutput="",calleeFailed=false;
+        const deskDiagnostics=()=>console.log(calleeOutput.split("\n").filter(line=>/^Synthetic desk (ready|received|deregistered)|^Desk reverse (media|BYE) sent=[0-9]+ received=[0-9]+ non_silent=[0-9]+$|^Desk reverse fixture failure: [A-Za-z]+$|^Desk verified [0-9]+ authenticated SRTP browser microphone frames$/.test(line)).slice(-12).join("\n"));
         callee.once("error",()=>{calleeFailed=true;});
         callee.stdout.on("data",chunk=>{if(calleeOutput.length<4096)calleeOutput+=chunk.toString();});
         try{
@@ -325,7 +326,7 @@ try{
             return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;
           },"browser-to-desk encrypted audio",20000).catch(err=>{
             console.log("Sanitized reverse call media",directMedia);
-            console.log(calleeOutput.split("\n").filter(line=>/^Synthetic desk (ready|received)|^Desk reverse media sent=[0-9]+ received=[0-9]+ non_silent=[0-9]+$|^Desk reverse fixture failure: [A-Za-z]+$/.test(line)).slice(-10).join("\n"));
+            deskDiagnostics();
             throw err;
           });
           await sleep(1500);
@@ -334,6 +335,7 @@ try{
             "browser must receive independent authenticated desk microphone audio");
           await evaluate(`document.getElementById("webphone-hangup").click();true`);
           await until(()=>calleeFailed||callee.exitCode!==null,"second desk verifies encrypted audio and hangup",20000);
+          if(callee.exitCode!==0)deskDiagnostics();
           assert.equal(callee.exitCode,0,"Second desk encrypted microphone and deregistration");
           const returned=calleeOutput.match(/Desk verified ([0-9]+) authenticated SRTP browser microphone frames/);
           assert.ok(returned&&Number(returned[1])>=30,"missing independent desk microphone verification");

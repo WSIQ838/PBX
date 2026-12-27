@@ -241,39 +241,45 @@ class TLSUA:
                 elif method=="ACK" and dialog is not None and h["call-id"]==dialog:break
             else:raise RuntimeError("Synthetic desk did not receive direct-call ACK")
             print("Synthetic desk received direct-call ACK",flush=True)
-            ssrc=secrets.randbits(32);sent=0;authenticated=0;non_silent=0
+            ssrc=secrets.randbits(32);sent=0;authenticated=0;non_silent=0;media_closed=False
             deadline=time.monotonic()+25;next_send=time.monotonic();next_report=next_send+2
             while time.monotonic()<deadline:
                 now=time.monotonic()
-                if now>=next_send:
-                    # An independently sending desk microphone establishes
-                    # symmetric RTP even before the remote stream arrives.
-                    sent+=1
-                    payload=bytes(32+((sent*7+i*13)%192) for i in range(160))
-                    plain=struct.pack("!BBHII",0x80,0,sent,sent*160,ssrc)+payload
-                    media.send(tx.protect(plain))
-                    next_send=now+.02
-                if now>=next_report:
-                    print(f"Desk reverse media sent={sent} received={authenticated} non_silent={non_silent}",flush=True)
-                    next_report=now+2
-                readable=select.select([media,self.signal],[],[],max(0,min(.02,next_send-time.monotonic())))[0]
-                if media in readable:
+                # Give dialog signaling priority. Asterisk may close its RTP
+                # socket before the TLS BYE arrives; this is never evidence
+                # of successful teardown without a matching BYE and counters.
+                ready=select.select([self.signal]+([] if media_closed else [media]),[],[],.02)[0]
+                if self.signal in ready or self.signal.pending() or b"\r\n\r\n" in self.buffer:
+                    message=self.recv();request=parse_request(message)
+                    if request:
+                        method,_,h,_=request
+                        if method=="OPTIONS":self.auxiliary(message)
+                        elif method=="BYE" and h["call-id"]==dialog:
+                            self.reply(200,"OK",h,tag)
+                            print(f"Desk reverse BYE sent={sent} received={authenticated} non_silent={non_silent}",flush=True)
+                            assert authenticated>=30 and non_silent>=20 and sent>=30,"Insufficient authenticated browser-to-desk audio"
+                            return authenticated
+                if media in ready:
                     try:packet=media.recv(2048)
                     except BlockingIOError:packet=b""
+                    except ConnectionRefusedError:packet=b"";media_closed=True
                     if len(packet)>=12 and packet[1]&127==0:
                         decoded=rx.unprotect(packet)
                         assert len(packet)==len(decoded)+10,"Missing authenticated SRTP audio tag"
                         payload=decoded[12:];authenticated+=1
                         if len(payload)>=80 and any(b not in (0xff,0x7f) for b in payload):non_silent+=1
-                if self.signal in readable or self.signal.pending() or b"\r\n\r\n" in self.buffer:
-                    message=self.recv();request=parse_request(message)
-                    if not request:continue
-                    method,_,h,_=request
-                    if method=="OPTIONS":self.auxiliary(message)
-                    elif method=="BYE" and h["call-id"]==dialog:
-                        self.reply(200,"OK",h,tag)
-                        assert authenticated>=30 and non_silent>=20 and sent>=30,"Insufficient authenticated browser-to-desk audio"
-                        return authenticated
+                if not media_closed and now>=next_send:
+                    # An independently sending desk microphone establishes
+                    # symmetric RTP even before the remote stream arrives.
+                    number=sent+1
+                    payload=bytes(32+((number*7+i*13)%192) for i in range(160))
+                    plain=struct.pack("!BBHII",0x80,0,number,number*160,ssrc)+payload
+                    try:media.send(tx.protect(plain));sent=number
+                    except ConnectionRefusedError:media_closed=True
+                    next_send=now+.02
+                if now>=next_report:
+                    print(f"Desk reverse media sent={sent} received={authenticated} non_silent={non_silent}",flush=True)
+                    next_report=now+2
             raise RuntimeError("Browser did not clear the direct desk call")
 
     def register(self,expiry=120,wrong=False):
@@ -311,6 +317,7 @@ if sys.argv[1:]==["--answer-browser"]:
         count=client.answer_browser()
         print(f"Desk verified {count} authenticated SRTP browser microphone frames",flush=True)
         client.register(expiry=0)
+        print("Synthetic desk deregistered after direct browser call",flush=True)
     except Exception as exc:
         print(f"Desk reverse fixture failure: {type(exc).__name__}",flush=True)
         raise

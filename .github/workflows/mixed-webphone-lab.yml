@@ -27,18 +27,24 @@ jobs:
           mkdir tls test-peer
           for name in admin sip; do
             address=127.0.0.1
-            if [ "$name" = sip ]; then address="$PBX_WEBRTC_MEDIA_IP"; fi
-            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$address" -addext "subjectAltName=IP:$address" -keyout "tls/$name.key" -out "tls/$name.crt"
+            san="IP:$address"
+            if [ "$name" = sip ]; then
+              address="$PBX_WEBRTC_MEDIA_IP"
+              san="IP:$address,DNS:pbx-carrier-fixture.test"
+            fi
+            openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=$address" -addext "subjectAltName=$san" -keyout "tls/$name.key" -out "tls/$name.crt"
           done
           openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=carrier-fixture.test' -addext 'subjectAltName=DNS:carrier-fixture.test' -keyout test-peer/peer.key -out test-peer/peer.crt
           cp test-peer/peer.crt tls/carrier-ca.pem
           cp tests/mixed_carrier_peer.py test-peer/peer.py
-          chmod 644 tls/*.crt tls/*.key tls/carrier-ca.pem test-peer/peer.*
+          cp tests/mixed_carrier_negative.py test-peer/negative.py
+          chmod 644 tls/*.crt tls/*.key tls/carrier-ca.pem test-peer/*
           cat > compose.mixed-ci.yaml <<'YAML'
           services:
             asterisk:
               extra_hosts:
                 - "carrier-fixture.test:127.0.0.1"
+                - "pbx-carrier-fixture.test:127.0.0.1"
               environment:
                 PBX_MIXED_FIXTURE: "1"
                 GITHUB_ACTIONS: "true"
@@ -64,7 +70,7 @@ jobs:
               with urllib.request.urlopen(req,context=ctx,timeout=10) as response:return json.load(response)
           sip=secrets.token_hex(24)
           cfg={"extensions":[{"number":"101","name":"Browser","password":sip},{"number":"102","name":"Unrelated","password":secrets.token_hex(24)}],
-               "trunk":{"mode":"ip","host":"carrier-fixture.test","port":5062,"security":"udp","source_ips":["8.8.8.8/32"],"caller_id":"+12025550101","max_concurrent":1},
+               "trunk":{"mode":"ip","host":"carrier-fixture.test","port":5062,"security":"udp","source_ips":["192.0.0.9/32"],"caller_id":"+12025550101","max_concurrent":1},
                "inbound":[{"did":"+12025550101","extension":"101"}],
                "outbound":[{"extension":"101","dial":"2025550102","destination":"+12025550102","accept_nanp_forms":True,"max_connected_seconds":60},
                            {"extension":"102","dial":"2025550103","destination":"+12025550103"}],
@@ -96,6 +102,20 @@ jobs:
           ! grep -F transport-udp /tmp/pbx-mixed-transports
           dc exec -T asterisk asterisk -rx 'pjsip show endpoint 101' | grep -E 'media_encryption[[:space:]]*:.*dtls'
           dc exec -T asterisk asterisk -rx 'pjsip show endpoint carrier' | grep -E 'media_encryption[[:space:]]*:.*sdes'
+          # The carrier validator intentionally refuses private/loopback source
+          # CIDRs. Assign a globally classified synthetic test identity ONLY
+          # inside the already-running disposable container's network namespace.
+          # No remote DNS or destination uses this address; prevent egress before
+          # adding it, and prove the route is local on the loopback interface.
+          cid=$(dc ps -q asterisk)
+          test -n "$cid"
+          test "$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}' "$cid")" = "$COMPOSE_PROJECT_NAME"
+          pid=$(docker inspect -f '{{.State.Pid}}' "$cid")
+          test "$pid" -gt 1
+          sudo nsenter -t "$pid" -n iptables -I OUTPUT -d 192.0.0.9/32 '!' -o lo -j REJECT
+          sudo nsenter -t "$pid" -n ip addr add 192.0.0.9/32 dev lo
+          sudo nsenter -t "$pid" -n ip -4 route get 192.0.0.9 | grep -E '^local 192\.0\.0\.9 dev lo'
+          sudo nsenter -t "$pid" -n ip -4 route get 127.0.0.1 from 192.0.0.9 | grep -E '^local 127\.0\.0\.1 .*dev lo'
           dc exec -d asterisk python3 /run/pbx-test/peer.py
           qualified=0
           for i in $(seq 1 15); do
@@ -109,7 +129,7 @@ jobs:
           done
           test "$qualified" = 1
           dc exec -T asterisk asterisk -C /tmp/pbx-mixed-peer/asterisk.conf -rx 'pjsip show endpoint fixture' | grep -E 'media_encryption[[:space:]]*:.*sdes'
-      - name: Verify assigned real browser carrier calls and encrypted two-way audio
+      - name: Verify assigned browser outbound and inbound carrier calls, ingress denial and encrypted audio
         run: node tests/ci_browser_echo.mjs
       - name: Sanitized native diagnostics on failure
         if: failure()

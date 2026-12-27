@@ -7,8 +7,11 @@ ROOT = Path("/tmp/pbx-mixed-peer")
 CERT = Path("/run/pbx-test")
 if (os.environ.get("GITHUB_ACTIONS") != "true" or
     os.environ.get("PBX_MIXED_FIXTURE") != "1" or
-    socket.gethostbyname("carrier-fixture.test") != "127.0.0.1"):
+    socket.gethostbyname("carrier-fixture.test") != "127.0.0.1" or
+    socket.gethostbyname("pbx-carrier-fixture.test") != "127.0.0.1"):
     raise SystemExit("Refusing to start outside isolated mixed fixture")
+with socket.socket() as check:
+    check.bind(("192.0.0.9",0)) # local namespace alias must exist, no external connection
 ROOT.mkdir(mode=0o700)
 for directory in ("db", "run", "spool", "log", "var", "keys"):
     (ROOT / directory).mkdir(mode=0o700)
@@ -52,6 +55,33 @@ method=tlsv1_2
 cert_file={CERT}/peer.crt
 priv_key_file={CERT}/peer.key
 verify_client=no
+[fixture-inbound]
+type=transport
+protocol=tls
+bind=192.0.0.9:5063
+method=tlsv1_2
+cert_file={CERT}/peer.crt
+priv_key_file={CERT}/peer.key
+verify_server=yes
+ca_list_file=/run/pbx-tls/sip.crt
+[pbx]
+type=endpoint
+transport=fixture-inbound
+aors=pbx
+context=default
+disallow=all
+allow=ulaw,alaw
+media_encryption=sdes
+media_encryption_optimistic=no
+media_address=192.0.0.9
+bind_rtp_to_media_address=yes
+direct_media=no
+ice_support=no
+allow_transfer=no
+from_domain=carrier-fixture.test
+[pbx]
+type=aor
+contact=sips:pbx-carrier-fixture.test:5061
 [fixture]
 type=endpoint
 transport=fixture-tls

@@ -250,6 +250,30 @@ try{
         document.getElementById("webphone-signin").requestSubmit();true`);
       await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"mixed authenticated WSS registration");
       await until(()=>nativeContacts()===1,"native browser contact");
+      if(!twoLines){
+        await qualifyBrowserContact();
+        const receivedInvites=()=>sipTrace.filter(r=>r.direction==="in"&&r.method==="INVITE").length;
+        const inboundBefore=receivedInvites();
+        // Raw synthetic requests exercise both the unapproved source and
+        // an allowlisted source attempting to enter on the WSS listener.
+        const result=execFileSync("docker",["compose",...composeFiles,"exec","-T","asterisk","python3","/run/pbx-test/negative.py"],{encoding:"utf8",timeout:20000});
+        console.log(result.trim());
+        await sleep(500);
+        assert.equal(receivedInvites(),inboundBefore,"denied ingress must never ring the extension");
+        await until(()=>nativeChannels()==="0","denied ingress cleanup");
+        peerCli("channel originate PJSIP/+12025550101@pbx application Echo");
+        await until(()=>evaluate(`!document.getElementById("webphone-answer").disabled`),"allowed TLS DID rings browser");
+        await evaluate(`document.getElementById("webphone-answer").click();true`);
+        await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native inbound carrier dialog");
+        const first=await until(async()=>{const a=await stats();return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;},"inbound mixed audio",30000);
+        await sleep(2000);
+        const second=await stats();
+        assert.ok(second?.dtls&&second.rx-first.rx>=20&&second.tx-first.tx>=20&&second.energy>first.energy,"inbound encrypted echo must carry real audio");
+        await evaluate(`document.getElementById("webphone-hangup").click();true`);
+        await until(()=>nativeChannels()==="0"&&/0 active channels?/.test(peerCli("core show channels count")),"inbound mixed dialog teardown");
+        await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"browser ready after incoming call");
+        console.log("Native approved TLS DID inbound encrypted echo and private ingress denial passed",{rx:second.rx,tx:second.tx});
+      }
       assert.equal(await evaluate(`(()=>{const select=document.getElementById("webphone-external-number");
         return !document.getElementById("webphone-external-panel").hidden&&[...select.options].map(o=>o.value).join(",")===",+12025550102,12025550102,2025550102"})()`),true,"only assigned exact aliases are offered");
       const before=countInvites();
@@ -273,8 +297,8 @@ try{
       await evaluate(`document.getElementById("webphone-hangup").click();true`);
       await until(()=>nativeChannels()==="0"&&/0 active channels?/.test(peerCli("core show channels count")),"mixed dialog teardown");
       await evaluate(`document.getElementById("webphone-disconnect").click();true`);
-      await until(()=>nativeContacts()===0,"mixed browser deregistration");
-      await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"ready to reconnect");
+      await until(()=>nativeContacts()===0,"mixed browser deregistration",45000);
+      await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"ready to reconnect",45000);
       console.log("Native mixed encrypted echo passed",twoLines?"two-line":"single-line",{rx:after.rx,tx:after.tx});
       if(!twoLines)await sleep(6000); // explicit minimum paid-attempt gap in fixture
     }

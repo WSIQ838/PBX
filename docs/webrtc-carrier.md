@@ -30,8 +30,8 @@ the PBX on the Internet or to replace a live phone system. The default
   requires carrier certificate verification; inbound carrier IP identification
   is limited to configured public IPv4 /24-or-narrower sources. The generated
   inbound dialplan additionally checks encrypted signaling and the dedicated
-  local TLS listener before routing exact DIDs. Positive inbound and native
-  wrong-listener acceptance remain separate gates; IP identification is not
+  local TLS listener before routing exact DIDs. Native positive inbound and
+  wrong-listener acceptance are included in the disposable validation workflow; IP identification is not
   mutual TLS authentication.
 
 Use the same three Compose files throughout the lab, including generation,
@@ -81,11 +81,23 @@ fresh Linux runner using synthetic numbers, a loopback-only second Asterisk
 process with a separately generated carrier certificate, and a fresh headless
 browser. It verifies TLS contact qualification, separate encrypted endpoint
 policies, unapproved browser number denial, prepare-only behavior and actual
-echo RTP counters/audio energy for both browser modes. It does not use a live
-carrier or place a paid call. CI evidence must be checked at the exact commit.
+echo RTP counters/audio energy for both browser modes. The initial
+[mixed workflow](https://github.com/WSIQ838/PBX/actions/runs/52139283517) reached
+the first native encrypted echo and cleared the native call legs, but timed
+out waiting for browser deregistration to finish. The fixture now uses the
+same bounded 45-second cleanup window as the existing native browser suite.
 
-Still required: positive inbound TLS DID and negative wrong-listener/source
-native tests, physical microphone and phone acceptance, real provider TLS,
+The expanded workflow also assigns an isolated source identity inside only
+the disposable engine container's loopback interface, with an explicit
+non-loopback egress refusal and local-route verification. The second Asterisk
+process uses this identity for the approved TLS DID; two certificate-verified
+raw SIP probes test a nonallowlisted TLS source and the allowlisted source
+on the wrong WSS listener. It requires actual browser ringing only for the
+approved TLS DID, bidirectional inbound echo audio and native cleanup. It
+does not use a live carrier or place a paid call. CI evidence must be checked
+at the exact commit.
+
+Still required: successful expanded native CI, physical microphone and phone acceptance, real provider TLS,
 SDES and DID interoperability with owner-approved test credentials, verified
 firewall/NAT and provider spend controls, Windows install/upgrade/rollback
 and production security review. No emergency service or general production

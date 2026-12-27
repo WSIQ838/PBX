@@ -305,8 +305,8 @@ try{
         }finally{if(desk.exitCode===null&&!deskFailed)desk.kill();}
 
         // Reverse direction: browser places an exact internal call to the
-        // second synthetic TLS desk. The desk authenticates the received
-        // microphone frames and echoes them with its own SRTP sender key.
+        // second synthetic TLS desk. Each independently sends and verifies
+        // encrypted microphone audio, without depending on preexisting echo.
         const callee=spawn("/usr/bin/python3",["tests/ci_remote_phone.py","--answer-browser"],{stdio:["ignore","pipe","ignore"]});
         let calleeOutput="",calleeFailed=false;
         callee.once("error",()=>{calleeFailed=true;});
@@ -318,16 +318,25 @@ try{
           },"second TLS desk ready");
           await evaluate(`document.getElementById("webphone-number").value="104";document.getElementById("webphone-dial").requestSubmit();true`);
           await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"browser-to-desk direct dialog");
-          const directFirst=await until(async()=>{const a=await stats();return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;},"browser-to-desk encrypted echo",20000);
+          let directMedia;
+          const directFirst=await until(async()=>{
+            if(calleeFailed||callee.exitCode!==null)throw Error("Synthetic desk callee terminated during encrypted media");
+            const a=await stats();directMedia=a&&{dtls:a.dtls,rx:a.rx,tx:a.tx,energy:a.energy,ice:a.ice,connection:a.connection};
+            return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;
+          },"browser-to-desk encrypted audio",20000).catch(err=>{
+            console.log("Sanitized reverse call media",directMedia);
+            console.log(calleeOutput.split("\n").filter(line=>/^Synthetic desk (ready|received)|^Desk reverse media sent=[0-9]+ received=[0-9]+ non_silent=[0-9]+$|^Desk reverse fixture failure: [A-Za-z]+$/.test(line)).slice(-10).join("\n"));
+            throw err;
+          });
           await sleep(1500);
           const directAfter=await stats();
           assert.ok(directAfter?.dtls&&directAfter.rx-directFirst.rx>=20&&directAfter.tx-directFirst.tx>=20&&directAfter.energy>directFirst.energy,
-            "browser must receive returned authenticated desk echo");
+            "browser must receive independent authenticated desk microphone audio");
           await evaluate(`document.getElementById("webphone-hangup").click();true`);
           await until(()=>calleeFailed||callee.exitCode!==null,"second desk verifies encrypted audio and hangup",20000);
-          assert.equal(callee.exitCode,0,"Second desk encrypted echo and deregistration");
-          const returned=calleeOutput.match(/Desk returned ([0-9]+) authenticated SRTP echo frames to browser/);
-          assert.ok(returned&&Number(returned[1])>=30,"missing independent desk echo verification");
+          assert.equal(callee.exitCode,0,"Second desk encrypted microphone and deregistration");
+          const returned=calleeOutput.match(/Desk verified ([0-9]+) authenticated SRTP browser microphone frames/);
+          assert.ok(returned&&Number(returned[1])>=30,"missing independent desk microphone verification");
           await until(()=>nativeChannels()==="0","reverse encrypted browser/desk teardown");
           await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"browser ready after direct desk call");
           console.log("Native direct encrypted browser-to-desk call passed",{deskRx:Number(returned[1]),browserRx:directAfter.rx,browserTx:directAfter.tx});

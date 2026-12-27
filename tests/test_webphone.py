@@ -68,8 +68,12 @@ class WebphoneTests(unittest.TestCase):
         self.assertIn("same => n(tls_listener),NoOp(PBX secure carrier ingress)",d)
         self.assertIn("Dial(PJSIP/+12025550102@carrier,45,iS(300))",d)
         with tempfile.TemporaryDirectory() as temp:
-            root=Path(temp);store=Store(root/"state",root/"generated")
-            with TestClient(create_app(store,TOKEN,net),base_url="https://testserver") as c:
+            root=Path(temp);store=Store(root/"state",root/"generated");report=root/"status.txt"
+            def startup(identity=None,age=0):
+                directory=(store.generated/"current").resolve()
+                metadata=(directory/"revision.json").read_text().strip()
+                report.write_text(f"{int(time.time())-age}\nSnapshot identity at startup: {identity or directory.name}\nSnapshot metadata at startup: {metadata}\nSystem uptime: 1 second\n")
+            with TestClient(create_app(store,TOKEN,net,telemetry_path=report),base_url="https://testserver") as c:
                 result=c.put("/api/state",headers=H,json={"revision":0,"config":cfg})
                 self.assertEqual(result.status_code,200,result.text)
                 self.assertEqual(c.post("/api/generate",headers=H,json={"revision":1}).status_code,200)
@@ -78,12 +82,27 @@ class WebphoneTests(unittest.TestCase):
                     res=c.post("/api/accounts",headers=H,json={"create":True,"account":{"username":name,"display_name":name,"role":"user","extension":number,"password":PW}})
                     self.assertEqual(res.status_code,200,res.text)
                     headers={"Authorization":"Bearer "+c.post("/api/session/login",json={"username":name,"password":PW}).json()["token"]}
+                    report.unlink(missing_ok=True)
+                    self.assertEqual(c.get("/api/portal/webphone",headers=headers).status_code,409)
+                    startup(identity="revision-other")
+                    self.assertEqual(c.get("/api/portal/webphone/lease",headers=headers).status_code,409)
+                    startup(age=65)
+                    self.assertEqual(c.get("/api/portal/webphone",headers=headers).status_code,409)
+                    startup()
                     profile=c.get("/api/portal/webphone",headers=headers)
                     self.assertEqual(profile.status_code,200,profile.text)
                     self.assertEqual(profile.json()["call_features"]["external_dial_numbers"],expected)
                     self.assertEqual(c.get("/api/portal/webphone/lease",headers=headers).json()["call_features"]["external_dial_numbers"],expected)
                     self.assertNotIn("carrier-fixture.test",profile.text)
                     self.assertNotIn(SIP,profile.text)
+                # Same revision, newly generated directory: old startup cannot
+                # authorize a new carrier profile until the engine applies it.
+                prior=(store.generated/"current").resolve()
+                self.assertEqual(c.post("/api/generate",headers=H,json={"revision":1}).status_code,200)
+                self.assertNotEqual((store.generated/"current").resolve(),prior)
+                self.assertEqual(c.get("/api/portal/webphone/lease",headers=headers).status_code,409)
+                startup()
+                self.assertEqual(c.get("/api/portal/webphone/lease",headers=headers).status_code,200)
                 self.assertEqual(c.put("/api/state",headers=H,json={"revision":1,"config":cfg}).status_code,200)
                 self.assertEqual(c.get("/api/portal/webphone/lease",headers=headers).status_code,409)
 

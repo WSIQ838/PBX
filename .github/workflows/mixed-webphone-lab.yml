@@ -85,9 +85,9 @@ jobs:
           account=secrets.token_urlsafe(24)
           call("/api/accounts","POST",{"create":True,"account":{"username":"web-user","display_name":"Browser","role":"user","extension":"101","password":account}})
           login=call("/api/session/login","POST",{"username":"web-user","password":account})
-          profile=call("/api/portal/webphone",auth=login["token"])
-          assert profile["call_features"]["external_dial_numbers"]==["+12025550102","12025550102","2025550102"]
-          assert profile["ice_servers"]==[] and profile["media_security"]=="DTLS-SRTP"
+          try:call("/api/portal/webphone",auth=login["token"])
+          except urllib.error.HTTPError as exc:assert exc.code==409
+          else:raise AssertionError("Generated-only mixed carrier profile exposed before engine startup")
           # The other fixture slots are unused in the mixed scenario.
           with os.fdopen(os.open("/tmp/pbx-ci-web-echo.json",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:
               json.dump({"username":"web-user","account":account,"sip":sip,"chat_account":secrets.token_urlsafe(24),"operator_account":secrets.token_urlsafe(24),"admin_account":secrets.token_urlsafe(24)},f)
@@ -129,6 +129,20 @@ jobs:
           done
           test "$qualified" = 1
           dc exec -T asterisk asterisk -C /tmp/pbx-mixed-peer/asterisk.conf -rx 'pjsip show endpoint fixture' | grep -E 'media_encryption[[:space:]]*:.*sdes'
+      - name: Confirm engine applied the exact mixed policy before browser use
+        run: |
+          python3 - <<'PY'
+          import json,ssl,time,urllib.request
+          from pathlib import Path
+          token=next(x.split("=",1)[1] for x in Path(".env").read_text().splitlines() if x.startswith("PBX_ADMIN_TOKEN="))
+          ctx=ssl.create_default_context(cafile="tls/admin.crt")
+          req=urllib.request.Request("https://127.0.0.1:8445/api/deployment",headers={"Authorization":"Bearer "+token})
+          for _ in range(30):
+              with urllib.request.urlopen(req,context=ctx,timeout=5) as response:
+                  if json.load(response)["status"]=="startup-matched":break
+              time.sleep(2)
+          else:raise AssertionError("Mixed engine did not report matching startup identity")
+          PY
       - name: Verify assigned browser outbound and inbound carrier calls, ingress denial and encrypted audio
         run: node tests/ci_browser_echo.mjs
       - name: Sanitized native diagnostics on failure

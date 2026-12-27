@@ -65,7 +65,7 @@ have been approved.
 - Confirm the provider's SIP authentication, approved IPs, TLS if supported,
   inbound DID formatting, authorized caller ID, and spend controls in the
   provider portal. Begin with disposable credentials/test DIDs only.
-- If the experimental mixed browser/carrier overlay is selected, require passing disposable mixed native echo CI first. Validate certificate SANs for both advertised names, provider TLS authentication and mandatory SDES, exact inbound DID over the dedicated TLS listener and rejection from unapproved sources or WSS, allowed/denied browser numbers in both phone modes, bidirectional audio, admission schedules, limits and cleanup. No live provider acceptance has been recorded. See [mixed encrypted deployment](webrtc-carrier.md).
+- If the experimental mixed browser/carrier overlay is selected, require passing disposable mixed native echo CI at the exact release candidate first, plus a fresh matching startup report. Validate certificate SANs for both advertised names, provider TLS authentication and mandatory SDES, exact inbound DID over the dedicated TLS listener and rejection from unapproved sources or WSS, allowed/denied browser numbers in both phone modes, bidirectional audio, admission schedules, limits and cleanup. No live provider acceptance has been recorded. See [mixed encrypted deployment](webrtc-carrier.md).
 - Test inbound service routing first. Enable outbound rules only for explicitly
   approved test destinations with strict channel/daily limits and provider-side
   caps. Review CDRs and reconcile charges. No random dialing or paid test calls

@@ -1017,6 +1017,13 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             snapshot={}
         if snapshot.get("revision")!=rev or snapshot.get("network")!=network.model_dump():
             raise HTTPException(409,"Generate the current WebRTC configuration and restart the engine first")
+        # A newly generated paid-call policy is not yet the running dialplan.
+        # Require recent, exact startup identity in the experimental mixed
+        # deployment, including lease renewals, without changing the default
+        # internal-only direct/relay workflow.
+        if network.allow_secure_carriers and deployment_status(
+            telemetry_path,store.generated,rev,network.model_dump())["status"]!="startup-matched":
+            raise HTTPException(409,"Apply the current mixed carrier configuration and confirm engine startup before connecting")
         # Saved policy only: Asterisk still decides whether the actual dialog
         # has transfer/parking bridge permissions. Forwarded destinations and
         # service dialogs are deliberately omitted from quick-code controls.

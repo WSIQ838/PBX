@@ -54,7 +54,7 @@ docker compose --env-file .env.mixed -p pbx-mixed -f compose.yaml -f compose.web
 Changing the deployment host requires regenerating the configuration and
 restarting the engine. The engine refuses a snapshot without the matching
 mode, opt-in and carrier host. The read-only deployment diagnostic includes
-the same network identity as the admin. Confirm both TLS and WSS transports
+the same network identity as the admin. The mixed browser profile and lease require a fresh engine report matching the exact generated snapshot directory, network and revision; stale or not-yet-applied carrier policies refuse browser connection and revoke the foreground lease. Confirm both TLS and WSS transports
 are loaded and no UDP SIP transport is present.
 
 ## Assigned user experience
@@ -94,10 +94,15 @@ process uses this identity for the approved TLS DID; two certificate-verified
 raw SIP probes test a nonallowlisted TLS source and the allowlisted source
 on the wrong WSS listener. It requires actual browser ringing only for the
 approved TLS DID, bidirectional inbound echo audio and native cleanup. It
-does not use a live carrier or place a paid call. CI evidence must be checked
-at the exact commit.
+does not use a live carrier or place a paid call. The
+[expanded native workflow passed](https://github.com/WSIQ838/PBX/actions/runs/52139874101/job/161226067791)
+at commit `f20bded126b937290f9ee6a0b375f44918ee8676`: unapproved TLS source
+401, wrong WSS listener 403, incoming echo 123/131 browser RX/TX packets,
+single-line outgoing echo 122/126 and two-line outgoing echo 121/125.
+These are disposable synthetic media counters; the subsequently tightened
+exact-startup profile/lease gate must be checked at its own exact commit.
 
-Still required: successful expanded native CI, physical microphone and phone acceptance, real provider TLS,
+Still required: successful exact-head expanded native CI after subsequent changes, physical microphone and phone acceptance, real provider TLS,
 SDES and DID interoperability with owner-approved test credentials, verified
 firewall/NAT and provider spend controls, Windows install/upgrade/rollback
 and production security review. No emergency service or general production

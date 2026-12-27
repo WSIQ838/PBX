@@ -2,7 +2,7 @@
 # Publish bounded status and optionally execute only approved queue membership actions.
 set -eu
 umask 022
-rm -f /telemetry/status.txt /telemetry/queues.json /telemetry/queue-wallboard.json /telemetry/queue-history.json /telemetry/queue-hourly.json /telemetry/supervisor.json /telemetry/conferences.json /telemetry/recording-control.json /telemetry/live-calls.json /telemetry/voicemail-actions.json || true
+rm -f /telemetry/status.txt /telemetry/queues.json /telemetry/queue-wallboard.json /telemetry/parking-status.json /telemetry/queue-history.json /telemetry/queue-hourly.json /telemetry/supervisor.json /telemetry/conferences.json /telemetry/recording-control.json /telemetry/live-calls.json /telemetry/voicemail-actions.json || true
 startup_snapshot="$(python3 /usr/local/bin/stage_snapshot.py)"
 started_revision="$(cat /run/asterisk/pbx-active/revision.json 2>/dev/null || printf '{}')"
 snapshot_identity="${startup_snapshot##*/}"
@@ -13,9 +13,6 @@ case "$mode" in
     if ! printf '%s' "$started_revision" | grep -q '"sip_security"[[:space:]]*:[[:space:]]*"tls-srtp"' ||
        [ ! -r /run/pbx-tls/sip.crt ] || [ ! -r /run/pbx-tls/sip.key ]; then
       echo "TLS/SRTP requires a matching generated snapshot and readable SIP certificate/key." >&2; exit 1
-    fi
-    if [ "${PBX_SECURE_CARRIERS:-0}" = 1 ] && { [ ! -s /run/pbx-tls/carrier-ca.pem ] || [ ! -r /run/pbx-tls/carrier-ca.pem ]; }; then
-      echo "Secure carrier mode requires the approved readable CA bundle." >&2; exit 1
     fi ;;
   wss-dtls)
     if ! printf '%s' "$started_revision" | grep -q '"sip_security"[[:space:]]*:[[:space:]]*"wss-dtls"' ||
@@ -29,6 +26,9 @@ case "$mode" in
     fi ;;
   *) echo "Unknown SIP security mode." >&2; exit 1 ;;
 esac
+if [ "${PBX_SECURE_CARRIERS:-0}" = 1 ] && { [ ! -s /run/pbx-tls/carrier-ca.pem ] || [ ! -r /run/pbx-tls/carrier-ca.pem ]; }; then
+    echo "Secure carrier mode requires the approved readable CA bundle." >&2; exit 1
+fi
 report() {
     while :; do
         if uptime="$(timeout 5 asterisk -rx "core show uptime" 2>/dev/null)"; then
@@ -62,6 +62,9 @@ report &
 python3 /usr/local/bin/voice_mirror.py &
 if [ -n "$startup_snapshot" ] && [ -r /run/asterisk/pbx-active/queue-wallboard-policy.json ]; then
     python3 /usr/local/bin/queue_wallboard_worker.py "$startup_snapshot" &
+fi
+if [ -n "$startup_snapshot" ] && [ -r /run/asterisk/pbx-active/parking-status-policy.json ]; then
+    python3 /usr/local/bin/parking_worker.py "$startup_snapshot" &
 fi
 if [ -n "$startup_snapshot" ] && [ -r "$startup_snapshot/supervisor-policy.json" ]; then
     python3 /usr/local/bin/supervisor_worker.py "$startup_snapshot" &

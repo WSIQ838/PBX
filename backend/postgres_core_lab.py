@@ -320,6 +320,13 @@ class PostgresCoreLabStore(Store):
                 "login_attempts":"username,at",
             }.items():
                 conn.execute("SELECT "+fields+" FROM "+table+" LIMIT 0")
+            # Optional additive schema-v6 field: existing owner-provisioned
+            # databases without it continue to run, with history unavailable.
+            field=conn.execute("""SELECT data_type,is_nullable,column_default FROM information_schema.columns
+                WHERE table_schema='pbx_core' AND table_name='accounts' AND column_name='private_call_journal'""").fetchone()
+            if field is not None and tuple(field)!=("text","NO","'{}'::text"):
+                raise CoreUnavailable("Invalid browser history column")
+            self.browser_history_supported=field is not None
 
     def initialize_feature(self,name,ddl):
         contracts={

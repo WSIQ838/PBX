@@ -2,13 +2,13 @@
 const $ = id => document.getElementById(id);
 let token = "", identity = null, state = null, portal = null, busy = false, editingTrunk = "carrier", editingAccount = null;
 
-const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", emergency:"Emergency readiness", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", conference_live:"Conference moderation", calls:"Call history", call_archive:"Historical reporting", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", live_calls:"Live internal calls", branch_fleet:"Branch gateways", accounts:"User accounts", shared_contacts:"Shared directory", portal:"My extension", chat:"Internal messages", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
+const titles = {overview:"Overview", extensions:"Extensions", provisioning:"Phone setup", trunk:"SIP trunks", inbound:"Inbound routes", outbound:"Outbound routes", emergency:"Emergency readiness", deploy:"Deployment", ring_groups:"Ring groups", queues:"Call queues", queue_report:"Queue analytics", operations_board:"Queue operations", parking:"Call parking", auto_attendants:"Auto attendants", business_hours:"Business hours", mailboxes:"Voicemail", conferences:"Conferences", conference_live:"Conference moderation", calls:"Call history", call_archive:"Historical reporting", messaging:"Messaging", recordings:"Call recordings", audit:"Configuration audit", engine:"Engine status", live_calls:"Live internal calls", branch_fleet:"Branch gateways", accounts:"User accounts", shared_contacts:"Shared directory", portal:"My extension", switchboard:"Switchboard", chat:"Internal messages", personal_sms:"SMS / MMS", webphone:"Web phone", security:"My security", backup:"Encrypted backup"};
 function notice(message, error=false) {
   $("notice").hidden = false; $("notice").textContent = message;
   $("notice").classList.toggle("error", error);
 }
-async function request(path, method="GET", data) {
-  const response = await fetch(path, {method, headers:{Authorization:"Bearer "+token, ...(data ? {"Content-Type":"application/json"} : {})}, ...(data ? {body:JSON.stringify(data)} : {})});
+async function request(path, method="GET", data, signal) {
+  const response = await fetch(path, {method, signal, headers:{Authorization:"Bearer "+token, ...(data ? {"Content-Type":"application/json"} : {})}, ...(data ? {body:JSON.stringify(data)} : {})});
   let body; try { body = await response.json(); } catch (_) { throw Error("Unexpected server response"); }
   if (!response.ok) {
     const detail = body.detail;
@@ -18,24 +18,41 @@ async function request(path, method="GET", data) {
 }
 function showPage(page,directoryNumber="") {
   if(identity?.mfa_required && page!=="security")return;
+  if(!identity||!Object.hasOwn(titles,page)||![...document.querySelectorAll("nav button")].some(b=>b.dataset.page===page&&!b.hidden))return;
   if(importCommitting&&page!=="extensions"){notice("Wait for the extension import to finish.",true);return;}
   if(page!=="auto_attendants")disposeGreetingMedia();
-  if(page!=="portal"){clearVoicePreview();clearContacts();clearCalendarBusy();clearCalendarPresence();}
+  if(page!=="portal"){portalLoadEpoch++;clearVoicePreview();clearContacts();clearCalendarBusy();clearCalendarPresence();}
   if(page!=="chat")closeChat();
   if(page!=="personal_sms")closePersonalSms();
   if(page!=="messaging")clearLineOwner();
-  if(page!=="queue_report"){clearQueueHistory();clearQueueWallboard();}
+  if(page!=="queue_report")clearQueueHistory();
+  if(page!=="switchboard")clearSwitchboard();
+  if(page!=="operations_board")clearOperations();
   if(page!=="emergency")clearEmergencyReview();
   if(page!=="shared_contacts")clearSharedContacts();
   if(page!=="branch_fleet")clearFleet();
-  if(page!=="webphone")window.PBXWebphone?.close();
+  if(identity.role!=="user"||identity.mfa_required)window.PBXWebphone?.close();
+  if(page!=="overview")stopDashboard();
   if(page!=="recordings")clearRecordingPlayback();
   if(page!=="messaging")clearInbox();
   if(page!=="extensions"){clearImportSecrets();clearImportPreview();}
   if(page!=="provisioning"){clearSipSecret();clearEnrollment();clearBatchEnrollment();clearDeviceImport();clearBulkRotation();}
   document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==page);
-  document.querySelectorAll("nav button").forEach(el=>el.classList.toggle("active",el.dataset.page===page));
-  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="branch_fleet")openFleet(); if(page==="portal")loadPortal(); if(page==="chat")openChat(); if(page==="personal_sms")openPersonalSms(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){if(window.PBXWebphone)window.PBXWebphone.open(()=>request("/api/portal/webphone"),directoryNumber);else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";}
+  if(identity.role==="user"&&!identity.mfa_required)window.PBXWebphone?.workspacePage(page);
+  document.querySelectorAll("nav button").forEach(el=>{
+    const active=el.dataset.page===page;el.classList.toggle("active",active);
+    if(active)el.setAttribute("aria-current","page");else el.removeAttribute("aria-current");
+  });
+  $("heading").textContent=titles[page]; $("notice").hidden=true; if(page==="overview")startDashboard(); if(page==="deploy")loadDeployment(); if(page==="calls")loadCalls(); if(page==="call_archive")loadCallArchive(); if(page==="queue_report")loadQueueReport(); if(page==="operations_board")openOperations(); if(page==="switchboard")openSwitchboard(); if(page==="conference_live")loadConferenceRooms(); if(page==="messaging")loadMessaging(); if(page==="recordings")loadRecordings(); if(page==="audit")loadAudit(); if(page==="engine")loadEngine(); if(page==="live_calls")loadLiveCalls(); if(page==="accounts")loadAccounts(); if(page==="shared_contacts")loadSharedContacts(); if(page==="branch_fleet")openFleet(); if(page==="portal")loadPortal(); if(page==="chat")openChat(); if(page==="personal_sms")openPersonalSms(); if(page==="provisioning")loadPhoneSetup(); if(page==="security")renderSecurity(); if(page==="backup")loadBackupSchedule(); if(page==="webphone"){
+    const session=token,phoneIdentity=identity;
+    const load=(path,signal,method="GET",body)=>{
+      if(session!==token||identity!==phoneIdentity||identity.role!=="user"||identity.mfa_required)throw Error("Phone session changed");
+      return request(path,method,body,signal);
+    };
+    if(window.PBXWebphone)window.PBXWebphone.open(()=>load("/api/portal/webphone"),directoryNumber,signal=>load("/api/portal/webphone/lease",signal),
+      (method,body,signal)=>load("/api/portal/webphone/history",signal,method,body));
+    else $("webphone-status").textContent="Browser phone bundle is unavailable. Rebuild the admin image.";
+  }
 }
 function data(form) { return Object.fromEntries(new FormData($(form))); }
 function set(form, values) {
@@ -63,7 +80,7 @@ function resetExtension() {
   $("ext-title").textContent="Add extension";$("ext-help").textContent="Save the password to your own password manager before saving. It will not be shown again.";
 }
 function editExtension(e) {
-  set("extension-form",{number:e.number,name:e.name,password:"",ring_timeout:e.ring_timeout,pickup_group:e.pickup_group,forward_mode:e.forward_mode,forward_to:e.forward_to,blf_targets:e.blf_targets.join(",")});$("extension-form").elements.number.readOnly=true;
+  set("extension-form",{number:e.number,name:e.name,password:"",device_transport:e.device_transport??"deployment",ring_timeout:e.ring_timeout,pickup_group:e.pickup_group,forward_mode:e.forward_mode,forward_to:e.forward_to,blf_targets:e.blf_targets.join(",")});$("extension-form").elements.number.readOnly=true;
   $("extension-form").elements.internal_transfer.checked=e.internal_transfer;
   $("extension-form").elements.native_refer.checked=e.native_refer;
   $("extension-form").elements.share_presence.checked=e.share_presence;
@@ -87,8 +104,10 @@ function render() {
   if(!$("deploy").hidden)loadDeployment();
   $("rollback-status").textContent=state.previous_revision===null?"No recovery point yet.":"Previous saved revision: "+state.previous_revision;
   $("rollback").disabled=state.previous_revision===null || busy;
-  $("network-status").textContent="Advertised SIP host: "+(state.network.external_host||"not configured")+" · port "+state.network.sip_port+" · "+state.network.sip_security+". Lab only until network validation.";
-  table("ext-table",["Extension","Name","DND","Forward","Internal transfer","Pickup group","Actions"],c.extensions.map(e=>[e.number,e.name,e.do_not_disturb?"On":"Off",e.forward_to||"Off",e.native_refer?"Native SIP REFER":e.internal_transfer?"Feature codes":"Disabled",e.pickup_group||"Off",[button("Edit",()=>editExtension(e)),button("Remove",()=>{if(confirm("Remove extension "+e.number+"?")) save(d=>d.extensions=d.extensions.filter(x=>x.number!==e.number));},"danger")]]));
+  $("network-status").textContent="Advertised SIP host: "+(state.network.external_host||"not configured")+" · port "+state.network.sip_port+" · "+state.network.sip_security+
+    (state.network.allow_desk_tls?" · Private desk TLS: 5063":"")+(state.network.allow_secure_carriers&&state.network.sip_security==="wss-dtls"?" · Separate carrier TLS: 5061":"")+". Lab only until network validation.";
+  $("extension-device-transport").options[1].disabled=!state.network.allow_desk_tls;
+  table("ext-table",["Extension","Name","Connection","DND","Forward","Internal transfer","Pickup group","Actions"],c.extensions.map(e=>[e.number,e.name,e.device_transport==="desk-tls"?"TLS desk":state.network.sip_security==="wss-dtls"?"WebRTC":state.network.sip_security==="tls-srtp"?"TLS":"SIP UDP",e.do_not_disturb?"On":"Off",e.forward_to||"Off",e.native_refer?"Native SIP REFER":e.internal_transfer?"Feature codes":"Disabled",e.pickup_group||"Off",[button("Edit",()=>editExtension(e)),button("Remove",()=>{if(confirm("Remove extension "+e.number+"?")) save(d=>d.extensions=d.extensions.filter(x=>x.number!==e.number));},"danger")]]));
   table("in-table",["Trunk","DID","Destination","Actions"],c.inbound.map(r=>[r.trunk,r.did,r.extension,[button("Remove",()=>save(d=>d.inbound=d.inbound.filter(x=>x.did!==r.did||x.trunk!==r.trunk)),"danger")]]));
   table("out-table",["Extension","Dialed number","Provider destination","Trunk","Failover","Permission","Max duration","Actions"],c.outbound.map(r=>[r.extension,r.dial+(r.accept_nanp_forms?" · all exact NANP forms":r.number_format==="international-e164"?" · international":""),r.destination,r.trunk,r.failover||"None",r.number_format==="international-e164"&&!c.outbound_admission.international_enabled?"Globally disabled":r.mode==="scheduled"?r.weekdays+" "+r.start+"–"+r.end+" "+r.timezone:r.mode, r.max_connected_seconds+" s",[button("Edit",()=>editOutbound(r)),button("Remove",()=>save(d=>d.outbound=d.outbound.filter(x=>x.extension!==r.extension||x.dial!==r.dial)),"danger")]]));
   for(const id of ["in-form","out-form"]){
@@ -105,7 +124,7 @@ function render() {
   resetExtension();renderFeatures(c);renderParking(c);renderSetupChoices(c);renderRecordingPolicy(c);renderLiveCallPolicy(c);
 }
 function setBusy(value){
-  busy=value; document.querySelectorAll("form button[type=submit], #refresh, #generate").forEach(b=>b.disabled=value);
+  busy=value; document.querySelectorAll("form button[type=submit], #refresh, #generate").forEach(b=>{if(!b.closest("#webphone"))b.disabled=value;});
   $("rollback").disabled=value || state?.previous_revision===null;
 }
 async function save(change){
@@ -114,10 +133,13 @@ async function save(change){
   catch(err){notice(err.message,true);}finally{setBusy(false);}
 }
 function openConsole(){
-  const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&p!=="webphone"&&p!=="chat"&&p!=="personal_sms"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
-    identity.role==="operator"?["engine","live_calls","calls","call_archive","queue_report","conference_live","branch_fleet","security"]:["portal","shared_contacts","webphone","chat","personal_sms","security"];
+  const allowed=identity.mfa_required?["security"]:identity.role==="admin"?Object.keys(titles).filter(p=>p!=="portal"&&p!=="switchboard"&&p!=="webphone"&&p!=="chat"&&p!=="personal_sms"&&(p!=="security"||!identity.recovery)&&(p!=="backup"||identity.recovery)):
+    identity.role==="operator"?["engine","live_calls","calls","call_archive","queue_report","operations_board","conference_live","branch_fleet","security"]:["portal","switchboard","shared_contacts","webphone","chat","personal_sms","security"];
   document.querySelectorAll("nav button").forEach(b=>b.hidden=!allowed.includes(b.dataset.page));
   $("identity-label").textContent=identity.username+" · "+identity.role;
+  $("shell").dataset.workspace=identity.role;
+  $("workspace-name").textContent=identity.role==="user"?"PBX Connect":"PBX Console";
+  $("workspace-label").textContent=identity.role==="user"?"Communications":identity.role==="operator"?"Operations":"Administration";
   $("login").hidden=true;$("shell").hidden=false;
   if(identity.mfa_required){showPage("security");}
   else if(identity.role==="admin"){render();showPage("overview");}
@@ -270,16 +292,19 @@ $("oidc-completion").addEventListener("submit",async e=>{
   finally{setBusy(false);}
 });
 void inspectOIDC();
-$("logout").addEventListener("click",async()=>{window.PBXWebphone?.close();clearBulkRotation();clearBatchEnrollment();clearInbox();clearContacts();clearSharedContacts();clearFleet();closeChat();clearDeviceImport();clearQueueHistory();clearEmergencyReview();clearQueueWallboard();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
+$("logout").addEventListener("click",async()=>{stopDashboard();window.PBXWebphone?.close();clearBulkRotation();clearBatchEnrollment();clearInbox();clearContacts();clearSharedContacts();clearFleet();closeChat();clearDeviceImport();clearQueueHistory();clearEmergencyReview();clearSwitchboard();clearOperations();clearCalendarPresence();closePersonalSms();clearLineOwner();try{await request("/api/session/logout","POST",{});}finally{token="";location.reload();}});
 document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b=>b.addEventListener("click",()=>showPage(b.dataset.go)));
 $("refresh").addEventListener("click",async()=>{if(busy)return;const page=document.querySelector("nav .active")?.dataset.page;
+  if(page==="overview"){await loadDashboard();}
   if(page==="engine"){await loadEngine();return;}
   if(page==="live_calls"){await loadLiveCalls();return;}
   if(page==="provisioning"){clearSipSecret();clearBulkRotation();await loadPhoneSetup();return;}
   if(page==="calls"){await loadCalls();return;}
   if(page==="call_archive"){await loadCallArchive();return;}
   if(page==="queue_report"){await loadQueueReport();return;}
+  if(page==="switchboard"){await openSwitchboard();return;}
+  if(page==="operations_board"){await openOperations();return;}
   if(page==="conference_live"){await loadConferenceRooms();return;}
   if(page==="messaging"){await loadMessaging();return;}
   if(page==="recordings"){await loadRecordings();return;}
@@ -291,7 +316,7 @@ $("refresh").addEventListener("click",async()=>{if(busy)return;const page=docume
   if(page==="security"||identity.role!=="admin")return;
   setBusy(true);try{state=await request("/api/state");render();notice("Refreshed.");}catch(err){notice(err.message,true);}finally{setBusy(false);}
 });
-$("extension-form").addEventListener("submit",event=>{event.preventDefault();const fields=data("extension-form");fields.internal_transfer=$("extension-form").elements.internal_transfer.checked;fields.native_refer=$("extension-form").elements.native_refer.checked;fields.share_presence=$("extension-form").elements.share_presence.checked;fields.share_blf=$("extension-form").elements.share_blf.checked;fields.blf_targets=fields.blf_targets.trim()?fields.blf_targets.split(",").map(n=>n.trim()):[];fields.do_not_disturb=$("extension-form").elements.do_not_disturb.checked;fields.ring_timeout=Number(fields.ring_timeout);fields.pickup_group=Number(fields.pickup_group);if(fields.forward_mode==="off")fields.forward_to="";save(d=>{const i=d.extensions.findIndex(x=>x.number===fields.number);if(i<0)d.extensions.push(fields);else d.extensions[i]=fields;});});
+$("extension-form").addEventListener("submit",event=>{event.preventDefault();const fields=data("extension-form");fields.device_transport=$("extension-device-transport").value;fields.internal_transfer=$("extension-form").elements.internal_transfer.checked;fields.native_refer=$("extension-form").elements.native_refer.checked;fields.share_presence=$("extension-form").elements.share_presence.checked;fields.share_blf=$("extension-form").elements.share_blf.checked;fields.blf_targets=fields.blf_targets.trim()?fields.blf_targets.split(",").map(n=>n.trim()):[];fields.do_not_disturb=$("extension-form").elements.do_not_disturb.checked;fields.ring_timeout=Number(fields.ring_timeout);fields.pickup_group=Number(fields.pickup_group);if(fields.forward_mode==="off")fields.forward_to="";save(d=>{const i=d.extensions.findIndex(x=>x.number===fields.number);if(i<0)d.extensions.push(fields);else d.extensions[i]=fields;});});
 $("ext-reset").addEventListener("click",resetExtension);
 $("make-password").addEventListener("click",()=>{
   const bytes=crypto.getRandomValues(new Uint8Array(24));
@@ -697,7 +722,7 @@ function renderSetupChoices(c){
 async function loadPhoneSetup(){
   clearSipSecret();clearEnrollment();setupRevision=null;
   void loadDevices();
-  $("enrollment-panel").hidden=location.protocol!=="https:"||state.network.sip_security!=="tls-srtp";
+  $("enrollment-panel").hidden=true;
   $("rotate-sip").disabled=true;
   const number=$("setup-extension").value;
   if(!number){$("setup-status").textContent="Create an extension first.";table("setup-table",["Setting","Value"],[]);return;}
@@ -705,6 +730,7 @@ async function loadPhoneSetup(){
     const result=await request("/api/provisioning/"+encodeURIComponent(number));
     if($("setup-extension").value!==number||$("provisioning").hidden)return;
     setupRevision=result.revision;
+    $("enrollment-panel").hidden=location.protocol!=="https:"||result.profile.transport!=="TLS";
     $("setup-status").textContent=result.revision===result.generated_revision?"Draft snapshot generated; engine application not verified.":"Saved draft pending deployment.";
     table("setup-table",["Setting","Value"],profileRows(result.profile));
     $("rotate-sip").disabled=false;
@@ -1259,6 +1285,37 @@ async function loadDeployment(){
 }
 $("refresh-deployment").addEventListener("click",loadDeployment);
 
+let dashboardEpoch=0,dashboardTimer=null,dashboardBusy=false;
+function stopDashboard(){
+  dashboardEpoch++;clearInterval(dashboardTimer);dashboardTimer=null;dashboardBusy=false;
+}
+function startDashboard(){
+  stopDashboard();void loadDashboard();
+  dashboardTimer=setInterval(()=>{if(!document.hidden&&!$("overview").hidden)void loadDashboard();},15000);
+}
+async function loadDashboard(){
+  if(dashboardBusy||$("overview").hidden||identity?.role!=="admin")return;
+  const epoch=dashboardEpoch,session=token;dashboardBusy=true;
+  $("refresh-dashboard").disabled=true;
+  try{
+    const r=await request("/api/dashboard","GET",undefined,AbortSignal.timeout(8000));
+    if(epoch!==dashboardEpoch||session!==token||$("overview").hidden)return;
+    const names={recent:"Recent engine report",stale:"Stale engine report — values withheld",waiting:"Waiting for engine telemetry",unavailable:"Engine telemetry unavailable"};
+    const status=$("dashboard-status");status.dataset.quality=r.status;
+    status.textContent=(names[r.status]||"Engine state unknown")+(r.timestamp?" · "+new Date(r.timestamp*1000).toLocaleString():"");
+    for(const [id,value] of [["dashboard-calls",r.active_calls],["dashboard-channels",r.active_channels],["dashboard-processed",r.calls_processed]])$(id).textContent=r.status==="recent"&&Number.isSafeInteger(value)&&value>=0?String(value):"—";
+    const d=r.deployment,labels={"startup-matched":"Running snapshot matches the current generated draft.","draft-pending":"Newer draft is not generated.","restart-required":"Restart required to apply the generated snapshot.","startup-unconfirmed":"Engine startup identity not confirmed.","network-changed":"Network settings changed — regenerate before restart.","not-generated":"No generated snapshot.","generated-unavailable":"Generated snapshot unavailable."};
+    $("dashboard-deployment").textContent=labels[d?.status]||"Deployment status is not confirmed.";
+  }catch(e){
+    if(epoch===dashboardEpoch&&session===token&&!$("overview").hidden){
+      $("dashboard-status").dataset.quality="unavailable";$("dashboard-status").textContent="Engine status unavailable. Refresh to retry.";
+      for(const id of ["dashboard-calls","dashboard-channels","dashboard-processed"])$(id).textContent="—";
+      $("dashboard-deployment").textContent="Deployment status is not confirmed.";
+    }
+  }finally{if(epoch===dashboardEpoch){dashboardBusy=false;$("refresh-dashboard").disabled=false;}}
+}
+$("refresh-dashboard").addEventListener("click",loadDashboard);
+
 async function loadEngine(){
   $("refresh-engine").disabled=true;
   $("engine-status").textContent="Reading engine report…";
@@ -1527,7 +1584,7 @@ async function changeVoicemail(message,action){
     }
     notice("Mailbox operation: "+result+". The preview may take up to 20 seconds to refresh. Verify before retrying.",result!=="verified");
   }catch(err){notice(err.message,true);}
-  finally{voiceActionBusy=false;if(!$("portal").hidden)await loadVisualVoicemail(true);}
+  finally{voiceActionBusy=false;if(!$("portal").hidden&&portalPane==="voicemail")await loadVisualVoicemail(true);}
 }
 function availabilityLabel(value){
   if(!value||value.expires<=Date.now()/1000)return "—";
@@ -1583,7 +1640,7 @@ function renderCalendarPresenceStatus(r){
 }
 async function openCalendarPresence(){
   clearCalendarPresence();
-  if(!portal?.calendar_presence_enabled||$("portal").hidden)return;
+  if(!portal?.calendar_presence_enabled||$("portal").hidden||portalPane!=="people")return;
   const epoch=calendarPresenceEpoch,session=token;
   startCalendarDirectory();
   $("calendar-presence-panel").hidden=false;
@@ -2057,11 +2114,32 @@ $("shared-import-apply").addEventListener("click",async()=>{
   }finally{if(session===token){sharedBusy=false;sharedImportBusy=false;$("shared-import-preview").disabled=false;}}
 });
 
+let portalPane="people";
+function showPortalPane(name){
+  if($("portal").hidden||!["people","contacts","voicemail","meetings","queues","settings"].includes(name))return;
+  if(name!==portalPane){
+    if(portalPane==="contacts"&&(privateImportBusy||contactsBusy)){notice("Wait for the contact operation to finish.",true);return;}
+    if(portalPane==="people")clearCalendarPresence();
+    if(portalPane==="contacts")clearPrivateImport();
+    if(portalPane==="voicemail")clearVoicePreview();
+    if(portalPane==="meetings")clearCalendarBusy();
+  }
+  portalPane=name;
+  document.querySelectorAll("[data-portal-pane]").forEach(el=>el.hidden=el.dataset.portalPane!==name);
+  document.querySelectorAll("[data-portal-view]").forEach(el=>el.setAttribute("aria-pressed",String(el.dataset.portalView===name)));
+  if(name==="voicemail"&&portal)void loadVisualVoicemail(portal.web_voicemail);
+  if(name==="people"&&portal)void openCalendarPresence();
+}
+document.querySelectorAll("[data-portal-view]").forEach(el=>el.addEventListener("click",()=>showPortalPane(el.dataset.portalView)));
+let portalLoadEpoch=0;
 async function loadPortal(){
+  const epoch=++portalLoadEpoch,session=token;
   clearCalendarBusy();
   void loadContacts();
   try{
-    portal=await request("/api/portal");
+    const result=await request("/api/portal");
+    if(epoch!==portalLoadEpoch||session!==token||$("portal").hidden)return;
+    portal=result;
     const e=portal.extension;
     $("portal-title").textContent=e.name+" · Extension "+e.number;
     $("portal-status").textContent=portal.generated_revision===portal.revision?"Draft generated; engine application not verified.":"Preferences pending administrator deployment.";
@@ -2073,14 +2151,15 @@ async function loadPortal(){
     table("portal-supervision",["Queue","Agent","Listen","Whisper","Join"],portal.supervision_codes.map(x=>[x.queue+" — "+x.queue_name,x.agent+" — "+x.agent_name,x.listen_code,x.whisper_code||"—",x.barge_code||"—"]));
     table("portal-queues",["Queue","Log in","Log out","Pause","Resume"],portal.queue_controls.map(x=>[x.number+" — "+x.name,x.login_code||"—",x.logout_code||"—",x.pause_code||"—",x.resume_code||"—"]));
     $("portal-bookings-panel").hidden=!portal.conference_bookings.length;
+    $("portal-no-meetings").hidden=!!portal.conference_bookings.length;
     table("portal-bookings",["Room","Opens","Closes","My role","Schedule"],portal.conference_bookings.slice(0,24).map(r=>[
       r.number+" — "+r.name,new Date(r.start*1000).toLocaleString(),new Date(r.end*1000).toLocaleString(),r.role,r.conflict?"Overlapping booking":"—"
     ]));
     $("portal-recording-panel").hidden=!portal.recording_targets.length;
     table("portal-recording-codes",["Destination","Recording code"],portal.recording_targets.map(x=>[x.number+" — "+x.name,x.code]));
     table("portal-profile",["Setting","Value"],profileRows(portal.phone_profile));
-    await loadVisualVoicemail(portal.web_voicemail);
-  }catch(e){notice(e.message,true);}
+    if(portalPane==="voicemail")await loadVisualVoicemail(portal.web_voicemail);
+  }catch(e){if(epoch===portalLoadEpoch&&session===token&&!$("portal").hidden)notice(e.message,true);}
 }
 let calendarBusySeq=0;
 function clearCalendarBusy(){
@@ -2434,8 +2513,6 @@ function abandonOver(row,seconds){
   return row.abandoned_wait_samples?row["abandoned_over_"+seconds]+" / "+row.abandoned_wait_samples:"—";
 }
 async function loadQueueReport(){
-  openQueueWallboard();
-  void loadSupervisor();
   void loadQueueHistory();
   void loadQueueCohort();
   void loadQueueStaffing();
@@ -2449,60 +2526,6 @@ async function loadQueueReport(){
       a.queue,a.agent,a.connected,a.completed,a.ring_no_answer,a.connected_wait_average??"—",waitThreshold(a,30),waitThreshold(a,60),a.completed_talk_average??"—"]));
   }catch(err){$("queue-report-status").textContent=err.message;}
 }
-
-let wallboardEpoch=0,wallboardTimer=null,wallboardAbort=null;
-function clearQueueWallboard(){
-  wallboardEpoch++;
-  if(wallboardTimer!==null)clearTimeout(wallboardTimer);
-  wallboardTimer=null;wallboardAbort?.abort();wallboardAbort=null;
-  $("queue-wallboard-table").replaceChildren();
-  $("queue-wallboard-status").textContent="";
-}
-function openQueueWallboard(){
-  clearQueueWallboard();
-  if($("queue_report").hidden||!token)return;
-  const epoch=wallboardEpoch,session=token;
-  const current=()=>epoch===wallboardEpoch&&session===token&&!$("queue_report").hidden;
-  async function tick(){
-    if(!current())return;
-    if(document.hidden){
-      $("queue-wallboard-table").replaceChildren();
-      $("queue-wallboard-status").textContent="Paused while tab is hidden.";
-      if(current())wallboardTimer=setTimeout(tick,3000);return;
-    }
-    const controller=new AbortController();wallboardAbort=controller;
-    const timeout=setTimeout(()=>controller.abort(),4500);
-    try{
-      const response=await fetch("/api/queue-wallboard",{headers:{Authorization:"Bearer "+session},signal:controller.signal,cache:"no-store"});
-      const r=await response.json();
-      if(!current())return;
-      if(!response.ok||r.status!=="ready"){
-        $("queue-wallboard-table").replaceChildren();
-        $("queue-wallboard-status").textContent=response.ok&&r.status==="disabled"?"Enable the live wallboard on a queue.":"Live queue status unavailable; generate and apply current configuration.";
-      }else{
-        $("queue-wallboard-status").textContent="Observed "+new Date(r.timestamp*1000).toLocaleTimeString()+" · refreshes every 5 seconds";
-        table("queue-wallboard-table",["Queue","Waiting","Longest wait","Idle device","Busy / ringing","Paused","Unavailable","Unknown","Logged out"],
-          r.queues.map(q=>[q.queue+" · "+q.name,q.waiting,q.waiting?q.longest_wait_seconds+" s":"—",
-            q.agents.idle,q.agents.busy,q.agents.paused,q.agents.unavailable,q.agents.unknown,q.agents.logged_out]));
-      }
-    }catch(_){
-      if(current()){$("queue-wallboard-table").replaceChildren();$("queue-wallboard-status").textContent="Live queue status unavailable.";}
-    }finally{
-      clearTimeout(timeout);
-      if(wallboardAbort===controller)wallboardAbort=null;
-      if(current())wallboardTimer=setTimeout(tick,5000);
-    }
-  }
-  void tick();
-}
-$("refresh-queue-wallboard").addEventListener("click",openQueueWallboard);
-document.addEventListener("visibilitychange",()=>{
-  if(!$("queue_report").hidden&&token){
-    if(document.hidden){clearQueueWallboard();$("queue-wallboard-status").textContent="Paused while tab is hidden.";}
-    else openQueueWallboard();
-  }
-});
-window.addEventListener("pagehide",clearQueueWallboard);
 
 let emergencySequence=0;
 function clearEmergencyReview(){
@@ -2760,42 +2783,6 @@ async function moderateConference(revision,row,action,member=null){
 }
 $("refresh-conferences").addEventListener("click",loadConferenceRooms);
 
-let supervisorBusy=false;
-async function loadSupervisor(){
-  try{
-    const r=await request("/api/supervisor");
-    if($("queue_report").hidden)return;
-    $("supervisor-status").textContent=r.status==="ready"?"Current engine membership · Refresh to update":"Not ready. Enable administrator controls on a queue, generate the current configuration and apply it.";
-    table("supervisor-table",["Queue","Agent","Membership","Actions"],r.agents.map(a=>{
-      const actions=[];
-      if(r.can_control&&r.status==="ready"&&!supervisorBusy){
-        if(a.membership==="logged-in")actions.push(button("Pause",()=>supervisorAction(r.revision,a,"pause")));
-        if(a.membership==="paused")actions.push(button("Resume",()=>supervisorAction(r.revision,a,"resume")));
-        if(a.dynamic&&a.membership==="logged-out")actions.push(button("Log in",()=>supervisorAction(r.revision,a,"login")));
-        if(a.dynamic&&["logged-in","paused"].includes(a.membership))actions.push(button("Log out",()=>supervisorAction(r.revision,a,"logout")));
-      }
-      return [a.queue_name+" ("+a.queue+")",a.name+" ("+a.extension+")",a.membership,actions];
-    }));
-  }catch(err){$("supervisor-status").textContent=err.message;}
-}
-async function supervisorAction(revision,agent,action){
-  if(supervisorBusy||!confirm("Confirm "+action+" for agent "+agent.extension+" in queue "+agent.queue+"? This changes current queue membership."))return;
-  supervisorBusy=true;await loadSupervisor();
-  try{
-    const result=await request("/api/supervisor/actions","POST",{revision,queue:agent.queue,extension:agent.extension,action});
-    $("supervisor-status").textContent="Operation submitted. Waiting for engine verification…";
-    let status="submitted";
-    for(let i=0;i<12;i++){
-      await new Promise(r=>setTimeout(r,2500));
-      const receipt=await request("/api/supervisor/actions/"+result.id);
-      status=receipt.status;if(!["submitted","processing"].includes(status))break;
-    }
-    notice("Queue operation: "+status+". Refresh before retrying.",status!=="verified");
-  }catch(err){notice(err.message,true);}
-  finally{supervisorBusy=false;await loadSupervisor();}
-}
-$("refresh-supervisor").addEventListener("click",loadSupervisor);
-
 let archiveBefore=null,archiveNext=null,archiveSequence=0;
 function archiveFilters(before=null){
   const q=new URLSearchParams();
@@ -2837,3 +2824,235 @@ $("archive-export").addEventListener("click",async()=>{
     notice(r.headers.get("X-PBX-Truncated")==="1"?"Export limited to 5,000 records. Narrow your date filter for the remaining entries.":"Historical report downloaded. Store securely.");
   }catch(err){notice(err.message,true);}finally{b.disabled=false;}
 });
+
+// The two live workspaces have separate, non-renewing read APIs. A captured
+// account/session, foreground tab and page must remain current for rendering.
+function boardScope(page){return {page,session:token,actor:identity};}
+function boardCurrent(scope){
+  return !!scope?.session&&scope.session===token&&scope.actor===identity&&!identity?.mfa_required&&!document.hidden&&!$(scope.page).hidden&&!$("shell").hidden;
+}
+async function boardRequest(scope,path,signal,method="GET",body){
+  if(!boardCurrent(scope))throw Error("Workspace closed");
+  const response=await fetch(path,{method,signal,cache:"no-store",headers:{Authorization:"Bearer "+scope.session,...(body?{"Content-Type":"application/json"}:{})},...(body?{body:JSON.stringify(body)}:{})});
+  if(!response.ok)throw Error("Workspace request unavailable");
+  return response.json();
+}
+
+let switchboardSnapshot=null,switchboardKey="",switchboardReadAt=0,parkingExpiry=null;
+function resetSwitchboardData(){
+  clearTimeout(parkingExpiry);parkingExpiry=null;
+  switchboardSnapshot=null;switchboardKey="";switchboardReadAt=0;
+  $("switchboard-count").textContent="";$("switchboard-people").replaceChildren();
+  $("switchboard-slots").replaceChildren();$("switchboard-pickup").hidden=true;$("switchboard-pickup").disabled=true;
+  $("switchboard-park").hidden=true;$("switchboard-park").disabled=true;$("switchboard-dtmf").hidden=true;$("switchboard-dtmf").disabled=true;
+  $("switchboard-phone-status").textContent="Open the phone to connect.";
+  $("switchboard-feature-status").textContent="";$("switchboard-parking-status").textContent="";
+}
+function clearSwitchboard(){
+  switchboardPoll.stop();$("switchboard-search").value="";$("switchboard-presence").value="";$("switchboard-favorites").checked=false;
+  $("switchboard-status").textContent="";
+}
+function openSwitchboard(){
+  if(!boardCurrent(boardScope("switchboard")))return Promise.resolve();
+  $("switchboard-status").textContent="Checking directory…";
+  return switchboardPoll.start(boardScope("switchboard"));
+}
+const switchboardPoll=new PBXBoards.ForegroundPoll({
+  active:scope=>boardCurrent(scope)&&scope.actor.role==="user",
+  load:(scope,signal)=>boardRequest(scope,"/api/portal/switchboard",signal),
+  value:(data,scope)=>{
+    if(data.extension!==scope.actor.extension||!Number.isSafeInteger(data.revision)||!Array.isArray(data.directory)||data.directory.length>100)throw Error("Invalid directory");
+    switchboardSnapshot=data;switchboardReadAt=performance.now();
+    clearTimeout(parkingExpiry);parkingExpiry=null;
+    if(data.parking?.status==="ready"&&Number.isFinite(data.parking.age_seconds)&&data.parking.age_seconds>=0&&data.parking.age_seconds<15){
+      parkingExpiry=setTimeout(()=>renderSwitchboard(),(15-data.parking.age_seconds)*1000+20);
+    }
+    $("switchboard-status").textContent="Extension "+data.extension+" · refreshed "+new Date().toLocaleTimeString()+" · refreshes every 8 seconds";
+    renderSwitchboard();
+  },
+  unavailable:()=>{resetSwitchboardData();$("switchboard-status").textContent="Directory unavailable. Check HTTPS, assignment or session, then refresh.";},
+  reset:resetSwitchboardData,delay:8000
+});
+function switchboardPhone(){return window.PBXWebphone?.boardState?.()||null;}
+function prepareBoardPhone(kind,number=""){
+  const data=switchboardSnapshot,phone=switchboardPhone();
+  if(!boardCurrent(boardScope("switchboard"))||!data?.phone_ready||!phone||performance.now()-switchboardReadAt>15000)return;
+  const matched=phone.revision===data.revision,features=data.call_features||{};
+  if(kind==="dial"){
+    if(!phone.canDial||!data.directory.some(x=>x.number===number&&number!==data.extension)||!(/^[1-9][0-9]{2,3}$/.test(number))||/^(911|933|112|999|988)$/.test(number))return;
+  }else if(!matched)return;
+  else if(kind==="transfer"&&(!phone.transferTargets.includes(number)||!features.native_refer_targets?.includes(number)))return;
+  else if(kind==="retrieve"&&(!phone.parkingSlots.includes(number)||!features.parking_slots?.includes(number)))return;
+  else if(kind==="pickup"&&!(phone.pickup&&features.pickup))return;
+  else if(kind==="park"&&!(phone.park&&features.parking_targets?.length))return;
+  else if(kind==="dtmf"&&!(phone.dtmf&&features.dtmf_transfer))return;
+  else if(!["transfer","retrieve","pickup","park","dtmf"].includes(kind))return;
+  showPage("webphone",{kind,number,revision:data.revision,callEpoch:phone.callEpoch});
+}
+function renderSwitchboard(force=false){
+  const data=switchboardSnapshot;if(!data||!boardCurrent(boardScope("switchboard")))return;
+  const phone=switchboardPhone(),matched=phone?.revision===data.revision,features=data.call_features||{};
+  const filters={query:$("switchboard-search").value,presence:$("switchboard-presence").value,favorites:$("switchboard-favorites").checked};
+  const slots=features.parking_slots||[],parking=PBXBoards.parkingView(data.parking,slots,(performance.now()-switchboardReadAt)/1000);
+  const key=JSON.stringify([data,phone,filters,parking]);if(!force&&key===switchboardKey)return;switchboardKey=key;
+  const rows=PBXBoards.people(data.directory,filters);
+  const canDial=data.phone_ready&&phone?.canDial&&(phone.registration==="disconnected"||matched);
+  const presenceLabels={idle:"Idle",busy:"Busy / ringing",unavailable:"Unavailable",unknown:"Unknown",private:"Private"};
+  $("switchboard-count").textContent=rows.length+" / "+data.directory.length+" extensions";
+  const list=$("switchboard-people");list.replaceChildren();
+  for(const row of rows){
+    const card=document.createElement("article");card.className="person-card";
+    const heading=document.createElement("h3");heading.textContent=row.name;
+    const number=document.createElement("span");number.className="person-number";
+    number.textContent="Extension "+row.number+(row.number===data.extension?" · You":"")+(row.favorite?" · Favorite":"");
+    const badge=document.createElement("span");badge.className="presence";badge.dataset.presence=Object.hasOwn(presenceLabels,row.presence)?row.presence:"unknown";badge.textContent=presenceLabels[badge.dataset.presence];
+    const meta=document.createElement("div");meta.className="person-meta";
+    const declared=document.createElement("span");declared.textContent="Declared: "+availabilityLabel(row.declared_availability);meta.append(declared);
+    if(data.calendar_presence_enabled){const calendar=document.createElement("span");calendar.textContent="Calendar: "+({busy:"Busy",free:"Free"}[row.calendar_availability]||"—");meta.append(calendar);}
+    const actions=document.createElement("div");actions.className="person-actions";
+    if(data.phone_ready&&row.number!==data.extension&&/^[1-9][0-9]{2,3}$/.test(row.number)&&! /^(911|933|112|999|988)$/.test(row.number)){
+      if(canDial){const b=button("Prepare call",()=>prepareBoardPhone("dial",row.number));b.dataset.switchboardDial=row.number;actions.append(b);}
+      if(matched&&phone.transferTargets.includes(row.number)&&features.native_refer_targets?.includes(row.number)){
+        const b=button("Review transfer",()=>prepareBoardPhone("transfer",row.number));b.dataset.switchboardTransfer=row.number;actions.append(b);
+      }
+    }
+    card.append(heading,number,badge,meta,actions);list.append(card);
+  }
+  if(!rows.length){const empty=document.createElement("p");empty.className="empty";empty.textContent="No matching extensions.";list.append(empty);}
+  const registration={registered:"Registered",connecting:"Connecting",disconnecting:"Disconnecting",disconnected:"Not connected"};
+  const call={idle:"Ready",incoming:"Incoming call",outgoing:"Dialing",active:"Call active"};
+  $("switchboard-phone-status").textContent=!data.phone_ready?"Browser phone unavailable until the current private WSS configuration is generated.":
+    !phone?"Rebuild the phone bundle.":(registration[phone.registration]||"Phone unavailable")+(phone.registration==="registered"?" · "+(call[phone.call]||"Status unknown"):"")+
+    (phone.registration==="registered"&&!matched?" · Configuration changed; reconnect.":"");
+  $("switchboard-slots").replaceChildren();
+  for(const n of slots){
+    const state=parking.labels[n],label={occupied:"Occupied",empty:"Empty",unknown:"Unknown"}[state];
+    const b=button(n,()=>prepareBoardPhone("retrieve",n));b.dataset.parkingSpace=n;b.dataset.occupancy=state;
+    const caption=document.createElement("span");caption.textContent=label;b.append(caption);
+    b.setAttribute("aria-label","Prepare retrieval from "+n+" · "+label);
+    b.disabled=!(matched&&phone.parkingSlots.includes(n));$("switchboard-slots").append(b);
+  }
+  $("switchboard-parking-status").textContent=!slots.length?"":parking.known?
+    "Observed "+new Date(data.parking.timestamp*1000).toLocaleTimeString()+" · occupancy can change before retrieval.":
+    "Occupancy unknown · check the engine or use the announced slot.";
+  $("switchboard-feature-status").textContent=!data.phone_ready?"Phone policy unavailable.":
+    (features.parking_slots?.length||features.pickup||features.dtmf_transfer||features.native_refer_targets?.length)?"Assigned features only. Connect the phone to use enabled controls.":"No parking, pickup or transfer features assigned.";
+  $("switchboard-pickup").hidden=!features.pickup;$("switchboard-pickup").disabled=!(matched&&phone.pickup);
+  $("switchboard-park").hidden=!features.parking_targets?.length;$("switchboard-park").disabled=!(matched&&phone.park);
+  $("switchboard-dtmf").hidden=!features.dtmf_transfer;$("switchboard-dtmf").disabled=!(matched&&phone.dtmf);
+}
+$("refresh-switchboard").addEventListener("click",openSwitchboard);
+$("switchboard-search").addEventListener("input",()=>renderSwitchboard(true));
+$("switchboard-presence").addEventListener("change",()=>renderSwitchboard(true));
+$("switchboard-favorites").addEventListener("change",()=>renderSwitchboard(true));
+$("switchboard-pickup").addEventListener("click",()=>prepareBoardPhone("pickup"));
+$("switchboard-park").addEventListener("click",()=>prepareBoardPhone("park"));
+$("switchboard-dtmf").addEventListener("click",()=>prepareBoardPhone("dtmf"));
+window.addEventListener("pbx-phone-state",()=>renderSwitchboard());
+
+let operationsSnapshot=null,operationsKey="",operationsReadAt=0,queueOperation=null,queueOperationNotice=null;
+function resetOperationsData(){
+  operationsSnapshot=null;operationsKey="";operationsReadAt=0;
+  for(const id of ["operations-waiting","operations-longest","operations-idle","operations-paused"])$(id).textContent="—";
+  $("queue-wallboard-table").replaceChildren();$("supervisor-table").replaceChildren();
+  $("queue-wallboard-status").textContent="";$("supervisor-status").textContent="";
+  $("operations-queue").replaceChildren(new Option("All enabled queues",""));$("operations-queue").disabled=true;
+}
+function clearOperations(){
+  operationsPoll.stop();
+  if(queueOperation){queueOperationNotice={session:queueOperation.scope.session,message:"An earlier queue action may have been submitted. Its result was not confirmed; refresh before retrying."};queueOperation.controller.abort();queueOperation=null;}
+  $("operations-status").textContent="";$("supervisor-operation").textContent="";
+}
+function openOperations(){
+  if(!boardCurrent(boardScope("operations_board")))return Promise.resolve();
+  $("operations-status").textContent="Checking queue status…";
+  $("supervisor-operation").textContent=queueOperationNotice?.session===token?queueOperationNotice.message:"";
+  return operationsPoll.start(boardScope("operations_board"));
+}
+const operationsPoll=new PBXBoards.ForegroundPoll({
+  active:scope=>boardCurrent(scope)&&["admin","operator"].includes(scope.actor.role),
+  load:(scope,signal)=>boardRequest(scope,"/api/operations/queue-board",signal),
+  value:data=>{
+    if(!Number.isSafeInteger(data.revision)||data.wallboard?.revision!==data.revision||data.membership?.revision!==data.revision||!Array.isArray(data.wallboard.queues)||!Array.isArray(data.membership.agents))throw Error("Invalid queue report");
+    operationsSnapshot=data;operationsReadAt=performance.now();
+    $("operations-status").textContent="Revision "+data.revision+" · refreshed "+new Date().toLocaleTimeString()+" · refreshes every 5 seconds · "+(data.can_control?"Administrator controls":"View only");
+    renderOperations();
+  },
+  unavailable:()=>{resetOperationsData();$("operations-status").textContent="Queue status unavailable. Refresh or sign in again.";},
+  reset:resetOperationsData,delay:5000
+});
+function renderOperations(force=false){
+  const data=operationsSnapshot;if(!data||!boardCurrent(boardScope("operations_board")))return;
+  const wall=data.wallboard,members=data.membership,selector=$("operations-queue");
+  const choices=PBXBoards.choices(data),previous=selector.value;
+  if(selector.options.length!==choices.length+1||choices.some(([n,name],i)=>selector.options[i+1]?.value!==n||selector.options[i+1]?.textContent!==n+" · "+name)){
+    selector.replaceChildren(new Option("All enabled queues",""),...choices.map(([n,name])=>new Option(n+" · "+name,n)));
+    selector.value=choices.some(([n])=>n===previous)?previous:"";
+  }
+  selector.disabled=!choices.length;
+  const q=selector.value,totals=PBXBoards.queueTotals(wall,q);
+  $("operations-waiting").textContent=totals?.waiting??"—";$("operations-longest").textContent=totals?totals.waiting?totals.longest+" s":"—":"—";
+  $("operations-idle").textContent=totals?.idle??"—";$("operations-paused").textContent=totals?.paused??"—";
+  const reportTime=r=>r.timestamp?new Date(r.timestamp*1000).toLocaleTimeString():"—";
+  $("queue-wallboard-status").textContent=wall.status==="ready"?"Observed "+reportTime(wall):wall.status==="disabled"?"No wallboard queues enabled":"Unavailable · generate and apply the current configuration";
+  $("supervisor-status").textContent=members.status==="ready"?"Membership observed "+reportTime(members)+(data.can_control?" · changes require confirmation":" · view only"):
+    members.status==="disabled"?"No administrator-controlled queues enabled":"Membership unavailable · generate and apply the current configuration";
+  const key=JSON.stringify([data.revision,wall.status,wall.queues,members.status,members.agents,data.can_control,q,!!queueOperation]);
+  if(!force&&key===operationsKey)return;operationsKey=key;
+  table("queue-wallboard-table",["Queue","Waiting","Longest wait","Idle","Busy / ringing","Paused","Unavailable","Unknown","Logged out"],wall.status==="ready"?wall.queues.filter(r=>!q||r.queue===q).map(r=>[
+    r.queue+" · "+r.name,r.waiting,r.waiting?r.longest_wait_seconds+" s":"—",r.agents.idle,r.agents.busy,r.agents.paused,r.agents.unavailable,r.agents.unknown,r.agents.logged_out]):[]);
+  table("supervisor-table",["Queue","Agent","Membership","Actions"],members.agents.filter(r=>!q||r.queue===q).map(r=>[
+    r.queue+" · "+r.queue_name,r.extension+" · "+r.name,({"logged-in":"Logged in","logged-out":"Logged out",paused:"Paused",unknown:"Unknown"})[r.membership]||"Unknown",
+    PBXBoards.membershipActions(members,r,data.can_control,!!queueOperation).map(action=>button(({pause:"Pause",resume:"Resume",login:"Log in",logout:"Log out"})[action],
+      ()=>runQueueOperation(data.revision,r.queue,r.extension,action)))]));
+}
+async function queueOperationRequest(op,path,method="GET",body){
+  const controller=new AbortController();op.controller=controller;
+  const timer=setTimeout(()=>controller.abort(),4500);
+  try{if(queueOperation!==op||!boardCurrent(op.scope))throw Error("Workspace closed");return await boardRequest(op.scope,path,controller.signal,method,body);}
+  finally{clearTimeout(timer);}
+}
+async function runQueueOperation(revision,queue,extension,action){
+  const data=operationsSnapshot,scope=boardScope("operations_board");
+  if(!data||queueOperation||!boardCurrent(scope)||scope.actor.role!=="admin"||revision!==data.revision||performance.now()-operationsReadAt>12000)return;
+  const agent=data.membership.agents.find(a=>a.queue===queue&&a.extension===extension);
+  if(!agent||!PBXBoards.membershipActions(data.membership,agent,data.can_control,false).includes(action))return;
+  if(!confirm("Confirm "+action+" for extension "+extension+" in queue "+queue+"? This changes live queue membership."))return;
+  if(!boardCurrent(scope)||queueOperation)return;
+  const latest=operationsSnapshot,observed=latest?.membership.agents.find(a=>a.queue===queue&&a.extension===extension);
+  if(!latest||latest.revision!==revision||performance.now()-operationsReadAt>12000||!observed||
+      observed.membership!==agent.membership||!PBXBoards.membershipActions(latest.membership,observed,latest.can_control,false).includes(action)){
+    queueOperationNotice={session:scope.session,message:"Queue status changed during confirmation. Review the refreshed state before retrying."};
+    void openOperations();return;
+  }
+  const op={scope,controller:new AbortController()};queueOperation=op;
+  const current=()=>queueOperation===op&&boardCurrent(scope);
+  function outcome(message){
+    if(current()){queueOperationNotice={session:scope.session,message};$("supervisor-operation").textContent=message;}
+  }
+  renderOperations(true);outcome("Submitting queue operation…");
+  try{
+    const result=await queueOperationRequest(op,"/api/supervisor/actions","POST",{revision,queue,extension,action});
+    if(!current())return;
+    if(!/^[a-f0-9]{32}$/.test(result.id))throw Error("Invalid receipt");
+    outcome("Submitted. Waiting for engine verification…");
+    let status="submitted";
+    for(let i=0;i<12&&current();i++){
+      await new Promise(resolve=>setTimeout(resolve,2500));if(!current())return;
+      const receipt=await queueOperationRequest(op,"/api/supervisor/actions/"+result.id);
+      status=receipt.status;if(!["submitted","processing"].includes(status))break;
+    }
+    const verified=status==="verified";
+    outcome(verified?"Queue operation verified by the engine.":"Queue operation not confirmed ("+(["not-member","unverified","stale","expired","submitted","processing"].includes(status)?status:"unknown")+"). Refresh before retrying.");
+  }catch(_){outcome("Queue operation not confirmed. It may have been submitted; refresh before retrying.");}
+  finally{
+    if(queueOperation===op){queueOperation=null;if(boardCurrent(scope))await openOperations();}
+  }
+}
+$("refresh-operations").addEventListener("click",openOperations);
+$("operations-queue").addEventListener("change",()=>renderOperations(true));
+document.addEventListener("visibilitychange",()=>{
+  if(document.hidden){switchboardPoll.stop();clearOperations();if(!$("switchboard").hidden)$("switchboard-status").textContent="Paused while tab is hidden.";if(!$("operations_board").hidden)$("operations-status").textContent="Paused while tab is hidden.";}
+  else if(token){if(!$("switchboard").hidden)void openSwitchboard();if(!$("operations_board").hidden)void openOperations();}
+});
+window.addEventListener("pagehide",()=>{clearSwitchboard();clearOperations();queueOperationNotice=null;});

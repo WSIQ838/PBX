@@ -19,6 +19,7 @@ jobs:
           .test-venv/bin/pip install -r backend/requirements.txt httpx==0.28.1
           .test-venv/bin/python -m unittest discover -s tests -v
           node --check backend/static/app.js
+          node --check backend/static/workspace-board.js
           node --check backend/static/greeting-audio.js
           node --check backend/static/calendar-busy.js
           node --check backend/static/sw.js
@@ -26,6 +27,7 @@ jobs:
           python3 backend/make_icons.py
           node tests/test_greeting_audio.js
           node tests/test_calendar_busy.js
+          node --test tests/test_workspace_board.js
           node --test tests/ci_turn_counter.test.mjs
           (cd backend/webphone && npm ci --ignore-scripts && npm test && npm run build)
       - name: Initialize disposable lab credentials
@@ -972,7 +974,10 @@ jobs:
               req=urllib.request.Request("https://127.0.0.1:8445"+path,method=method,headers={"Authorization":"Bearer "+auth,"Content-Type":"application/json"},data=None if body is None else json.dumps(body).encode())
               with urllib.request.urlopen(req,context=ctx,timeout=10) as res: return json.load(res)
           sip_password=secrets.token_hex(24)
-          cfg={"extensions":[{"number":"101","name":"Web One","password":sip_password},{"number":"102","name":"Web Two","password":secrets.token_hex(24)}],
+          cfg={"extensions":[{"number":"101","name":"Web One","password":sip_password,"pickup_group":1},{"number":"102","name":"Web Two","password":secrets.token_hex(24),"pickup_group":1}],
+               "additional_parking":[{"base":720,"members":["101","102"],"timeout":60,"fallback":"101"}],
+               "queues":[{"number":"220","name":"Synthetic dynamic queue","members":["101"],"dynamic_membership":True,"supervisor_controls":True,"live_wallboard":True},
+                         {"number":"221","name":"Synthetic static queue","members":["102"],"supervisor_controls":True,"live_wallboard":True}],
                "conferences":[{"number":"201","name":"Synthetic Web conference","pin":"135790"}],
                "auto_attendants":[{"number":"210","name":"Synthetic Web menu","prompt":"beep","timeout":12,
                                    "choices":[{"digit":"1","destination":"201"}],"fallback":"102"}]}
@@ -982,11 +987,15 @@ jobs:
           call("/api/accounts","POST",{"create":True,"account":{"username":"web-user","display_name":"Web user","role":"user","extension":"101","password":password}})
           chat_password=secrets.token_urlsafe(24)
           call("/api/accounts","POST",{"create":True,"account":{"username":"turn-user","display_name":"TURN user","role":"user","extension":"102","password":chat_password}})
+          operator_password=secrets.token_urlsafe(24)
+          admin_password=secrets.token_urlsafe(24)
+          call("/api/accounts","POST",{"create":True,"account":{"username":"web-operator","display_name":"Web operator","role":"operator","extension":"","password":operator_password}})
+          call("/api/accounts","POST",{"create":True,"account":{"username":"web-admin","display_name":"Web admin","role":"admin","extension":"","password":admin_password}})
           login=call("/api/session/login","POST",{"username":"web-user","password":password})
           assert not state["config"]["trunk"] and not state["config"]["inbound"] and not state["config"]["outbound"] and not state["config"]["additional_trunks"]
           import os
           with os.fdopen(os.open("/tmp/pbx-ci-web-echo.json",os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600),"w") as f:
-              json.dump({"username":"web-user","account":password,"sip":sip_password,"chat_account":chat_password},f)
+              json.dump({"username":"web-user","account":password,"sip":sip_password,"chat_account":chat_password,"operator_account":operator_password,"admin_account":admin_password},f)
           profile=call("/api/portal/webphone",auth=login["token"])
           assert profile["wss_url"]=="wss://10.77.88.1:8089/ws"
           assert profile["ice_servers"]==[] and profile["ice_transport_policy"]=="all"

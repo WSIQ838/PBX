@@ -145,6 +145,19 @@ def run(root,password):
     rejected(lambda:accounts.login(Login(username="lab-user",password="wrong")),AuthError)
     raw,actor=accounts.login(Login(username="lab-user",password=password))
     assert accounts.resolve(raw)==actor and actor.extension=="101"
+    # Fresh native schema supports the same transactional private journal.
+    from browser_journal import BrowserJournal, JournalChange, JournalRecord, JournalConflict
+    journal=BrowserJournal(reopened)
+    assert journal.supported and not journal.read(actor,"Bearer "+raw)["enabled"]
+    consent=journal.change(actor,"Bearer "+raw,JournalChange(action="enable",generation=""))
+    observation=JournalRecord(event_id="a"*32,generation=consent["generation"],revision=5,
+        direction="outgoing",peer="102",result="connected",connected_seconds=2)
+    saved=journal.record(actor,"Bearer "+raw,observation)
+    assert len(saved["entries"])==1 and saved["entries"][0]["peer"]=="102"
+    assert journal.record(actor,"Bearer "+raw,observation)==saved
+    changed=journal.change(actor,"Bearer "+raw,JournalChange(action="clear",generation=consent["generation"]))
+    assert changed["entries"]==[] and changed["generation"]!=consent["generation"]
+    rejected(lambda:journal.record(actor,"Bearer "+raw,observation),JournalConflict)
     assert accounts.own_contacts(actor)==[]
     private=accounts.write_contact(actor,ContactWrite(name="Private",number="+12025550101"))
     assert len(private)==1 and accounts.own_contacts(actor)==private
@@ -161,6 +174,8 @@ def run(root,password):
         secret=accounts.start_mfa(actor,MFAStart(password=password))["secret"]
         code=totp(secret,now//30)
         accounts.confirm_mfa(actor,MFAConfirm(code=code))
+        with accounts.conn() as c:
+            assert c.execute("SELECT private_call_journal FROM accounts WHERE username='lab-user'").fetchone()[0]=="{}"
         rejected(lambda:accounts.resolve(raw),AuthError)
         rejected(lambda:accounts.login(Login(username="lab-user",password=password,code=code)),AuthError)
     with patch("accounts.time.time",return_value=now+30):

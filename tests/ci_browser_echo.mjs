@@ -1,6 +1,7 @@
 // Only disposable CI: real Chrome + PBX web UI, fake microphone, private
-// certificate SPKI pins. No production sessions, devices, trunks or network
-// targets. Verify observed DTLS connection and bidirectional RTP counters.
+// certificate SPKI pins. No production sessions, devices or external network
+// targets. Mixed mode uses only a loopback TLS/SDES fixture. Verify observed
+// DTLS connection and bidirectional RTP counters.
 import {spawn,execFileSync} from "node:child_process";
 import {mkdtemp,readFile,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
@@ -15,13 +16,18 @@ if(process.env.GITHUB_ACTIONS!=="true" || process.env.PBX_DISPOSABLE_BROWSER!=="
    !/^pbx-ci-webphone-[0-9]+-[0-9]+$/.test(process.env.COMPOSE_PROJECT_NAME||""))
   throw Error("Refusing to run outside the disposable browser CI fixture");
 const expectRelay=process.env.PBX_BROWSER_EXPECT_RELAY==="1";
+const expectMixed=process.env.PBX_BROWSER_EXPECT_MIXED==="1";
+assert.ok(!expectMixed||!expectRelay,"Mixed carrier fixture must use private direct ICE");
+const composeFiles=["-f","compose.yaml","-f","compose.webrtc.yaml",...(expectMixed?["-f","compose.webrtc-carrier.yaml","-f","compose.webrtc-desk.yaml","-f","compose.mixed-ci.yaml"]:[])];
 if(expectRelay)assert.equal(process.env.PBX_TURN_URL,"turns:relay.example.test:5349?transport=tcp");
 if(typeof WebSocket!=="function")throw Error("Node built-in WebSocket support is required");
 const fixture=JSON.parse(await readFile("/tmp/pbx-ci-web-echo.json","utf8"));
-assert.deepEqual(Object.keys(fixture).sort(),["account","chat_account","sip","username"]);
+assert.deepEqual(Object.keys(fixture).sort(),["account","admin_account","chat_account","operator_account","sip","username"]);
 assert.equal(fixture.username,"web-user");
 assert.match(fixture.account,/^[A-Za-z0-9_-]{32}$/);
 assert.match(fixture.chat_account,/^[A-Za-z0-9_-]{32}$/);
+assert.match(fixture.operator_account,/^[A-Za-z0-9_-]{32}$/);
+assert.match(fixture.admin_account,/^[A-Za-z0-9_-]{32}$/);
 assert.match(fixture.sip,/^[a-f0-9]{48}$/);
 const pins=[];
 for(const file of ["tls/admin.crt","tls/sip.crt"]){
@@ -51,7 +57,7 @@ let ws,seq=0;
 const pending=new Map(),sipTrace=[],signalingTrace=[];
 let optionsAnswered=0;
 function nativeCli(command){
-  return execFileSync("docker",["compose","-f","compose.yaml","-f","compose.webrtc.yaml","exec","-T","asterisk","asterisk","-rx",command],{encoding:"utf8",timeout:8000});
+  return execFileSync("docker",["compose",...composeFiles,"exec","-T","asterisk","asterisk","-rx",command],{encoding:"utf8",timeout:8000});
 }
 function nativeContactLines(){
   return nativeCli("pjsip show contacts").split("\n").filter(line=>/^\s*Contact:\s+101\//.test(line));
@@ -174,8 +180,8 @@ try{
     }
     const NativePC=window.RTCPeerConnection;
     window.RTCPeerConnection=class extends NativePC {
-      constructor(...args){super(...args);window.__pbxTestPeers.push(this);
-        this.addEventListener("icecandidate",ev=>{if(ev.candidate)window.__pbxIceEvents.push({type:ev.candidate.type,protocol:ev.candidate.protocol,
+      constructor(...args){super(...args);const peer=window.__pbxTestPeers.push(this)-1;
+        this.addEventListener("icecandidate",ev=>{if(ev.candidate)window.__pbxIceEvents.push({peer,type:ev.candidate.type,protocol:ev.candidate.protocol,
           approvedRelayAllocation:ev.candidate.type==="relay"&&ev.candidate.address==="10.77.88.2"&&ev.candidate.port>=49160&&ev.candidate.port<=49200});});
         this.addEventListener("icecandidateerror",ev=>window.__pbxIceEvents.push({errorCode:ev.errorCode,approvedUrl:ev.url==="turns:relay.example.test:5349?transport=tcp",
           cause:/network interface/i.test(ev.errorText)?"interface-mismatch":/certificat|ssl|tls/i.test(ev.errorText)?"tls":/lookup|resolv|dns/i.test(ev.errorText)?"dns":/timed out/i.test(ev.errorText)?"timeout":/connect/i.test(ev.errorText)?"connect":"other"}));
@@ -209,6 +215,165 @@ try{
     f.elements.username.value=${JSON.stringify(fixture.username)};
     f.elements.password.value=${JSON.stringify(fixture.account)};f.requestSubmit();return true;})()`);
   await until(()=>evaluate(`(()=>{const b=document.querySelector('[data-page="webphone"]');return b&&!b.hidden&&document.getElementById("login").hidden})()`),"assigned user portal");
+  const stats=async(index=-1)=>evaluate(`(async()=>{
+    const pc=window.__pbxTestPeers.at(${index});
+    if(!pc)return null;let dtls=false,rx=0,tx=0,energy=0,selected=null;
+    const report=await pc.getStats();
+    for(const row of report.values()){
+      if(row.type==="transport"&&row.dtlsState==="connected"){
+        dtls=true;
+        const pair=report.get(row.selectedCandidatePairId),local=pair&&report.get(pair.localCandidateId);
+        if(pair?.state==="succeeded" && local)selected={type:local.candidateType,protocol:local.protocol,
+          relayProtocol:local.relayProtocol,address:local.address=== "10.77.88.2"?"expected-relay":undefined,
+          expectedPort:Number.isInteger(local.port)&&local.port>=49160&&local.port<=49200,
+          matchedRelay:[...report.values()].some(c=>c.type==="local-candidate"&&c.candidateType==="relay"&&
+            c.address===local.address&&c.port===local.port&&c.protocol===local.protocol),
+          expectedUrl:local.url==="turns:relay.example.test:5349?transport=tcp"};
+      }
+      if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="inbound-rtp"){rx+=row.packetsReceived||0;energy+=row.totalAudioEnergy||0;}
+      if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="outbound-rtp")tx+=row.packetsSent||0;
+    }
+    const cfg=pc.getConfiguration();
+    return {dtls,rx,tx,energy,selected,policy:cfg.iceTransportPolicy,
+      approvedRelay:cfg.iceServers?.length===1 && [cfg.iceServers[0].urls].flat().length===1 &&
+        [cfg.iceServers[0].urls].flat()[0]==="turns:relay.example.test:5349?transport=tcp",
+      ice:pc.iceConnectionState,connection:pc.connectionState,gathering:pc.iceGatheringState};
+  })()`);
+  if(expectMixed){
+    const countInvites=()=>sipTrace.filter(r=>r.direction==="out"&&r.method==="INVITE").length;
+    const peerCli=command=>execFileSync("docker",["compose",...composeFiles,"exec","-T","asterisk","asterisk","-C","/tmp/pbx-mixed-peer/asterisk.conf","-rx",command],{encoding:"utf8",timeout:8000});
+    await evaluate(`document.querySelector('[data-page="webphone"]').click();true`);
+    await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"mixed WebRTC profile");
+    for(const twoLines of [false,true]){
+      await evaluate(`document.getElementById("webphone-two-lines").checked=${twoLines};
+        document.getElementById("webphone-password").value=${JSON.stringify(fixture.sip)};
+        document.getElementById("webphone-signin").requestSubmit();true`);
+      await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"mixed authenticated WSS registration");
+      await until(()=>nativeContacts()===1,"native browser contact");
+      if(!twoLines){
+        await qualifyBrowserContact();
+        const receivedInvites=()=>sipTrace.filter(r=>r.direction==="in"&&r.method==="INVITE").length;
+        const inboundBefore=receivedInvites();
+        // Raw synthetic requests exercise both the unapproved source and
+        // an allowlisted source attempting to enter on the WSS listener.
+        const result=execFileSync("docker",["compose",...composeFiles,"exec","-T","asterisk","python3","/run/pbx-test/negative.py"],{encoding:"utf8",timeout:20000});
+        console.log(result.trim());
+        await sleep(500);
+        assert.equal(receivedInvites(),inboundBefore,"denied ingress must never ring the extension");
+        await until(()=>nativeChannels()==="0","denied ingress cleanup");
+        peerCli("channel originate PJSIP/+12025550101@pbx application Echo");
+        await until(()=>evaluate(`!document.getElementById("webphone-answer").disabled`),"allowed TLS DID rings browser");
+        await evaluate(`document.getElementById("webphone-answer").click();true`);
+        await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native inbound carrier dialog");
+        let inboundMedia;
+        const first=await until(async()=>{const a=await stats();inboundMedia=a&&{dtls:a.dtls,rx:a.rx,tx:a.tx,energy:a.energy,ice:a.ice,connection:a.connection};return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;},"inbound mixed audio",30000).catch(err=>{
+          console.log("Sanitized inbound encrypted media counters",inboundMedia);throw err;
+        });
+        await sleep(2000);
+        const second=await stats();
+        assert.ok(second?.dtls&&second.rx-first.rx>=20&&second.tx-first.tx>=20&&second.energy>first.energy,"inbound encrypted echo must carry real audio");
+        await evaluate(`document.getElementById("webphone-hangup").click();true`);
+        await until(()=>nativeChannels()==="0"&&/0 active channels?/.test(peerCli("core show channels count")),"inbound mixed dialog teardown");
+        await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"browser ready after incoming call");
+        console.log("Native approved TLS DID inbound encrypted echo and private ingress denial passed",{rx:second.rx,tx:second.tx});
+        // The assigned synthetic desk phone calls the already-registered
+        // browser directly, without any carrier route. Each independently
+        // verifies encrypted audio from the other endpoint.
+        const desk=spawn("/usr/bin/python3",["tests/ci_remote_phone.py","--call-browser"],{stdio:["ignore","pipe","ignore"]});
+        let deskOutput="",deskFailed=false;
+        desk.once("error",()=>{deskFailed=true;});
+        desk.stdout.on("data",chunk=>{if(deskOutput.length<4096)deskOutput+=chunk.toString();});
+        try{
+          await until(async()=>{
+            if(deskFailed||desk.exitCode!==null)throw Error("Disposable desk call exited before ringing");
+            return await evaluate(`!document.getElementById("webphone-answer").disabled`);
+          },"direct authenticated TLS desk rings browser");
+          await evaluate(`document.getElementById("webphone-answer").click();true`);
+          await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"direct desk-to-browser dialog");
+          const deskFirst=await until(async()=>{const a=await stats();return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;},"direct desk encrypted audio",20000);
+          await sleep(1500);
+          const deskAfter=await stats();
+          assert.ok(deskAfter?.dtls&&deskAfter.rx-deskFirst.rx>=20&&deskAfter.tx-deskFirst.tx>=20&&deskAfter.energy>deskFirst.energy,
+            "browser must independently receive authenticated desk audio");
+          await until(()=>deskFailed||desk.exitCode!==null,"direct desk test completion",20000);
+          assert.equal(desk.exitCode,0,"Desk independent SRTP verification and deregistration");
+          const verified=deskOutput.match(/Desk authenticated ([0-9]+) independent SRTP microphone frames from browser/);
+          assert.ok(verified&&Number(verified[1])>=30,"missing independent desk SRTP result");
+          await until(()=>nativeChannels()==="0","direct encrypted desk/browser teardown");
+          await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"browser ready after desk hangup");
+          console.log("Native direct encrypted desk-to-browser call passed",{deskRx:Number(verified[1]),browserRx:deskAfter.rx,browserTx:deskAfter.tx});
+        }finally{if(desk.exitCode===null&&!deskFailed)desk.kill();}
+
+        // Reverse direction: browser places an exact internal call to the
+        // second synthetic TLS desk. Each independently sends and verifies
+        // encrypted microphone audio, without depending on preexisting echo.
+        const callee=spawn("/usr/bin/python3",["tests/ci_remote_phone.py","--answer-browser"],{stdio:["ignore","pipe","ignore"]});
+        let calleeOutput="",calleeFailed=false;
+        const deskDiagnostics=()=>console.log(calleeOutput.split("\n").filter(line=>/^Synthetic desk (ready|received|deregistered)|^Desk reverse (media|BYE) sent=[0-9]+ received=[0-9]+ non_silent=[0-9]+$|^Desk reverse fixture failure: [A-Za-z]+$|^Desk verified [0-9]+ authenticated SRTP browser microphone frames$/.test(line)).slice(-12).join("\n"));
+        callee.once("error",()=>{calleeFailed=true;});
+        callee.stdout.on("data",chunk=>{if(calleeOutput.length<4096)calleeOutput+=chunk.toString();});
+        try{
+          await until(()=>{
+            if(calleeFailed||callee.exitCode!==null)throw Error("Disposable desk callee exited before registration");
+            return calleeOutput.includes("Synthetic desk ready to answer direct browser call");
+          },"second TLS desk ready");
+          await evaluate(`document.getElementById("webphone-number").value="104";document.getElementById("webphone-dial").requestSubmit();true`);
+          await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"browser-to-desk direct dialog");
+          let directMedia;
+          const directFirst=await until(async()=>{
+            if(calleeFailed||callee.exitCode!==null)throw Error("Synthetic desk callee terminated during encrypted media");
+            const a=await stats();directMedia=a&&{dtls:a.dtls,rx:a.rx,tx:a.tx,energy:a.energy,ice:a.ice,connection:a.connection};
+            return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;
+          },"browser-to-desk encrypted audio",20000).catch(err=>{
+            console.log("Sanitized reverse call media",directMedia);
+            deskDiagnostics();
+            throw err;
+          });
+          await sleep(1500);
+          const directAfter=await stats();
+          assert.ok(directAfter?.dtls&&directAfter.rx-directFirst.rx>=20&&directAfter.tx-directFirst.tx>=20&&directAfter.energy>directFirst.energy,
+            "browser must receive independent authenticated desk microphone audio");
+          await evaluate(`document.getElementById("webphone-hangup").click();true`);
+          await until(()=>calleeFailed||callee.exitCode!==null,"second desk verifies encrypted audio and hangup",20000);
+          if(callee.exitCode!==0)deskDiagnostics();
+          assert.equal(callee.exitCode,0,"Second desk encrypted microphone and deregistration");
+          const returned=calleeOutput.match(/Desk verified ([0-9]+) authenticated SRTP browser microphone frames/);
+          assert.ok(returned&&Number(returned[1])>=30,"missing independent desk microphone verification");
+          await until(()=>nativeChannels()==="0","reverse encrypted browser/desk teardown");
+          await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"browser ready after direct desk call");
+          console.log("Native direct encrypted browser-to-desk call passed",{deskRx:Number(returned[1]),browserRx:directAfter.rx,browserTx:directAfter.tx});
+        }finally{if(callee.exitCode===null&&!calleeFailed)callee.kill();}
+
+      }
+      assert.equal(await evaluate(`(()=>{const select=document.getElementById("webphone-external-number");
+        return !document.getElementById("webphone-external-panel").hidden&&[...select.options].map(o=>o.value).join(",")===",+12025550102,12025550102,2025550102"})()`),true,"only assigned exact aliases are offered");
+      const before=countInvites();
+      await evaluate(`document.getElementById("webphone-number").value="2025550103";document.getElementById("webphone-dial").requestSubmit();true`);
+      await until(()=>evaluate(`/Call could not start|Invalid or unavailable/.test(document.getElementById("webphone-status").textContent)`),"unapproved external number denied");
+      assert.equal(countInvites(),before,"unapproved number emitted an INVITE");
+      assert.equal(nativeChannels(),"0");
+      await evaluate(`(()=>{const s=document.getElementById("webphone-external-number");s.value="+12025550102";
+        s.dispatchEvent(new Event("change"));document.getElementById("webphone-prepare-external").click();return true})()`);
+      assert.equal(await evaluate(`document.getElementById("webphone-number").value`),"+12025550102");
+      assert.equal(countInvites(),before,"prepare must not dial");
+      await evaluate(`document.getElementById("webphone-dial").requestSubmit();true`);
+      await until(()=>evaluate(`document.getElementById("webphone-status").textContent.includes("Call connected")`),"native mixed carrier call");
+      await until(()=>/!Echo!/.test(peerCli("core show channels concise")),"synthetic TLS peer echo channel");
+      const beforeMedia=await until(async()=>{const a=await stats();return a?.dtls&&a.rx>=20&&a.tx>=20&&a.energy>0?a:null;},"mixed encrypted media",30000);
+      await sleep(2000);
+      const after=await stats();
+      assert.ok(after?.dtls&&after.rx-beforeMedia.rx>=20&&after.tx-beforeMedia.tx>=20&&after.energy>beforeMedia.energy,
+        "mixed WSS/SDES echo must return actual audio");
+      assert.equal(await evaluate(`document.getElementById("webphone-transfer").disabled&&document.getElementById("webphone-park").disabled`),true,"carrier calls cannot transfer or park");
+      await evaluate(`document.getElementById("webphone-hangup").click();true`);
+      await until(()=>nativeChannels()==="0"&&/0 active channels?/.test(peerCli("core show channels count")),"mixed dialog teardown");
+      await evaluate(`document.getElementById("webphone-disconnect").click();true`);
+      await until(()=>nativeContacts()===0,"mixed browser deregistration",45000);
+      await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"ready to reconnect",45000);
+      console.log("Native mixed encrypted echo passed",twoLines?"two-line":"single-line",{rx:after.rx,tx:after.tx});
+      if(!twoLines)await sleep(6000); // explicit minimum paid-attempt gap in fixture
+    }
+  }else{
   if(!expectRelay){
     // The second assigned user is exercised through the real authenticated
     // HTTPS API; the foreground browser uses only the actual portal controls.
@@ -266,6 +431,7 @@ try{
     console.log("Native HTTPS browser internal chat: consent, scoped send/reply, literal text rendering, read receipt, opt-out and page cleanup passed");
     // Private contact import is intentionally separate from company directory
     // and never authorizes a call. Exercise the real user preview and apply.
+    await evaluate(`document.querySelector('[data-portal-view="contacts"]').click();true`);
     const privateName="Synthetic <b>private contact</b>";
     const privateCSV="name,number\n"+privateName+",+12025550199";
     await until(()=>evaluate(`document.getElementById("contacts-status").textContent==="0 / 100 private contacts"`),"empty private phone book");
@@ -278,6 +444,7 @@ try{
     assert.equal(await evaluate(`document.getElementById("contacts-table").textContent.includes(${JSON.stringify(privateName)})&&document.querySelector("#contacts-table b")===null`),true);
     assert.equal(nativeContacts(),0,"Private contact import must not register or dial");
     console.log("Native HTTPS private contact preview, confirmation, apply, literal text and cleanup passed");
+    await evaluate(`document.querySelector('[data-portal-view="people"]').click();true`);
 
   }
   await until(()=>evaluate(`!!document.querySelector('[data-pbx-dial="102"]')`),"approved internal directory dial action");
@@ -293,35 +460,75 @@ try{
     document.getElementById("webphone-signin").requestSubmit();true`);
   await until(()=>evaluate(`!document.getElementById("webphone-call").disabled`),"digest-authenticated WSS registration");
   await until(()=>nativeContacts()===1,"native endpoint contact");
+  await until(()=>evaluate(`!document.getElementById("webphone-history-enable").disabled`),"saved history available");
+  assert.equal(await evaluate(`document.getElementById("webphone-saved-rows").rows.length===0&&document.getElementById("webphone-history-status").textContent==="Saved history is off."`),true,"History is opt-in");
+  await evaluate(`(()=>{const old=window.confirm;window.confirm=()=>true;document.getElementById("webphone-history-enable").click();window.confirm=old;return true})()`);
+  await until(()=>evaluate(`!document.getElementById("webphone-history-disable").disabled`),"explicit history consent");
+
   assert.equal(await evaluate(`document.getElementById("webphone-input").disabled&&document.getElementById("webphone-input-refresh").disabled`),true,"Device settings must stay fixed while registered");
+  assert.equal(await evaluate(`(()=>{
+    const select=document.getElementById("webphone-parking-slot"),prepare=document.getElementById("webphone-prepare-park");
+    const values=[...select.options].map(o=>o.value);
+    if(document.getElementById("webphone-parking").hidden||values.join(",")!==",721,722,723,724,725,726,727,728,729,730")return false;
+    select.value="721";select.dispatchEvent(new Event("change"));if(prepare.disabled)return false;
+    prepare.click();if(document.getElementById("webphone-number").value!=="721")return false;
+    document.getElementById("webphone-prepare-pickup").click();
+    return document.getElementById("webphone-number").value==="*8"&&document.getElementById("webphone-transfer").disabled&&document.getElementById("webphone-park").disabled;
+  })()`),true,"Only assigned lot spaces and group pickup prepare explicit dialing; no native REFER permission");
+  assert.equal(nativeChannels(),"0","Preparing parking retrieval and pickup must not originate a call");
+  // Receptionist shortcuts use the same registered phone, and never dial.
+  const beforeSwitchboard=sipTrace.filter(r=>r.direction==="out"&&r.method==="INVITE").length;
+  await evaluate(`document.querySelector('[data-page="switchboard"]').click();true`);
+  await until(()=>evaluate(`!!document.querySelector('[data-switchboard-dial="102"]')&&!document.getElementById("switchboard-pickup").disabled`),"assigned switchboard and pickup controls");
+  // TURN setup regenerates the snapshot without restarting the engine:
+  // same revision is not sufficient evidence of the applied parking policy.
+  const occupancy=expectRelay?"unknown":"empty";
+  await until(()=>evaluate(`document.querySelectorAll('[data-parking-space][data-occupancy="${occupancy}"]').length===10`),
+    expectRelay?"regenerated-only parking snapshot remains unknown":"native empty assigned parking lot observed");
+  assert.equal(await evaluate(`(()=>{const slots=[...document.querySelectorAll("[data-parking-space]")].map(b=>b.dataset.parkingSpace);
+    const search=document.getElementById("switchboard-search");search.value="102";search.dispatchEvent(new Event("input"));
+    return slots.join(",")==="721,722,723,724,725,726,727,728,729,730"&&document.querySelectorAll(".person-card").length===1&&!!document.querySelector('[data-switchboard-dial="102"]')&&document.querySelector('[data-page="operations_board"]').hidden})()`),true,"Receptionist filtering, assigned parking and role-separated navigation");
+  await evaluate(`document.querySelector('[data-switchboard-dial="102"]').click();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone").hidden&&document.getElementById("webphone-number").value==="102"`),"switchboard prepares extension");
+  await evaluate(`document.querySelector('[data-page="switchboard"]').click();true`);
+  await until(()=>evaluate(`!!document.querySelector('[data-parking-space="721"]:not(:disabled)')`),"assigned parking retrieval shortcut");
+  await evaluate(`document.querySelector('[data-parking-space="721"]').click();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone").hidden&&document.getElementById("webphone-number").value==="721"`),"switchboard prepares parking slot");
+  await evaluate(`document.querySelector('[data-page="switchboard"]').click();true`);
+  await until(()=>evaluate(`!document.getElementById("switchboard-pickup").disabled`),"assigned group pickup shortcut");
+  await evaluate(`document.getElementById("switchboard-pickup").click();true`);
+  await until(()=>evaluate(`!document.getElementById("webphone").hidden&&document.getElementById("webphone-number").value==="*8"`),"switchboard prepares group pickup");
+  assert.equal(nativeContacts(),1,"Switchboard must preserve the existing contact");
+  assert.equal(nativeChannels(),"0","Switchboard preparation must not originate a call");
+  assert.equal(sipTrace.filter(r=>r.direction==="out"&&r.method==="INVITE").length,beforeSwitchboard,"Switchboard must not emit an INVITE");
+
+
+  assert.equal(await evaluate(`(()=>{const field=document.getElementById("webphone-number");
+    document.getElementById("webphone-dial-clear").click();
+    for(const digit of ["1","0","2"])document.querySelector('[data-dial-digit="'+digit+'"]').click();
+    if(field.value!=="102"||document.getElementById("webphone-call").disabled)return false;
+    document.getElementById("webphone-dial-backspace").click();
+    if(field.value!=="10")return false;
+    document.getElementById("webphone-dial-clear").click();
+    return field.value===""&&document.getElementById("webphone-incall").hidden;
+  })()`),true,"Dialpad edits the pending number without originating a call");
   await evaluate(`document.getElementById("webphone-number").value="*43";document.getElementById("webphone-dial").requestSubmit();true`);
   await until(()=>evaluate(`document.getElementById("webphone-status").textContent==="Call connected"`),"native internal echo dialog");
+  assert.equal(await evaluate(`document.getElementById("webphone-park").disabled&&document.getElementById("webphone-prepare-park").disabled&&document.getElementById("webphone-prepare-pickup").disabled&&document.getElementById("webphone-transfer").disabled`),true,"Echo feature dialog cannot park, transfer or prepare another call");
+
+  assert.equal(await evaluate(`document.getElementById("webphone-dial-pad").hidden&&!document.getElementById("webphone-incall").hidden&&[...document.querySelectorAll("[data-dial-digit]")].every(b=>b.disabled)`),true,"In-call DTMF is separated from preparing a dial number");
   assert.equal(await evaluate(`document.getElementById("webphone-call-party").textContent==="Dialed: *43"`),true);
   await until(()=>evaluate(`!document.getElementById("webphone-duration").hidden&&document.getElementById("webphone-duration").textContent.startsWith("Connected ")`),"connected duration visible");
-  const stats=async()=>evaluate(`(async()=>{
-    const pc=window.__pbxTestPeers.at(-1);
-    if(!pc)return null;let dtls=false,rx=0,tx=0,energy=0,selected=null;
-    const report=await pc.getStats();
-    for(const row of report.values()){
-      if(row.type==="transport"&&row.dtlsState==="connected"){
-        dtls=true;
-        const pair=report.get(row.selectedCandidatePairId),local=pair&&report.get(pair.localCandidateId);
-        if(pair?.state==="succeeded" && local)selected={type:local.candidateType,protocol:local.protocol,
-          relayProtocol:local.relayProtocol,address:local.address=== "10.77.88.2"?"expected-relay":undefined,
-          expectedPort:Number.isInteger(local.port)&&local.port>=49160&&local.port<=49200,
-          matchedRelay:[...report.values()].some(c=>c.type==="local-candidate"&&c.candidateType==="relay"&&
-            c.address===local.address&&c.port===local.port&&c.protocol===local.protocol),
-          expectedUrl:local.url==="turns:relay.example.test:5349?transport=tcp"};
-      }
-      if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="inbound-rtp"){rx+=row.packetsReceived||0;energy+=row.totalAudioEnergy||0;}
-      if((row.kind==="audio"||row.mediaType==="audio")&&row.type==="outbound-rtp")tx+=row.packetsSent||0;
-    }
-    const cfg=pc.getConfiguration();
-    return {dtls,rx,tx,energy,selected,policy:cfg.iceTransportPolicy,
-      approvedRelay:cfg.iceServers?.length===1 && [cfg.iceServers[0].urls].flat().length===1 &&
-        [cfg.iceServers[0].urls].flat()[0]==="turns:relay.example.test:5349?transport=tcp",
-      ice:pc.iceConnectionState,connection:pc.connectionState,gathering:pc.iceGatheringState};
-  })()`);
+  await evaluate(`document.querySelector('[data-page="switchboard"]').click();true`);
+  await until(()=>evaluate(`!document.getElementById("phone-dock").hidden&&document.querySelectorAll(".person-card").length>0`),"live call remains on switchboard");
+  assert.equal(await evaluate(`document.querySelectorAll("[data-switchboard-dial],[data-switchboard-transfer]").length===0&&document.getElementById("switchboard-pickup").disabled`),true,"Active feature dialog cannot prepare another call or unsupported transfer");
+  assert.equal(nativeContacts(),1,"Switchboard must not replace the active phone");
+  await evaluate(`document.querySelector('[data-page="portal"]').click();true`);
+  await until(()=>evaluate(`!document.getElementById("phone-dock").hidden&&document.getElementById("webphone").hidden&&!document.getElementById("phone-dock-mute").disabled&&!document.getElementById("phone-dock-hangup").disabled`),"active phone dock away from phone page");
+  assert.equal(nativeContacts(),1,"Workspace navigation must preserve the SIP contact");
+  await evaluate(`document.querySelector('[data-page="webphone"]').click();true`);
+  await until(()=>evaluate(`document.getElementById("phone-dock").hidden&&document.getElementById("webphone-status").textContent==="Call connected"`),"same call on return to phone");
+  assert.equal(nativeContacts(),1,"Returning to phone must not register a second contact");
   let lastStats=null;
   const before=await until(async()=>{const s=await stats();lastStats=s;return s?.dtls&&s.rx>=20&&s.tx>=20&&s.energy>0?s:null;},"DTLS and returned synthetic audio packets",30000).catch(err=>{console.log("Last browser media counters",lastStats);throw err;});
   assert.equal(await evaluate(`(()=>{const selected=document.getElementById("webphone-input").value;return !!selected&&window.__pbxTestPeers.at(-1)?.getSenders().some(s=>s.track?.kind==="audio"&&s.track.getSettings().deviceId===selected)})()`),true,"Native browser sender must use the selected fake microphone");
@@ -385,6 +592,8 @@ try{
   await until(()=>nativeChannels()==="0","native echo channel teardown",45000);
   assert.equal(await evaluate(`document.getElementById("webphone-media").hidden`),true);
   assert.equal(await evaluate(`(()=>{const body=document.getElementById("webphone-recent-calls"),r=body.rows[0];return body.rows.length===1&&r.cells[1].textContent==="Outgoing"&&r.cells[2].textContent==="*43"&&r.cells[3].textContent==="Connected"&&/^\\d+:\\d+(?::\\d+)?$/.test(r.cells[4].textContent)&&!r.querySelector("button")})()`),true,"Connected echo history without feature replay");
+  await until(()=>evaluate(`document.getElementById("webphone-saved-rows").rows.length===1&&!document.getElementById("webphone-history-refresh").disabled`),"saved browser observation");
+  assert.equal(await evaluate(`(()=>{const row=document.getElementById("webphone-saved-rows").rows[0];return row.cells[1].textContent==="Outgoing"&&row.cells[2].textContent==="Redacted outgoing"&&row.cells[3].textContent==="Connected"&&!row.querySelector("button")})()`),true,"Saved echo history redacts feature code and cannot redial");
   if(!expectRelay){
     // Exercise native browser RFC4733 digits through a fixed menu and PIN,
     // never an external number or arbitrary dialplan input.
@@ -452,7 +661,143 @@ try{
   await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"browser deregistration",45000);
   await until(()=>nativeContacts()===0,"native contact removal");
   assert.equal(await evaluate(`document.getElementById("webphone-recent-calls").rows.length===0&&document.getElementById("webphone-clear-calls").disabled`),true,"Disconnect must clear phone session history");
-  console.log("Native browser hangup and deregistration verified");
+  const savedCount=expectRelay?1:4;
+  await until(()=>evaluate(`document.getElementById("webphone-saved-rows").rows.length===${savedCount}&&!document.getElementById("webphone-history-refresh").disabled`),"saved history survives manual disconnect");
+  await evaluate(`document.getElementById("webphone-history-refresh").click();true`);
+  await until(()=>evaluate(`document.getElementById("webphone-saved-rows").rows.length===${savedCount}&&!document.getElementById("webphone-history-clear").disabled`),"saved history reloaded from PBX");
+  await evaluate(`(()=>{const old=window.confirm;window.confirm=()=>true;document.getElementById("webphone-history-clear").click();window.confirm=old;return true})()`);
+  await until(()=>evaluate(`document.getElementById("webphone-saved-rows").rows.length===0&&!document.getElementById("webphone-history-disable").disabled`),"saved observations cleared");
+  await evaluate(`(()=>{const old=window.confirm;window.confirm=()=>true;document.getElementById("webphone-history-disable").click();window.confirm=old;return true})()`);
+  await until(()=>evaluate(`!document.getElementById("webphone-history-enable").disabled&&document.getElementById("webphone-saved-rows").rows.length===0`),"saved history disabled");
+  console.log("Native browser hangup, deregistration, opt-in history, redaction, refresh, clear and disable verified");
+  {
+    // Opt in to two distinct dialogs on the same registered extension. All
+    // calls stay in the isolated synthetic Echo fixture; no carrier access.
+    const click=async id=>evaluate(`document.getElementById(${JSON.stringify(id)}).click();true`);
+    const lineState=(slot,state)=>evaluate(`document.getElementById("webphone-line-${slot}").dataset.state===${JSON.stringify(state)}`);
+    const peerQuiet=index=>evaluate(`(()=>{const pc=window.__pbxTestPeers.at(${index});return !!pc&&[...pc.getSenders(),...pc.getReceivers()].every(e=>!e.track||!e.track.enabled||e.track.readyState==="ended")})()`);
+    const foreground=index=>evaluate(`(()=>{const pc=window.__pbxTestPeers.at(${index});const audio=document.getElementById("webphone-audio");return !!pc&&pc.getSenders().some(s=>s.track?.kind==="audio"&&s.track.enabled)&&pc.getReceivers().some(r=>r.track?.kind==="audio"&&r.track.enabled&&audio.srcObject?.getTracks().includes(r.track))})()`);
+    const verifyAudio=async(index,label)=>{
+      const initial=await until(async()=>{const v=await stats(index);return v?.dtls&&v.rx>=20&&v.tx>=20&&v.energy>0?v:null;},label+" encrypted echo media",30000);
+      const relayStart=expectRelay?relayMediaPackets():0;
+      await sleep(1200);
+      const final=await stats(index);
+      assert.ok(final.dtls&&final.rx>initial.rx&&final.tx>initial.tx&&final.energy>initial.energy,label+" two-way audio continues");
+      assert.equal(await foreground(index),true,label+" is the selected media stream");
+      if(expectRelay){
+        assert.equal(final.policy,"relay");assert.equal(final.approvedRelay,true);
+        assert.ok(["relay","prflx"].includes(final.selected?.type),label+" uses relay allocation");
+        assert.equal(final.selected?.address,"expected-relay");
+        assert.equal(final.selected?.relayProtocol,"tls");assert.equal(final.selected?.expectedUrl,true);
+        assert.equal(final.selected?.protocol,"udp");
+        if(final.selected.type==="relay")assert.equal(final.selected.expectedPort,true);
+        assert.equal(await evaluate(`window.__pbxIceEvents.some(e=>e.peer===${index}&&e.approvedRelayAllocation)`),true,label+" gathered its own approved TLS relay candidate");
+        assert.ok(relayMediaPackets()-relayStart>=10,label+" native TURN egress increases");
+      }
+    };
+    await evaluate(`document.getElementById("webphone-two-lines").checked=true;
+      document.getElementById("webphone-password").value=${JSON.stringify(fixture.sip)};
+      document.getElementById("webphone-signin").requestSubmit();true`);
+    await until(()=>nativeContacts()===1,"two-line mode single SIP contact",45000);
+    await until(()=>evaluate(`!document.getElementById("webphone-lines").hidden&&!document.getElementById("webphone-call").disabled`),"two-line registration");
+    const first=await evaluate("window.__pbxTestPeers.length");
+    const dialEcho=()=>evaluate(`document.getElementById("webphone-number").value="*43";document.getElementById("webphone-dial").requestSubmit();true`);
+    await dialEcho();
+    await until(()=>lineState(1,"active"),"first two-line outgoing call",45000);
+    await verifyAudio(first,"first dialog");
+    const second=await evaluate("window.__pbxTestPeers.length");
+    if(!expectRelay){
+      await qualifyBrowserContact();
+      nativeCli("channel originate PJSIP/101 application Echo");
+      await until(()=>lineState(2,"incoming"),"second dialog waiting",45000);
+    }
+    assert.equal(await evaluate(`document.getElementById("webphone-line-2").disabled`),true,"Cannot switch away from an unheld foreground");
+    assert.equal(nativeContacts(),1,"Two dialogs use one registration");
+    await click("webphone-hold");await until(()=>lineState(1,"held"),"confirmed first hold");
+    assert.equal(await peerQuiet(first),true,"Held first dialog is locally silent");
+    assert.equal(await evaluate(`document.getElementById("webphone-audio").srcObject===null`),true,"Held audio is detached");
+    await click("webphone-line-2");
+    if(expectRelay)await dialEcho();else await click("webphone-answer");
+    await until(()=>lineState(2,"active"),"second dialog connected",45000);
+    await verifyAudio(second,"second dialog");
+    assert.equal(await peerQuiet(first),true,"First dialog remains locally silent while second is live");
+    assert.equal(nativeChannels(),"2","Two independent native Echo channels");
+    await evaluate(`document.querySelector('[data-page="portal"]').click();true`);
+    await until(()=>evaluate(`!document.getElementById("phone-dock").hidden&&!document.getElementById("phone-dock-lines").hidden&&
+      document.getElementById("phone-dock-line-2").dataset.state==="active"&&document.getElementById("phone-dock-line-1").dataset.state==="held"`),"both lines remain visible in the persistent dock");
+    assert.equal(await evaluate(`document.getElementById("phone-dock-line-1").disabled`),true,"Dock also requires holding the foreground");
+    await click("phone-dock-hold");await until(()=>lineState(2,"held"),"confirmed second hold from the dock");
+    await click("phone-dock-line-1");await click("phone-dock-hold");
+    await until(()=>lineState(1,"active"),"confirmed first resume from the dock");
+    await verifyAudio(first,"resumed first dialog");
+    assert.equal(nativeContacts(),1,"Dock line switching preserves the single registration");
+    await evaluate(`document.querySelector('[data-page="webphone"]').click();true`);
+    await until(()=>evaluate(`document.getElementById("phone-dock").hidden&&!document.getElementById("webphone").hidden&&
+      document.getElementById("webphone-line-1").getAttribute("aria-pressed")==="true"`),"phone selection follows persistent dock");
+    assert.equal(await peerQuiet(second),true,"Second remains locally silent");
+    await click("webphone-hangup");await until(()=>lineState(1,"idle"),"first dialog ended");
+    await until(()=>nativeChannels()==="1","other native channel remains");
+    assert.equal(await lineState(2,"held"),true,"Other dialog does not automatically resume");
+    assert.equal(await peerQuiet(second),true);
+    const third=await evaluate("window.__pbxTestPeers.length");
+    await dialEcho();await until(()=>lineState(1,"active"),"new outgoing on freed line",45000);
+    await verifyAudio(third,"reused first slot");
+    assert.equal(await peerQuiet(second),true);
+    await click("webphone-hangup");await until(()=>lineState(1,"idle"),"reused line ended");
+    await click("webphone-line-2");await click("webphone-hold");
+    await until(()=>lineState(2,"active"),"second explicit resume");
+    await verifyAudio(second,"resumed second dialog");
+    await click("webphone-hangup");await until(()=>lineState(2,"idle"),"second dialog ended");
+    await until(()=>nativeChannels()==="0","both native channels torn down",45000);
+    assert.equal(await evaluate(`document.getElementById("webphone-recent-calls").rows.length`),3,"Each completed dialog has one history row");
+    await click("webphone-disconnect");await until(()=>nativeContacts()===0,"two-line deregistration",45000);
+    await until(()=>evaluate(`!document.getElementById("webphone-connect").disabled`),"two-line disconnect completes",45000);
+    console.log("Native two-line "+(expectRelay?"relay-only outbound":"direct waiting")+", hold, explicit switch/resume, slot reuse, independent encrypted echo, one SIP contact and teardown passed");
+  }
+
+  if(!expectRelay){
+    // Verify real queue-operations navigation on the same disposable engine.
+    // No caller is queued and no external call or provider is involved.
+    const signOut=async()=>{
+      await evaluate(`document.getElementById("logout").click();true`);
+      await until(()=>evaluate(`document.readyState==="complete"&&document.getElementById("login")?.hidden===false`),"signed out browser");
+    };
+    const signIn=async(name,password)=>{
+      await evaluate(`(()=>{const f=document.getElementById("account-login");f.elements.username.value=${JSON.stringify(name)};
+        f.elements.password.value=${JSON.stringify(password)};f.requestSubmit();return true})()`);
+      await until(()=>evaluate(`document.getElementById("shell")?.hidden===false`),"operations sign-in");
+    };
+    const openOperations=async()=>{
+      await evaluate(`document.querySelector('[data-page="operations_board"]').click();true`);
+      await until(()=>evaluate(`document.getElementById("operations-waiting").textContent==="0"&&
+        document.querySelectorAll("#supervisor-table tbody tr").length===2&&
+        document.getElementById("supervisor-status").textContent.startsWith("Membership observed")`),"native queue board and membership",45000);
+    };
+    await signOut();await signIn("web-operator",fixture.operator_account);await openOperations();
+    assert.equal(await evaluate(`document.querySelectorAll("#supervisor-table button").length===0&&document.querySelector('[data-page="switchboard"]').hidden`),true,"Operations monitor may view but cannot change membership");
+    assert.equal(await evaluate(`(()=>{const s=document.getElementById("operations-queue");s.value="221";s.dispatchEvent(new Event("change"));
+      return document.querySelectorAll("#supervisor-table tbody tr").length===1&&document.querySelectorAll("#queue-wallboard-table tbody tr").length===1})()`),true,"Queue filter scopes both reports");
+    await evaluate(`document.querySelector('[data-page="queue_report"]').click();true`);
+    assert.equal(await evaluate(`document.querySelectorAll("#supervisor-table tbody tr").length===0&&document.getElementById("operations-waiting").textContent==="—"`),true,"Leaving operations clears live reports");
+    await signOut();await signIn("web-admin",fixture.admin_account);await openOperations();
+    await evaluate(`(()=>{const s=document.getElementById("operations-queue");s.value="221";s.dispatchEvent(new Event("change"));return true})()`);
+    assert.equal(await evaluate(`(()=>{const b=[...document.querySelectorAll("#supervisor-table button")].find(b=>b.textContent==="Pause");
+      if(!b)return false;const old=window.confirm;let asked=false;window.confirm=()=>{asked=true;return false};b.click();window.confirm=old;return asked})()`),true,"Administrator action requires explicit confirmation");
+    assert.equal(await evaluate(`(()=>{const b=[...document.querySelectorAll("#supervisor-table button")].find(b=>b.textContent==="Pause");
+      if(!b)return false;const old=window.confirm;window.confirm=()=>true;b.click();window.confirm=old;return true})()`),true);
+    await until(()=>evaluate(`document.getElementById("supervisor-operation").textContent==="Queue operation verified by the engine."&&
+      [...document.querySelectorAll("#supervisor-table button")].some(b=>b.textContent==="Resume")`),"native supervisor pause receipt",45000);
+    await evaluate(`(()=>{const s=document.getElementById("operations-queue");s.value="221";s.dispatchEvent(new Event("change"));
+      const b=[...document.querySelectorAll("#supervisor-table button")].find(b=>b.textContent==="Resume");if(!b)return false;
+      const old=window.confirm;window.confirm=()=>true;b.click();window.confirm=old;return true})()`);
+    await until(()=>evaluate(`document.getElementById("supervisor-operation").textContent==="Queue operation verified by the engine."&&
+      [...document.querySelectorAll("#supervisor-table button")].some(b=>b.textContent==="Pause")`),"native supervisor resume receipt",45000);
+    assert.equal(nativeChannels(),"0","Queue management does not originate calls");
+    await signOut();
+    console.log("Native operator read-only board, queue filtering, admin confirmation and engine-verified pause/resume passed");
+  }
+
+  } // internal-only direct/relay scenario
 }catch(err){
   console.log("Sanitized browser SIP transaction trace",JSON.stringify(sipTrace));
   console.log("Sanitized browser signaling diagnostic codes",JSON.stringify(signalingTrace),{optionsAnswered});

@@ -21,7 +21,7 @@ class VolumeBackupTests(unittest.TestCase):
                 (src/name).mkdir(parents=True);(dst/name).mkdir(parents=True)
                 (src/name/"fixture").write_bytes(name.encode())
             with sqlite3.connect(src/"state"/"pbx.sqlite3") as c:
-                c.executescript("CREATE TABLE settings(value TEXT); INSERT INTO settings VALUES ('test-data-only'); CREATE TABLE account_sessions(token TEXT); INSERT INTO account_sessions VALUES ('secret'); CREATE TABLE enrollments(token TEXT); INSERT INTO enrollments VALUES ('secret'); CREATE TABLE chat_messages(body TEXT); INSERT INTO chat_messages VALUES ('old private message'); CREATE TABLE chat_members(member TEXT); INSERT INTO chat_members VALUES ('old member');")
+                c.executescript("CREATE TABLE settings(value TEXT); INSERT INTO settings VALUES ('test-data-only'); CREATE TABLE account_sessions(token TEXT); INSERT INTO account_sessions VALUES ('secret'); CREATE TABLE enrollments(token TEXT); INSERT INTO enrollments VALUES ('secret'); CREATE TABLE chat_messages(body TEXT); INSERT INTO chat_messages VALUES ('old private message'); CREATE TABLE chat_members(member TEXT); INSERT INTO chat_members VALUES ('old member'); CREATE TABLE accounts(mfa_pending TEXT,mfa_pending_until INTEGER,private_call_journal TEXT); INSERT INTO accounts VALUES ('pending',1,'private observations');")
             (src/"generated"/"revision-1").mkdir()
             (src/"generated"/"revision-1"/"data").write_text("snapshot")
             (src/"generated"/"current").symlink_to("revision-1",target_is_directory=True)
@@ -56,6 +56,7 @@ class VolumeBackupTests(unittest.TestCase):
                 self.assertEqual(c.execute("SELECT COUNT(*) FROM enrollments").fetchone()[0],0)
                 self.assertEqual(c.execute("SELECT COUNT(*) FROM chat_messages").fetchone()[0],0)
                 self.assertEqual(c.execute("SELECT COUNT(*) FROM chat_members").fetchone()[0],0)
+                self.assertEqual(c.execute("SELECT private_call_journal FROM accounts").fetchone()[0],"{}")
             with self.assertRaises(ValueError):restore(dst,archive,PASSPHRASE)
 
     def test_inbox_scope_roundtrip_and_wrong_scope_before_extraction(self):

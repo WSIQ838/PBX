@@ -51,6 +51,7 @@ class Store:
         return sqlite3.connect(self.path, timeout=15)
 
     allow_live_messaging = True
+    browser_history_supported = False
     message_order = "rowid"
     session_order = "rowid"
     chat_order = "rowid"
@@ -67,9 +68,10 @@ class Store:
         with self.connect() as c:
             c.executescript(ddl)
             existing={r[1] for r in c.execute("PRAGMA table_info(accounts)")}
-            for field in ("directory_favorites","private_contacts"):
+            for field,default in (("directory_favorites","[]"),("private_contacts","[]"),("private_call_journal","{}")):
                 if field not in existing:
-                    c.execute("ALTER TABLE accounts ADD COLUMN "+field+" TEXT NOT NULL DEFAULT '[]'")
+                    c.execute("ALTER TABLE accounts ADD COLUMN "+field+" TEXT NOT NULL DEFAULT '"+default+"'")
+        self.browser_history_supported=True
 
     def account_connection(self):
         c=self.connect()
@@ -360,7 +362,7 @@ class Store:
                 directory.chmod(0o755)
                 # The engine container mounts this Linux named volume read-only.
                 # Asterisk is a different UID. Only containers with this volume can read it.
-                for name, data in {**files, "revision.json": json.dumps({"revision": current, "sip_security":network.sip_security,"network":network.model_dump()}), "supervisor-policy.json":json.dumps(supervisor),"queue-wallboard-policy.json":json.dumps(wallboard),"live-call-policy.json":json.dumps({"revision":current,"members":config.active_call_members}),"conference-policy.json":json.dumps({"revision":current,"rooms":[r.number for r in config.conferences if r.moderator_controls],"participant_rooms":{r.number:sorted(set(r.members)-set(r.hosts)) for r in config.conferences if r.moderator_participant_removal or r.moderator_participant_audio},"removal_rooms":[r.number for r in config.conferences if r.moderator_participant_removal],"audio_rooms":[r.number for r in config.conferences if r.moderator_participant_audio]}),"queue-agent-policy.json":json.dumps({q.number:q.members for q in config.queues if q.agent_statistics}),"queue-history-policy.json":json.dumps({q.number:(q.members if q.agent_statistics else []) for q in config.queues if q.historical_statistics}),"voicemail-web.json":json.dumps({"mailboxes":[m.extension for m in config.mailboxes if m.web_access]}),"voicemail-management.json":json.dumps({"revision":current,"mailboxes":[m.extension for m in config.mailboxes if m.web_access and m.web_manage]}),"recording-policy.json":json.dumps({"revision":current,"allow_deletion":config.recording.allow_deletion,"retention_days":config.recording.retention_days,"enabled":config.recording.enabled,"notice":config.recording.prompt if config.recording.enabled else "","queue_notices":[config.recording.queue_consent_prompt,config.recording.queue_agent_prompt] if config.recording.queue_numbers else []}),"voicemail-email.json":json.dumps({"recipients":{m.email:all(x.email_attachment for x in config.mailboxes if x.email==m.email) for m in config.mailboxes if m.email}})}.items():
+                for name, data in {**files, "revision.json": json.dumps({"revision": current, "sip_security":network.sip_security,"network":network.model_dump()}), "supervisor-policy.json":json.dumps(supervisor),"queue-wallboard-policy.json":json.dumps(wallboard),"parking-status-policy.json":json.dumps({"revision":current,"lots":[str(base) for base in sorted(config.parking_map())]}),"live-call-policy.json":json.dumps({"revision":current,"members":config.active_call_members}),"conference-policy.json":json.dumps({"revision":current,"rooms":[r.number for r in config.conferences if r.moderator_controls],"participant_rooms":{r.number:sorted(set(r.members)-set(r.hosts)) for r in config.conferences if r.moderator_participant_removal or r.moderator_participant_audio},"removal_rooms":[r.number for r in config.conferences if r.moderator_participant_removal],"audio_rooms":[r.number for r in config.conferences if r.moderator_participant_audio]}),"queue-agent-policy.json":json.dumps({q.number:q.members for q in config.queues if q.agent_statistics}),"queue-history-policy.json":json.dumps({q.number:(q.members if q.agent_statistics else []) for q in config.queues if q.historical_statistics}),"voicemail-web.json":json.dumps({"mailboxes":[m.extension for m in config.mailboxes if m.web_access]}),"voicemail-management.json":json.dumps({"revision":current,"mailboxes":[m.extension for m in config.mailboxes if m.web_access and m.web_manage]}),"recording-policy.json":json.dumps({"revision":current,"allow_deletion":config.recording.allow_deletion,"retention_days":config.recording.retention_days,"enabled":config.recording.enabled,"notice":config.recording.prompt if config.recording.enabled else "","queue_notices":[config.recording.queue_consent_prompt,config.recording.queue_agent_prompt] if config.recording.queue_numbers else []}),"voicemail-email.json":json.dumps({"recipients":{m.email:all(x.email_attachment for x in config.mailboxes if x.email==m.email) for m in config.mailboxes if m.email}})}.items():
                     target = directory / name
                     target.write_text(data, encoding="utf-8")
                     target.chmod(0o644)

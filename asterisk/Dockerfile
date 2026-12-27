@@ -12,6 +12,7 @@ COPY start.sh /usr/local/bin/pbx-start
 COPY stage_snapshot.py /usr/local/bin/stage_snapshot.py
 COPY voice_mirror.py /usr/local/bin/voice_mirror.py
 COPY queue_wallboard_worker.py /usr/local/bin/queue_wallboard_worker.py
+COPY parking_worker.py /usr/local/bin/parking_worker.py
 COPY queue_summary.py /usr/local/bin/queue_summary.py
 COPY queue_history.py /usr/local/bin/queue_history.py
 COPY queue_cohort.py /usr/local/bin/queue_cohort.py
@@ -25,5 +26,5 @@ COPY recording_delete_worker.py /usr/local/bin/recording_delete_worker.py
 COPY recording_worker.py /usr/local/bin/pbx-recordings
 RUN chmod 755 /usr/local/bin/pbx-start /usr/local/bin/pbx-voicemail-mail /usr/local/bin/pbx-recordings
 USER asterisk
-EXPOSE 5060/udp 5061/tcp 8089/tcp 10000-10200/udp
+EXPOSE 5060/udp 5061/tcp 5063/tcp 8089/tcp 10000-10200/udp
 CMD ["/usr/local/bin/pbx-start"]

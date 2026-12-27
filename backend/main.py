@@ -16,13 +16,14 @@ from store import Store, Conflict, StoreUnavailable
 from history import recent_calls, filter_calls, csv_report
 from call_archive import ArchiveUnavailable, CallArchive
 from postgres_cdr import select_archive
-from engine_status import engine_status, deployment_status
+from engine_status import engine_status, deployment_status, dashboard_summary
 from presence import coarse_presence
 from calendar_presence import CalendarPresence,CalendarConsent,CalendarSignal,CalendarDenied,CalendarLimited
 from branch_fleet import BranchFleet,SiteWrite,SiteAction,BranchReport,FleetDenied,FleetLimited
 from branch_delivery import BranchDelivery,DeliveryIssue,DeliveryStage,DeliveryAction
 from queue_report import queue_report
 from queue_wallboard import report as queue_wallboard_report
+from parking_status import report as parking_status_report
 from queue_history_report import report as queue_history_report, csv_export as queue_history_csv, period_csv_export as queue_period_csv
 from queue_hourly_report import report as queue_hourly_report, csv_export as queue_hourly_csv
 from queue_cohort_report import report as queue_cohort_report, csv_export as queue_cohort_csv
@@ -48,6 +49,7 @@ from delivery_receipts import observations as delivery_observations
 from personal_messaging import PersonalMessaging, LineAssign, LineRevoke, LineSend, LineUnavailable
 from internal_chat import InternalChat, ChatMembership, ChatSend, ChatRead, ChatUnavailable, ChatConflict, ChatLimited
 from oidc import OIDC, OIDCConfig, Binding, Complete, read_config as read_oidc_config, read_secret as read_oidc_secret, provider_json as oidc_transport_default, COOKIE_FLOW, COOKIE_PROOF, FLOW_TTL, PROOF_TTL
+from browser_journal import BrowserJournal, JournalRecord, JournalChange, JournalUnavailable, JournalConflict
 from accounts import (Accounts, Principal, AuthError, RateLimited, Login, AccountWrite, AccountTarget,
                       PasswordChange, MFAStart, MFAConfirm, PortalChange, FavoriteChange, AvailabilityChange, ContactWrite, ContactRemove, ContactConflict, DirectoryImport, DirectoryImportApply, PrivateContactImportApply)
 
@@ -142,6 +144,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     if branch_delivery_enabled and not branch_fleet_enabled:
         raise RuntimeError("Branch delivery requires enabled private branch fleet")
     accounts = Accounts(store)
+    browser_journal=BrowserJournal(store)
     branch_fleet=BranchFleet(store,branch_fleet_enabled,mfa_policy)
     branch_delivery=BranchDelivery(store,branch_fleet,branch_delivery_enabled)
     calendar_presence=CalendarPresence(store,calendar_presence_enabled,mfa_policy)
@@ -155,12 +158,18 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     oidc=OIDC(oidc_config,oidc_secret,accounts,oidc_transport) if oidc_config else None
 
 
-    def session_actor(authorization: str = Header(default="")):
+    def resolve_actor(authorization: str, *, touch: bool):
         if hmac.compare_digest(authorization.encode(), ("Bearer " + token).encode()):
             return Principal("local-recovery","admin",recovery=True)
         if authorization.startswith("Bearer "):
-            return accounts.resolve(authorization[7:])
+            return accounts.resolve(authorization[7:],touch=touch)
         raise AuthError("Invalid administration token or session")
+
+    def session_actor(authorization: str = Header(default="")):
+        return resolve_actor(authorization,touch=True)
+
+    def read_only_actor(authorization: str = Header(default="")):
+        return resolve_actor(authorization,touch=False)
 
     def needs_mfa(actor: Principal):
         return (not actor.recovery and not actor.mfa and
@@ -223,6 +232,12 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             try:await asyncio.to_thread(calendar_presence.cleanup)
             except Exception:pass
 
+    async def prune_browser_history():
+        while True:
+            try:await asyncio.to_thread(browser_journal.cleanup)
+            except Exception:pass  # Retry on the next interval; never log private contents.
+            await asyncio.sleep(3600)
+
     @asynccontextmanager
     async def lifespan(_app):
         if scheduled_backup: scheduled_backup.start(store)
@@ -230,8 +245,12 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         cleanup=asyncio.create_task(prune_message_history()) if messaging and messaging.history else None
         chat_cleanup=asyncio.create_task(prune_internal_chat()) if chat.enabled else None
         calendar_cleanup=asyncio.create_task(prune_calendar_presence()) if calendar_presence.enabled else None
+        journal_cleanup=asyncio.create_task(prune_browser_history()) if browser_journal.supported else None
         try: yield
         finally:
+            if journal_cleanup:
+                journal_cleanup.cancel()
+                with suppress(asyncio.CancelledError):await journal_cleanup
             if calendar_cleanup:
                 calendar_cleanup.cancel()
                 with suppress(asyncio.CancelledError):await calendar_cleanup
@@ -255,7 +274,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             # Bearer auth plus no CORS; reject cross-origin browser mutations.
             if request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
                 return JSONResponse({"detail": "Cross-origin request rejected"}, 403)
-        if request.url.path.startswith(("/api/portal/chat","/api/portal/sms","/api/messaging/owner","/api/conference-bookings/preview-calendar","/api/portal/calendar-presence","/api/calendar-presence","/api/branch-fleet","/api/enrollments/batch/")) and request.method in ("POST","PUT"):
+        if request.url.path.startswith(("/api/portal/webphone/history","/api/portal/chat","/api/portal/sms","/api/messaging/owner","/api/conference-bookings/preview-calendar","/api/portal/calendar-presence","/api/calendar-presence","/api/branch-fleet","/api/enrollments/batch/")) and request.method in ("POST","PUT"):
             try:size=int(request.headers.get("content-length","-1"))
             except ValueError:size=-1
             if not 0 < size <= 8192:
@@ -679,9 +698,11 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         return {"status":"sign_in_again"}
 
     def phone_profile(phone):
+        try:security,host,port=network.phone_connection(phone)
+        except ValueError:raise HTTPException(409,"Assigned TLS desk overlay is not enabled")
         return {"extension":phone.number,"display_name":phone.name,"auth_username":phone.number,
-                "advertised_host":network.external_host,"port":network.sip_port,"transport":{"tls-srtp":"TLS","wss-dtls":"WSS","udp":"UDP"}[network.sip_security],
-                "media_security":{"tls-srtp":"SRTP (SDES required)","wss-dtls":"DTLS-SRTP","udp":"Unencrypted RTP"}[network.sip_security],
+                "advertised_host":host,"port":port,"transport":{"tls-srtp":"TLS","wss-dtls":"WSS","udp":"UDP"}[security],
+                "media_security":{"tls-srtp":"SRTP (SDES required)","wss-dtls":"DTLS-SRTP","udp":"Unencrypted RTP"}[security],
                 "codecs":["PCMU","PCMA"],"dtmf":"RFC4733","max_contacts":1}
 
     @app.get("/api/device-inventory")
@@ -771,11 +792,7 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:return store.rotate_sip_passwords(body.revision,body.extensions,body.preview_digest,actor.username)
         except ValueError:raise HTTPException(422,"Invalid phone selection or rotation")
 
-    def portal_state(actor,secure=False,authorization=""):
-        rev, config = store.read()
-        phone = next((e for e in config.extensions if e.number==actor.extension),None)
-        if not phone:
-            raise HTTPException(404,"Assigned phone extension not found")
+    def directory_snapshot(actor,rev,config,secure=False,authorization=""):
         opted={e.number for e in config.extensions if e.share_presence}
         presence=coarse_presence(telemetry_path,store.generated,rev,network.model_dump(),opted)
         try:
@@ -783,12 +800,22 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
             declared=accounts.availability(actor,rev)
             calendar_signals=calendar_presence.directory(actor,authorization,rev) if secure else {}
         except (ValueError,ContactConflict,CalendarDenied):raise HTTPException(409,"Account or configuration changed; refresh")
+        return [{"number":e.number,"name":e.name,"favorite":e.number in favorites,
+                 "presence":presence.get(e.number,"unknown") if e.share_presence else "private",
+                 "declared_availability":declared.get(e.number),"calendar_availability":calendar_signals.get(e.number)}
+                for e in config.extensions]
+
+    def portal_state(actor,secure=False,authorization=""):
+        rev, config = store.read()
+        phone = next((e for e in config.extensions if e.number==actor.extension),None)
+        if not phone:
+            raise HTTPException(404,"Assigned phone extension not found")
+        directory=directory_snapshot(actor,rev,config,secure,authorization)
+        mine=next(e for e in directory if e["number"]==phone.number)
         return {"revision":rev,"generated_revision":store.generated_revision(),
                 "extension":phone.model_dump(exclude={"password"}), "phone_profile":phone_profile(phone), "web_voicemail":any(m.extension==phone.number and m.web_access for m in config.mailboxes),
-                "directory":[{"number":e.number,"name":e.name,"favorite":e.number in favorites,
-                              "presence":presence.get(e.number,"unknown") if e.share_presence else "private",
-                              "declared_availability":declared.get(e.number),"calendar_availability":calendar_signals.get(e.number)} for e in config.extensions],
-                "my_availability":declared.get(phone.number),"calendar_presence_enabled":bool(secure and calendar_presence.enabled),
+                "directory":directory,
+                "my_availability":mine["declared_availability"],"calendar_presence_enabled":bool(secure and calendar_presence.enabled),
                 "blf_targets":[{"number":e.number,"name":e.name,"share_blf":e.share_blf}
                     for e in config.extensions if e.number in phone.blf_targets],
                 "conference_bookings":conference_bookings(config,phone.number),
@@ -979,24 +1006,117 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except ContactConflict:raise HTTPException(409,"Directory or import changed; preview again")
         except ValueError:raise HTTPException(422,"Import invalid, unchanged, conflicting or exceeds directory capacity")
 
-    @app.get("/api/portal/webphone")
-    def webphone_profile(request: Request, actor: Principal = Depends(personal)):
+    def webphone_binding(request: Request, actor: Principal, current=None):
         if request.url.scheme!="https" or network.sip_security!="wss-dtls":
             raise HTTPException(403,"Browser calling requires the private HTTPS WebRTC deployment")
-        rev, cfg=store.read()
-        if not any(e.number==actor.extension for e in cfg.extensions):
+        rev,cfg=store.read() if current is None else current
+        phone=next((e for e in cfg.extensions if e.number==actor.extension),None)
+        if phone is None:
             raise HTTPException(404,"Assigned extension not found")
+        if phone.device_transport=="desk-tls":
+            raise HTTPException(403,"This extension is assigned to a TLS desk phone")
         try:
             snapshot=json.loads((store.generated/"current"/"revision.json").read_text())
         except (OSError,ValueError):
             snapshot={}
         if snapshot.get("revision")!=rev or snapshot.get("network")!=network.model_dump():
             raise HTTPException(409,"Generate the current WebRTC configuration and restart the engine first")
-        ice=ice_profile(network.turn_url,turn_secret,actor.extension,network.turn_relay_only) if turn_secret is not None else {
-            "ice_servers":[],"ice_transport_policy":"all","turn_expires_at":None}
+        # A newly generated paid-call policy is not yet the running dialplan.
+        # Require recent, exact startup identity in the experimental mixed
+        # deployment, including lease renewals, without changing the default
+        # internal-only direct/relay workflow.
+        if (network.allow_secure_carriers or network.allow_desk_tls) and deployment_status(
+            telemetry_path,store.generated,rev,network.model_dump())["status"]!="startup-matched":
+            raise HTTPException(409,"Apply the current mixed encrypted configuration and confirm engine startup before connecting")
+        # Saved policy only: Asterisk still decides whether the actual dialog
+        # has transfer/parking bridge permissions. Forwarded destinations and
+        # service dialogs are deliberately omitted from quick-code controls.
+        mailboxes={m.extension for m in cfg.mailboxes}
+        direct=sorted(e.number for e in cfg.extensions if e.number!=phone.number and e.forward_mode=="off"
+                      and not e.do_not_disturb and e.number not in mailboxes)
+        lot=next(((base,l) for base,l in cfg.parking_map().items() if phone.number in l.members),None)
+        parking_slots=[str(n) for n in range(lot[0]+1,lot[0]+11)] if lot else []
+        parking_targets=sorted(e.number for e in cfg.extensions if lot and not phone.internal_transfer
+                               and e.number in lot[1].members and e.number in direct and not e.internal_transfer)
+        external=sorted({form for r in cfg.outbound if r.extension==phone.number and r.mode!="disabled"
+                         and (r.number_format!="international-e164" or cfg.outbound_admission.international_enabled)
+                         for form in r.dial_forms()}) if network.allow_secure_carriers else []
+        features={"external_dial_numbers":external,"native_refer_targets":sorted(e.number for e in cfg.extensions if e.number!=phone.number) if phone.native_refer else [],
+                  "dtmf_transfer":phone.internal_transfer,
+                  "dtmf_transfer_targets":direct if phone.internal_transfer else [],
+                  "parking_slots":parking_slots,"parking_targets":parking_targets,
+                  "pickup":bool(phone.pickup_group)}
         return {"extension":actor.extension,"aor":f"sip:{actor.extension}@{network.external_host}",
                 "sip_domain":network.external_host,"wss_url":f"wss://{network.external_host}:{network.sip_port}/ws",
-                "media_security":"DTLS-SRTP","generated_revision":rev,**ice}
+                "media_security":"DTLS-SRTP","generated_revision":rev,
+                "ice_transport_policy":"relay" if network.turn_relay_only else "all","call_features":features}
+
+    @app.get("/api/portal/webphone")
+    def webphone_profile(request: Request, actor: Principal = Depends(personal)):
+        binding=webphone_binding(request,actor)
+        ice=ice_profile(network.turn_url,turn_secret,actor.extension,network.turn_relay_only) if turn_secret is not None else {
+            "ice_servers":[],"ice_transport_policy":"all","turn_expires_at":None}
+        return {**binding,**ice}
+
+    @app.get("/api/portal/webphone/lease")
+    def webphone_lease(request: Request, actor: Principal=Depends(read_only_actor)):
+        # No credentials are issued and idle expiry is not extended by a
+        # background permission check. Local recovery and other roles cannot
+        # authenticate as an assigned webphone user.
+        if actor.recovery or needs_mfa(actor) or actor.role!="user":
+            raise HTTPException(403,"Assigned extension account required")
+        return webphone_binding(request,actor)
+
+    @app.get("/api/portal/switchboard")
+    def receptionist_switchboard(request:Request,actor:Principal=Depends(read_only_actor),authorization:str=Header(default="")):
+        # Background refresh must not keep a session alive. Return only the
+        # existing consented directory metadata and assigned phone policy.
+        if actor.recovery or needs_mfa(actor) or actor.role!="user" or request.url.scheme!="https":
+            raise HTTPException(403,"Assigned extension HTTPS account required")
+        rev,cfg=store.read()
+        if not any(e.number==actor.extension for e in cfg.extensions):
+            raise HTTPException(404,"Assigned phone extension not found")
+        directory=directory_snapshot(actor,rev,cfg,True,authorization)
+        features=None
+        try:features=webphone_binding(request,actor,(rev,cfg))["call_features"]
+        except HTTPException as exc:
+            if exc.status_code not in (403,409):raise
+        parking=parking_status_report(store,telemetry_path.with_name("parking-status.json"),rev,cfg,actor.extension)
+        # Discard snapshots spanning configuration or account/session changes.
+        if store.read()[0]!=rev or resolve_actor(authorization,touch=False)!=actor:
+            raise HTTPException(409,"Account or configuration changed; refresh")
+        return {"revision":rev,"extension":actor.extension,"directory":directory,
+                "calendar_presence_enabled":calendar_presence.enabled,
+                "phone_ready":features is not None,"call_features":features,"parking":parking}
+
+    def journal_actor(request:Request,actor:Principal=Depends(read_only_actor)):
+        if actor.recovery or needs_mfa(actor) or actor.role!="user" or request.url.scheme!="https":
+            raise HTTPException(403,"Assigned extension HTTPS account required")
+        return actor
+
+    @app.get("/api/portal/webphone/history")
+    def own_browser_history(request:Request,actor:Principal=Depends(journal_actor),authorization:str=Header(default="")):
+        return browser_journal.read(actor,authorization)
+
+    @app.put("/api/portal/webphone/history")
+    def change_browser_history(body:JournalChange,request:Request,actor:Principal=Depends(journal_actor),authorization:str=Header(default="")):
+        if body.action=="enable":webphone_binding(request,actor)
+        return browser_journal.change(actor,authorization,body)
+
+    @app.post("/api/portal/webphone/history")
+    def append_browser_history(body:JournalRecord,request:Request,actor:Principal=Depends(journal_actor),authorization:str=Header(default="")):
+        binding=webphone_binding(request,actor)
+        if binding["generated_revision"]!=body.revision:
+            raise JournalConflict("Phone configuration changed")
+        return browser_journal.record(actor,authorization,body)
+
+    @app.exception_handler(JournalConflict)
+    async def browser_history_conflict(_request,exc):
+        return JSONResponse({"detail":str(exc)},409,headers={"Cache-Control":"no-store"})
+
+    @app.exception_handler(JournalUnavailable)
+    async def browser_history_unavailable(_request,exc):
+        return JSONResponse({"detail":str(exc)},503,headers={"Cache-Control":"no-store"})
 
     def own_web_mailbox(actor):
         _,cfg=store.read()
@@ -1128,9 +1248,27 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         try:return conference_receipt(store,telemetry_path.with_name("conferences.json"),identifier)
         except FileNotFoundError:raise HTTPException(404,"Conference operation not available")
 
+    @app.get("/api/operations/queue-board")
+    def operations_board(actor: Principal=Depends(read_only_actor),authorization:str=Header(default="")):
+        if needs_mfa(actor) or actor.role not in ("admin","operator"):
+            raise HTTPException(403,"Operations permission required")
+        # Two independently observed reports. Never merge mismatched revisions
+        # or claim the wallboard and membership readings were simultaneous.
+        rev,_=store.read()
+        snapshot=(store.generated/"current").resolve()
+        wall=queue_wallboard_report(store,telemetry_path.with_name("queue-wallboard.json"))
+        members=supervisor_available(store,telemetry_path.with_name("supervisor.json"))
+        if wall["revision"]!=rev or members["revision"]!=rev or store.read()[0]!=rev or (store.generated/"current").resolve()!=snapshot or resolve_actor(authorization,touch=False)!=actor:
+            raise HTTPException(409,"Queue configuration changed; refresh")
+        return {"revision":rev,"wallboard":wall,"membership":members,"can_control":actor.role=="admin"}
+
     @app.get("/api/supervisor")
     def supervisor_state(actor: Principal=Depends(monitor)):
-        return {**supervisor_available(store,telemetry_path.with_name("supervisor.json")),"can_control":actor.role=="admin"}
+        # Preserve the established endpoint's public schema. The new board
+        # has a distinct disabled state and independent observation timestamp.
+        result=supervisor_available(store,telemetry_path.with_name("supervisor.json"))
+        return {"revision":result["revision"],"status":"ready" if result["status"]=="ready" else "unavailable",
+                "agents":result["agents"],"can_control":actor.role=="admin"}
 
     @app.post("/api/supervisor/actions")
     def supervisor_action(body: QueueAction,actor: Principal=Depends(authorize)):
@@ -1138,7 +1276,9 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
         except (ValueError,OSError):raise HTTPException(422,"Queue operation unavailable or not permitted")
 
     @app.get("/api/supervisor/actions/{identifier}")
-    def supervisor_action_status(identifier:str,actor: Principal=Depends(authorize)):
+    def supervisor_action_status(identifier:str,actor: Principal=Depends(read_only_actor)):
+        if needs_mfa(actor) or actor.role!="admin":
+            raise HTTPException(403,"Administrator permission required")
         try:return supervisor_receipt(store,telemetry_path.with_name("supervisor.json"),identifier)
         except FileNotFoundError:raise HTTPException(404,"Queue operation not available")
 
@@ -1267,6 +1407,15 @@ def create_app(store: Store, token: str, network: Network, cdr_path: Path = Path
     @app.get("/api/engine", dependencies=[Depends(monitor)])
     def engine():
         return engine_status(telemetry_path)
+
+    @app.get("/api/dashboard")
+    def dashboard(actor: Principal=Depends(read_only_actor)):
+        if needs_mfa(actor) or actor.role not in ("admin","operator"):
+            raise HTTPException(403,"Operations permission required")
+        revision,_=store.read()
+        report=engine_status(telemetry_path)
+        return {**dashboard_summary(report),
+                "deployment":deployment_status(telemetry_path,store.generated,revision,network.model_dump())}
 
     @app.get("/api/deployment",dependencies=[Depends(monitor)])
     def deployment():
@@ -1415,7 +1564,7 @@ def from_postgres_core_lab_env():
         raise RuntimeError("Explicit disposable PostgreSQL core lab selection required")
     # No live external infrastructure in this lab; do not silently downgrade.
     if any(os.environ.get(key,"0")!="0" for key in
-           ("PBX_OIDC","PBX_SECURE_CARRIERS","PBX_SCHEDULED_BACKUP","PBX_CDR_ARCHIVE","PBX_INBOX")):
+           ("PBX_OIDC","PBX_SECURE_CARRIERS","PBX_WEBRTC_DESK_TLS","PBX_SCHEDULED_BACKUP","PBX_CDR_ARCHIVE","PBX_INBOX")):
         raise RuntimeError("External or recovery service not supported by the PostgreSQL core lab")
     if os.environ.get("PBX_MESSAGING_MODE","disabled") not in ("disabled","preview") or os.environ.get("PBX_TURN_URL"):
         raise RuntimeError("Live provider or public media services not supported by the PostgreSQL core lab")
@@ -1426,11 +1575,16 @@ def from_postgres_core_lab_env():
 
 def app_from_store_env(store):
     relay_only=os.environ.get("PBX_TURN_RELAY_ONLY","0")
-    if relay_only not in ("0","1"):raise RuntimeError("PBX_TURN_RELAY_ONLY must be 0 or 1")
+    secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")
+    desk_tls=os.environ.get("PBX_WEBRTC_DESK_TLS","0")
+    if any(flag not in ("0","1") for flag in (relay_only,secure_carriers,desk_tls)):
+        raise RuntimeError("PBX_TURN_RELAY_ONLY, PBX_SECURE_CARRIERS and PBX_WEBRTC_DESK_TLS must be 0 or 1")
     net = Network(external_host=os.environ.get("PBX_EXTERNAL_HOST", ""),
                   sip_port=int(os.environ.get("PBX_SIP_PORT", "5060")),
                   sip_security=os.environ.get("PBX_SIP_SECURITY","udp"),
-                  allow_secure_carriers=os.environ.get("PBX_SECURE_CARRIERS","0")=="1",
+                  allow_secure_carriers=secure_carriers=="1",
+                  allow_desk_tls=desk_tls=="1",
+                  carrier_external_host=os.environ.get("PBX_CARRIER_EXTERNAL_HOST",""),
                   docker_subnet=os.environ.get("PBX_DOCKER_SUBNET", "172.29.88.0/24"),
                   remote_phone_ip=os.environ.get("PBX_REMOTE_PHONE_IP",""),
                   ice_container_ip=os.environ.get("PBX_ICE_CONTAINER_IP",""),

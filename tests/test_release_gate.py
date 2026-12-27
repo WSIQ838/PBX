@@ -26,6 +26,20 @@ class GateTests(unittest.TestCase):
     def sign(self):
         raw=json.dumps(self.manifest,sort_keys=True).encode()
         self.file("release.json",raw);self.file("release.sig",self.key.sign(raw))
+    def test_required_workflows_match_checked_in_workflow_names(self):
+        root=Path(__file__).resolve().parents[1]/".github"/"workflows"
+        paths=sorted(root.glob("*.yml"))+sorted(root.glob("*.yaml"))
+        names=[]
+        for path in paths:
+            named=[line.removeprefix("name: ") for line in path.read_text().splitlines() if line.startswith("name: ")]
+            self.assertEqual(len(named),1,path.name)
+            names.extend(named)
+        self.assertEqual(len(names),len(set(names)))
+        self.assertEqual(set(names),CHECKS)
+    def test_missing_mixed_native_workflow_refused_even_if_signed(self):
+        self.checks["checks"]=[item for item in self.checks["checks"] if item["name"]!="PBX mixed WebRTC and secure carrier lab"]
+        self.manifest["workflows"]=self.file("workflows.json",json.dumps(self.checks).encode());self.sign()
+        with self.assertRaises(Refused):verify(self.root,COMMIT,self.pin)
     def test_template_never_approves(self):
         self.assertTrue(all(x["status"]=="pending" for x in template(COMMIT)["acceptance"].values()))
         self.manifest=template(COMMIT);self.sign()

@@ -4,6 +4,18 @@ An independently developed, self-hosted phone system using Asterisk/PJSIP, with 
 
 **Version 0.2.0 — development/lab build. Not a production replacement yet.** The 0.1.0 foundation was installed and Asterisk loaded two extensions on the owner's Windows Docker host. The new 0.2.0 branch has not been installed on that host. Disposable Linux CI has verified internal SIP/RTP, encrypted private TLS/SDES echo, browser DTLS-SRTP and restricted TURN. No live Voxtelesys call, physical-phone/Windows media, real VPN, emergency calling or public administration acceptance is claimed. Do not migrate operational numbers or routes to this build until validated and approved.
 
+## Workspace development — December 26, 2026 (draft PR #53)
+
+The independently designed PBX workspace adds role-specific navigation,
+persistent foreground browser calling, assigned call feature controls,
+opt-in private browser call history, a receptionist Switchboard and a
+dedicated Queue operations view. The previous saved-history commit
+[`52920a0`](https://github.com/WSIQ838/PBX/commit/52920a0985748e3dfd2c849818cf3faa346d34cd/checks)
+passed all 18 exact-head GitHub pull-request workflows. The latest workspace
+increment is under review and needs its own exact-head native CI and visual
+acceptance; this is not a production release or permission to deploy to a
+live carrier. [Workspace architecture and validation](docs/workspace-modernization.md).
+
 ## Latest development update — December 22, 2026
 
 **Agent staffing sample:** optional per-queue, per-approved-agent pause/resume and membership transition counts, exact matched pause durations, separately reported ambiguity/unmatched/open periods and audited CSV. Uses both existing history and agent-report opt-ins; no caller IDs, pause-reason text or inferred occupancy. Four focused synthetic tests and a native no-call pause/resume fixture. [Reporting guide](docs/queue-history.md#agent-staffing-sample).
@@ -436,3 +448,21 @@ See [roadmap](docs/roadmap.md).
 - [Docker Desktop networking](https://docs.docker.com/desktop/features/networking/)
 - [Voxtelesys PJSIP IP-authentication setup](https://voxtelesys.com/tutorial/free-pbx-ip-auth-sip-trunk-setup)
 
+
+### Receptionist parking status
+
+In the assigned employee Switchboard, parking spaces now show their most recent observed **Occupied**, **Empty**, or **Unknown** state. The fixed engine monitor publishes only numeric spaces and an exact-snapshot timestamp; no caller identity is exposed. Old or missing observations become unknown, and the UI does not reserve or automatically retrieve a call. Regenerate the approved configuration and restart during an idle maintenance window to enable the new policy. See [Call parking and pickup](docs/parking.md#receptionist-occupancy-observations).
+
+**Optional two-line browser phone:** One SIP registration, two isolated
+dialog slots, explicit confirmed hold and resume, separate call history, and
+no automatic switching or mixed audio. Single-line remains the default.
+[Workflow and limits](docs/webphone.md#optional-two-line-calling).
+
+
+### Experimental mixed browser and desk phones
+
+Separate private desk TLS/SDES extensions can coexist with WSS/DTLS browser extensions (and optionally a dedicated TLS/SDES carrier). Per-extension setup and enrollment use the correct port, with a separate private TCP 5063 listener and no plaintext fallback. [Desk lab guide](docs/webrtc-desk.md). Physical phones and production networking remain unverified.
+
+### Experimental mixed browser and carrier calling
+
+The [mixed encrypted WebRTC/carrier lab](docs/webrtc-carrier.md) adds separate WSS/DTLS-SRTP browser and TLS/SDES-SRTP carrier transports. Explicitly assigned external dial forms are available in both foreground phone modes while exact-route admission and certificate validation remain enforced. Default WebRTC remains internal-only. Native mixed CI and positive inbound/provider/real-host acceptance are required before production use.

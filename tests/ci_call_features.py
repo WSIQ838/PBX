@@ -13,6 +13,7 @@ import urllib.error
 import wave
 import re
 import time
+from pathlib import Path
 from threading import Event
 from concurrent.futures import ThreadPoolExecutor
 from ci_sip import TestUA, check_fixture, management, paired_media, parse_request, auth, negotiated_media
@@ -671,6 +672,29 @@ def voicemail_deposit(host,passwords):
         for token in tokens.values():request("/api/session/logout",token,{})
 
 
+def wait_parking_observation(expected, live=None):
+    """Observe the private aggregate file from the read-only lab mount."""
+    deadline=time.monotonic()+16
+    while time.monotonic()<deadline:
+        if live:
+            ua,dialog,tag=live
+            ua.pump_dialog(dialog,tag)
+        try:
+            snapshot=json.loads(Path("/telemetry/parking-status.json").read_text())
+            assert set(snapshot)=={"revision","snapshot","lots"}
+            assert set(snapshot["lots"])=={"700","720"}
+            for base,slots in expected.items():
+                lot=snapshot["lots"][base]
+                assert set(lot)=={"timestamp","occupied"}
+                assert type(lot["timestamp"]) is int and 0<=time.time()-lot["timestamp"]<=15
+                assert lot["occupied"]==slots
+            print("Native private parking observations matched expected assigned-lot slots: "+str(expected))
+            return
+        except (OSError,ValueError,KeyError,TypeError,AssertionError):
+            time.sleep(.25)
+    raise RuntimeError("Native parking occupancy did not reach expected observation")
+
+
 def parking(host,passwords):
     a,b,c,outsider=(TestUA(host,passwords[n],n) for n in ("104","105","106","107"))
     try:
@@ -682,11 +706,13 @@ def parking(host,passwords):
             # Native parking announces the first empty slot in the default lot.
             a.answer_bye(a.callid,a.tag)
             outsider.start_call("701",expect_rejected=True)
+            wait_parking_observation({"700":["701"],"720":[]},(b,b_dialog,b_tag))
             remote,to=c.start_call("701")
             paired_media(c,b,[(c,c.callid,c.tag),(b,b_dialog,b_tag)])
             bye=pool.submit(b.answer_bye,b_dialog,b_tag)
             c.end_call(remote,to)
             bye.result(timeout=10)
+            wait_parking_observation({"700":[],"720":[]})
             print("Native internal parking rejected cross-lot retrieval, then retrieved slot 701 with two-way RTP and orderly disconnect")
         for u in (a,b,c,outsider):u.register(expires=0)
     finally:
@@ -704,6 +730,7 @@ def second_lot(host,passwords):
             a.feature_digits("#72")
             a.answer_bye(a.callid,a.tag)
             other.start_call("721",expect_rejected=True)
+            wait_parking_observation({"700":[],"720":["721"]},(b,b_dialog,b_tag))
             a.register(expires=0)
             retriever=TestUA(host,passwords["102"],"102")
             retriever.register()
@@ -711,6 +738,7 @@ def second_lot(host,passwords):
             paired_media(retriever,b,[(retriever,retriever.callid,retriever.tag),(b,b_dialog,b_tag)])
             bye=pool.submit(b.answer_bye,b_dialog,b_tag)
             retriever.end_call(remote,to);bye.result(timeout=10)
+            wait_parking_observation({"700":[],"720":[]})
             print("Native second lot 720 rejected cross-lot access and retrieved 721 with two-way RTP")
         for u in (retriever,b,other):u.register(expires=0)
     finally:

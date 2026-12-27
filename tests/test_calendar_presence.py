@@ -106,10 +106,11 @@ class CalendarPresenceTests(unittest.TestCase):
         self.assertEqual(self.push(new).status_code,401)
         # Full-volume restore clears the narrow capability and live wallboard.
         raw=self.issue("102").json()["token"]
-        (self.root/"telemetry").mkdir();(self.root/"voice-preview").mkdir();(self.root/"telemetry"/"queue-wallboard.json").write_text("{}")
+        (self.root/"telemetry").mkdir();(self.root/"voice-preview").mkdir();(self.root/"telemetry"/"queue-wallboard.json").write_text("{}");(self.root/"telemetry"/"parking-status.json").write_text("{}")
         sanitize_restored_state(self.root)
         self.assertEqual(self.push(raw).status_code,401)
         self.assertFalse((self.root/"telemetry"/"queue-wallboard.json").exists())
+        self.assertFalse((self.root/"telemetry"/"parking-status.json").exists())
         with self.store.connect() as c:self.assertEqual(c.execute("SELECT COUNT(*) FROM calendar_signal_grants").fetchone()[0],0)
         with self.assertRaises(RuntimeError):create_app(self.store,TOKEN,Network(),calendar_presence_enabled=True)
 

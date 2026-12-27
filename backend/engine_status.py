@@ -64,3 +64,22 @@ def deployment_status(path: Path, generated: Path, draft_revision: int, network:
     if identity[1]!=directory.name or engine_metadata!=metadata or current.resolve()!=directory:
         return {**result,"status":"restart-required"}
     return {**result,"status":"draft-pending" if metadata["revision"]!=draft_revision else "startup-matched"}
+
+def dashboard_summary(snapshot: dict) -> dict:
+    """Report only bounded, unambiguous counters from fresh engine telemetry."""
+    import re
+    result={"status":snapshot["status"],"timestamp":snapshot["timestamp"],
+            "active_channels":None,"active_calls":None,"calls_processed":None}
+    if snapshot["status"]!="recent":
+        return result
+    report=snapshot.get("report","")
+    sections=re.findall(r"(?ms)^=== Active channels ===[ \t]*\n(.*?)(?=^=== [^\n]+ ===[ \t]*$|\Z)",report)
+    if len(sections)!=1:
+        return result
+    for key,pattern in (("active_channels",r"(\d+) active channels?"),
+                        ("active_calls",r"(\d+) active calls?"),
+                        ("calls_processed",r"(\d+) calls processed")):
+        matches=re.findall(r"(?m)^"+pattern+r"[ \t]*$",sections[0])
+        if len(matches)==1 and len(matches[0])<=12:
+            result[key]=int(matches[0])
+    return result
